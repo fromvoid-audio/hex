@@ -1558,6 +1558,85 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
 }
 
 #[gpui::test]
+fn faulted_audio_stops_live_input_requests_until_recovery(cx: &mut gpui::TestAppContext) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    use std::sync::atomic::Ordering::Release;
+
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
+            })
+        )));
+    });
+    pump(&editor, &mut visual);
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, _backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.audio = Some(crate::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "live input recovery".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        view.recording.controller_input.selected_port = Some(hex_midi::Port {
+            id: 77,
+            name: "keys".into(),
+        });
+        let target = view.controller_target().unwrap();
+        let input = Arc::new(LiveExpressionInput::new(target.0, target.1, target.2));
+        view.recording.controller_input.target = Some(target);
+        view.recording.controller_input.input = Some(Arc::clone(&input));
+        let pending = view.worker_requests_pending;
+        let request = view.recording.computer_keyboard.request_id;
+        for render_fault in [true, false] {
+            let status = view.audio_status().unwrap();
+            status.render_fault.store(render_fault, Release);
+            status.device_fault.store(!render_fault, Release);
+            for _ in 0..4 {
+                view.tick_computer_keyboard();
+                view.tick_controller_input(cx);
+            }
+            assert_eq!(view.worker_requests_pending, pending);
+            assert_eq!(view.recording.computer_keyboard.request_id, request);
+            assert!(view.recording.computer_keyboard.input.is_none());
+            assert!(view.recording.controller_input.input.is_none());
+            assert!(input.is_cancelled());
+            assert!(view.recording.controller_input.has_selected_ports());
+        }
+        view.audio_status()
+            .unwrap()
+            .device_fault
+            .store(false, Release);
+        assert!(view.tick_computer_keyboard());
+        assert_eq!(view.recording.computer_keyboard.request_id, request + 1);
+        assert_eq!(view.worker_requests_pending, pending + 1);
+        // If that request was already in flight when audio stopped, its
+        // receipt must drain without triggering a replacement every tick.
+        view.audio_status()
+            .unwrap()
+            .render_fault
+            .store(true, Release);
+        view.tick_computer_keyboard();
+        assert!(view.recording.computer_keyboard.input.is_none());
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.worker_requests_pending, 0);
+        assert!(view.pending_requests.is_empty());
+        assert!(view.recording.computer_keyboard.input.is_none());
+        assert!(view.recording.controller_input.has_selected_ports());
+        view.recording.controller_input.clear_selection();
+        view.audio = None;
+    });
+}
+
+#[gpui::test]
 fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
     cx: &mut gpui::TestAppContext,
 ) {
