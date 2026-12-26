@@ -96,6 +96,8 @@ pub(super) struct Raster {
     pub pixels: Vec<u8>,
     z_buffer: Vec<f32>,
     projection: Projection,
+    step: [f32; 2],
+    alignment: [f32; 2],
     shaded: bool,
 }
 
@@ -139,6 +141,7 @@ struct Tone {
     rgb: [f32; 3],
     slope: f32,
     curvature: f32,
+    alpha: f32,
 }
 
 fn smooth(t: f32) -> f32 {
@@ -172,7 +175,8 @@ fn paint([a, b, c]: &[Tone; 3], u: f32, v: f32, shaded: bool) -> [u8; 4] {
     let channel = |k: usize, white: f32| {
         (mix(a.rgb[k], b.rgb[k], c.rgb[k]) * factor + offset + white * accent + 0.5) as u8
     };
-    [channel(2, 255.), channel(1, 250.), channel(0, 246.), 255]
+    let alpha = (mix(a.alpha, b.alpha, c.alpha) + 0.5) as u8;
+    [channel(2, 255.), channel(1, 250.), channel(0, 246.), alpha]
 }
 
 impl Raster {
@@ -183,14 +187,29 @@ impl Raster {
         surface: &Surface,
         count: usize,
         shaded: bool,
+        end: u64,
     ) -> Self {
-        let projection = Projection::new(camera, width, height);
+        let mut projection = Projection::new(camera, width, height);
+        let a = projection.project(0., 0., 0.);
+        let b = projection.project(1., 0., 0.);
+        let step = [0, 1].map(|i| (a[i] - b[i]) / (count - 1) as f32);
+        // The compositor snaps image origins to whole pixels. Keep recurring
+        // peaks on the same raster grid across pictures and undo the fractional
+        // correction at paint time. Use f64 for long-running streams.
+        let alignment = step.map(|delta| {
+            let travel = f64::from(delta) * end as f64;
+            (travel.round() - travel) as f32
+        });
+        projection.origin[0] += alignment[0];
+        projection.origin[1] += alignment[1];
         let mut raster = Self {
             width,
             height,
             pixels: vec![0; width * height * 4],
             z_buffer: vec![f32::NEG_INFINITY; width * height],
             projection,
+            step,
+            alignment,
             shaded,
         };
         let mut previous = [[0.0; 3]; ROWS + 1];
@@ -217,6 +236,9 @@ impl Raster {
             let (before, after) = (at(-1), at(1));
             let radius = if shaded { 4 } else { 2 };
             let (left, right) = (at(-radius), at(radius));
+            // Taper the first and last 200 ms of actual history, including
+            // a partially filled pane. Leave geometry and raw picks untouched.
+            let alpha = 255. * smooth(i.min(n - 1 - i) as f32 / 10.);
             let tones = std::array::from_fn(|j: usize| {
                 let z = slice.z[j];
                 let slope = (after[j] - before[j]) * 0.5;
@@ -231,6 +253,7 @@ impl Raster {
                     rgb,
                     slope,
                     curvature: (z - body) * 0.5,
+                    alpha,
                 }
             });
             if step > 0 {
@@ -320,9 +343,17 @@ impl Raster {
         }
     }
 
-    pub fn axis(&self, x: f32, y: f32) -> (f32, f32) {
+    pub fn translation(&self, hops: f32) -> (f32, f32) {
+        let [x, y] = [0, 1].map(|i| self.step[i] * hops - self.alignment[i]);
+        (x / self.width as f32, y / self.height as f32)
+    }
+
+    fn axis(&self, x: f32, y: f32) -> (f32, f32) {
         let [a, b, _] = self.projection.project(x, y, 0.);
-        (a / self.width as f32, b / self.height as f32)
+        (
+            (a - self.alignment[0]) / self.width as f32,
+            (b - self.alignment[1]) / self.height as f32,
+        )
     }
 
     // Label the near edge of the floor. Its outward normal always has
@@ -376,10 +407,91 @@ impl Raster {
 mod tests {
     use super::super::analysis::{BANDS, Column};
     use super::*;
+
+    #[test]
+    fn swapping_pictures_preserves_the_screen_pixel_of_a_scrolling_peak() {
+        let surface = Surface::new(16_000.);
+        let (w, h) = (480, 240);
+        for yaw in [-0.52, 1.31, 2.52] {
+            let camera = Camera {
+                yaw,
+                ..Camera::default()
+            };
+            // The compositor snaps the image origin down to device pixels.
+            // Compare the same observation presented from two different images.
+            let screen = |end: u64, now: f32| {
+                let r = Raster::draw(camera, w, h, &surface, 340, false, end);
+                let [x, y, _] = r.projection.project((200. - end as f32) / 339., 0.4, 0.5);
+                let (dx, dy) = r.translation(now - end as f32);
+                [x + (dx * w as f32).floor(), y + (dy * h as f32).floor()]
+            };
+            for end in 1..=8 {
+                let now = end as f32 + 0.37;
+                let old = screen(end - 1, now);
+                let new = screen(end, now);
+                for i in 0..2 {
+                    assert!(
+                        (old[i] - new[i]).abs() < 0.001,
+                        "jump at {yaw}: {old:?} to {new:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_styles_fade_at_the_measured_time_edges_only() {
+        let mut surface = Surface::new(16_000.);
+        for _ in 0..170 {
+            surface.push(Column {
+                bands: [[-25.; 2]; BANDS],
+                power: [0.01; 2],
+            });
+        }
+        for (yaw, count) in [(0., 170), (std::f32::consts::PI, 340)] {
+            let camera = Camera {
+                yaw,
+                pitch: 1.4,
+                ..Camera::default()
+            };
+            for shaded in [false, true] {
+                let raster = Raster::draw(camera, 1200, 720, &surface, count, shaded, 0);
+                let alpha = |i: usize| {
+                    let x = (count - 170 + i) as f32 / (count - 1) as f32;
+                    let [x, y, _] =
+                        raster
+                            .projection
+                            .project(x, 0.5, surface.columns[i].z[ROWS / 2]);
+                    let (x, y) = (x as usize, y as usize);
+                    let (t, f) = raster.pick(x, y).expect("fading leaves depth intact");
+                    assert_eq!(surface.read(t, f, count).unwrap().2, -25.);
+                    raster.pixels[(y * raster.width + x) * 4 + 3]
+                };
+                for edge in [0, 169_usize] {
+                    let near = alpha(edge.abs_diff(1));
+                    let inside = alpha(edge.abs_diff(4));
+                    assert!(
+                        near < 32 && near < inside && inside < 255,
+                        "{near} {inside}"
+                    );
+                }
+                assert_eq!(alpha(85), 255);
+            }
+        }
+    }
+
     #[test]
     fn steep_clipped_and_vertical_facets_match_exhaustive_pixel_coverage() {
         let (w, h) = (48, 56);
-        let mut raster = Raster::draw(Camera::default(), w, h, &Surface::new(16_000.), 340, false);
+        let mut raster = Raster::draw(
+            Camera::default(),
+            w,
+            h,
+            &Surface::new(16_000.),
+            340,
+            false,
+            0,
+        );
         for [a, b, c] in [
             [[2.5, 0.5, -1.], [2.5, 55.5, 2.], [4.3, 43., 0.]],
             [[0.5, 17.5, 0.], [37.5, 17.5, 2.], [43.2, 18.1, 4.]],
@@ -430,8 +542,8 @@ mod tests {
                 yaw,
                 ..Camera::default()
             };
-            let left = Raster::draw(camera, w, h, &a, 340, false);
-            let right = Raster::draw(camera, w, h, &b, 340, false);
+            let left = Raster::draw(camera, w, h, &a, 340, false, 0);
+            let right = Raster::draw(camera, w, h, &b, 340, false, 0);
             assert!(left.pixels == right.pixels);
             assert_eq!(left.pick(w, h), None);
             let (x, y) = left.pick(w / 2, h / 2).expect("pick visible surface");
@@ -473,6 +585,7 @@ mod tests {
                     rgb: color,
                     slope: 0.,
                     curvature,
+                    alpha: 255.,
                 }; 3],
                 0.,
                 0.,
@@ -498,7 +611,7 @@ mod tests {
             pitch: 1.4,
             ..Camera::default()
         };
-        let r = Raster::draw(camera, 880, 530, &a, 171, false);
+        let r = Raster::draw(camera, 880, 530, &a, 171, false, 0);
         let sample = |i: usize, j: usize| {
             let v =
                 r.projection
@@ -534,8 +647,8 @@ mod tests {
                 yaw,
                 ..Camera::default()
             };
-            let crest = Raster::draw(camera, w, h, &a, 340, false);
-            let shaded = Raster::draw(camera, w, h, &a, 340, true);
+            let crest = Raster::draw(camera, w, h, &a, 340, false, 0);
+            let shaded = Raster::draw(camera, w, h, &a, 340, true, 0);
             assert!(crest.pixels != shaded.pixels);
             assert!(crest.z_buffer == shaded.z_buffer);
             // At a fixed screen x the orthographic projection of a
@@ -592,7 +705,7 @@ mod tests {
                 yaw,
                 ..Camera::default()
             };
-            let r = Raster::draw(camera, w, h, &a, 170, false);
+            let r = Raster::draw(camera, w, h, &a, 170, false, 0);
             for axis in [Axis::Frequency, Axis::Time] {
                 for step in 0..=8 {
                     let (left, top) = r.label(axis, step as f32 / 8., w as f32, h as f32);

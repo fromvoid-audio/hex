@@ -6,6 +6,7 @@ use raster::{Axis, Raster};
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
     revision: u64,
+    end: u64,
     size: (usize, usize),
     camera: Camera,
     shaded: bool,
@@ -24,6 +25,7 @@ struct Picture {
 
 pub(super) struct Pane {
     pub surface: Surface,
+    pub scroll: Scroll,
     revision: u64,
     cleared: u64,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -34,6 +36,7 @@ impl Pane {
     pub fn new() -> Self {
         Self {
             surface: Surface::new(16_000.),
+            scroll: Scroll::default(),
             revision: 0,
             cleared: 0,
             bounds: Rc::default(),
@@ -50,6 +53,7 @@ impl Pane {
     }
     pub fn clear(&mut self, cx: &mut App) {
         self.surface.columns.clear();
+        self.scroll = Scroll::default();
         self.changed();
         self.cleared = self.revision;
         self.discard(cx);
@@ -85,6 +89,7 @@ impl Terrain {
                 );
                 let key = Key {
                     revision: pane.revision,
+                    end: pane.scroll.end,
                     size,
                     camera,
                     shaded: self.prefs.shaded,
@@ -114,8 +119,9 @@ impl Terrain {
                     jobs.into_iter()
                         .filter_map(|(i, key, surface, start)| {
                             let (w, h) = key.size;
-                            let mut raster =
-                                Raster::draw(key.camera, w, h, &surface, key.count, key.shaded);
+                            let mut raster = Raster::draw(
+                                key.camera, w, h, &surface, key.count, key.shaded, key.end,
+                            );
                             let buffer = image::RgbaImage::from_raw(
                                 w as u32,
                                 h as u32,
@@ -156,7 +162,13 @@ impl Terrain {
         .detach();
     }
 
-    fn pane(&self, i: usize, style: ControlStyle, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn pane(
+        &self,
+        i: usize,
+        now: Instant,
+        style: ControlStyle,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let pane = &self.panes[i];
         let id = if i == 0 {
             "terrain-reference"
@@ -168,13 +180,8 @@ impl Terrain {
         let image = pane.picture.as_ref().map(|p| p.image.clone());
         // Translate between observations along the projected time axis. The
         // cursor must undo exactly the same translation before depth picking.
-        let (dx, dy) = if i == 1
-            && let Some(pic) = pane.picture.as_ref()
-        {
-            let (x0, y0) = pic.raster.axis(0., 0.);
-            let (x1, y1) = pic.raster.axis(1., 0.);
-            let t = self.phase / (pic.key.count - 1) as f32;
-            ((x0 - x1) * t, (y0 - y1) * t)
+        let (dx, dy) = if let Some(pic) = pane.picture.as_ref() {
+            pic.raster.translation(pane.scroll.offset(pic.key.end, now))
         } else {
             (0., 0.)
         };
@@ -767,6 +774,22 @@ impl Render for Terrain {
         let style =
             theme::device_style(theme::ActiveTheme::get(cx), theme::DeviceStyleRole::Display);
         self.draw(window.scale_factor(), cx);
+        let now = Instant::now();
+        let moving = [
+            self.follow && self.playing_reference,
+            self.transport.is_some(),
+        ];
+        let mut animate = false;
+        for (pane, active) in self.panes.iter_mut().zip(moving) {
+            if self.frozen || !active {
+                pane.scroll.pause(now);
+            } else if pane.picture.is_some() && pane.scroll.animating(now) {
+                animate = true;
+            }
+        }
+        if animate {
+            window.request_animation_frame();
+        }
         let end_drag =
             |view: &mut Self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
                 if view.drag.take().is_some() {
@@ -790,8 +813,8 @@ impl Render for Terrain {
                     .w_full()
                     .flex()
                     .gap(px(1.))
-                    .child(self.pane(0, style, cx))
-                    .child(self.pane(1, style, cx))
+                    .child(self.pane(0, now, style, cx))
+                    .child(self.pane(1, now, style, cx))
                     .when_some(self.message.as_ref(), |row, message| {
                         row.child(
                             div()
