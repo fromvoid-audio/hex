@@ -1541,41 +1541,54 @@ class SingleRunFeatureTests(unittest.TestCase):
         root, inventory = SingleRunFeatureTests._live_cache
         return root, copy.deepcopy(inventory)
 
-    def test_reviewed_additive_features_test_once_and_keep_doctests_and_lint(self):
-        root, live_inventory = self.live()
+    def test_session_consumer_deadline_keeps_default_and_feature_runs_separate(self):
+        # The recovery checkpoint feature changes the acknowledgement deadline
+        # for consumers. Its build cannot stand in for the default configuration.
+        root, inventory = self.live()
         path = "crates/hex-session/src/lib.rs"
-        _, live_affected, _ = plan.classify([path], live_inventory)
-        live_boundary = plan.boundary_selection(root, [path], live_inventory, live_affected)
-        session = next(p for p in live_inventory if p["name"] == "hex-session")
-        reviewed_session = set(plan.ADDITIVE_TEST_FEATURES["hex-session"])
-        expected_live_features = ",".join(sorted(reviewed_session & set(session["features"])))
-        extra = set(session["features"]) - {"default"} - reviewed_session
-        if extra:
-            self.assertNotIn("hex-session", live_boundary["single_run"])
-            live_steps = ci.planned_steps({"scope": "rust", "affected_packages": live_affected,
-                                           "boundary": live_boundary, "cargo_inventory": live_inventory})
-            self.assertTrue(any(s.step_id == "affected-tests" for s in live_steps))
-            for feature in extra:
-                self.assertTrue(any(s.argv[1] == "test" and "hex-session" in s.argv
-                                    and feature in s.argv for s in live_steps))
-        else:
-            self.assertEqual(live_boundary["single_run"], {"hex-session": expected_live_features})
-            live_steps = {s.step_id: s for s in ci.planned_steps({
-                "scope": "rust", "affected_packages": live_affected,
-                "boundary": live_boundary, "cargo_inventory": live_inventory})}
-            self.assertNotIn("affected-tests", live_steps)
-            self.assertIn("feature-test-hex-session-0", live_steps)
-            self.assertNotIn("feature-test-hex-session-1", live_steps)
-            self.assertIn(expected_live_features, live_steps["feature-test-hex-session-0"].argv)
-            self.assertIn("hex-session", live_steps["single-run-doctests"].argv)
+        _, affected, _ = plan.classify([path], inventory)
+        boundary = plan.boundary_selection(root, [path], inventory, affected)
+        self.assertNotIn("hex-session", boundary["single_run"])
+        steps = ci.planned_steps({"scope": "rust", "affected_packages": affected,
+                                  "boundary": boundary, "cargo_inventory": inventory})
+        runs = [s.argv for s in steps if s.argv[1] == "test" and "hex-session" in s.argv]
+        self.assertIn(("cargo", "test", "-p", "hex-session", "--locked"), runs)
+        session = next(p for p in inventory if p["name"] == "hex-session")
+        self.assertCountEqual([argv[argv.index("--features") + 1] for argv in runs if "--features" in argv],
+                              set(session["features"]) - {"default"})
+
+    def test_reviewed_additive_features_test_once_and_keep_doctests_and_lint(self):
+        _, live_inventory = self.live()
+        path = "crates/hex-session/src/lib.rs"
+        fixture_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture_dir.cleanup)
+        root = Path(fixture_dir.name)
+        (root / path).parent.mkdir(parents=True)
+        (root / path).write_text("// additive feature fixture\n")
+        # Exercise all reviewed features on an additive source, independently
+        # of conditional code in the live workspace.
+        reviewed = sorted(plan.ADDITIVE_TEST_FEATURES["hex-session"])
+        reviewed_inventory = [{**p, "features": {name: [] for name in reviewed}}
+                              if p["name"] == "hex-session" else p for p in live_inventory]
+        _, affected, _ = plan.classify([path], reviewed_inventory)
+        boundary = plan.boundary_selection(root, [path], reviewed_inventory, affected)
+        expected = ",".join(reviewed)
+        self.assertEqual(boundary["single_run"], {"hex-session": expected})
+        steps = {s.step_id: s for s in ci.planned_steps({
+            "scope": "rust", "affected_packages": affected,
+            "boundary": boundary, "cargo_inventory": reviewed_inventory})}
+        self.assertNotIn("affected-tests", steps)
+        self.assertIn(expected, steps["feature-test-hex-session-0"].argv)
+        self.assertNotIn("feature-test-hex-session-1", steps)
+        self.assertIn("hex-session", steps["single-run-doctests"].argv)
         # Adding an unreviewed extra feature still disqualifies single-run and
         # restores separate default + per-feature test invocations.
         unreviewed_inventory = [{**p, "features": {**p["features"], "unreviewed-test-mode": []}}
-                                if p["name"] == "hex-session" else p for p in live_inventory]
-        unreviewed_boundary = plan.boundary_selection(root, [path], unreviewed_inventory, live_affected)
+                                if p["name"] == "hex-session" else p for p in reviewed_inventory]
+        unreviewed_boundary = plan.boundary_selection(root, [path], unreviewed_inventory, affected)
         self.assertNotIn("hex-session", unreviewed_boundary["single_run"])
         unreviewed_steps = {s.step_id: s for s in ci.planned_steps({
-            "scope": "rust", "affected_packages": live_affected,
+            "scope": "rust", "affected_packages": affected,
             "boundary": unreviewed_boundary, "cargo_inventory": unreviewed_inventory})}
         self.assertIn("affected-tests", unreviewed_steps)
         self.assertTrue(any(s.argv[1] == "test" and "hex-session" in s.argv
@@ -1584,14 +1597,9 @@ class SingleRunFeatureTests(unittest.TestCase):
         # may acquire extra features that correctly require separate runs.
         inventory = [{**p, "features": {name: value for name, value in p["features"].items()
                                          if name in {"default", "source-overview-test-support"}}}
-                     if p["name"] == "hex-session" else p for p in live_inventory]
+                     if p["name"] == "hex-session" else p for p in reviewed_inventory]
         _, affected, _ = plan.classify([path], inventory)
-        fixture_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(fixture_dir.cleanup)
-        fixture = Path(fixture_dir.name)
-        (fixture / "crates/hex-session/src").mkdir(parents=True)
-        (fixture / path).write_text("// additive feature fixture\n")
-        boundary = plan.boundary_selection(fixture, [path], inventory, affected)
+        boundary = plan.boundary_selection(root, [path], inventory, affected)
         # Only the owner tests; its additive feature still runs once.
         self.assertEqual(boundary["test_packages"], ["hex-session"])
         self.assertEqual(boundary["single_run"], {"hex-session": "source-overview-test-support"})
