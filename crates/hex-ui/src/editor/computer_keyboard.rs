@@ -159,6 +159,24 @@ impl super::EditorView {
     }
 
     pub(super) fn tick_computer_keyboard(&mut self) -> bool {
+        // A faulted output cannot install a replacement. Let the outstanding
+        // receipt drain and keep the user's input choices for recovery.
+        if self.has_output_fault() {
+            let keyboard = &self.recording.computer_keyboard;
+            let changed = keyboard.input.is_some()
+                || keyboard.target.is_some()
+                || keyboard.physical_notes().next().is_some();
+            if changed {
+                self.reprepare_controller_for_recording();
+                self.cancel_computer_keyboard();
+            } else {
+                self.midi_editor.audition.clear();
+            }
+            if self.midi_editor.recorder.preparing() {
+                self.recording.computer_keyboard.suspended = true;
+            }
+            return changed;
+        }
         // Clip preview must not reserve or replace the armed track's input
         // while recording prepares, captures, or waits for the final receipt.
         if self.midi_editor.recorder.capture_active_on_audio() {
