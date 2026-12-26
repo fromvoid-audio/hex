@@ -660,6 +660,10 @@ impl BounceLock {
             } => self
                 .overlaps_track_span(*track, *start, start.saturating_add(*duration))
                 .then(|| self.track_error(*track)),
+            ClipCommand::PlaceConsolePerformance(takes) => takes
+                .iter()
+                .find(|take| self.overlaps_track_span(take.track, take.start, take.end))
+                .map(|take| self.track_error(take.track)),
             ClipCommand::ImportPreparedAudioClip {
                 track,
                 start,
