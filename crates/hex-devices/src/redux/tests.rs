@@ -1,4 +1,4 @@
-//! Unit tests for native Redux (`hex.redux`) downsampling, quantization, automation, and history transfer.
+//! Unit tests for native Crush (`hex.redux`) downsampling, quantization, automation, and history transfer.
 
 use super::bindings::{STATE_BYTES, decode};
 use super::dsp::QuantizerParams;
