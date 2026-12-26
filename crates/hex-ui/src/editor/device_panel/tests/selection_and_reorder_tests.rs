@@ -3094,22 +3094,17 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
         px(144.0 + hex_widgets::DEVICE_FRAME_HEADER_WIDTH + device_meter::WIDTH)
     );
     assert_eq!(frame.size.height, px(200.0));
-    let input_selector = Box::leak(format!("utility-input-{}", device.value()).into_boxed_str());
-    let output_selector = Box::leak(format!("utility-output-{}", device.value()).into_boxed_str());
-    let input = visual.debug_bounds(input_selector).expect("input column");
-    let output = visual.debug_bounds(output_selector).expect("output column");
-    assert_eq!(input.size.width, px(64.0));
-    assert_eq!(output.size.width, px(64.0));
     let scale = visual.update(|window, _| window.scale_factor());
-    for section in ["device-input-section", "device-output-section"] {
-        let bounds = visual
-            .debug_bounds(section)
-            .expect("shared rounded Utility section");
-        assert_eq!(
-            bounds.size.width,
-            px(64.0),
-            "rounded sections preserve control width"
-        );
+    let dials = visual
+        .debug_bounds("utility-dials")
+        .expect("shared dial rail");
+    let bass = visual.debug_bounds("utility-bass").expect("bass rail");
+    assert!(dials.bottom() < bass.top());
+    assert_eq!(dials.size.height, px(95.0));
+    assert_eq!(bass.size.height, px(27.0));
+    for section in ["utility-dials", "utility-bass"] {
+        let bounds = visual.debug_bounds(section).expect("rounded Mix section");
+        assert_eq!(bounds.size.width, px(134.0));
         let corners = visual
             .rendered_surface_geometry(section)
             .expect("painted rounded section")
@@ -3134,15 +3129,17 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
             ))
             .unwrap_or_else(|| panic!("Utility parameter {id}{suffix} is rendered"))
     };
-    for id in [1, 2, 10] {
+    for (index, id) in [10, 2, 1].into_iter().enumerate() {
         let dial = parameter_bounds(id, "-knob");
-        assert!(dial.size.width >= px(24.0) && dial.size.width <= px(26.0));
-        assert!(dial.size.height >= px(24.0) && dial.size.height <= px(26.0));
+        assert_eq!(dial.size, size(px(40.0), px(40.0)));
+        assert_eq!(
+            dial.center().x,
+            dials.left() + px(22.0 + index as f32 * 45.0)
+        );
         let readout = parameter_bounds(id, "-value");
-        assert_eq!(readout.size.width, px(64.0));
-        // The compact dial's value field shares the 52px column with its
-        // label and knob. Its laid-out height differs from a standalone field.
-        assert_eq!(readout.size.height, px(13.5));
+        assert_eq!(readout.size, size(px(44.0), px(14.0)));
+        assert_eq!(readout.center().x, dial.center().x);
+        assert!(dial.bottom() <= readout.top() && readout.bottom() <= dials.bottom());
     }
     let cutoff = parameter_bounds(13, "");
     assert_eq!(cutoff.size.width, px(46.0));
@@ -3189,8 +3186,8 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
     let mode_bounds = visual
         .debug_bounds(mode_knob)
         .expect("pending mid-side dial");
-    assert!(mode_bounds.origin.x >= input.origin.x);
-    assert!(mode_bounds.origin.x + mode_bounds.size.width <= input.origin.x + input.size.width);
+    assert!(mode_bounds.origin.x >= dials.origin.x);
+    assert!(mode_bounds.origin.x + mode_bounds.size.width <= dials.origin.x + px(44.0));
     editor.update(cx, |view, cx| {
         view.device_panel.pending_values.remove(&ParameterKey {
             device,
@@ -3214,13 +3211,13 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
             ))
             .unwrap_or_else(|| panic!("Utility parameter {id}{suffix} is rendered"))
     };
-    assert!(parameter_bounds(3, "-knob").size.width >= px(24.0));
-    assert!(parameter_bounds(3, "-value").size.width >= px(60.0));
+    assert!(parameter_bounds(3, "-knob").size.width == px(40.0));
+    assert!(parameter_bounds(3, "-value").size.width == px(44.0));
     let gain_value =
         Box::leak(format!("device-{}-parameter-1-value", device.value()).into_boxed_str());
     let gain_bounds = visual.debug_bounds(gain_value).expect("gain readout");
-    assert!(gain_bounds.origin.x >= output.origin.x);
-    assert!(gain_bounds.origin.x + gain_bounds.size.width <= output.origin.x + output.size.width);
+    assert!(gain_bounds.origin.x >= dials.origin.x);
+    assert!(gain_bounds.origin.x + gain_bounds.size.width <= dials.origin.x + dials.size.width);
     let readout = |parameter: u32| {
         editor.read_with(cx, |view, _| {
             let Some(ParameterControl::Float { entity, .. }) =
@@ -3234,7 +3231,7 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
             entity.read_with(cx, |control, _| control.display_text().to_owned())
         })
     };
-    assert_eq!(readout(1), "0.00 db");
+    assert_eq!(readout(1), "0.0 db");
     assert_eq!(readout(2), "c");
     assert_eq!(readout(3), "250%");
     assert_eq!(readout(13), "200 hz");
@@ -3243,7 +3240,8 @@ fn utility_panel_matches_compact_geometry_and_uses_shared_mode_popup(cx: &mut Te
             format!("utility-bass-mono-audition-{}", device.value()).into_boxed_str(),
         ))
         .expect("headphone audition control");
-    assert_eq!(audition.size.width, px(14.0));
+    assert_eq!(audition.size.width, px(16.0));
+    assert!(audition.left() >= cutoff.right() && audition.right() <= bass.right());
     let title = visual
         .debug_bounds(Box::leak(
             format!("device-drag-title-{}", device.value()).into_boxed_str(),
