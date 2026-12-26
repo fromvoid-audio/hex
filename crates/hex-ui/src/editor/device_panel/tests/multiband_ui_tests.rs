@@ -69,9 +69,12 @@ fn multiband_edges_and_zones_edit_only_their_own_band(cx: &mut TestAppContext) {
         )
         .unwrap()
     };
-    for (x, dx, dy, parameter) in [
-        (0.5, 0.1, 0., HIGH_BELOW_THRESH),
-        (0.15, 0., -50., HIGH_BELOW_RATIO),
+    for (x, dx, dy, parameter, expected) in [
+        (0.5, 0.1, 0., HIGH_BELOW_THRESH, -32.),
+        (0.15, 0., -50., HIGH_BELOW_RATIO, 1.),
+        // Bring the edges together, then grab just left of the joined line.
+        (0.6, 0.25, 0., HIGH_BELOW_THRESH, -12.),
+        (0.845, -0.1, 0., HIGH_BELOW_THRESH, -20.),
     ] {
         let start = point(lane.left() + lane.size.width * x, lane.bottom() - px(12.));
         let end = point(start.x + lane.size.width * dx, start.y + px(dy));
@@ -87,12 +90,14 @@ fn multiband_edges_and_zones_edit_only_their_own_band(cx: &mut TestAppContext) {
             entity.read(cx).value()
         });
         if parameter == HIGH_BELOW_THRESH {
-            assert!((edited + 32.).abs() < 0.1, "{edited}");
+            assert!((edited - expected).abs() < 0.1, "{edited} vs {expected}");
         } else {
             assert!(edited > 1., "{edited}");
         }
         pump_until(&editor, cx, |view| match value(view, parameter) {
-            ParameterValue::Float(v) if parameter == HIGH_BELOW_THRESH => (v + 32.).abs() < 0.1,
+            ParameterValue::Float(v) if parameter == HIGH_BELOW_THRESH => {
+                (f64::from(v) - expected).abs() < 0.1
+            }
             ParameterValue::Float(v) => v > 1.,
             _ => false,
         });
@@ -100,7 +105,63 @@ fn multiband_edges_and_zones_edit_only_their_own_band(cx: &mut TestAppContext) {
     }
     editor.read_with(cx, |view, _| {
         assert_eq!(value(view, LOW_BELOW_THRESH), ParameterValue::Float(-40.));
+        assert_eq!(value(view, HIGH_ABOVE_THRESH), ParameterValue::Float(-12.));
         assert_eq!(value(view, HIGH_ABOVE_RATIO), ParameterValue::Float(1.));
+    });
+}
+
+#[gpui::test]
+fn multiband_inline_entry_survives_the_overlay_and_undo_restores_the_band(cx: &mut TestAppContext) {
+    use hex_devices::multiband_dynamics::{
+        MULTIBAND_DYNAMICS_TYPE_ID, parameter::MID_ABOVE_THRESH,
+    };
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device) = actor_native_effect_fixture(MULTIBAND_DYNAMICS_TYPE_ID);
+    let original = state.project.clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.), px(860.)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    let field = visual
+        .debug_bounds(Box::leak(
+            format!(
+                "device-{}-parameter-{}",
+                device.value(),
+                MID_ABOVE_THRESH.value()
+            )
+            .into_boxed_str(),
+        ))
+        .expect("inline threshold");
+    visual.simulate_click(field.center(), Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("-18.5");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let idle = |view: &EditorView| {
+        view.worker_requests_pending == 0
+            && view.pending_requests.is_empty()
+            && view.device_panel.gesture_barriers.is_empty()
+    };
+    pump_until(&editor, cx, idle);
+    editor.update(cx, |view, _| {
+        let state = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state();
+        assert_eq!(
+            hex_engine::native_device_parameter(state, MID_ABOVE_THRESH).unwrap(),
+            ParameterValue::Float(-18.5)
+        );
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump_until(&editor, cx, idle);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project, original)
     });
 }
 

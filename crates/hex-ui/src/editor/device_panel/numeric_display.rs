@@ -13,6 +13,8 @@ pub(super) enum NumericDisplayCodec {
     AmplitudeDb,
     Seconds,
     Number,
+    /// The native value is already in display units (e.g. 50 for 50%).
+    Unscaled(&'static str),
 }
 
 impl NumericDisplayCodec {
@@ -53,6 +55,7 @@ impl NumericDisplayCodec {
                 }
                 Self::Hertz | Self::HertzOffset => format!("{} hz", format_number(value, 2)),
                 Self::Number => format_number(value, 2),
+                Self::Unscaled(suffix) => format!("{}{suffix}", format_number(value, 2)),
                 Self::AmplitudeDb if value == 0.0 => "-inf db".to_owned(),
                 Self::AmplitudeDb => format!("{:.1} db", 20.0 * value.log10()),
                 Self::Seconds if value < 1.0 => format!("{} ms", format_number(value * 1000.0, 1)),
@@ -60,6 +63,14 @@ impl NumericDisplayCodec {
                 Self::Ratio => format!("{}:1", format_number(value, 2)),
             },
             move |text, current| match self {
+                Self::Unscaled(suffix) => {
+                    let text = text.trim();
+                    text.strip_suffix(suffix.trim())
+                        .unwrap_or(text)
+                        .trim_end()
+                        .parse()
+                        .ok()
+                }
                 Self::Number => text
                     .trim()
                     .strip_suffix('x')
@@ -200,6 +211,25 @@ fn parse_side(text: &str, negative: &str, positive: &str) -> Option<f64> {
 mod tests {
     use super::NumericDisplayCodec;
     use hex_widgets::{NumericScale, NumericSpec};
+
+    #[test]
+    fn unscaled_readouts_preserve_native_values_and_steps() {
+        for (suffix, value, text) in [
+            ("%", -100., "-100%"),
+            (" ms", 1200., "1200 ms"),
+            (" db", -2.25, "-2.25 db"),
+        ] {
+            let spec = NumericDisplayCodec::Unscaled(suffix).apply(
+                NumericSpec::new(-100., 1200., 0., NumericScale::Linear, 2, None::<&str>).unwrap(),
+            );
+            assert_eq!(spec.format(value).unwrap(), text);
+            assert_eq!(spec.parse(text), Ok(value));
+            assert_eq!(spec.parse("50"), Ok(50.));
+            assert_eq!(spec.step(50., 1., false), Ok(51.));
+            assert!(spec.parse("1201").is_err());
+            assert!(spec.parse("5 hz").is_err());
+        }
+    }
 
     #[test]
     fn keyboard_steps_follow_actual_percentage_time_and_decibel_readout_units() {

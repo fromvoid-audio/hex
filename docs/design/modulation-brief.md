@@ -51,6 +51,8 @@ user's own:
 
 No modulator can be assigned to the settings behind the Clipper and Transient
 Shaper shapes, the Delay filter, the Reverb input filter and the Operator
-harmonics, so those displays have nothing to follow.
+harmonics, so those displays have nothing to follow. The Drum Bus bass preview
+follows Tune, Snap and Decay during edits and Arrangement automation. These
+three parameters do not accept modulator assignments.
 
 Gaps for displays: none.
