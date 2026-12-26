@@ -650,7 +650,7 @@ impl BladeRenderer {
 
     pub fn draw(&mut self, scene: &Scene) {
         self.command_encoder.start();
-        self.atlas.before_frame(&mut self.command_encoder);
+        self.atlas.before_frame(&mut self.command_encoder, scene);
 
         let frame = {
             profiling::scope!("acquire frame");
@@ -664,9 +664,9 @@ impl BladeRenderer {
 
         profiling::scope!("finish");
         self.instance_belt.flush(&sync_point);
-        self.atlas.after_frame(&sync_point);
 
         self.wait_for_gpu();
+        self.atlas.after_frame(&sync_point);
         self.last_sync_point = Some(sync_point);
     }
 
@@ -732,7 +732,7 @@ impl BladeRenderer {
         });
 
         self.command_encoder.start();
-        self.atlas.before_frame(&mut self.command_encoder);
+        self.atlas.before_frame(&mut self.command_encoder, scene);
         self.command_encoder.init_texture(target_texture);
         self.encode_scene(scene, target_view);
         {
