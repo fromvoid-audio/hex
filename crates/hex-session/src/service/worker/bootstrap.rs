@@ -57,6 +57,7 @@ impl WorkerLoop {
                     project_generation,
                     state,
                     document: None,
+                    bounced_tracks: Default::default(),
                     media_base: None,
                     recovery,
                     default_template,

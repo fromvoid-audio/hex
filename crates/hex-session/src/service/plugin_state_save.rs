@@ -285,14 +285,34 @@ pub(super) fn capture_tracks_for_clipboard(
     audio: Option<&mut (dyn WorkerAudioSink + 'static)>,
     cancelled_message: &'static str,
 ) -> Result<hex_project::TrackClipboard, String> {
-    let capture_tracks = |project: &Project| {
-        project
-            .capture_tracks(tracks, without_clips)
-            .map_err(|error| error.to_string())
+    let projected = match audio {
+        Some(audio) => project_with_current_plugins(
+            project,
+            tracks,
+            context,
+            cancellation,
+            audio,
+            cancelled_message,
+        )?,
+        None => None,
     };
-    let Some(audio) = audio else {
-        return capture_tracks(project);
-    };
+    projected
+        .as_ref()
+        .unwrap_or(project)
+        .capture_tracks(tracks, without_clips)
+        .map_err(|error| error.to_string())
+}
+
+/// A copy of the project with the live plug-in state of these tracks, or
+/// `None` when the project already has it.
+pub(super) fn project_with_current_plugins(
+    project: &Project,
+    tracks: &hex_project::TrackSelectionIds,
+    context: hex_engine::AudioSourceContext,
+    cancellation: &RequestCancellation,
+    audio: &mut dyn WorkerAudioSink,
+    cancelled_message: &'static str,
+) -> Result<Option<Project>, String> {
     let expanded = project
         .expand_track_selection(tracks)
         .map_err(|error| error.to_string())?;
@@ -310,7 +330,7 @@ pub(super) fn capture_tracks_for_clipboard(
             }
         }
     }
-    let Some(projected) = capture_filtered_plugin_projection(
+    capture_filtered_plugin_projection(
         project,
         &devices,
         context,
@@ -318,11 +338,7 @@ pub(super) fn capture_tracks_for_clipboard(
         audio,
         cancelled_message,
         "captured vst3 device is outside the track selection",
-    )?
-    else {
-        return capture_tracks(project);
-    };
-    capture_tracks(&projected)
+    )
 }
 
 fn capture_filtered_plugin_projection(

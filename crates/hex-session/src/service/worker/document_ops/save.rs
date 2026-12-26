@@ -317,10 +317,18 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     };
                     match result {
                         Ok((handle, commit)) => {
+                            let moved = bounced_tracks::follow_save(
+                                &mut ctx.worker.doc.bounced_tracks,
+                                ctx.worker.doc.project_generation,
+                                ctx.worker.doc.document.as_ref(),
+                                &handle,
+                                ctx.worker.doc.recovery.as_deref(),
+                                &save_cancellation,
+                            );
                             ctx.worker.doc.document = Some(handle);
                             ctx.worker.doc.unsaved = commit.dirty;
                             save_committed = !commit.dirty;
-                            ctx.outcome.error = commit.error;
+                            ctx.outcome.error = commit.error.or(moved.err());
                             ctx.worker.doc.state = view_state_bound(
                                 &ctx.worker.doc.session,
                                 Arc::clone(&ctx.worker.media.midi_preview),

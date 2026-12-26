@@ -473,6 +473,7 @@ fn execute_arrangement_bounce(
     let scene_capture = matches!(target, hex_project::BounceTarget::ConsoleScene { .. });
     let grouping = target.is_clip_render();
     let paste_bounce = target.is_paste_clipboard();
+    let mut kept = 0;
     let result = if captured_generation != ctx.worker.doc.project_generation
         || captured_revision != ctx.worker.doc.revision
     {
@@ -491,67 +492,16 @@ fn execute_arrangement_bounce(
         control.cancel();
         Err("bounce cancelled".into())
     } else {
-        project_save::bounce_directory(
-            ctx.worker.doc.document.as_ref(),
-            ctx.worker.doc.recovery.as_deref(),
-        )
-        .and_then(|root| {
-            let auto_color_group_tracks = ctx
-                .worker
-                .doc
-                .auto_color_group_tracks
-                .load(Ordering::Acquire);
-            if let Some(sink) = ctx.worker.io.events.resident_audio() {
-                let context = hex_engine::AudioSourceContext {
-                    project_generation: ctx.worker.doc.project_generation,
-                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
-                };
-                let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
-                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                        hex_engine::native_device_resources::ControlSamplerSelection {
-                            sources: ctx.worker.media.current_sources.as_ref(),
-                            prepared: Some(prepared),
-                        }
-                    }),
-                    ctx.worker.media.resident_seek.as_ref(),
-                    ctx.worker.media.resident_preview.as_ref(),
-                );
-                let cancellation = RequestCancellation::new(
-                    Arc::clone(&ctx.worker.doc.session.shutdown),
-                    Arc::clone(&ctx.worker.doc.document_intent),
-                    ctx.meta.request_document_intent,
-                )
-                .with_bounce(&control);
-                resident_audio::bounce_arrangement(
-                    &mut ctx.worker.doc.session,
-                    resident_audio::ResidentBounceContext {
-                        target,
-                        in_place,
-                        adoption,
-                        directory: &root,
-                        control: &control,
-                        cancellation: &cancellation,
-                        context,
-                        admission,
-                        auto_color_group_tracks,
-                    },
-                    sink,
-                    &mut ctx.worker.media.resident_snapshot,
-                )
-            } else {
-                ctx.worker.doc.session.bounce_arrangement_with_options(
-                    crate::arrangement_bounce::BounceArrangementOptions {
-                        target,
-                        in_place,
-                        adoption,
-                        directory: &root,
-                        control: &control,
-                        previous: ctx.worker.media.compiled.as_ref().map(|(_, p)| p.as_ref()),
-                        streamed: ctx.worker.io.events.streamed_bouncer(),
-                        auto_color_group_tracks,
-                    },
-                )
+        keep_originals(ctx, &target, in_place, &control).and_then(|(originals, stored)| {
+            let bounced = bounce_to_project(ctx, target, in_place, adoption, &control);
+            match &bounced {
+                Ok(_) => {
+                    kept = originals.len();
+                    keep_waiting(ctx, originals);
+                }
+                Err(_) => stored.discard(),
             }
+            bounced
         })
     };
     match result {
@@ -567,7 +517,11 @@ fn execute_arrangement_bounce(
                 } else if paste_bounce {
                     "pasted bounced audio"
                 } else {
-                    "arrangement bounced to audio"
+                    match kept {
+                        0 => "arrangement bounced to audio",
+                        1 => "bounced to audio · original kept in bounced tracks",
+                        _ => "bounced to audio · originals kept in bounced tracks",
+                    }
                 }
                 .into(),
             );
@@ -578,6 +532,119 @@ fn execute_arrangement_bounce(
             }
             ctx.outcome.error = Some(reason);
         }
+    }
+}
+
+/// Store the tracks this bounce prints before any audio is rendered, so a full
+/// or read-only disk refuses the bounce while the project is unchanged.
+fn keep_originals(
+    ctx: &mut WorkerDispatch<'_>,
+    target: &hex_project::BounceTarget,
+    in_place: bool,
+    control: &hex_export::ExportControl,
+) -> Result<(Vec<bounced_tracks::Original>, bounced_tracks::Stored), String> {
+    let doc = &ctx.worker.doc;
+    let cancellation = RequestCancellation::new(
+        Arc::clone(&doc.session.shutdown),
+        Arc::clone(&doc.document_intent),
+        ctx.meta.request_document_intent,
+    )
+    .with_bounce(control);
+    let originals = bounced_tracks::capture(
+        doc.session.project(),
+        target,
+        in_place,
+        doc.media_base.as_deref(),
+        hex_engine::AudioSourceContext {
+            project_generation: doc.project_generation,
+            editor_revision: doc.revision,
+        },
+        &cancellation,
+        ctx.worker.io.events.sampler_edit_audio(),
+    )?;
+    let stored = bounced_tracks::store(
+        &originals,
+        doc.document.as_ref(),
+        doc.recovery.as_deref(),
+        &cancellation,
+    )?;
+    Ok((originals, stored))
+}
+
+/// An unsaved project gets its originals with the first save to a folder.
+fn keep_waiting(ctx: &mut WorkerDispatch<'_>, originals: Vec<bounced_tracks::Original>) {
+    let doc = &mut ctx.worker.doc;
+    if bounced_tracks::project_root(doc.document.as_ref()).is_ok_and(|root| root.is_none()) {
+        doc.bounced_tracks.add(doc.project_generation, originals);
+    }
+}
+
+fn bounce_to_project(
+    ctx: &mut WorkerDispatch<'_>,
+    target: hex_project::BounceTarget,
+    in_place: bool,
+    adoption: hex_project::BounceAdoption,
+    control: &hex_export::ExportControl,
+) -> Result<(hex_project::Created, Arc<PreparedRevision>), String> {
+    let root = project_save::bounce_directory(
+        ctx.worker.doc.document.as_ref(),
+        ctx.worker.doc.recovery.as_deref(),
+    )?;
+    let auto_color_group_tracks = ctx
+        .worker
+        .doc
+        .auto_color_group_tracks
+        .load(Ordering::Acquire);
+    if let Some(sink) = ctx.worker.io.events.resident_audio() {
+        let context = hex_engine::AudioSourceContext {
+            project_generation: ctx.worker.doc.project_generation,
+            editor_revision: ctx.worker.doc.revision.saturating_add(1),
+        };
+        let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
+            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                hex_engine::native_device_resources::ControlSamplerSelection {
+                    sources: ctx.worker.media.current_sources.as_ref(),
+                    prepared: Some(prepared),
+                }
+            }),
+            ctx.worker.media.resident_seek.as_ref(),
+            ctx.worker.media.resident_preview.as_ref(),
+        );
+        let cancellation = RequestCancellation::new(
+            Arc::clone(&ctx.worker.doc.session.shutdown),
+            Arc::clone(&ctx.worker.doc.document_intent),
+            ctx.meta.request_document_intent,
+        )
+        .with_bounce(control);
+        resident_audio::bounce_arrangement(
+            &mut ctx.worker.doc.session,
+            resident_audio::ResidentBounceContext {
+                target,
+                in_place,
+                adoption,
+                directory: &root,
+                control,
+                cancellation: &cancellation,
+                context,
+                admission,
+                auto_color_group_tracks,
+            },
+            sink,
+            &mut ctx.worker.media.resident_snapshot,
+        )
+    } else {
+        ctx.worker.doc.session.bounce_arrangement_with_options(
+            crate::arrangement_bounce::BounceArrangementOptions {
+                target,
+                in_place,
+                adoption,
+                directory: &root,
+                control,
+                previous: ctx.worker.media.compiled.as_ref().map(|(_, p)| p.as_ref()),
+                streamed: ctx.worker.io.events.streamed_bouncer(),
+                auto_color_group_tracks,
+            },
+        )
     }
 }
 

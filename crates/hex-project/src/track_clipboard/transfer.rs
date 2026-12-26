@@ -22,6 +22,42 @@ impl Project {
         track: TrackId,
         base: &Path,
     ) -> Result<TrackClipboard, Invalid> {
+        if source
+            .capture_tracks(&TrackSelectionIds::new(&[track])?, false)?
+            .assets
+            .iter()
+            .any(|(id, _)| source.asset_offline(*id))
+        {
+            return Err(Invalid("relink missing media before importing this track"));
+        }
+        self.transfer_track(source, track, base)
+    }
+
+    /// This track, or a group with everything in it, as a project of its own.
+    /// It keeps the tempo, meter, tuning and scenes the track was made with.
+    /// Sends and connections to other tracks stay behind, as in any transfer.
+    /// Relative media is resolved against `base`. Missing media stays listed.
+    pub fn track_as_project(&self, track: TrackId, base: &Path) -> Result<Project, Invalid> {
+        let mut alone = Project::new(self.sample_rate())?;
+        alone.sample_rate_mode = self.sample_rate_mode;
+        alone.tempo_map = Arc::clone(&self.tempo_map);
+        alone.meter_map = Arc::clone(&self.meter_map);
+        alone.tuning = self.tuning;
+        let clipboard = alone.transfer_track(self, track, base)?;
+        let destination = alone.track_destination_before(None)?;
+        alone.apply(crate::Command::from(crate::TrackCommand::PasteTracks {
+            clipboard: Arc::new(clipboard),
+            destination,
+        }))?;
+        Ok(alone)
+    }
+
+    fn transfer_track(
+        &self,
+        source: &Project,
+        track: TrackId,
+        base: &Path,
+    ) -> Result<TrackClipboard, Invalid> {
         let converted;
         let source = if self.sample_rate() == source.sample_rate() {
             source
@@ -36,9 +72,6 @@ impl Project {
             return Err(Invalid("asset limit reached"));
         }
         for (old, asset) in &mut copy.assets {
-            if source.asset_offline(*old) {
-                return Err(Invalid("relink missing media before importing this track"));
-            }
             let new = AssetId(ids.allocate_id()?);
             assets.insert(*old, new);
             asset.path = base.join(&asset.path);

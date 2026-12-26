@@ -43,6 +43,10 @@ pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
     let project = hex_engine::removed_devices::project_without_removed(&project)
         .map_err(project_save::display)?
         .map_or(project, |(remaining, _)| remaining);
+    let project = match path.parent() {
+        Some(folder) => bounced_tracks::with_resolved_media(project, folder)?,
+        None => project,
+    };
     let hierarchy = project.track_hierarchy().map_err(project_save::display)?;
     let source = Arc::new(Source {
         path,

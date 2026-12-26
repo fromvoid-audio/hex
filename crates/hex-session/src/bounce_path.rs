@@ -34,7 +34,7 @@ impl BouncePaths {
     }
 
     pub(crate) fn wav(&self, track_name: &str, index: usize) -> PathBuf {
-        let label = wav_label(track_name);
+        let label = file_label(track_name);
         self.directory
             .join(format!("{label}-{}-{}.wav", self.job, index + 1))
     }
@@ -43,7 +43,7 @@ impl BouncePaths {
 /// Prefer the authored name and make room for repeated collections. The
 /// exporter still enforces create-new publication if another writer races.
 pub(crate) fn sample_wav(directory: &Path, name: &str) -> Result<PathBuf, String> {
-    let label = wav_label(name);
+    let label = file_label(name);
     for number in 1..=1_000 {
         let path = if number == 1 {
             directory.join(format!("{label}.wav"))
@@ -59,7 +59,7 @@ pub(crate) fn sample_wav(directory: &Path, name: &str) -> Result<PathBuf, String
     Err("no available sample name".into())
 }
 
-fn wav_label(name: &str) -> String {
+pub(crate) fn file_label(name: &str) -> String {
     let mut label = String::new();
     for c in name.chars() {
         let safe = if c.is_control()
