@@ -17,14 +17,14 @@ pub(super) const CONTENT_TAGS: &[&str] = &[
     "audio clip",
     "midi clip",
 ];
-// Clip labels remain manual until the browser has standalone clip rows.
+// Audio and MIDI labels are manual. Both kinds use the same file extension.
 pub(super) const AUTOMATIC: &[&str] = CONTENT_TAGS.split_at(CONTENT_TAGS.len() - 2).0;
 const ROLE_GROUP: usize = 5;
 
 pub(super) fn file(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::WaveAudio => "sample",
-        EntryKind::DevicePreset => "preset",
+        EntryKind::DevicePreset | EntryKind::LibraryItem => "preset",
         EntryKind::Project => "project",
         EntryKind::DevicePackage => "package",
         EntryKind::Directory => "folder",

@@ -251,7 +251,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.browser.results_focused || self.browser.section == BrowserSection::Instruments {
+        if !self.browser.results_focused {
             return;
         }
         if self.browser.section == BrowserSection::ProjectSamples {
@@ -262,7 +262,9 @@ impl EditorView {
             self.play_browser_sample(entry.path, cx);
         } else if let Some(entry) = self.browser_selected_entry(cx) {
             match entry.kind {
-                EntryKind::WaveAudio => self.play_browser_sample(entry.path, cx),
+                EntryKind::WaveAudio | EntryKind::LibraryItem => {
+                    self.play_browser_sample(entry.path, cx)
+                }
                 EntryKind::Directory => self.expand_browser_folder(entry.path, cx),
                 EntryKind::Project | EntryKind::DevicePreset | EntryKind::DevicePackage => {}
             }
