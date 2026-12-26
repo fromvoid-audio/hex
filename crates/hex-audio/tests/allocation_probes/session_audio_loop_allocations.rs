@@ -178,6 +178,11 @@ fn a_console_clip_starts_the_next_one_without_callback_allocation_or_drop() {
         clip: clips[0],
         action: Some(ClipFollowAction::new(2, ClipFollowTarget::Next).unwrap()),
     }));
+    // The next clip picks from a pool that holds only itself.
+    run(Command::from(ClipCommand::SetClipFollowAction {
+        clip: clips[1],
+        action: Some(ClipFollowAction::new(1, ClipFollowTarget::Pool { repeat: true }).unwrap()),
+    }));
     let revision = Arc::new(
         PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
             .unwrap(),

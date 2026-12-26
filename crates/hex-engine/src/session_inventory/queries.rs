@@ -325,12 +325,12 @@ impl PreparedSessionInventory {
     }
 
     /// The follow rule of a playing clip.
-    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<clip_follow::PreparedClipFollow> {
+    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<&clip_follow::PreparedClipFollow> {
         let (track, scene) = self.clip_place(clip)?;
         let (start, end) = self.scene_cell_range(scene)?;
         let indices = self.scene_cell_indices.get(start..end)?;
         let mut cells = indices.iter().filter_map(|&index| self.cells.get(index));
-        cells.find(|cell| cell.track == track)?.follow
+        cells.find(|cell| cell.track == track)?.follow.as_ref()
     }
 
     /// Next scene in canonical grid order immediately following `scene`, or
@@ -352,6 +352,12 @@ impl PreparedSessionInventory {
 
     pub(crate) fn scene_cell_index(&self, position: usize) -> Option<usize> {
         self.scene_cell_indices.get(position).copied()
+    }
+
+    /// The tracks inside `group` at any depth, or `None` if it does not exist.
+    pub(crate) fn tracks_inside(&self, group: TrackId) -> Option<&[PreparedSessionTrack]> {
+        let index = self.tracks.iter().position(|track| track.id == group)?;
+        self.tracks.get(index + 1..self.tracks[index].subtree_end)
     }
 
     /// Track mix state remains in canonical project order.

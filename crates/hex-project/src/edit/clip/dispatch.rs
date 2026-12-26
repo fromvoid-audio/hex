@@ -91,6 +91,7 @@ impl Project {
                 crate::clip_group::validate_replacement(self)?;
                 Ok(created)
             }
+            ClipCommand::PlaceConsolePerformance(takes) => self.place_console_performance(&takes),
             session_cmd @ (ClipCommand::AddScene { .. }
             | ClipCommand::InsertScene { .. }
             | ClipCommand::DuplicateScene(_)

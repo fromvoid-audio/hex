@@ -5,8 +5,8 @@ use crate::{
     NoteId, SceneId, TrackId, midi_note_capacity,
 };
 pub use clip_follow::{
-    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, MAX_CLIP_FOLLOW_PASSES,
-    TrackFollowOrder,
+    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, ClipFollowTargetSnapshot,
+    MAX_CLIP_FOLLOW_PASSES, TrackFollowOrder,
 };
 use std::sync::Arc;
 

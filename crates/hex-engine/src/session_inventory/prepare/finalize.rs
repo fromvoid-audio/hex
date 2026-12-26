@@ -67,6 +67,7 @@ impl PreparedSessionInventory {
             .try_reserve_exact(project.tracks().len())
             .map_err(|_| crate::Invalid("could not reserve Session track inventory"))?;
         let solo = crate::TrackSoloSelection::prepare(project);
+        let hierarchy = project.track_hierarchy()?;
         for (index, track) in project.tracks().iter().enumerate() {
             tracks.push(PreparedSessionTrack {
                 id: track.id(),
@@ -75,6 +76,7 @@ impl PreparedSessionInventory {
                 balance: track.balance(),
                 muted: track.muted(),
                 soloed: solo.effectively_soloed(index)?,
+                subtree_end: hierarchy.rows()[index].subtree_range().end,
                 work: SessionWorkEnvelope::default(),
             });
         }
@@ -208,7 +210,7 @@ impl PreparedSessionInventory {
                 follow: cell
                     .content()
                     .clip_id()
-                    .and_then(|clip| clip_follows.get(&clip).copied()),
+                    .and_then(|clip| clip_follows.get(&clip).cloned()),
             });
         }
         let mut routed_midi_clips = Vec::new();
