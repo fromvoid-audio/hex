@@ -134,23 +134,10 @@ fn marked_parameters(view: &EditorView, device: DeviceId, model: &NativeDeviceVi
     marked
 }
 
-/// Stage identity stays with the processor when its job changes. Keep the
-/// editable hue where readable, moving it toward text on low-contrast themes.
-pub(super) fn stage_inks(active: theme::ActiveTheme) -> [u32; 3] {
+/// Keep each color with its stage when routing changes its job.
+pub(super) fn stage_styles(active: theme::ActiveTheme) -> [hex_widgets::ControlStyle; 3] {
     use hex_project::ElementColor::{Cyan, Orange, Violet};
-    let rail = active.color(theme::PaletteRole::Background);
-    let plot = active.color(theme::PaletteRole::Raised);
-    let text = theme::readable_text(rail, active.color(theme::PaletteRole::Text));
-    [Orange, Cyan, Violet].map(|role| {
-        let accent = rgb(theme::element_colors(active, role).accent);
-        [0., 0.25, 0.5, 0.75]
-            .into_iter()
-            .map(|a| u32::from(accent.blend(gpui::Rgba { a, ..rgb(text) })) >> 8)
-            .find(|ink| {
-                theme::contrast_ratio(rail, *ink) >= 4.5 && theme::contrast_ratio(plot, *ink) >= 3.
-            })
-            .unwrap_or(text)
-    })
+    [Orange, Cyan, Violet].map(|role| theme::device_curve_style(active, role))
 }
 
 fn routing_display(
@@ -384,9 +371,10 @@ pub(super) fn render_body(
     let clean = [13, 23, 33].map(|id| value(id) == Some(ParameterValue::Choice(0)));
     let mutes = [43, 44, 45].map(&mut value);
     let soloing = matches!(listen, Some(ParameterValue::Choice(1..=3)));
-    let inks = stage_inks(active);
-    let [a, b, c] = inks;
-    let curves = [(13, a), (23, b), (33, c)].map(|(n, ink)| {
+    let styles = stage_styles(active);
+    let inks = styles.map(|style| style.accent);
+    let [a, b, c] = styles;
+    let curves = [(13, a), (23, b), (33, c)].map(|(n, curve_style)| {
         if single && n != 13 {
             return None;
         }
@@ -400,8 +388,6 @@ pub(super) fn render_body(
             return None;
         };
         let points = hex_devices::kiln::transfer_curve(kind, master + drive, bias)?;
-        let mut curve_style = style;
-        curve_style.accent = ink;
         hex_widgets::curve_plot(points, curve_style, hex_widgets::CurvePlotGrid::Centered)
     });
     let lives = [13, 23, 33].map(|n| {
