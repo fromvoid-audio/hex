@@ -197,6 +197,7 @@ impl Command {
                 | ClipCommand::RemoveAsset(..)
                 | ClipCommand::RelinkAssets(..)
                 | ClipCommand::PlaceClip { .. }
+                | ClipCommand::PlaceConsolePerformance(..)
                 | ClipCommand::AddScene { .. }
                 | ClipCommand::InsertScene { .. }
                 | ClipCommand::DuplicateScene(..)
@@ -204,6 +205,7 @@ impl Command {
                 | ClipCommand::MoveScene { .. }
                 | ClipCommand::RenameScene { .. }
                 | ClipCommand::SetSceneFollowAction { .. }
+                | ClipCommand::SetSceneLeadIn { .. }
                 | ClipCommand::SetClipFollowAction { .. }
                 | ClipCommand::RemoveScene(..)
                 | ClipCommand::CreateSessionMidiClip { .. }

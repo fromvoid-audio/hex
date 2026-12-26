@@ -200,60 +200,54 @@ fn setup_two_track_session() -> (
     )
 }
 
+fn clock(frame: u64) -> SessionPerformanceClock {
+    SessionPerformanceClock {
+        output_identity: 1,
+        transport_epoch: 1,
+        performance_frame: frame,
+        content_frame: frame,
+        loop_region: None,
+    }
+}
+
+fn start(clock: SessionPerformanceClock, tracks: &[TrackId]) -> SessionPerformanceStart {
+    SessionPerformanceStart {
+        clock,
+        performance_beat: BeatTime::from_ratio(clock.performance_frame, 4_000).unwrap(),
+        routes: tracks
+            .iter()
+            .map(|track| (*track, AppliedSessionRouteTarget::Arrangement))
+            .collect(),
+    }
+}
+
+fn delivered(transition: AppliedSessionRouteTransition) -> DeliveredRouteTransition {
+    DeliveredRouteTransition {
+        output_identity: 1,
+        transport_epoch: 1,
+        transition,
+    }
+}
+
+fn collect(capture: &mut SessionPerformanceCapture, live: &mut SessionPlayback) {
+    let mut events = Vec::new();
+    let overflowed = live.drain_applied_route_transitions(|event| events.push(delivered(event)));
+    capture.record(&events, overflowed);
+}
+
 #[test]
-fn two_track_session_performance_commits_with_original_sources_one_undo_save_reopen_and_matching_pcm()
- {
-    let (
-        _dir,
-        mut session,
-        initial_rev,
-        midi_track,
-        audio_track,
-        sess_asset,
-        scene_1,
-        _sess_midi,
-        _sess_audio,
-    ) = setup_two_track_session();
+fn a_performance_keeps_its_sources_and_sound_in_one_undo_step() {
+    let (_dir, mut session, initial_rev, midi_track, audio_track, sess_asset, scene_1, _, _) =
+        setup_two_track_session();
     let before_commit = session.project().snapshot();
-
-    // Prepare live SessionPlayback from the Session's actual canonical project & media.
     let mut live = SessionPlayback::new(Arc::clone(&initial_rev)).unwrap();
-    let binding = SessionPerformanceBinding::capture(
-        &session,
-        SessionPerformanceEnvelope {
-            output_identity: 1,
-            audio_revision: 10,
-            control_generation: 1,
-            transport_epoch: 1,
-        },
-        &[midi_track, audio_track],
-        0,
-        &[
-            (midi_track, AppliedSessionRouteTarget::Arrangement),
-            (audio_track, AppliedSessionRouteTarget::Arrangement),
-        ],
-    )
-    .unwrap();
-    let mut capture = SessionPerformanceCapture::new(binding);
+    let mut capture = SessionPerformanceCapture::new(
+        session.project(),
+        start(clock(0), &[midi_track, audio_track]),
+    );
 
-    let wrap = |events: Vec<AppliedSessionRouteTransition>| -> Vec<DeliveredRouteTransition> {
-        events
-            .into_iter()
-            .map(|transition| DeliveredRouteTransition {
-                output_identity: 1,
-                audio_revision: 10,
-                control_generation: 1,
-                transport_epoch: 1,
-                transition,
-            })
-            .collect()
-    };
-
-    // Run a real 4-beat (16_000-frame) performance:
-    // - Beat 0..1 (0..4000): both tracks play Arrangement (0.1 on audio track, silent on midi track)
-    // - Beat 1 (frame 4000): quantized LaunchScene(scene_1) starts Session MIDI on track 1 and Session Audio (0.4) on track 2
-    // - Beat 2 (frame 8000): quantized StopTrack(audio_track) silences track 2 (cutting over pre-existing Arrangement 0.1!)
-    // - Beat 3 (frame 12000): quantized BackToArrangement returns track 1 to Arrangement (note at beat 3..4)
+    // Beat 0 plays the Arrangement, beat 1 launches both clips, beat 2 stops
+    // the audio track and beat 3 returns both tracks to the Arrangement.
     live.apply(SessionPlaybackCommand::Play).unwrap();
     let mut live_pcm = vec![[0.0; 2]; 16_000];
     live.render(&mut live_pcm[0..500]).unwrap();
@@ -263,36 +257,45 @@ fn two_track_session_performance_commits_with_original_sources_one_undo_save_reo
     })
     .unwrap();
     live.render(&mut live_pcm[500..4500]).unwrap();
-    let mut drained = Vec::new();
-    let ov = live.drain_applied_route_transitions(|e| drained.push(e));
-    capture.record_batch(&wrap(drained), ov).unwrap();
-
+    collect(&mut capture, &mut live);
+    assert!(capture.observe(clock(4_500)));
     live.apply(SessionPlaybackCommand::StopTrack {
         track: audio_track,
         quantization: LaunchQuantization::Quarter,
     })
     .unwrap();
     live.render(&mut live_pcm[4500..8500]).unwrap();
-    let mut drained = Vec::new();
-    let ov = live.drain_applied_route_transitions(|e| drained.push(e));
-    capture.record_batch(&wrap(drained), ov).unwrap();
-
+    collect(&mut capture, &mut live);
     live.apply(SessionPlaybackCommand::BackToArrangement {
         quantization: LaunchQuantization::Quarter,
     })
     .unwrap();
     live.render(&mut live_pcm[8500..16_000]).unwrap();
-    let mut drained = Vec::new();
-    let ov = live.drain_applied_route_transitions(|e| drained.push(e));
-    capture.record_batch(&wrap(drained), ov).unwrap();
+    collect(&mut capture, &mut live);
+    assert!(capture.observe(clock(16_000)));
 
-    capture.finish(16_000).unwrap();
-
-    let committed = session
-        .commit_session_performance(capture, Some(initial_rev.as_ref()))
-        .unwrap();
-    assert!(committed.commands_applied >= 3);
-    let prepared = committed.prepared.expect("prepared revision");
+    let take = capture.resolve(session.project()).unwrap();
+    assert_eq!(take.range(), Some((4_000, 12_000)));
+    assert_eq!(take.replaced_clips, 2);
+    let cells = session.project().session_cells().to_vec();
+    session.editor.execute(take.command()).unwrap();
+    assert_eq!(session.project().session_cells(), cells);
+    let prepared = Arc::new(
+        crate::prepare_with_waveforms(
+            session.project(),
+            &session.media_bank(),
+            session.sine_table(),
+            Some(initial_rev.session().as_ref()),
+            &session.audio_transforms,
+            &session.audio_clip_waveforms,
+        )
+        .unwrap(),
+    );
+    let midi = session.project().track(midi_track).unwrap().midi_clips();
+    let riff = midi.iter().find(|clip| clip.name() == "riff").unwrap();
+    assert_eq!(riff.start(), BeatTime::ONE);
+    assert_eq!(riff.length(), BeatTime::from_quarters(2).unwrap());
+    assert!(riff.looping(), "a looping clip stays one looping clip");
 
     // Verify Track 2 preserved original Session AssetId (no duplicate assets created!)
     assert_eq!(session.project().assets().count(), 2);
@@ -350,196 +353,434 @@ fn two_track_session_performance_commits_with_original_sources_one_undo_save_reo
     assert_eq!(session.project().snapshot(), committed_snapshot);
 }
 
+fn silence(track: TrackId, performance_frame: u64, content_frame: u64) -> DeliveredRouteTransition {
+    delivered(AppliedSessionRouteTransition {
+        track,
+        scene: None,
+        previous: AppliedSessionRouteTarget::Arrangement,
+        target: AppliedSessionRouteTarget::Silence,
+        performance_frame,
+        content_frame,
+        loop_pass: 0,
+        beat: BeatTime::from_ratio(performance_frame, 4_000).unwrap(),
+    })
+}
+
 #[test]
-fn stale_project_overflow_cancel_and_discontinuity_refuse_without_mutating() {
-    let (
-        _dir,
-        mut session,
-        _initial_rev,
-        midi_track,
-        audio_track,
-        _asset,
-        scene_1,
-        sess_midi,
-        _sess_audio,
-    ) = setup_two_track_session();
-    let snapshot_before = session.project().clone();
-    let binding = SessionPerformanceBinding::capture(
-        &session,
-        SessionPerformanceEnvelope {
-            output_identity: 7,
-            audio_revision: 2,
-            control_generation: 1,
-            transport_epoch: 1,
-        },
-        &[midi_track, audio_track],
-        0,
-        &[],
-    )
-    .unwrap();
-
-    // 1. Stale observation refused.
-    let mut stale_obs = SessionPerformanceCapture::new(binding.clone());
-    let bad_obs = DeliveredRouteTransition {
-        output_identity: 999,
-        audio_revision: 2,
-        control_generation: 1,
-        transport_epoch: 1,
-        transition: AppliedSessionRouteTransition {
-            track: midi_track,
-            scene: Some(scene_1),
-            previous: AppliedSessionRouteTarget::Arrangement,
-            target: AppliedSessionRouteTarget::SessionMidi {
-                clip: sess_midi,
-                origin: SessionMidiOrigin::launch(BeatTime::ZERO),
-            },
-            performance_frame: 0,
-            content_frame: 0,
-            loop_pass: 0,
-            beat: BeatTime::ZERO,
-        },
+fn a_seek_ends_the_take_and_a_lost_launch_refuses_it() {
+    let (_dir, session, _, midi_track, audio_track, _, _, _, _) = setup_two_track_session();
+    let new = || {
+        SessionPerformanceCapture::new(
+            session.project(),
+            start(clock(1_000), &[midi_track, audio_track]),
+        )
     };
-    assert_eq!(
-        stale_obs.record_batch(&[bad_obs], false),
-        Err(SessionPerformanceError::StaleObservation)
-    );
 
-    // 2. Overflowed capture refuses commit with zero mutation.
-    let mut overflowed = SessionPerformanceCapture::new(binding.clone());
-    assert_eq!(
-        overflowed.record_batch(&[], true),
-        Err(SessionPerformanceError::Overflow)
-    );
-    assert!(
-        session
-            .commit_session_performance(overflowed, None)
-            .is_err()
-    );
-    assert_eq!(session.project(), &snapshot_before);
+    let mut capture = new();
+    capture.record(&[silence(audio_track, 4_000, 4_000)], false);
+    assert!(capture.observe(clock(6_000)));
+    // Later transitions belong to another place on the timeline.
+    capture.record(&[silence(midi_track, 7_000, 500)], false);
+    assert!(!capture.observe(clock(9_000)));
+    let take = capture.resolve(session.project()).unwrap();
+    assert_eq!(take.range(), Some((4_000, 6_000)));
 
-    // 3. Cancelled capture refuses commit with zero mutation.
-    let mut cancelled = SessionPerformanceCapture::new(binding.clone());
-    cancelled.cancel();
-    assert!(session.commit_session_performance(cancelled, None).is_err());
-    assert_eq!(session.project(), &snapshot_before);
-
-    // 4. Seek discontinuity in linear mode refused.
-    let mut seek_jump = SessionPerformanceCapture::new(binding.clone());
-    let ev1 = DeliveredRouteTransition {
-        output_identity: 7,
-        audio_revision: 2,
-        control_generation: 1,
-        transport_epoch: 1,
-        transition: AppliedSessionRouteTransition {
-            track: midi_track,
-            scene: None,
-            previous: AppliedSessionRouteTarget::Arrangement,
-            target: AppliedSessionRouteTarget::Silence,
-            performance_frame: 100,
+    for ended in [
+        SessionPerformanceClock {
+            transport_epoch: 2,
+            ..clock(7_000)
+        },
+        SessionPerformanceClock {
+            output_identity: 2,
+            ..clock(7_000)
+        },
+        SessionPerformanceClock {
+            loop_region: Some((0, 8_000)),
+            ..clock(7_000)
+        },
+        SessionPerformanceClock {
             content_frame: 100,
-            loop_pass: 0,
-            beat: BeatTime::ZERO,
+            ..clock(7_000)
         },
-    };
-    let ev2 = DeliveredRouteTransition {
-        transition: AppliedSessionRouteTransition {
-            performance_frame: 200,
-            content_frame: 50, // backward seek!
-            ..ev1.transition
-        },
-        ..ev1
-    };
-    seek_jump.record_batch(&[ev1], false).unwrap();
-    assert_eq!(
-        seek_jump.record_batch(&[ev2], false),
-        Err(SessionPerformanceError::TimingDiscontinuity)
-    );
-    // Discontinuity taint is sticky: subsequent finish() and commit refuse without mutation.
-    assert_eq!(
-        seek_jump.finish(400),
-        Err(SessionPerformanceError::TimingDiscontinuity)
-    );
-    assert!(session.commit_session_performance(seek_jump, None).is_err());
-    assert_eq!(session.project(), &snapshot_before);
+    ] {
+        assert!(!new().observe(ended));
+    }
 
-    // 4b. Pre-first-event seek jump in linear mode (content_frame != performance_frame) is refused & tainted.
-    let mut pre_event_seek = SessionPerformanceCapture::new(binding.clone());
-    let jumped_first = DeliveredRouteTransition {
-        transition: AppliedSessionRouteTransition {
-            performance_frame: 100,
-            content_frame: 500,
-            ..ev1.transition
-        },
-        ..ev1
-    };
-    assert_eq!(
-        pre_event_seek.record_batch(&[jumped_first], false),
-        Err(SessionPerformanceError::TimingDiscontinuity)
-    );
-    assert_eq!(
-        pre_event_seek.finish(400),
-        Err(SessionPerformanceError::TimingDiscontinuity)
-    );
+    // A launch confirmed just before the start sets what plays at the start.
+    let mut capture = new();
+    capture.record(&[silence(audio_track, 900, 900)], false);
+    assert!(capture.observe(clock(2_000)));
+    let take = capture.resolve(session.project()).unwrap();
+    assert_eq!(take.range(), Some((1_000, 2_000)));
 
-    // 4c. Stale observation taint is sticky across finish() and commit.
-    let mut stale = SessionPerformanceCapture::new(binding.clone());
-    let bad_obs = DeliveredRouteTransition {
-        transport_epoch: 99,
-        ..ev1
-    };
+    let mut capture = new();
+    capture.record(&[], true);
     assert_eq!(
-        stale.record_batch(&[ev1, bad_obs], false),
-        Err(SessionPerformanceError::StaleObservation)
+        capture.resolve(session.project()).unwrap_err(),
+        SessionPerformanceError::Overflow
     );
-    assert_eq!(
-        stale.finish(400),
-        Err(SessionPerformanceError::StaleObservation)
-    );
-    assert!(session.commit_session_performance(stale, None).is_err());
-    assert_eq!(session.project(), &snapshot_before);
+}
 
-    // 5. Same-block events at equal performance frame succeed, but stale project refuses commit!
-    let mut same_block = SessionPerformanceCapture::new(binding);
-    let sb1 = DeliveredRouteTransition {
-        transition: AppliedSessionRouteTransition {
-            performance_frame: 4000,
-            content_frame: 4000,
-            beat: BeatTime::ONE,
-            target: AppliedSessionRouteTarget::Silence,
-            ..ev1.transition
-        },
-        ..ev1
+#[test]
+fn a_changed_tempo_or_a_removed_clip_refuses_the_take() {
+    let (_dir, mut session, _, midi_track, _, _, scene, clip, _) = setup_two_track_session();
+    let mut capture =
+        SessionPerformanceCapture::new(session.project(), start(clock(0), &[midi_track]));
+    let mut launch = silence(midi_track, 4_000, 4_000);
+    launch.transition.target = AppliedSessionRouteTarget::SessionMidi {
+        clip,
+        origin: SessionMidiOrigin::launch(BeatTime::ONE),
     };
-    let sb2 = DeliveredRouteTransition {
-        transition: AppliedSessionRouteTransition {
-            performance_frame: 4000,
-            content_frame: 4000,
-            beat: BeatTime::ONE,
-            previous: AppliedSessionRouteTarget::Silence,
-            target: AppliedSessionRouteTarget::SessionMidi {
-                clip: sess_midi,
-                origin: SessionMidiOrigin::launch(BeatTime::ONE),
+    capture.record(&[launch], false);
+    assert!(capture.observe(clock(8_000)));
+
+    // Ordinary edits while recording do not lose the take.
+    let rename = hex_project::TrackCommand::RenameTrack {
+        track: midi_track,
+        name: "renamed".into(),
+    };
+    session.editor.execute(Command::from(rename)).unwrap();
+    assert!(!capture.resolve(session.project()).unwrap().is_empty());
+
+    let tempo = hex_project::TrackCommand::SetProjectTempo {
+        tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+    };
+    session.editor.execute(Command::from(tempo)).unwrap();
+    assert_eq!(
+        capture.resolve(session.project()).unwrap_err(),
+        SessionPerformanceError::TempoChanged
+    );
+    assert!(session.undo());
+
+    let take = capture.resolve(session.project()).unwrap();
+    let clear = hex_project::ClipCommand::ClearSessionCell {
+        track: midi_track,
+        scene,
+    };
+    session.editor.execute(Command::from(clear)).unwrap();
+    assert_eq!(
+        capture.resolve(session.project()).unwrap_err(),
+        SessionPerformanceError::ClipRemoved
+    );
+    // A take resolved before the removal is refused as a whole.
+    let before = session.project().clone();
+    assert!(session.editor.execute(take.command()).is_err());
+    assert_eq!(session.project(), &before);
+}
+
+#[test]
+fn a_later_loop_pass_replaces_only_what_it_played() {
+    let (_dir, session, _, midi_track, _, _, _, clip, _) = setup_two_track_session();
+    let looped = |performance_frame, content_frame| SessionPerformanceClock {
+        content_frame,
+        loop_region: Some((0, 16_000)),
+        ..clock(performance_frame)
+    };
+    // The clip plays from beat 1 through the first pass and into the second,
+    // which stops it from beat 1 to beat 2 and then plays the Arrangement.
+    let mut capture =
+        SessionPerformanceCapture::new(session.project(), start(looped(0, 0), &[midi_track]));
+    let mut launch = silence(midi_track, 4_000, 4_000);
+    launch.transition.target = AppliedSessionRouteTarget::SessionMidi {
+        clip,
+        origin: SessionMidiOrigin::launch(BeatTime::ONE),
+    };
+    let mut back = silence(midi_track, 24_000, 8_000);
+    back.transition.target = AppliedSessionRouteTarget::Arrangement;
+    capture.record(&[launch, silence(midi_track, 20_000, 4_000), back], false);
+    assert!(capture.observe(looped(28_000, 12_000)));
+
+    let mut project = hex_project::Editor::new(session.project().clone(), 4).unwrap();
+    let take = capture.resolve(project.project()).unwrap();
+    project.execute(take.command()).unwrap();
+    let clips: Vec<_> = project
+        .project()
+        .track(midi_track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .filter(|clip| clip.name() == "riff")
+        .map(|clip| (clip.start(), clip.length()))
+        .collect();
+    let beat = |value| BeatTime::from_quarters(value).unwrap();
+    // Pass two kept beat 0, cleared beat 1, and removed beat 2. Beat 3 is from pass one.
+    assert_eq!(clips, [(beat(0), beat(1)), (beat(3), beat(1))]);
+}
+
+#[test]
+fn an_audio_clip_that_follows_on_is_recorded_where_it_started() {
+    use hex_project::ClipFollowTarget;
+    for target in [
+        ClipFollowTarget::Next,
+        ClipFollowTarget::Pool { repeat: false },
+    ] {
+        record_a_follow(target);
+    }
+}
+
+fn record_a_follow(target: hex_project::ClipFollowTarget) {
+    let (dir, mut session, initial_rev, _, audio_track, _, _, _, first) = setup_two_track_session();
+    let import = |session: &mut Session, name: &str| {
+        let add = hex_project::ClipCommand::AddScene { name: name.into() };
+        let Created::Scene(scene) = session.editor.execute(Command::from(add)).unwrap() else {
+            panic!("scene")
+        };
+        let source = dir.prepared_wav(name, 6_000, 6_554);
+        let previous = Some(initial_rev.as_ref());
+        let imported =
+            session.import_session_audio_clip_revision(source, audio_track, scene, previous);
+        let (Created::SessionClip(clip), revision) = imported.unwrap() else {
+            panic!("clip")
+        };
+        (clip, revision)
+    };
+    let (second, _) = import(&mut session, "next.wav");
+    // With two clips in the pool, the other one always comes next.
+    let pooled = matches!(target, hex_project::ClipFollowTarget::Pool { .. });
+    for clip in [Some(first), pooled.then_some(second)]
+        .into_iter()
+        .flatten()
+    {
+        let follow = hex_project::ClipCommand::SetClipFollowAction {
+            clip,
+            action: Some(hex_project::ClipFollowAction::new(1, target).unwrap()),
+        };
+        session.editor.execute(Command::from(follow)).unwrap();
+    }
+    // A clip that never plays. Importing it prepares the rules above.
+    let (_, revision) = import(&mut session, "unused.wav");
+
+    let mut live = SessionPlayback::new(revision).unwrap();
+    let mut capture =
+        SessionPerformanceCapture::new(session.project(), start(clock(0), &[audio_track]));
+    live.apply(SessionPlaybackCommand::Play).unwrap();
+    live.render(&mut [[0.0; 2]; 500]).unwrap();
+    live.apply(SessionPlaybackCommand::LaunchClip {
+        clip: first,
+        quantization: LaunchQuantization::Quarter,
+    })
+    .unwrap();
+    live.render(&mut vec![[0.0; 2]; 11_500]).unwrap();
+    collect(&mut capture, &mut live);
+    assert!(capture.observe(clock(12_000)));
+
+    let take = capture.resolve(session.project()).unwrap();
+    session.editor.execute(take.command()).unwrap();
+    let mut placed: Vec<_> = session
+        .project()
+        .track(audio_track)
+        .unwrap()
+        .clips()
+        .iter()
+        .map(|clip| (clip.start(), clip.duration()))
+        .collect();
+    placed.sort_unstable();
+    // The arrangement clip around the take, and one pass of the first clip.
+    assert_eq!(
+        placed,
+        [(0, 4_000), (4_000, 4_000), (8_000, 4_000), (12_000, 4_000)]
+    );
+}
+
+mod control_moves {
+    use super::*;
+    use crate::capture_automation::{
+        CaptureAutomationBuffer, CaptureAutomationEvent, CaptureAutomationTarget,
+        CapturedAutomationPhrase, MAX_PERFORMANCE_AUTOMATION_EVENTS, build_capture_automation,
+    };
+    use crate::capture_midi::CaptureTransportClock;
+    use hex_project::{GainInterpolation, MixerLaneTarget, Project, TrackCommand};
+
+    /// Nanoseconds of one frame at the test rate.
+    const FRAME_NS: u64 = 1_000_000_000 / RATE as u64;
+
+    fn event(
+        target: CaptureAutomationTarget,
+        at: u64,
+        content: u64,
+        value: f32,
+    ) -> CaptureAutomationEvent {
+        CaptureAutomationEvent {
+            generation: 1,
+            target,
+            timestamp_ns: at * FRAME_NS,
+            transport: CaptureTransportClock {
+                playing: true,
+                arrangement_frame: content,
+                sample_rate: RATE,
             },
-            ..ev1.transition
-        },
-        ..ev1
-    };
-    same_block.record_batch(&[sb1, sb2], false).unwrap();
-    same_block.finish(8000).unwrap();
+            value,
+            discrete: false,
+        }
+    }
 
-    // Mutate the canonical project after capture -> history_revision changed -> commit refuses!
-    session
-        .editor
-        .execute(Command::from(hex_project::TrackCommand::RenameTrack {
-            track: midi_track,
-            name: "renamed".into(),
-        }))
-        .unwrap();
-    let after_rename = session.project().clone();
-    assert!(
-        session
-            .commit_session_performance(same_block, None)
-            .is_err()
-    );
-    assert_eq!(session.project(), &after_rename);
+    fn moves(
+        capture: &SessionPerformanceCapture,
+        history: &CaptureAutomationBuffer,
+        end: u64,
+        project: &Project,
+    ) -> Result<Option<CapturedAutomationPhrase>, &'static str> {
+        capture.moves(history, 1, 0..=end * FRAME_NS, project, project)
+    }
+
+    fn gain_at(project: &Project, track: TrackId, frame: u64) -> f32 {
+        let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+        let points = project.track(track).unwrap().gain_envelope();
+        let next = points.partition_point(|point| point.beat <= beat);
+        let left = &points[next.saturating_sub(1)];
+        match points.get(next) {
+            Some(right) if next > 0 && left.outgoing == GainInterpolation::Linear => {
+                let t = (beat.raw() - left.beat.raw()) as f64
+                    / (right.beat.raw() - left.beat.raw()) as f64;
+                (f64::from(left.gain) + f64::from(right.gain - left.gain) * t) as f32
+            }
+            _ => left.gain,
+        }
+    }
+
+    #[test]
+    fn launches_and_moves_are_one_undo_step_and_keep_the_heard_values() {
+        let (_dir, mut session, _, track, other, _, _, clip, _) = setup_two_track_session();
+        let before = session.project().clone();
+        let mut capture = SessionPerformanceCapture::new(&before, start(clock(0), &[track, other]));
+        let mut launch = silence(track, 4_000, 4_000);
+        launch.transition.target = AppliedSessionRouteTarget::SessionMidi {
+            clip,
+            origin: SessionMidiOrigin::launch(BeatTime::ONE),
+        };
+        capture.record(&[launch], false);
+        assert!(capture.observe(clock(16_000)));
+
+        let gain = CaptureAutomationTarget::TrackGain { track };
+        let balance = CaptureAutomationTarget::TrackMixer {
+            track: other,
+            target: MixerLaneTarget::Balance,
+        };
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain, 5_000, 5_000, 0.5));
+        history.push(event(gain, 5_400, 5_400, 0.25));
+        // Held for more than a beat, then a jump.
+        history.push(event(gain, 12_000, 12_000, 0.75));
+        history.push(event(balance, 8_000, 8_000, -0.5));
+        // After the end of the recording.
+        history.push(event(gain, 17_000, 17_000, 1.5));
+
+        let phrase = moves(&capture, &history, 16_000, &before).unwrap().unwrap();
+        let plan = build_capture_automation(&before, &phrase, 0).unwrap();
+        assert_eq!(plan.lane_count, 2);
+        let take = capture.resolve(&before).unwrap();
+        let command = take.command_with(plan.commands);
+        session.editor.execute(command).unwrap();
+
+        let after = session.project().clone();
+        assert!(after.track(track).unwrap().midi_clips().len() > 1);
+        for (frame, value) in [
+            (0, 1.0),
+            (4_990, 1.0),
+            (5_000, 0.5),
+            (5_200, 0.375),
+            (5_400, 0.25),
+            (11_990, 0.25),
+            (12_000, 0.75),
+            (15_990, 0.75),
+        ] {
+            let heard = gain_at(&after, track, frame);
+            assert!((heard - value).abs() < 0.01, "frame {frame}: {heard}");
+        }
+        let points = after.track(other).unwrap().balance_lane().points();
+        assert_eq!(points.first().unwrap().value, 0.0);
+        assert_eq!(points.last().unwrap().value, -0.5);
+        assert!(session.undo());
+        assert_eq!(session.project(), &before);
+        assert!(session.redo());
+        assert_eq!(session.project(), &after);
+    }
+
+    #[test]
+    fn a_value_held_over_loop_passes_covers_the_loop() {
+        let (_dir, session, _, track, _, _, _, _, _) = setup_two_track_session();
+        let project = session.project();
+        let looped = |performance_frame, content_frame| SessionPerformanceClock {
+            performance_frame,
+            content_frame,
+            loop_region: Some((0, 8_000)),
+            ..clock(0)
+        };
+        let gain = CaptureAutomationTarget::TrackGain { track };
+        // One move in the first pass, heard until the end of the third.
+        let mut capture = SessionPerformanceCapture::new(project, start(looped(0, 0), &[track]));
+        assert!(capture.observe(looped(23_000, 7_000)));
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain, 4_000, 4_000, 0.5));
+        let written = |phrase: &CapturedAutomationPhrase| {
+            let mut editor = hex_project::Editor::new(project.clone(), 8).unwrap();
+            for command in build_capture_automation(project, phrase, 0)
+                .unwrap()
+                .commands
+            {
+                editor.execute(command).unwrap();
+            }
+            editor.project().clone()
+        };
+        let phrase = moves(&capture, &history, 23_000, project).unwrap().unwrap();
+        let copy = written(&phrase);
+        for frame in [0, 3_000, 4_000, 7_900] {
+            assert_eq!(gain_at(&copy, track, frame), 0.5, "frame {frame}");
+        }
+        // A move in the second pass leaves the end of the first as it was heard.
+        let mut capture = SessionPerformanceCapture::new(project, start(looped(0, 0), &[track]));
+        assert!(capture.observe(looped(13_000, 5_000)));
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain, 11_000, 3_000, 0.5));
+        let phrase = moves(&capture, &history, 13_000, project).unwrap().unwrap();
+        let copy = written(&phrase);
+        for (frame, value) in [
+            (0, 1.0),
+            (2_990, 1.0),
+            (3_000, 0.5),
+            (4_990, 0.5),
+            (7_900, 1.0),
+        ] {
+            let heard = gain_at(&copy, track, frame);
+            assert!((heard - value).abs() < 0.01, "frame {frame}: {heard}");
+        }
+    }
+
+    #[test]
+    fn lost_moves_and_removed_controls_refuse_every_move() {
+        let (_dir, mut session, _, track, other, _, _, _, _) = setup_two_track_session();
+        let before = session.project().clone();
+        let mut capture = SessionPerformanceCapture::new(&before, start(clock(0), &[track]));
+        assert!(capture.observe(clock(80_000)));
+        let gain = |track| CaptureAutomationTarget::TrackGain { track };
+        let mut history = CaptureAutomationBuffer::new();
+        history.set_performance(true);
+        let fill = u64::try_from(MAX_PERFORMANCE_AUTOMATION_EVENTS).unwrap();
+        for at in 1..=fill {
+            history.push(event(gain(track), at, at, (at % 100) as f32 / 100.0));
+        }
+        let phrase = moves(&capture, &history, 80_000, &before).unwrap().unwrap();
+        let begun = std::time::Instant::now();
+        build_capture_automation(&before, &phrase, 0).unwrap();
+        eprintln!("planned a full history in {:?}", begun.elapsed());
+        history.push(event(gain(track), fill + 1, fill + 1, 0.5));
+        assert_eq!(
+            moves(&capture, &history, 80_000, &before),
+            Err("too many control moves to record")
+        );
+
+        let mut history = CaptureAutomationBuffer::new();
+        history.push(event(gain(track), 100, 100, 0.5));
+        history.push(event(gain(other), 200, 200, 0.5));
+        let remove = TrackCommand::RemoveTrack(other);
+        session.editor.execute(Command::from(remove)).unwrap();
+        assert_eq!(
+            moves(&capture, &history, 80_000, session.project()),
+            Err("a moved control was removed")
+        );
+        assert_eq!(
+            moves(&capture, &CaptureAutomationBuffer::new(), 80_000, &before),
+            Ok(None)
+        );
+    }
 }

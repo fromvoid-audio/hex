@@ -660,6 +660,10 @@ impl BounceLock {
             } => self
                 .overlaps_track_span(*track, *start, start.saturating_add(*duration))
                 .then(|| self.track_error(*track)),
+            ClipCommand::PlaceConsolePerformance(takes) => takes
+                .iter()
+                .find(|take| self.overlaps_track_span(take.track, take.start, take.end))
+                .map(|take| self.track_error(take.track)),
             ClipCommand::ImportPreparedAudioClip {
                 track,
                 start,
@@ -792,6 +796,9 @@ impl BounceLock {
     ) -> Option<&'static str> {
         match command {
             TrackCommand::WithAutoGroupColor(inner) => self.conflict_for_command(project, inner),
+            TrackCommand::RetrospectiveCapture { commands, .. } => commands
+                .iter()
+                .find_map(|command| self.conflict_for_command(project, command)),
             TrackCommand::RemoveTrack(track)
             | TrackCommand::FreezeTrack { track, .. }
             | TrackCommand::FreezeTrackWithAsset { track, .. }

@@ -30,7 +30,7 @@ pub(crate) mod curves;
 pub use curves::{can_simplify, simplify};
 mod envelopes;
 pub(crate) use envelopes::{recorded_curve, recorded_points};
-pub(crate) use normalization::continuous_base;
+pub(crate) use normalization::{continuous_base, set_value};
 mod normalization;
 mod samples;
 use envelopes::{build_device_touch_span, build_spliced_envelope, build_spliced_gain_envelope};
@@ -39,6 +39,13 @@ use samples::map_lane_events_to_samples;
 
 /// Maximum retained raw automation events in the retrospective ring buffer.
 pub const MAX_CAPTURE_AUTOMATION_EVENTS: usize = 16_384;
+
+/// Maximum retained events while a console performance is recorded: more than
+/// eight minutes of one control moving without a break.
+pub const MAX_PERFORMANCE_AUTOMATION_EVENTS: usize = 65_536;
+
+/// Maximum events of one phrase, with the held values of a performance.
+pub(crate) const MAX_PHRASE_EVENTS: usize = 2 * MAX_PERFORMANCE_AUTOMATION_EVENTS;
 
 /// Idle gap between consecutive stopped parameter moves that starts a new phrase (4 s).
 pub const AUTOMATION_PHRASE_GAP_NS: u64 = 4_000_000_000;
@@ -119,6 +126,10 @@ pub struct CaptureAutomationBuffer {
     events: VecDeque<RecordedEvent>,
     recent_provider: Option<(Weak<Project>, DeviceId, Arc<Provider>)>,
     consumed_through_ns: Option<u64>,
+    /// Set while a performance is recorded, which needs its whole history.
+    performance: bool,
+    /// The newest event dropped for lack of room.
+    evicted_through_ns: Option<u64>,
 }
 
 impl CaptureAutomationBuffer {
@@ -184,22 +195,91 @@ impl CaptureAutomationBuffer {
         if !value_valid(event.target, event.value) || !self.is_unconsumed(&event) {
             return;
         }
-        crate::capture_history::insert(
+        let evicted = crate::capture_history::insert(
             &mut self.events,
             RecordedEvent {
                 event,
                 gesture,
                 provider,
             },
-            MAX_CAPTURE_AUTOMATION_EVENTS,
+            if self.performance {
+                MAX_PERFORMANCE_AUTOMATION_EVENTS
+            } else {
+                MAX_CAPTURE_AUTOMATION_EVENTS
+            },
             |record| record.event.timestamp_ns,
         );
+        if let Some(record) = evicted {
+            self.evicted_through_ns = Some(record.event.timestamp_ns);
+        }
+    }
+
+    /// Keep a longer history while a performance is recorded.
+    pub fn set_performance(&mut self, recording: bool) {
+        self.performance = recording;
+        if !recording {
+            let extra = self
+                .events
+                .len()
+                .saturating_sub(MAX_CAPTURE_AUTOMATION_EVENTS);
+            if let Some(record) = self.events.drain(..extra).next_back() {
+                self.evicted_through_ns = Some(record.event.timestamp_ns);
+            }
+            self.events.shrink_to(MAX_CAPTURE_AUTOMATION_EVENTS);
+        }
+    }
+
+    /// Every movement heard while playing in `window`, one lane per control.
+    /// A lost event or a control that has gone refuses all of them.
+    pub(crate) fn performance_lanes(
+        &self,
+        generation: u64,
+        project: &Project,
+        window: std::ops::RangeInclusive<u64>,
+    ) -> Result<Vec<CapturedAutomationLane>, &'static str> {
+        if self
+            .evicted_through_ns
+            .is_some_and(|time| time >= *window.start())
+        {
+            return Err("too many control moves to record");
+        }
+        let mut lanes = BTreeMap::<_, CapturedAutomationLane>::new();
+        for RecordedEvent {
+            event, provider, ..
+        } in &self.events
+        {
+            if event.generation != generation
+                || !event.transport.playing
+                || !window.contains(&event.timestamp_ns)
+            {
+                continue;
+            }
+            if !target_eligible(project, event.target)
+                || provider
+                    .as_ref()
+                    .is_some_and(|provider| !provider.matches(project, event.target))
+            {
+                return Err("a moved control was removed");
+            }
+            let lane = lanes
+                .entry(event.target)
+                .or_insert_with(|| CapturedAutomationLane {
+                    provider: provider.clone(),
+                    target: event.target,
+                    discrete: false,
+                    events: Vec::new(),
+                });
+            lane.discrete |= event.discrete;
+            lane.events.push(*event);
+        }
+        Ok(lanes.into_values().collect())
     }
 
     pub fn clear(&mut self) {
         self.events.clear();
         self.recent_provider = None;
         self.consumed_through_ns = None;
+        self.evicted_through_ns = None;
     }
 
     pub fn clear_for_generation(&mut self, generation: u64) {
@@ -342,7 +422,10 @@ pub struct CapturedAutomationPhrase {
     pub lanes: Vec<CapturedAutomationLane>,
 }
 
-fn mixer_points(owner: &hex_project::Track, target: MixerLaneTarget) -> &[MixerAutomationPoint] {
+pub(crate) fn mixer_points(
+    owner: &hex_project::Track,
+    target: MixerLaneTarget,
+) -> &[MixerAutomationPoint] {
     match target {
         MixerLaneTarget::Balance => owner.balance_lane().points(),
         MixerLaneTarget::Mute => owner.mute_lane().points(),
@@ -362,10 +445,10 @@ impl CapturedAutomationPhrase {
             .first()
             .and_then(|lane| lane.events.first())
             .ok_or(INVALID)?;
-        if self.lanes.len() > MAX_CAPTURE_AUTOMATION_EVENTS {
+        if self.lanes.len() > MAX_PHRASE_EVENTS {
             return Err(INVALID);
         }
-        let mut remaining = MAX_CAPTURE_AUTOMATION_EVENTS;
+        let mut remaining = MAX_PHRASE_EVENTS;
         let ordered = self.lanes.is_sorted_by(|a, b| a.target < b.target);
         let mut targets = std::collections::BTreeSet::new();
         let mut earliest = u64::MAX;

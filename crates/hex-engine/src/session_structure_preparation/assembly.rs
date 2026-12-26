@@ -10,6 +10,7 @@ impl SessionStructureConstruction {
             id: r.value.id,
             name: String::new(),
             follow_action: r.value.follow_action,
+            lead_in: r.value.lead_in,
         })
     }
     pub(crate) fn assembly_track_targets(
@@ -22,6 +23,7 @@ impl SessionStructureConstruction {
             balance: r.value.balance,
             muted: r.value.muted,
             soloed: r.value.soloed,
+            subtree_end: r.value.subtree_end,
             work: r.value.work,
         })
     }
@@ -61,7 +63,7 @@ impl SessionStructureConstruction {
         Ok(self.cells.iter().map(|row| PreparedSessionCell {
             track: row.track,
             scene: row.scene,
-            follow: row.follow,
+            follow: row.follow.clone(),
             content: row.audio.as_ref().map_or_else(
                 || {
                     row.midi.map_or(

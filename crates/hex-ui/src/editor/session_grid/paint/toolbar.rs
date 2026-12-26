@@ -107,6 +107,7 @@ impl EditorView {
                 )
                 .debug_selector(|| "session-scene-from-playing".into()),
             )
+            .child(self.jam_recording_controls(active_theme, cx))
             .child(self.session_icon(
                 active_theme,
                 "▶",
