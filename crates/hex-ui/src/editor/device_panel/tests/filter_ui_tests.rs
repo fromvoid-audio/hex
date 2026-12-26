@@ -163,6 +163,15 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
         };
         assert!(contained(scope), "{name} {scope:?} outside {body:?}");
         let mut occupied = vec![scope];
+        if matches!(name, "hex.erosion" | "hex.phaser_flanger" | "hex.eq_three") {
+            let guide = bounds(format!("band-guide-{device}"));
+            assert!(
+                contained(guide) && !guide.intersects(&scope),
+                "{name} {guide:?} {scope:?}"
+            );
+            assert!(guide.size.width >= px(216.) && guide.size.height >= px(84.));
+            occupied.push(guide);
+        }
         if kind == hex_devices::redux::REDUX_TYPE_ID {
             let wave = bounds(format!("crush-preview-{device}"));
             assert!(contained(wave) && !wave.intersects(&scope));
@@ -249,7 +258,14 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 contained(b) && !b.intersects(&scope),
                 "{name} control {b:?} vs {scope:?} in {body:?}"
             );
-            if matches!(name, "hex.eq_three" | "hex.redux" | "hex.grain-echo") {
+            if matches!(
+                name,
+                "hex.eq_three"
+                    | "hex.redux"
+                    | "hex.grain-echo"
+                    | "hex.erosion"
+                    | "hex.phaser_flanger"
+            ) {
                 if matches!(p.value, ParameterValue::Bool(_)) {
                     let label = p.descriptor.label.as_str();
                     assert!(

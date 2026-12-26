@@ -100,6 +100,15 @@ pub enum SessionPlaybackCommand {
         quantization: LaunchQuantization,
         note_chase: crate::NoteChase,
     },
+    /// Launch only the scene's cells on tracks inside `group`, at any depth.
+    /// Like a whole scene, tracks without a cell keep playing what they play.
+    /// The scene's own next-scene rule does not start.
+    LaunchGroupScene {
+        scene: SceneId,
+        group: TrackId,
+        quantization: LaunchQuantization,
+        note_chase: crate::NoteChase,
+    },
     StopTrack {
         track: TrackId,
         quantization: LaunchQuantization,
@@ -645,6 +654,8 @@ mod commands;
 mod current_sampler_routes;
 mod device_removal;
 pub use device_removal::NativeRemovalProgress;
+#[cfg(test)]
+mod group_scene_tests;
 mod handoff;
 pub(crate) use handoff::ClaimedTempoPair;
 pub use handoff::PreparedTempoAnchor;
