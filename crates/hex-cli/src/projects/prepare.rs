@@ -65,6 +65,7 @@ pub(super) fn load_and_prepare_project(
         }
         None => project,
     };
+    let project = project.with_parameter_reader(hex_engine::read_offset_parameter)?;
     let project_dir = project_base_dir(input);
 
     // 1. Collect timeline audio assets and note which ones require resident
