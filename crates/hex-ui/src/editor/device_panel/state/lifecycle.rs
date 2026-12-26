@@ -421,6 +421,7 @@ pub(in crate::editor) fn clear_owner_state(
         }
         view.device_panel.expanded_wavetable = None;
         view.device_panel.wavetable_page = None;
+        view.device_panel.kiln_panels.clear();
         view.device_panel.dyadra = None;
         view.device_panel.collapsed.clear();
         view.device_panel.collapsed_children.clear();
@@ -520,6 +521,9 @@ pub(in crate::editor) fn retire_transfer_previews(
     type_of: impl Fn(DeviceId) -> Option<hex_lattice_contract::DeviceTypeId>,
 ) {
     let type_of = |device| type_of(device).map(hex_devices::effect_panel_type);
+    panel
+        .kiln_panels
+        .retain(|device, _| type_of(*device) == Some(hex_devices::kiln::KILN_TYPE_ID));
     panel.delay_panels.retain(|device, _| {
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.delay"))
     });

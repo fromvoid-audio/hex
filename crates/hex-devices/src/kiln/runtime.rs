@@ -167,7 +167,11 @@ impl KilnRuntime {
             if *v == t {
                 continue;
             }
-            if i < 2 || (i >= GLOBAL && (i - GLOBAL) % CELL < 3) {
+            if i >= V1_PARAMETER_COUNT {
+                // Fade just this band over 2 ms, leaving other taps untouched.
+                let step = 500. / self.base.sample_rate as f32;
+                *v += (t - *v).clamp(-step, step);
+            } else if i < 2 || (i >= GLOBAL && (i - GLOBAL) % CELL < 3) {
                 *v = t;
                 self.transition = 1.;
                 if i == 0 {
@@ -315,8 +319,15 @@ impl KilnRuntime {
                 }
             };
             self.ring[h.write][ch] = if mode == 4 { taps[2] } else { sum }.tanh();
+            // Monitor after the feedback send. Solo can audition a muted
+            // band without changing the feedback history or saved mutes.
             wet[ch] = match listen {
                 1..=3 => taps[listen - 1],
+                _ if mode == 0 => {
+                    taps[0] * (1. - p[V1_PARAMETER_COUNT])
+                        + taps[1] * (1. - p[V1_PARAMETER_COUNT + 1])
+                        + taps[2] * (1. - p[V1_PARAMETER_COUNT + 2])
+                }
                 _ => sum,
             };
         }

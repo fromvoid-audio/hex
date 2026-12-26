@@ -255,6 +255,13 @@ fn paint_graph(spec: PaintGraphSpec<'_>, window: &mut Window) {
     .into_iter()
     .flatten();
     spectrum_painter::paint(plot, spectra.clone(), SpectrumPass::Fill, window);
+    if let Some(fill) = &static_paths.center_fill {
+        let tint = gpui::Hsla::from(rgb(style.accent));
+        window.paint_path(
+            fill.clone(),
+            tint.opacity(if live.is_some() { 0.06 } else { 0.14 }),
+        );
+    }
     if let Some(grid) = &static_paths.grid {
         window.paint_path(grid.clone(), rgb(style.rail));
     }
@@ -435,6 +442,26 @@ pub(super) fn build_grid_path(
         }
     }
     grid.build().ok()
+}
+
+pub(super) fn build_center_fill(
+    plot: Bounds<Pixels>,
+    points: &[[f32; 2]],
+) -> Option<gpui::Path<Pixels>> {
+    if points.iter().all(|p| p[1] == 0.5) {
+        return None;
+    }
+    let x = |p: &[f32; 2]| plot.left() + plot.size.width * p[0];
+    let baseline = plot.center().y;
+    // The even-odd fill splits the lobes wherever the trace crosses the baseline.
+    let mut path = PathBuilder::fill();
+    path.move_to(point(x(points.first()?), baseline));
+    for p in points {
+        path.line_to(point(x(p), plot.top() + plot.size.height * (1. - p[1])));
+    }
+    path.line_to(point(x(points.last()?), baseline));
+    path.close();
+    path.build().ok()
 }
 
 pub(super) fn build_curve_path(

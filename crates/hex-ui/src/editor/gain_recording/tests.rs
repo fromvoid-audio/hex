@@ -103,7 +103,9 @@ fn competing_gain_fixture_waits_for_real_output_retirement() {
         backend.close();
         drop(output);
     });
-    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    started_rx
+        .recv_timeout(crate::test_wait::HANG_GUARD)
+        .unwrap();
     assert!(matches!(
         acquired_rx.recv_timeout(Duration::from_millis(100)),
         Err(mpsc::RecvTimeoutError::Timeout)
@@ -111,7 +113,10 @@ fn competing_gain_fixture_waits_for_real_output_retirement() {
     backend.close();
     drop(output);
     drop(guard);
-    opened_rx.recv_timeout(Duration::from_secs(7)).unwrap();
+    // Other tests may take the guard and the output first.
+    opened_rx
+        .recv_timeout(crate::test_wait::HANG_GUARD)
+        .unwrap();
     waiter.join().unwrap();
 }
 
