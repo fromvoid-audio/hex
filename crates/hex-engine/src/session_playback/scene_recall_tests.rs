@@ -213,6 +213,39 @@ fn effect_values_follow_their_device_and_yield_to_an_edit() {
 }
 
 #[test]
+fn a_scene_sets_every_kind_of_control_on_one_device() {
+    use DeviceAutomationTarget as Control;
+    let mut fixture = fixture();
+    let [one, _] = tracks(&fixture);
+    let device = utility(&mut fixture, one);
+    let gain = Target::Device(device, Control::Parameter(parameter::GAIN));
+    let [input, output, bypass] = [
+        Control::HostInputGain,
+        Control::HostOutputGain,
+        Control::HostBypass,
+    ]
+    .map(|control| Target::Device(device, control));
+    let unity = crate::scene_recall_current_value(fixture.editor.project(), gain).unwrap();
+    set(&mut fixture, 1, &[(gain, unity), (output, 0.0)]);
+    // The bypassed device passes the clip through, whatever its other values.
+    let off = [(gain, 0.0), (input, 0.0), (output, 0.0), (bypass, 1.0)];
+    set(&mut fixture, 2, &off);
+    let mut playback = playing(&fixture);
+    advance(&mut playback, SETTLED);
+    for (scene, expected) in [
+        (1, level(3)),
+        (2, level(2) + level(3)),
+        (1, level(3)),
+        (0, level(0) + level(3)),
+    ] {
+        let launch = launch(&fixture, scene, LaunchQuantization::Immediate);
+        playback.apply(launch).unwrap();
+        advance(&mut playback, 10 * SETTLED);
+        near(sample(&mut playback), expected);
+    }
+}
+
+#[test]
 fn stop_keeps_the_values_and_the_arrangement_takes_them_back() {
     let mut fixture = fixture();
     let [_, two] = tracks(&fixture);
