@@ -354,6 +354,8 @@ fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContex
     press(&mut jam, ConsolePadAction::StopAll);
     jam.run_until("beat 3", |seen| seen.performance_frame > 3 * BEAT);
     jam.press("session-jam-record");
+    // Stopping every track also cuts the arrangement clip of the first one.
+    jam.press("session-jam-replace");
     let after = jam.project();
     let [clip] = after.track(jam.tracks[1]).unwrap().midi_clips() else {
         panic!("one recorded clip");
