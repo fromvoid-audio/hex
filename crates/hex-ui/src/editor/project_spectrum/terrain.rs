@@ -11,6 +11,8 @@ use std::{
 };
 
 mod analysis;
+mod gain;
+mod gain_drag;
 mod geometry;
 mod highlights;
 mod history;
@@ -51,6 +53,7 @@ pub(super) struct Terrain {
     pan: [f32; 2],
     wheel_save: Option<gpui::Task<()>>,
     drag: Option<Drag>,
+    gain_drag: Option<gain::GainDrag>,
     hover: Option<(usize, Point<Pixels>)>,
     legend: Vec<TrackLabel>,
     legend_key: Option<(
@@ -145,6 +148,7 @@ impl EditorView {
                 terrain.prefs.enabled = enabled;
                 terrain.save(cx);
                 terrain.drag = None;
+                terrain.cancel_gain(cx);
                 terrain.hover = None;
                 cx.notify();
             });
@@ -193,8 +197,14 @@ impl EditorView {
                     terrain.tick(self, cx);
                     detached && !terrain.frozen && terrain.transport.is_some()
                 });
-            } else if view.read(cx).transport.is_some() || view.read(cx).busy {
-                view.update(cx, |terrain, _| terrain.suspend());
+            } else if view.read(cx).transport.is_some()
+                || view.read(cx).busy
+                || view.read(cx).gain_drag.is_some()
+            {
+                view.update(cx, |terrain, cx| {
+                    terrain.cancel_gain(cx);
+                    terrain.suspend();
+                });
             }
         }
         false
@@ -247,6 +257,7 @@ impl Terrain {
             pan: [0.; 2],
             wheel_save: None,
             drag: None,
+            gain_drag: None,
             hover: None,
             legend: Vec::new(),
             legend_key: None,
@@ -365,6 +376,13 @@ impl Terrain {
     }
 
     fn tick(&mut self, editor: &EditorView, cx: &mut Context<Self>) {
+        if self
+            .gain_drag
+            .as_ref()
+            .is_some_and(|drag| !drag.current(editor))
+        {
+            self.cancel_gain(cx);
+        }
         let source = &editor.device_panel.reference_player;
         let audio = editor.audio.as_ref();
         let rate = audio.map_or_else(
