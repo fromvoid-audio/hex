@@ -237,11 +237,7 @@ impl EditorView {
             SessionCellContent::Stop => return ConsoleLoopState::default(),
             SessionCellContent::Midi(clip) => {
                 let source = clip.source();
-                let end = if source.looping() {
-                    source.loop_end()
-                } else {
-                    source.source_length()
-                };
+                let end = source.effective_end();
                 let launched = LaunchedSource {
                     first_pass: end.raw().saturating_sub(source.source_start().raw()),
                     cycle: source
