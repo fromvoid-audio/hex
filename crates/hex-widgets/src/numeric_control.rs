@@ -77,6 +77,11 @@ pub fn bind_numeric_control_keys(cx: &mut App) {
 /// a fixed tile must use these values rather than duplicating render geometry.
 pub const COMPACT_DIAL_WIDTH: f32 = 64.0;
 pub const COMPACT_DIAL_HEIGHT: f32 = 52.0;
+/// Large dial with a transparent face for artwork supplied by the panel.
+/// The one-pixel focus inset surrounds both the face and the readout row.
+pub const GRAPHIC_DIAL_DIAMETER: f32 = 146.0;
+pub const GRAPHIC_DIAL_WIDTH: f32 = GRAPHIC_DIAL_DIAMETER + 2.0;
+pub const GRAPHIC_DIAL_HEIGHT: f32 = GRAPHIC_DIAL_WIDTH + 20.0;
 /// Default inline-readout dimensions; explicit caller width overrides remain supported.
 pub const INLINE_VALUE_WIDTH: f32 = 46.0;
 pub const INLINE_VALUE_HEIGHT: f32 = 14.0;
@@ -96,6 +101,8 @@ pub enum NumericControlKind {
 pub enum NumericControlPresentation {
     Knob,
     CompactDial,
+    /// Outer rail and rim pointer with a single label and value row below.
+    GraphicDial,
     MicroDial,
     WideMicroDial,
     /// Compact rotary mixer dial (e.g. Console pan) without a top label row.
@@ -121,6 +128,7 @@ impl NumericControlPresentation {
         match self {
             Self::Knob
             | Self::CompactDial
+            | Self::GraphicDial
             | Self::MicroDial
             | Self::WideMicroDial
             | Self::MixerDial
@@ -142,6 +150,7 @@ impl NumericControlPresentation {
                 NumericControlAppearance::Standard
             }
             Self::CompactDial => NumericControlAppearance::CompactDial,
+            Self::GraphicDial => NumericControlAppearance::GraphicDial,
             Self::MicroDial => NumericControlAppearance::MicroDial,
             Self::WideMicroDial => NumericControlAppearance::WideMicroDial,
             Self::MixerDial => NumericControlAppearance::MixerDial,
@@ -173,6 +182,7 @@ enum NumericControlAppearance {
     #[default]
     Standard,
     CompactDial,
+    GraphicDial,
     MicroDial,
     WideMicroDial,
     MixerDial,

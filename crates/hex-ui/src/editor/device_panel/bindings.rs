@@ -230,6 +230,9 @@ fn parameter_style(
     theme: impl theme::ThemeSource,
     presentation: ControlPresentation,
 ) -> ControlStyle {
+    if presentation == ControlPresentation::GraphicDial {
+        return theme::device_style(theme, theme::DeviceStyleRole::GraphicDial);
+    }
     theme::device_style(
         theme,
         if presentation == ControlPresentation::InlineValue {
@@ -244,6 +247,7 @@ fn parameter_style(
 pub(super) enum ControlPresentation {
     Standard,
     CompactDial,
+    GraphicDial,
     MicroDial,
     FilledSlider,
     FilledVerticalSlider,
@@ -504,6 +508,10 @@ pub(super) fn render_parameter(
                 });
             }
             let (width, height) = match presentation {
+                ControlPresentation::GraphicDial => (
+                    hex_widgets::GRAPHIC_DIAL_WIDTH,
+                    hex_widgets::GRAPHIC_DIAL_HEIGHT,
+                ),
                 ControlPresentation::CompactDial => (
                     hex_widgets::COMPACT_DIAL_WIDTH,
                     hex_widgets::COMPACT_DIAL_HEIGHT,

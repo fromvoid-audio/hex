@@ -16,9 +16,8 @@ pub(in crate::editor::device_panel) enum Shape {
     Levels(Vec<f32>),
     /// Vertical lines, drawn like levels. A line outside the display is hidden.
     Marks(Vec<f32>),
-    /// Centered diamonds by radius, relative to half the shorter side of a
-    /// display that keeps three pixels clear around them.
-    Diamonds(Vec<f32>),
+    /// One corner per concentric diamond, in units of the dial radius.
+    Diamonds(Vec<[f32; 2]>),
 }
 
 impl Shape {
@@ -34,9 +33,8 @@ impl Shape {
             Self::Curve { points, node } => {
                 points.iter().chain(node).flatten().all(|v| v.is_finite())
             }
-            Self::Levels(values) | Self::Marks(values) | Self::Diamonds(values) => {
-                values.iter().all(|v| v.is_finite())
-            }
+            Self::Diamonds(corners) => corners.iter().flatten().all(|v| v.is_finite()),
+            Self::Levels(values) | Self::Marks(values) => values.iter().all(|v| v.is_finite()),
         }
     }
 
@@ -83,24 +81,43 @@ impl Shape {
                     path.line_to(at(to));
                 }
             }
-            Self::Diamonds(radii) => {
-                let center = bounds.center();
-                let extent = bounds.size.width.min(bounds.size.height) * 0.5 - px(2.0);
-                if extent <= px(0.0) {
-                    return;
-                }
-                for &radius in radii {
-                    let radius = extent * radius;
-                    path.move_to(gpui::point(center.x, center.y - radius));
-                    path.line_to(gpui::point(center.x + radius, center.y));
-                    path.line_to(gpui::point(center.x, center.y + radius));
-                    path.line_to(gpui::point(center.x - radius, center.y));
-                    path.close();
-                }
-            }
+            Self::Diamonds(corners) => return paint_diamonds(corners, bounds, color, window),
         }
         if let Ok(path) = path.build() {
             window.paint_path(path, rgb(color));
+        }
+    }
+}
+
+/// Keep the setting and live overlay on the same axis, clear of the dial rail.
+/// Group contours by depth to give the outside more weight with four strokes.
+pub(in crate::editor::device_panel) fn paint_diamonds(
+    corners: &[[f32; 2]],
+    bounds: gpui::Bounds<Pixels>,
+    color: u32,
+    window: &mut Window,
+) {
+    let extent = f32::from(bounds.size.width.min(bounds.size.height)) * 0.5 - 10.;
+    if !extent.is_finite() || extent <= 0. {
+        return;
+    }
+    let center = bounds.center();
+    for (layer, group) in corners.chunks(3).enumerate() {
+        let mut path = gpui::PathBuilder::stroke(px(if layer == 3 { 1.25 } else { 1. }));
+        for &[x, y] in group {
+            let x = px(x * extent);
+            let y = px(y * extent);
+            path.move_to(center + gpui::point(x, y));
+            path.line_to(center + gpui::point(-y, x));
+            path.line_to(center + gpui::point(-x, -y));
+            path.line_to(center + gpui::point(y, -x));
+            path.close();
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(
+                path,
+                gpui::Hsla::from(rgb(color)).opacity(0.46 + 0.18 * layer as f32),
+            );
         }
     }
 }
