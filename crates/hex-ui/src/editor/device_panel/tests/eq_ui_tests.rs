@@ -413,6 +413,36 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             .unwrap();
         assert!(graph.right() <= sidebar.left());
         assert!(graph.size.height >= px(150.0));
+        let spectrum = visual
+            .debug_bounds(selector("eq-spectrum", device))
+            .unwrap();
+        let input = visual
+            .debug_bounds(selector("eq-spectrum-input", device))
+            .unwrap();
+        let grab = visual
+            .debug_bounds(selector("eq-grab-peak", device))
+            .unwrap();
+        assert_eq!(spectrum.top(), input.top(), "analyzer controls share a row");
+        assert_eq!(input.top(), grab.top());
+        let mut bank_end = sidebar.left();
+        for i in 0..5 {
+            let bank = visual
+                .debug_bounds(Box::leak(
+                    format!("eq-bank-{}-{i}", device.value()).into_boxed_str(),
+                ))
+                .unwrap();
+            assert!(bank.left() >= bank_end && bank.bottom() <= spectrum.top());
+            assert!(
+                bank.size.width >= px(24.),
+                "channel targets are easy to hit"
+            );
+            bank_end = bank.right();
+        }
+        let remove = visual.debug_bounds(selector("eq-remove", device)).unwrap();
+        let band = visual.debug_bounds(selector("eq-band", device)).unwrap();
+        assert_eq!(remove.center().y, band.center().y);
+        assert!(band.left() >= sidebar.left() && band.right() <= remove.left());
+        assert!(band.top() > grab.bottom());
         let mut names = vec![
             format!(
                 "eq-control-{}-{}",
@@ -431,7 +461,6 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             hex_devices::eq::NodeParameter::Frequency,
             hex_devices::eq::NodeParameter::Gain,
             hex_devices::eq::NodeParameter::Q,
-            hex_devices::eq::NodeParameter::Slope,
         ] {
             names.push(format!(
                 "eq-control-{}-{}",
@@ -451,6 +480,17 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
         ] {
             names.push(format!("{prefix}-{}", device.value()));
         }
+        let slope = node
+            .parameter(hex_devices::eq::NodeParameter::Slope)
+            .unwrap();
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("eq-control-{}-{}", device.value(), slope.value()).into_boxed_str()
+                ))
+                .is_none(),
+            "a bell has no slope control"
+        );
         let mut placed: Vec<gpui::Bounds<gpui::Pixels>> = Vec::new();
         for name in names {
             let bounds = visual

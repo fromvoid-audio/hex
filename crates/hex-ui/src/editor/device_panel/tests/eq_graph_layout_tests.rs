@@ -542,6 +542,74 @@ fn measured_label(visual: &mut VisualTestContext, text: &str, font_size: f32) ->
 }
 
 #[gpui::test]
+fn eq_band_controls_follow_filter_function(cx: &mut TestAppContext) {
+    use hex_devices::eq::NodeParameter::{Frequency, Gain, Kind, Q, Slope};
+    let (service, state, track, device) = fixture();
+    let (handle, editor, _root) = bounded_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.0), px(650.0)));
+    visual.run_until_parked();
+    let position = plot(&mut visual, device, 0.5, 0.5);
+    eq_double_click(&mut visual, position);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 1
+    });
+    let node = editor.read_with(cx, |view, _| read(view, device).nodes[0].id);
+    let control = |id: hex_lattice_contract::ParameterId| {
+        Box::leak(format!("eq-control-{}-{}", device.value(), id.value()).into_boxed_str())
+            as &'static str
+    };
+    let mut positions = None;
+    for (index, amount) in [
+        (0, Some(Gain)),
+        (3, Some(Slope)),
+        (5, None),
+        (1, Some(Gain)),
+        (4, Some(Slope)),
+        (2, Some(Gain)),
+    ] {
+        if index != 0 {
+            choose_option(&mut visual, device, node.parameter(Kind).unwrap(), index);
+            pump_until(&editor, cx, |view| {
+                settled(view) && read(view, device).nodes[0].kind as usize == index
+            });
+        }
+        visual.run_until_parked();
+        let [freq, q, output] = [
+            node.parameter(Frequency).unwrap(),
+            node.parameter(Q).unwrap(),
+            hex_devices::eq::OUTPUT_GAIN,
+        ]
+        .map(|id| visual.debug_bounds(control(id)).unwrap());
+        for field in [Gain, Slope] {
+            let bounds = visual.debug_bounds(control(node.parameter(field).unwrap()));
+            assert_eq!(
+                bounds.is_some(),
+                amount == Some(field),
+                "shape {index}, {field:?}"
+            );
+            if let Some(bounds) = bounds {
+                assert!(bounds.top() >= q.bottom() && bounds.bottom() < output.top());
+            }
+        }
+        let listen = visual
+            .debug_bounds(selector("eq-audition", device))
+            .unwrap();
+        let band = visual.debug_bounds(selector("eq-band", device)).unwrap();
+        assert_eq!(listen.center().y, band.center().y);
+        assert!(
+            band.bottom() < freq.top() && freq.bottom() <= q.top() && q.bottom() < output.top()
+        );
+        let current = [freq, q, output, listen];
+        assert_eq!(
+            *positions.get_or_insert(current),
+            current,
+            "stable edit targets"
+        );
+    }
+}
+
+#[gpui::test]
 fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_controls(
     cx: &mut TestAppContext,
 ) {
@@ -1529,11 +1597,17 @@ fn eq_production_rail_screenshot_sizes_keep_controls_disjoint_and_slope_popup_op
             "device plot keeps practical vertical room"
         );
         let mut rows: Vec<gpui::Bounds<gpui::Pixels>> = Vec::new();
+        let gain = node
+            .parameter(hex_devices::eq::NodeParameter::Gain)
+            .unwrap();
+        assert!(
+            visual.debug_bounds(parameter_name(gain, "")).is_none(),
+            "a high cut has no gain control"
+        );
         for field in [
             hex_devices::eq::NodeParameter::Enabled,
             hex_devices::eq::NodeParameter::Kind,
             hex_devices::eq::NodeParameter::Frequency,
-            hex_devices::eq::NodeParameter::Gain,
             hex_devices::eq::NodeParameter::Q,
             hex_devices::eq::NodeParameter::Slope,
         ] {
