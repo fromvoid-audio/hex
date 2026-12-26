@@ -9,6 +9,7 @@ use std::path::Path;
 
 #[derive(Clone, Debug)]
 pub(super) struct Transfer {
+    pub(super) placement: Option<library::Placement>,
     next_id: u64,
     scenes: Vec<Scene>,
 }
@@ -30,7 +31,7 @@ impl Project {
         {
             return Err(Invalid("relink missing media before importing this track"));
         }
-        self.transfer_track(source, track, base)
+        self.transfer_track(source, track, base, None)
     }
 
     /// This track, or a group with everything in it, as a project of its own.
@@ -43,7 +44,7 @@ impl Project {
         alone.tempo_map = Arc::clone(&self.tempo_map);
         alone.meter_map = Arc::clone(&self.meter_map);
         alone.tuning = self.tuning;
-        let clipboard = alone.transfer_track(self, track, base)?;
+        let clipboard = alone.transfer_track(self, track, base, None)?;
         let destination = alone.track_destination_before(None)?;
         alone.apply(crate::Command::from(crate::TrackCommand::PasteTracks {
             clipboard: Arc::new(clipboard),
@@ -52,11 +53,12 @@ impl Project {
         Ok(alone)
     }
 
-    fn transfer_track(
+    pub(super) fn transfer_track(
         &self,
         source: &Project,
         track: TrackId,
         base: &Path,
+        placement: Option<library::Placement>,
     ) -> Result<TrackClipboard, Invalid> {
         let converted;
         let source = if self.sample_rate() == source.sample_rate() {
@@ -64,6 +66,21 @@ impl Project {
         } else {
             converted = source.at_sample_rate(self.sample_rate())?;
             &converted
+        };
+        // Omit unused device assets before remapping or preparing any media.
+        let mut stripped;
+        let source = if placement.is_some_and(|p| !p.restore_chain) {
+            stripped = source.clone();
+            let row = stripped.track_mut(track)?;
+            row.devices.clear();
+            row.out_device_count = 0;
+            row.midi_processors.clear();
+            row.instrument = None;
+            row.instrument_position = None;
+            row.frozen = None;
+            &stripped
+        } else {
+            source
         };
         let mut copy = source.capture_tracks(&TrackSelectionIds::new(&[track])?, false)?;
         let mut ids = self.clone();
@@ -163,6 +180,7 @@ impl Project {
             }
         }
         copy.transfer = Some(Transfer {
+            placement,
             next_id: self.next_identity(),
             scenes,
         });
