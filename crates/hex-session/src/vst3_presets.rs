@@ -12,7 +12,7 @@ use hex_project::{Command, DeviceId};
 
 impl Session {
     /// Export a canonical VST3 device's component and controller state as a
-    /// Steinberg `.vstpreset` binary container.
+    /// VST3 `.vstpreset` binary container.
     pub fn export_vst3_preset(
         &self,
         device: DeviceId,
@@ -26,7 +26,7 @@ impl Session {
             .map_err(|error| SessionError::NativeAudio(error.to_string()))
     }
 
-    /// Validate a Steinberg `.vstpreset` binary payload against an existing
+    /// Validate a VST3 `.vstpreset` binary payload against an existing
     /// VST3 device and return the single canonical `Command::ReplaceDeviceState`
     /// transaction without mutating session state.
     ///
@@ -53,7 +53,7 @@ impl Session {
         ))
     }
 
-    /// Apply a Steinberg `.vstpreset` payload directly to canonical `Editor`
+    /// Apply a VST3 `.vstpreset` payload directly to canonical `Editor`
     /// history as one undoable step (for control-side/offline preset loading
     /// without invoking resident native-only graph compilation).
     pub fn apply_vst3_preset_canonical(

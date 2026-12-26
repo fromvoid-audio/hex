@@ -95,7 +95,7 @@ fn send(h: &mut ResidentHarness, client: &mut GestureClient) -> Event {
 }
 
 #[test]
-#[ignore = "requires an installed Diva catalog and source-bound native helper"]
+#[ignore = "requires a catalog, HEX_TEST_VST3_INSTRUMENT_BUNDLE and a source-bound native helper"]
 fn fourth_installed_instrument_lane_accepts_repeated_arrangement_edits() {
     use super::automation::edit_with_running_callback;
     use hex_project::{
@@ -103,14 +103,16 @@ fn fourth_installed_instrument_lane_accepts_repeated_arrangement_edits() {
     };
     let _native = native_fixture();
     let catalog = PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap());
+    let bundle = std::env::var("HEX_TEST_VST3_INSTRUMENT_BUNDLE")
+        .expect("select a catalog instrument supporting the automation parameter IDs in this test");
     let selected = installed_selection(
         &catalog,
-        "Diva.vst3",
+        &bundle,
         hex_plugin_catalog::PluginRole::Instrument,
     );
     let class = selected.cid;
     println!(
-        "Diva class={class:?} executable_sha256={}",
+        "instrument class={class:?} executable_sha256={}",
         selected.executable_sha256
     );
     let mut h = ResidentHarness::with_plugins_at_rate_and_catalog(
@@ -242,38 +244,40 @@ fn fourth_installed_instrument_lane_accepts_repeated_arrangement_edits() {
 }
 
 #[test]
-#[ignore = "requires an installed Diva catalog and source-bound native helper"]
-fn stopped_diva_automation_undo_redo_retains_the_original_source() {
-    stopped_diva_history_case(None);
+#[ignore = "requires a catalog, HEX_TEST_VST3_INSTRUMENT_BUNDLE and a source-bound native helper"]
+fn stopped_instrument_automation_undo_redo_retains_the_original_source() {
+    stopped_instrument_history_case(None);
 }
 
 #[test]
-#[ignore = "requires an installed Diva catalog and source-bound native helper"]
-fn stopped_diva_history_refuses_a_priority_stop_before_publication() {
-    stopped_diva_history_case(Some(false));
+#[ignore = "requires a catalog, HEX_TEST_VST3_INSTRUMENT_BUNDLE and a source-bound native helper"]
+fn stopped_instrument_history_refuses_a_priority_stop_before_publication() {
+    stopped_instrument_history_case(Some(false));
 }
 
 #[test]
-#[ignore = "requires an installed Diva catalog and source-bound native helper"]
-fn stopped_diva_history_cancels_before_document_replacement() {
-    stopped_diva_history_case(Some(true));
+#[ignore = "requires a catalog, HEX_TEST_VST3_INSTRUMENT_BUNDLE and a source-bound native helper"]
+fn stopped_instrument_history_cancels_before_document_replacement() {
+    stopped_instrument_history_case(Some(true));
 }
 
-fn stopped_diva_history_case(interrupt: Option<bool>) {
+fn stopped_instrument_history_case(interrupt: Option<bool>) {
     use super::automation::edit_with_running_callback;
     use hex_project::{
         AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, DeviceAutomationTarget,
     };
     let _native = native_fixture();
     let catalog = PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap());
+    let bundle = std::env::var("HEX_TEST_VST3_INSTRUMENT_BUNDLE")
+        .expect("select a catalog instrument supporting the automation parameter IDs in this test");
     let selected = installed_selection(
         &catalog,
-        "Diva.vst3",
+        &bundle,
         hex_plugin_catalog::PluginRole::Instrument,
     );
     let class = selected.cid;
     println!(
-        "Diva class={class:?} executable_sha256={}",
+        "instrument class={class:?} executable_sha256={}",
         selected.executable_sha256
     );
     let mut h = ResidentHarness::with_plugins_at_rate_and_catalog(

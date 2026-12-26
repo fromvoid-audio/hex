@@ -1,4 +1,4 @@
-//! Saturator panel with Live 12–equivalent shaping, Color EQ, and Waveshaper sections.
+//! Saturator panel with shaping, Color EQ and Waveshaper sections.
 use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, effect_preview,

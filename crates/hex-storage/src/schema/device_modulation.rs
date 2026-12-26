@@ -400,7 +400,7 @@ pub(crate) fn contains_sampler_modulation(project: &Project) -> bool {
     })
 }
 
-/// Current writers require a reader that can play an Operator bank. Earlier
+/// Current writers require a reader that can play a Vector bank. Earlier
 /// schemas may still retain an opaque bank under their historical contract.
 pub(crate) fn contains_operator_modulation(project: &Project) -> bool {
     const OPERATOR: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.operator");

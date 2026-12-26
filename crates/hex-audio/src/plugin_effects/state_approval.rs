@@ -521,7 +521,7 @@ mod tests {
         let authored = caps(&[(0, 0.5), (1, 0.0), (10, 0.5)]);
         let mut tracker = ManualPersistenceTracker::default();
 
-        // Case 1: Zebra3 first edit to param 1 (0.0 -> 0.72) flips a dirty byte,
+        // Case 1: The first edit to param 1 (0.0 -> 0.72) flips a dirty byte,
         // then CanonicalBasesCapture restores param 1 back to 0.0 -> mark unpersisted.
         tracker.observe_manual_base(
             &original,
@@ -541,7 +541,7 @@ mod tests {
         );
         assert_eq!(tracker.unpersisted_slice(), &[1]);
 
-        // Case 2: Zero-dirty-byte plugin (or Zebra3 second edit) leaves state bytes
+        // Case 2: A subsequent edit leaves the state bytes
         // identical when flushing param 10 (0.5 -> 0.9) -> immediately mark unpersisted.
         tracker.observe_manual_base(
             &original,

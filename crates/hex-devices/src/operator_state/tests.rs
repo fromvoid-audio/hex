@@ -41,7 +41,7 @@ fn nyquist_operator_does_not_refuse_the_note_batch() {
     use hex_lattice::{NativeInstrumentDefinition, NativeInstrumentEvent};
     for lfo in [false, true] {
         let mut settings = legacy_settings();
-        settings.fields[9] = 16.0; // Operator 4 ratio: pitch 120 reaches ~134 kHz.
+        settings.fields[9] = 16.0; // Oscillator 4 ratio: pitch 120 reaches ~134 kHz.
         if lfo {
             settings.lfo.0[0] = 1;
             settings.lfo.0[5] = 0.2f32.to_bits();
@@ -728,7 +728,7 @@ fn mixed_waveforms_render_through_the_registered_shared_context() {
                 resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
             },
         )
-        .expect("mixed Operator configuration");
+        .expect("mixed Vector configuration");
     let context = prepared
         .prepare_shared_analytic_context()
         .expect("context capability")
@@ -859,7 +859,7 @@ fn one_hundred_distinct_operator_contexts_fit_declared_lattice_budgets() {
             instrument
                 .prepare_shared_analytic_context()
                 .expect("context capability")
-                .expect("shared Operator context"),
+                .expect("shared Vector context"),
         );
     }
     assert_eq!(contexts.len(), 100);
@@ -872,7 +872,7 @@ fn one_hundred_distinct_operator_contexts_fit_declared_lattice_budgets() {
     }));
     assert_eq!(bytes, contexts[0].declared_context_bytes() * contexts.len());
     println!(
-        "100 distinct Operator contexts individually fit the lattice limit; declared sum={bytes}B"
+        "100 distinct Vector contexts individually fit the lattice limit; declared sum={bytes}B"
     );
 }
 
@@ -1017,7 +1017,7 @@ fn feedback_controls_stay_authored_but_are_inactive_for_incoming_fm() {
             .is_none()
     );
 
-    // Operator 2 -> Operator 1 disables only Operator 1 self-feedback. Its
+    // Routing operator 2 into operator 1 disables only operator 1 self-feedback. Its
     // authored value remains stored while the effective native route is zero.
     state = patch(&state, parameter::modulation(2, 1), 0.25);
     assert!(
@@ -1241,7 +1241,7 @@ fn operator_metadata_is_a_builtin_shared_analytic_instrument() {
     let registry = crate::native_instrument_registry().expect("built-in registry");
     let definition = registry
         .definition(OPERATOR_TYPE_ID)
-        .expect("Operator is in the native instrument registry");
+        .expect("Vector is in the native instrument registry");
     let state = legacy_state();
     assert_eq!(definition.descriptors().len(), PARAMETER_COUNT);
     let prepared = registry
@@ -1253,7 +1253,7 @@ fn operator_metadata_is_a_builtin_shared_analytic_instrument() {
                 resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
             },
         )
-        .expect("prepared Operator configuration");
+        .expect("prepared Vector configuration");
     assert!(matches!(
         prepared.prepare_note(69, 100),
         Err(DeviceContractError::UnsupportedProcessingClass)
@@ -1261,7 +1261,7 @@ fn operator_metadata_is_a_builtin_shared_analytic_instrument() {
     let context = prepared
         .prepare_shared_analytic_context()
         .expect("shared-context capability")
-        .expect("Operator uses the shared-context path");
+        .expect("Vector uses the shared-context path");
     assert!(context.declared_context_bytes() <= hex_lattice::MAX_SHARED_ANALYTIC_CONTEXT_BYTES);
 
     let settings = OperatorSettings::from_state(&state).expect("validated settings");
