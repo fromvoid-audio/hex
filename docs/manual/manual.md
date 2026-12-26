@@ -878,9 +878,9 @@ automation lane. **release** affects both motion and compression. **dry/wet**
 blends the wet mix with the original. set it to 100% to hear just the
 bands you’ve left on.
 
-## redux
+## crush
 
-![the redux device.](devices/hex.redux.png){.device}
+![the crush device.](devices/hex.redux.png){.device}
 
 lowers sample rate and bit depth.
 
@@ -889,9 +889,9 @@ lowers sample rate and bit depth.
 - **pre filter** and **post filter**: soften the result.
 - **dry/wet**.
 
-## erosion
+## fray
 
-![the erosion device.](devices/hex.erosion.png){.device}
+![the fray device.](devices/hex.erosion.png){.device}
 
 roughens a sound by shaking a very short delay.
 

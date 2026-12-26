@@ -1,4 +1,4 @@
-//! Redux native device definition, preparation, and prepared processor metadata.
+//! Crush native device definition, preparation, and prepared processor metadata.
 
 use super::bindings::{
     BINDINGS, DESCRIPTORS, STATE_WORDS, Settings, automation_supported, decode, encode,
@@ -30,7 +30,7 @@ impl NativeDeviceMetadata for ReduxDefinition {
         REDUX_TYPE_ID
     }
     fn display_name(&self) -> Option<&'static str> {
-        Some("redux")
+        Some("crush")
     }
     fn state_version(&self) -> u32 {
         REDUX_STATE_VERSION
