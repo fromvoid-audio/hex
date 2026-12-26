@@ -37,6 +37,18 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     else {
         panic!("session clip")
     };
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: clip,
+                source_length: beat(4),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beat(4),
+                looping: false,
+            },
+        ))
+        .unwrap();
     // Pre-existing notes: pitch 60 at beat 0..2 (will be overlapped on same pitch at beat 1..2)
     // and pitch 67 at beat 2..3 (must remain untouched).
     editor

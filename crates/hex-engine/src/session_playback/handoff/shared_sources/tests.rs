@@ -1577,6 +1577,18 @@ fn shared_source_peak_increase_with_held_live_keys_is_safe() {
         else {
             panic!("session clip")
         };
+        f.editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip: clip,
+                    source_length: BeatTime::ONE,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::ONE,
+                    looping: false,
+                },
+            ))
+            .unwrap();
         for pitch in 40..50 {
             f.editor
                 .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
@@ -1661,6 +1673,18 @@ fn shared_source_session_launch_with_live_keys_respects_reserved_capacity() {
         else {
             panic!("session clip")
         };
+        f.editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip: clip,
+                    source_length: BeatTime::ONE,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::ONE,
+                    looping: false,
+                },
+            ))
+            .unwrap();
         for pitch in 40..48 {
             f.editor
                 .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
@@ -1860,6 +1884,18 @@ fn shared_source_refuses_session_launch_at_retained_voice_capacity_atomically() 
         else {
             panic!("session clip")
         };
+        f.editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip: session_clip,
+                    source_length: BeatTime::ONE,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::ONE,
+                    looping: false,
+                },
+            ))
+            .unwrap();
         f.editor
             .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: session_clip,
