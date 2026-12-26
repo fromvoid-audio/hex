@@ -293,7 +293,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
-- a new clip plays once. switch **loop** on in the clip editor to repeat it.
+- a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
