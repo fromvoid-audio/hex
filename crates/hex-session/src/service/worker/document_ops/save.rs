@@ -9,6 +9,8 @@ pub(crate) struct DocumentHandle {
     pub(crate) build_bpm: Option<hex_project::Tempo>,
     pub(crate) build_start: Option<std::time::SystemTime>,
     pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
+    /// Only the original file still holds the devices omitted during open.
+    pub(in crate::service) opened_without_devices: bool,
     saved_media: Vec<PathBuf>,
     pub(crate) root_identity: Option<hex_storage::project_folder::RootIdentity>,
     pub(crate) collected: project_save::CollectedSamples,
@@ -16,6 +18,10 @@ pub(crate) struct DocumentHandle {
 }
 
 impl DocumentHandle {
+    pub(in crate::service) fn requires_save_confirmation(&self) -> bool {
+        self.opened_without_devices || self.token.requires_format_upgrade()
+    }
+
     pub(crate) fn bound(path: PathBuf, token: FileToken, project: &Project) -> Self {
         let base = path.parent().unwrap_or(Path::new("."));
         let saved_media = project
@@ -40,6 +46,7 @@ impl DocumentHandle {
             path,
             token,
             saved_media,
+            opened_without_devices: false,
             saved_quality: hex_engine::SavedOperatorQuality::for_project(project),
         }
     }
@@ -232,6 +239,27 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Arc::clone(&ctx.worker.doc.document_intent),
         ctx.worker.doc.document_intent.load(Ordering::Acquire),
     );
+    // A normal Save may reuse a recent numbered file. Ask before either
+    // save path can replace the only copy that still contains these devices.
+    if matches!(
+        &request,
+        Request::SaveCurrent
+            | Request::SaveVersion(crate::service::BuildTarget { chosen: None, .. })
+    ) && ctx
+        .worker
+        .doc
+        .document
+        .as_ref()
+        .is_some_and(|handle| handle.opened_without_devices)
+    {
+        ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+            confirmation_required: true,
+        });
+        ctx.outcome.error = Some(
+            "overwriting will discard devices removed on open · choose save as to preserve the original or confirm overwrite".into(),
+        );
+        return ControlFlow::Continue(());
+    }
     let mut request = request;
     if matches!(
         request,
