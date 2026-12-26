@@ -402,6 +402,7 @@ impl EditorView {
         any |= self.sync_cpu_meter_subview(cx, notify);
         any |= self.sync_output_meter_subview(cx, notify);
         any |= self.sync_live_meters_subview(cx, notify);
+        any |= self.sync_console_loops_subview(cx, notify);
         any
     }
 

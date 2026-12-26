@@ -36,6 +36,7 @@ pub mod eq_panel;
 pub mod fade_calculation;
 pub mod fade_handle_geometry;
 pub mod group_overlap;
+pub mod loop_progress;
 pub mod midi_drag;
 pub mod midi_group_drag;
 pub mod midi_pitch_viewport;

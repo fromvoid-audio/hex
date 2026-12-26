@@ -249,6 +249,42 @@ impl EditorView {
         Some(self.route_marker(glyph, label, track_id, 0))
     }
 
+    /// Room for the repeat count or countdown, with the live display over it.
+    /// Only a cell that plays or waits for its launch has one.
+    pub(in crate::editor::session_grid) fn console_loop_display(
+        &self,
+        markers: [Option<crate::editor::session_route_view::CellRouteMarker>; 2],
+        (track, scene): (TrackId, SceneId),
+        color: u32,
+        alias: bool,
+        column_width: f32,
+    ) -> Vec<gpui::AnyElement> {
+        use crate::editor::playback_subviews::{CONSOLE_LOOP_LABEL_WIDTH, ConsoleLoopSlot};
+        let shown = markers.iter().flatten().count();
+        if shown == 0 {
+            return Vec::new();
+        }
+        // The cell's right padding, then one 16 px marker and 4 px gap each.
+        let padding = if alias { 15.0 } else { 6.0 };
+        let slot = ConsoleLoopSlot {
+            track,
+            scene,
+            color,
+            label_right: padding + shown as f32 * 20.0,
+        };
+        vec![
+            div()
+                .w(px(CONSOLE_LOOP_LABEL_WIDTH))
+                .flex_shrink_0()
+                .into_any_element(),
+            div()
+                .absolute()
+                .inset_0()
+                .child(self.console_loop_slot_or_inline(slot, column_width))
+                .into_any_element(),
+        ]
+    }
+
     pub(in crate::editor::session_grid) fn route_marker(
         &self,
         glyph: &'static str,
