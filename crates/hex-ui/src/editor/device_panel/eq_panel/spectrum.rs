@@ -386,18 +386,30 @@ pub(in crate::editor) fn toggle(
     let generation = view.project_generation;
     let revision = view.state.as_ref().map(|state| state.revision);
     let identity = hex_engine::PostNodeIdentity::new(owner, device.value(), kind);
-    text_segment_button(
-        &*cx,
-        format!("eq-spectrum-{}", device.value()),
-        "spectrum",
-        if hex_devices::effect_panel_type(kind) == hex_devices::filter::TYPE_ID {
-            "show live input and output spectra"
-        } else {
-            "show live output spectrum while audio is available"
-        },
-        theme::DeviceActionRole::Normal,
-        enabled,
-    )
+    let id = format!("eq-spectrum-{}", device.value());
+    if hex_devices::effect_panel_type(kind) == hex_devices::filter::TYPE_ID {
+        segment_button(
+            &*cx,
+            id,
+            "spectrum",
+            "show live input and output spectra",
+            theme::DeviceActionRole::Normal,
+            enabled,
+        )
+        .w_auto()
+        .min_w(px(hex_widgets::DEVICE_HEADER_ACTION_SIZE))
+        .px(px(3.))
+        .line_height(px(10.))
+        .whitespace_nowrap()
+    } else {
+        text_segment_button(
+            &*cx,
+            id,
+            "spectrum",
+            "show live output spectrum while audio is available",
+            enabled,
+        )
+    }
     .debug_selector(move || format!("eq-spectrum-{}", device.value()))
     .on_click(cx.listener(move |view, _, _, cx| {
         if generation != view.project_generation
