@@ -769,6 +769,9 @@ impl EditorView {
                 .as_ref()
                 .map(|path| path.with_file_name("track-defaults.json")),
         );
+        let terrain_path = theme_preferences_path
+            .as_ref()
+            .map(|path| path.with_file_name("spectrum-terrain.json"));
         let waveform_threshold = waveform_threshold_settings::State::new(
             theme_preferences_path
                 .as_ref()
@@ -899,6 +902,7 @@ impl EditorView {
         view.start_playback_preferences_load(cx);
         view.start_track_defaults_load(cx);
         view.start_waveform_threshold_load(cx);
+        view.prepare_terrain(terrain_path, cx);
         view.start_ui_scale_load(cx);
         view.start_silence_removal_load(cx);
         view.start_controller_preferences_load(cx);

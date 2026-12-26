@@ -1,0 +1,105 @@
+//! Spectrum view settings. Measured gains, media and frozen histories are transient.
+use crate::storage::{
+    DOCUMENT_VERSION, PreferencesError, VersionedDocument, load_versioned, save_versioned,
+};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TerrainPreferences {
+    pub enabled: bool,
+    pub mono: bool,
+    pub history: usize,
+    pub detail: f32,
+    pub zoom: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Default for TerrainPreferences {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mono: false,
+            history: 340,
+            detail: 1.,
+            zoom: 1.,
+            yaw: -0.22,
+            pitch: 0.92,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    version: u32,
+    #[serde(default)]
+    preferences: TerrainPreferences,
+}
+
+impl VersionedDocument for Document {
+    fn version(&self) -> u32 {
+        self.version
+    }
+}
+
+impl TerrainPreferences {
+    pub const HISTORIES: [usize; 3] = [170, 340, 510];
+
+    fn validated(self) -> Result<Self, PreferencesError> {
+        if Self::HISTORIES.contains(&self.history)
+            && (0.0..=2.0).contains(&self.detail)
+            && (0.6..=1.6).contains(&self.zoom)
+            && self.yaw.is_finite()
+            && (0.16..=1.4).contains(&self.pitch)
+        {
+            Ok(self)
+        } else {
+            Err(PreferencesError::InvalidDocument(
+                "invalid terrain view settings".into(),
+            ))
+        }
+    }
+
+    pub fn load(path: &Path) -> Result<Self, PreferencesError> {
+        load_versioned::<Document, _>(path, Self::default, |document| {
+            document.preferences.validated()
+        })
+    }
+
+    pub fn save(self, path: &Path) -> Result<(), PreferencesError> {
+        save_versioned(
+            path,
+            |path| Self::load(path).map(|_| ()),
+            &Document {
+                version: DOCUMENT_VERSION,
+                preferences: self.validated()?,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_valid_view_settings_round_trip_and_foreign_documents_survive() {
+        let dir = crate::storage::TestDirectory::new("terrain-view");
+        let path = dir.0.join("terrain.json");
+        let mut prefs = TerrainPreferences::load(&path).unwrap();
+        assert_eq!(prefs, TerrainPreferences::default());
+        prefs.enabled = true;
+        prefs.history = 510;
+        prefs.pitch = 1.1;
+        prefs.save(&path).unwrap();
+        assert_eq!(TerrainPreferences::load(&path).unwrap(), prefs);
+        prefs.history = usize::MAX;
+        assert!(prefs.save(&path).is_err());
+        let newer = br#"{"version":2}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert!(TerrainPreferences::default().save(&path).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), newer);
+    }
+}
