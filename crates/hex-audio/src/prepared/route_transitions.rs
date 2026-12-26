@@ -33,7 +33,7 @@ pub struct SessionRouteTransitionObservation {
 /// `Client::drain_session_route_transitions`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionRouteTransitionDrain {
-    /// Number of delivered transitions written into the caller's slice.
+    /// Number of transitions passed to the caller.
     pub count: usize,
     /// True if the engine log or callback-to-control ring overflowed since the
     /// previous drain. Audio playback is preserved intact across overflow.
@@ -89,14 +89,14 @@ impl RouteTransitionControl {
     pub(in crate::prepared) fn drain(
         &mut self,
         status: &Status,
-        out: &mut [SessionRouteTransitionObservation],
+        mut visit: impl FnMut(SessionRouteTransitionObservation),
     ) -> SessionRouteTransitionDrain {
         let mut count = 0;
-        while count < out.len() {
-            let Ok(event) = self.consumer.pop() else {
-                break;
-            };
-            out[count] = event;
+        // Bounded, so a busy callback cannot hold the control thread here.
+        while count < ROUTE_TRANSITION_CAPACITY
+            && let Ok(event) = self.consumer.pop()
+        {
+            visit(event);
             count += 1;
         }
         let overflowed = status.route_transition_overflowed.swap(false, AcqRel);
@@ -241,23 +241,8 @@ mod tests {
         );
         callback.begin_block();
         callback.render(&mut block).unwrap();
-        let mut scratch = [SessionRouteTransitionObservation {
-            output_identity: 0,
-            audio_revision: 0,
-            control_generation: 0,
-            transport_epoch: 0,
-            transition: AppliedSessionRouteTransition {
-                track,
-                scene: None,
-                previous: AppliedSessionRouteTarget::Arrangement,
-                target: AppliedSessionRouteTarget::Silence,
-                performance_frame: 0,
-                content_frame: 0,
-                loop_pass: 0,
-                beat: BeatTime::ZERO,
-            },
-        }; 16];
-        let drained = control.drain_session_route_transitions(&mut scratch);
+        let mut delivered = Vec::new();
+        let drained = control.drain_session_route_transitions(|event| delivered.push(event));
         assert_eq!(drained.count, 0);
         assert!(!drained.overflowed);
 
@@ -271,7 +256,9 @@ mod tests {
         callback.begin_block();
         callback.render(&mut block).unwrap(); // 200..300
         assert_eq!(
-            control.drain_session_route_transitions(&mut scratch).count,
+            control
+                .drain_session_route_transitions(|event| delivered.push(event))
+                .count,
             0
         );
 
@@ -279,10 +266,10 @@ mod tests {
         let mut cross = vec![[0.0; 2]; 3800]; // 300..4100
         callback.begin_block();
         callback.render(&mut cross).unwrap();
-        let drained = control.drain_session_route_transitions(&mut scratch);
+        let drained = control.drain_session_route_transitions(|event| delivered.push(event));
         assert!(!drained.overflowed);
         assert_eq!(drained.count, 1);
-        let obs = scratch[0];
+        let obs = delivered[0];
         assert_eq!(obs.output_identity, output_id);
         assert_eq!(obs.audio_revision, applied_rev);
         assert_eq!(obs.transition.track, track);
@@ -327,7 +314,9 @@ mod tests {
         callback.begin_block();
         callback.render(&mut block).unwrap();
         assert_eq!(
-            control.drain_session_route_transitions(&mut scratch).count,
+            control
+                .drain_session_route_transitions(|event| delivered.push(event))
+                .count,
             0
         );
 
@@ -357,8 +346,7 @@ mod tests {
         assert!(!control.status.playing.load(Acquire));
 
         // Drain full ring cleanly and verify overflow latch resets.
-        let mut all = vec![scratch[0]; ROUTE_TRANSITION_CAPACITY];
-        let drained = control.drain_session_route_transitions(&mut all);
+        let drained = control.drain_session_route_transitions(|_| ());
         assert_eq!(drained.count, ROUTE_TRANSITION_CAPACITY);
         assert!(drained.overflowed);
         assert!(drained.dropped_total >= 20);

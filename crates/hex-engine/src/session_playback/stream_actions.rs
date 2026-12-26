@@ -156,6 +156,16 @@ impl SessionPlayback {
                 .cells()
                 .iter()
                 .any(|cell| cell.scene == scene && cell.track == track),
+            SessionPlaybackCommand::LaunchGroupScene { scene, group, .. } => {
+                let session = self.revision.session();
+                session
+                    .tracks_inside(group)
+                    .is_some_and(|inside| inside.iter().any(|item| item.id == track))
+                    && session
+                        .cells()
+                        .iter()
+                        .any(|cell| cell.scene == scene && cell.track == track)
+            }
             SessionPlaybackCommand::StopTrack { track: target, .. }
             | SessionPlaybackCommand::CueMidiClip { track: target, .. } => track == target,
             SessionPlaybackCommand::StopAllClips { .. }
@@ -198,6 +208,7 @@ impl SessionPlayback {
                 | SessionPlaybackCommand::CueMidiClip { .. }
                 | SessionPlaybackCommand::LaunchScene { .. }
                 | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
+                | SessionPlaybackCommand::LaunchGroupScene { .. }
                 | SessionPlaybackCommand::StopTrack { .. }
                 | SessionPlaybackCommand::StopAllClips { .. }
                 | SessionPlaybackCommand::BackToArrangement { .. }),
@@ -206,7 +217,8 @@ impl SessionPlayback {
                 command @ (SessionPlaybackCommand::LaunchClip { .. }
                 | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
                 | SessionPlaybackCommand::LaunchScene { .. }
-                | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }),
+                | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
+                | SessionPlaybackCommand::LaunchGroupScene { .. }),
             ) => Resolved::Route(self.plan_route_command(command)?),
             _ => return Err(SessionPlaybackError::InvalidCommand),
         };

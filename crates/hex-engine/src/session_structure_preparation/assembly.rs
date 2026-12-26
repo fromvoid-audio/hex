@@ -22,6 +22,7 @@ impl SessionStructureConstruction {
             balance: r.value.balance,
             muted: r.value.muted,
             soloed: r.value.soloed,
+            subtree_end: r.value.subtree_end,
             work: r.value.work,
         })
     }
