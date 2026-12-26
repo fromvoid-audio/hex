@@ -165,7 +165,7 @@ fn tabs(
             .text_size(px(9.))
             .justify_center()
             .cursor_pointer()
-            .hover(|tab| tab.bg(rgb(style.hover)))
+            .hover(|tab| tab.underline())
             .tooltip(move |_, cx| {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control(name),
