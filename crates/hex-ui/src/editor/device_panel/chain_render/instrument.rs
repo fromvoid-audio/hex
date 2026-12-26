@@ -135,7 +135,11 @@ pub(in crate::editor) fn render_instrument(
                         modulation,
                     )
                 } else {
-                    let body = if device_view.type_id == hex_devices::dyadra::TYPE_ID {
+                    let body = if device_view.type_id
+                        == hex_lattice_contract::EXTERNAL_INSTRUMENT_TYPE_ID
+                    {
+                        external_panel::render_body(view, cx, device, device_view)
+                    } else if device_view.type_id == hex_devices::dyadra::TYPE_ID {
                         dyadra_panel::render_body(view, cx, device, device_view)
                     } else if device_view.type_id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
                         wavetable_panel::render_body(view, cx, device, device_view)

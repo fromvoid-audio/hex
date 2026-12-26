@@ -42,7 +42,7 @@ pub(super) fn create_parameter_control(
     );
     match (descriptor.kind, value) {
         (ParameterKind::Float { .. }, ParameterValue::Float(value)) => {
-            let mut spec = numeric_spec(descriptor, presentation)?;
+            let mut spec = numeric_spec(descriptor, presentation, display_codec)?;
             if let Some(codec) = display_codec {
                 spec = codec.apply(spec);
             }
@@ -506,9 +506,10 @@ pub(super) fn unsupported_parameter(theme: impl theme::ThemeSource, label: &str)
         .child(theme::text(format!("{label} · unsupported")))
 }
 
-pub(in crate::editor::device_panel) fn numeric_spec(
+fn numeric_spec(
     descriptor: ParameterDescriptor,
     presentation: ControlPresentation,
+    codec: Option<numeric_display::NumericDisplayCodec>,
 ) -> Option<NumericSpec> {
     let ParameterKind::Float { min, max, unit } = descriptor.kind else {
         return None;
@@ -520,6 +521,14 @@ pub(in crate::editor::device_panel) fn numeric_spec(
         ParameterValue::Float(default) => default,
         _ => return None,
     };
+    // The program-off sentinel (-1) is one discrete step below program 0,
+    // not the negative half of a bipolar dial.
+    use numeric_display::NumericDisplayCodec::{Integer, MidiProgram};
+    if matches!(codec, Some(Integer | MidiProgram)) {
+        return NumericSpec::new_f32(min, max, default, NumericScale::Linear, 0, None::<&str>)
+            .and_then(NumericSpec::with_integer_values)
+            .ok();
+    }
     let scale = match descriptor.presentation {
         ParameterPresentation::LinearAmplitudeDecibels => NumericScale::LinearAmplitudeDecibels,
         ParameterPresentation::Logarithmic => NumericScale::Logarithmic,
@@ -543,4 +552,44 @@ pub(in crate::editor::device_panel) fn numeric_spec(
         unit.map(|unit| std::sync::Arc::<str>::from(theme::text(unit).as_ref())),
     )
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_devices::external_instrument::{ExternalInstrumentState, parameter};
+    use numeric_display::NumericDisplayCodec::{Integer, MidiProgram};
+
+    #[test]
+    fn hardware_midi_fields_use_the_whole_integer_range_for_drag_step_and_entry() {
+        let state = ExternalInstrumentState::default().encode_state().unwrap();
+        let data = hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, &state)
+            .unwrap();
+        for (id, codec, min, max) in [
+            (parameter::MIDI_CHANNEL, Integer, 1., 16.),
+            (parameter::PROGRAM_CHANGE, MidiProgram, -1., 127.),
+        ] {
+            let descriptor = data
+                .parameters
+                .iter()
+                .find(|p| p.descriptor.id == id)
+                .unwrap()
+                .descriptor;
+            let spec = codec.apply(
+                numeric_spec(descriptor, ControlPresentation::InlineValue, Some(codec)).unwrap(),
+            );
+            assert_eq!(spec.from_normalized(0.).unwrap(), min);
+            assert_eq!(spec.from_normalized(1.).unwrap(), max);
+            assert_eq!(
+                spec.from_normalized(0.5).unwrap(),
+                ((min + max) / 2.).round()
+            );
+            assert_eq!(spec.step(min, 1., true).unwrap(), min + 1.);
+            assert!(spec.parse("2.5").is_err());
+            assert_eq!(
+                spec.parse("off").ok(),
+                (codec == MidiProgram).then_some(-1.)
+            );
+        }
+    }
 }
