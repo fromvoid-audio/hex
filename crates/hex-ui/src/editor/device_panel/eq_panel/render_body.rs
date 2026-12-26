@@ -2,16 +2,18 @@
 
 use super::*;
 
-// Commands and latched settings share text geometry, retaining distinct paint.
-fn text_action_button(
-    theme: impl theme::ThemeSource,
-    id: String,
-    label: &'static str,
-    tooltip: &'static str,
-    role: theme::DeviceActionRole,
-    selected: bool,
-) -> Stateful<Div> {
-    text_button(action_button(theme, id, label, tooltip, role, selected))
+// The shared EQ sidebar has 156 px inside its padding. Keep the band
+// selector and all four value fields on the same pair of column edges.
+const LABEL_WIDTH: f32 = 34.0;
+const VALUE_WIDTH: f32 = 120.0;
+
+fn row() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .w_full()
+        .flex_shrink_0()
 }
 
 pub(super) fn text_segment_button(
@@ -19,20 +21,19 @@ pub(super) fn text_segment_button(
     id: String,
     label: &'static str,
     tooltip: &'static str,
-    role: theme::DeviceActionRole,
     selected: bool,
 ) -> Stateful<Div> {
-    text_button(segment_button(theme, id, label, tooltip, role, selected))
-}
-
-fn text_button(surface: Stateful<Div>) -> Stateful<Div> {
-    surface
-        .w_auto()
-        .min_w(px(hex_widgets::DEVICE_HEADER_ACTION_SIZE))
-        .px(px(3.0))
-        .text_size(px(8.0))
-        .line_height(px(10.0))
-        .whitespace_nowrap()
+    button_details(
+        hex_widgets::device_segment(
+            theme::text(label),
+            theme::device_segment_style(theme, selected),
+        ),
+        id,
+        tooltip,
+    )
+    .h(px(15.))
+    .line_height(px(10.))
+    .whitespace_nowrap()
 }
 
 /// Per-node policies for EQ bands: every displayed band remains selectable for
@@ -83,6 +84,7 @@ pub(in crate::editor::device_panel) fn render_body(
             let mut graph =
                 ResponseGraph::new(cx, format!("eq-response-{}", device.value()), style);
             graph.set_circular_nodes(true, cx);
+            graph.set_center_fill(true, cx);
             graph.set_editable(true, cx);
             graph.set_tab_navigation(true, cx);
             graph.set_creation_enabled(true);
@@ -185,10 +187,17 @@ pub(in crate::editor::device_panel) fn render_body(
         .map(|creation| &creation.state)
         .unwrap_or(&state)
         .clone();
-    let selected = panel.selected.filter(|id| displayed.node(*id).is_ok());
+    let selected_band = displayed
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(_, node)| Some(node.id) == panel.selected && node.bank == panel.bank);
+    let selected = selected_band.map(|(_, node)| node.id);
     let show_creation_hint =
         creation_idle && displayed.nodes.len() < eq::MAX_NODES && panel.creation.is_none();
     let grab_peak = panel.grab_peak;
+    let show_input = panel.show_input;
+    let armed = panel.armed;
     let bank = panel.bank;
     let group = panel.group.clone();
     let entity = panel.entity.clone();
@@ -259,184 +268,240 @@ pub(in crate::editor::device_panel) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: canonical.type_id(),
     };
-    let mut toolbar = div()
-        .debug_selector(move || format!("eq-toolbar-{}", device.value()))
-        .flex()
-        .items_center()
-        .gap(px(3.0))
-        .flex_wrap()
-        .content_start()
-        .w_full()
-        .text_size(px(8.0))
-        .line_height(px(10.0))
-        .flex_shrink_0();
-    toolbar = toolbar.child(control(
-        view,
-        cx,
-        device,
-        identity,
-        device_view,
-        eq::MODE,
-        "mode",
-    ));
-    toolbar = toolbar.child(control(
-        view,
-        cx,
-        device,
-        identity,
-        device_view,
-        eq::OUTPUT_GAIN,
-        "out",
-    ));
-    for (index, label) in ["st", "l", "r", "m", "s"].into_iter().enumerate() {
-        toolbar = toolbar.child(
+    let global = row()
+        .gap(px(4.))
+        .child(control(
+            view,
+            cx,
+            device,
+            identity,
+            device_view,
+            eq::MODE,
+            "mode",
+        ))
+        .child(control(
+            view,
+            cx,
+            device,
+            identity,
+            device_view,
+            eq::OUTPUT_GAIN,
+            "out",
+        ));
+
+    let mut channels = row();
+    for (index, (label, width)) in [
+        ("stereo", 36.),
+        ("left", 27.),
+        ("right", 32.),
+        ("mid", 25.),
+        ("side", 28.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let channel = index as u8;
+        channels = channels.child(
             text_segment_button(
                 active_theme,
                 format!("eq-bank-{}-{index}", device.value()),
                 label,
-                "select authored channel bank",
-                theme::DeviceActionRole::Normal,
-                index as u8 == bank,
+                "choose which bands to view and edit",
+                channel == bank,
             )
+            .w(px(width))
             .on_click(cx.listener(move |view, _, _, cx| {
                 if finalize_controls(view, cx)
-                    && let Some(p) = view.device_panel.eq_panels.get_mut(&device)
+                    && let Some(panel) = view.device_panel.eq_panels.get_mut(&device)
                 {
-                    p.bank = index as u8;
-                    p.group.clear();
+                    if panel.bank != channel {
+                        // Never leave an edit or removal target on a hidden band.
+                        panel.selected = None;
+                        panel.bank = channel;
+                    }
+                    panel.group.clear();
                 }
                 cx.notify();
             })),
         );
     }
-    toolbar = toolbar.child(theme::text(format!("{} / 64", state.nodes.len())));
-    toolbar = {
-        let control = spectrum::toggle(view, cx, device, owner, canonical.type_id());
-        toolbar.child(control)
-    };
-    let show_input = view
-        .device_panel
-        .eq_panels
-        .get(&device)
-        .is_some_and(|panel| panel.show_input);
-    toolbar = toolbar.child(
-        text_segment_button(
-            active_theme,
-            format!("eq-spectrum-input-{}", device.value()),
-            "input",
-            "show actual pre-eq input spectrum; output stays visible",
-            theme::DeviceActionRole::Normal,
-            show_input,
+
+    let analyzer = row()
+        .child(spectrum::toggle(view, cx, device, owner, canonical.type_id()).w(px(54.)))
+        .child(
+            text_segment_button(
+                active_theme,
+                format!("eq-spectrum-input-{}", device.value()),
+                "input",
+                "overlay the input spectrum on the output",
+                show_input,
+            )
+            .w(px(40.))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+                    panel.show_input = !panel.show_input;
+                }
+                cx.notify();
+            })),
         )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-                panel.show_input = !panel.show_input;
-            }
-            cx.notify();
-        })),
-    );
-    let armed = view
-        .device_panel
-        .eq_panels
-        .get(&device)
-        .is_some_and(|p| p.armed);
-    toolbar = toolbar.child(
-        text_segment_button(
-            active_theme,
-            format!("eq-audition-{}", device.value()),
-            "listen",
-            "hold a node to audition its filter",
-            theme::DeviceActionRole::Normal,
-            armed,
-        )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-                panel.armed = !panel.armed;
-            }
-            if let Some(audio) = view.audio.as_mut() {
-                let _ = audio.control.audition_cancel();
-            }
-            cx.notify();
-        })),
-    );
-    toolbar = toolbar.child(
-        text_segment_button(
-            active_theme,
-            format!("eq-grab-peak-{}", device.value()),
-            "grab peak",
-            "hover over the peak spectrum, then pull a highlighted peak down",
-            theme::DeviceActionRole::Normal,
-            grab_peak,
-        )
-        .on_click(cx.listener(move |view, _, _, cx| {
-            if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-                panel.grab_peak = !panel.grab_peak;
-            }
-            cx.notify();
-        })),
-    );
-    let mut bottom = div()
-        .debug_selector(move || format!("eq-footer-{}", device.value()))
+        .child(
+            text_segment_button(
+                active_theme,
+                format!("eq-grab-peak-{}", device.value()),
+                "grab peak",
+                "hover over the spectrum, then pull a highlighted peak down",
+                grab_peak,
+            )
+            .w(px(58.))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+                    panel.grab_peak = !panel.grab_peak;
+                }
+                cx.notify();
+            })),
+        );
+    let toolbar = div()
+        .debug_selector(move || format!("eq-toolbar-{}", device.value()))
         .flex()
-        .items_center()
-        .gap(px(2.0))
-        .flex_wrap()
-        .content_start()
-        .w_full()
-        .flex_shrink_0();
-    let mut actions = div().flex().items_center().gap(px(2.0)).h(px(14.0));
-    if let Some(id) = selected {
+        .flex_col()
+        .gap(px(3.))
+        .child(global)
+        .child(channels)
+        .child(analyzer);
+
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Control);
+    let mut band = div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(hex_widgets::device_divider(style).w_full().h(px(1.)));
+    if let Some((index, node)) = selected_band {
+        let id = node.id;
+        let removed = if group.len() > 1 { group } else { vec![id] };
+        let remove_label = if removed.len() > 1 {
+            theme::text(format!("remove {}", removed.len()))
+        } else {
+            theme::text("remove")
+        };
+        let heading = row()
+            .justify_between()
+            .child(
+                row()
+                    .debug_selector(move || format!("eq-band-{}", device.value()))
+                    .w_auto()
+                    .gap(px(5.))
+                    .child(hex_widgets::device_identity_marker(if node.enabled {
+                        style.accent
+                    } else {
+                        style.muted
+                    }))
+                    .child(theme::text(format!("band {}", index + 1))),
+            )
+            .child(
+                button_details(
+                    hex_widgets::device_action(
+                        remove_label,
+                        theme::device_header_action_style(
+                            active_theme,
+                            false,
+                            theme::DeviceActionRole::Normal,
+                        ),
+                    ),
+                    format!("eq-remove-{}", device.value()),
+                    "remove selected bands and their automation",
+                )
+                .w_auto()
+                .h(px(14.))
+                .px(px(4.))
+                .whitespace_nowrap()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    remove_nodes(view, cx, device, removed.clone());
+                })),
+            );
+        band = band.child(heading);
+        let mut parameter_control = |field, label| {
+            let parameter = id.parameter(field).ok()?;
+            Some(control(
+                view,
+                cx,
+                device,
+                identity,
+                device_view,
+                parameter,
+                label,
+            ))
+        };
+        band = band.child(
+            row()
+                .children(parameter_control(NodeParameter::Enabled, "on"))
+                .children(parameter_control(NodeParameter::Kind, "shape")),
+        );
         for (field, label) in [
-            (NodeParameter::Enabled, "on"),
-            (NodeParameter::Kind, "shape"),
             (NodeParameter::Frequency, "freq"),
             (NodeParameter::Gain, "gain"),
             (NodeParameter::Q, "q"),
             (NodeParameter::Slope, "slope"),
         ] {
-            if let Ok(parameter) = id.parameter(field) {
-                bottom = bottom.child(control(
-                    view,
-                    cx,
-                    device,
-                    identity,
-                    device_view,
-                    parameter,
-                    label,
-                ));
-            }
+            band = band.children(parameter_control(field, label));
         }
-        let removed = if group.len() > 1 { group } else { vec![id] };
-        actions = actions.child(
-            text_action_button(
+    } else {
+        band = band.child(
+            div()
+                .debug_selector(move || format!("eq-hint-{}", device.value()))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .pt(px(12.))
+                .child(theme::text("double-click to add a band"))
+                .child(
+                    div()
+                        .text_color(rgb(style.muted))
+                        .child(theme::text(shortcut!("drag the curve or ", cmd, "-drag"))),
+                ),
+        );
+    }
+
+    let footer = row()
+        .debug_selector(move || format!("eq-footer-{}", device.value()))
+        .justify_between()
+        .child(
+            div()
+                .text_color(rgb(style.muted))
+                .child(theme::text(format!(
+                    "{} / {} bands",
+                    displayed.nodes.len(),
+                    eq::MAX_NODES
+                ))),
+        )
+        .child(
+            text_segment_button(
                 active_theme,
-                format!("eq-remove-{}", device.value()),
-                "remove",
-                "remove selected nodes and their automation",
-                theme::DeviceActionRole::Normal,
-                true,
+                format!("eq-audition-{}", device.value()),
+                "listen",
+                "hold a band to audition its filter",
+                armed,
             )
+            .w(px(58.))
+            .h(px(14.))
             .on_click(cx.listener(move |view, _, _, cx| {
-                remove_nodes(view, cx, device, removed.clone());
+                if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+                    panel.armed = !panel.armed;
+                }
+                if let Some(audio) = view.audio.as_mut() {
+                    let _ = audio.control.audition_cancel();
+                }
+                cx.notify();
             })),
         );
-    } else {
-        bottom = bottom.child(theme::text(shortcut!(
-            "drag curve or double-click to add · ",
-            cmd,
-            "-drag anywhere"
-        )));
-    }
-    let body = bottom;
     let sidebar = crate::device_composition::eq_sidebar(
         format!("eq-sidebar-{}", device.value()),
         div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(6.))
             .child(toolbar)
-            .child(body),
-        actions,
+            .child(band),
+        footer,
     )
     .debug_selector(move || format!("eq-sidebar-{}", device.value()));
     let graph = view.device_overlay_slot_or_inline(entity);
@@ -489,9 +554,13 @@ fn control(
         },
     );
     let row = if numeric {
-        let width = if label == "out" { 58.0 } else { 104.0 };
+        let (caption_width, width) = if id == eq::OUTPUT_GAIN {
+            (18., 60.)
+        } else {
+            (LABEL_WIDTH, VALUE_WIDTH)
+        };
         let mut caption = div()
-            .w(px(if label == "out" { 18.0 } else { 32.0 }))
+            .w(px(caption_width))
             .flex_shrink_0()
             .text_size(px(8.0))
             .child(theme::text(label));
@@ -518,42 +587,23 @@ fn control(
             }
         }
         let control = control.w(px(width)).flex_shrink_0();
-        div()
-            .flex()
-            .items_center()
+        row()
             .h(px(16.0))
-            .w(px(if label == "out" { 78.0 } else { 140.0 }))
-            .gap(px(2.0))
+            .w(px(caption_width + 2. + width))
             .child(caption)
             .child(control)
+    } else if label == "slope" {
+        row()
+            .h(px(14.))
+            .child(div().w(px(LABEL_WIDTH)).child(theme::text(label)))
+            .child(control.w(px(VALUE_WIDTH)))
     } else {
-        let width = if label == "mode" {
-            72.0
-        } else if label == "shape" {
-            120.0
-        } else if label == "on" {
-            14.0
-        } else {
-            140.0
+        let width = match label {
+            "mode" => 72.,
+            "on" => LABEL_WIDTH,
+            _ => VALUE_WIDTH,
         };
-        if label == "slope" {
-            let control = control.w(px(104.0));
-            div()
-                .w(px(width))
-                .h(px(14.0))
-                .flex()
-                .items_center()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .w(px(32.0))
-                        .text_size(px(8.0))
-                        .child(theme::text(label)),
-                )
-                .child(control)
-        } else {
-            control.w(px(width)).h(px(14.0))
-        }
+        control.w(px(width)).h(px(14.))
     };
     row.id(ElementId::Name(
         format!("eq-control-{}-{}", device.value(), id.value()).into(),
