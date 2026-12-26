@@ -506,3 +506,62 @@ fn a_later_loop_pass_replaces_only_what_it_played() {
     // Pass two kept beat 0, cleared beat 1, and removed beat 2. Beat 3 is from pass one.
     assert_eq!(clips, [(beat(0), beat(1)), (beat(3), beat(1))]);
 }
+
+#[test]
+fn an_audio_clip_that_follows_on_is_recorded_where_it_started() {
+    let (dir, mut session, initial_rev, _, audio_track, _, _, _, first) = setup_two_track_session();
+    let add = hex_project::ClipCommand::AddScene {
+        name: "second".into(),
+    };
+    let Created::Scene(scene) = session.editor.execute(Command::from(add)).unwrap() else {
+        panic!("scene")
+    };
+    let follow = hex_project::ClipCommand::SetClipFollowAction {
+        clip: first,
+        action: Some(
+            hex_project::ClipFollowAction::new(1, hex_project::ClipFollowTarget::Next).unwrap(),
+        ),
+    };
+    session.editor.execute(Command::from(follow)).unwrap();
+    let (Created::SessionClip(_), revision) = session
+        .import_session_audio_clip_revision(
+            dir.prepared_wav("next.wav", 6_000, 6_554),
+            audio_track,
+            scene,
+            Some(initial_rev.as_ref()),
+        )
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+
+    let mut live = SessionPlayback::new(revision).unwrap();
+    let mut capture =
+        SessionPerformanceCapture::new(session.project(), start(clock(0), &[audio_track]));
+    live.apply(SessionPlaybackCommand::Play).unwrap();
+    live.render(&mut [[0.0; 2]; 500]).unwrap();
+    live.apply(SessionPlaybackCommand::LaunchClip {
+        clip: first,
+        quantization: LaunchQuantization::Quarter,
+    })
+    .unwrap();
+    live.render(&mut vec![[0.0; 2]; 11_500]).unwrap();
+    collect(&mut capture, &mut live);
+    assert!(capture.observe(clock(12_000)));
+
+    let take = capture.resolve(session.project()).unwrap();
+    session.editor.execute(take.command()).unwrap();
+    let placed: Vec<_> = session
+        .project()
+        .track(audio_track)
+        .unwrap()
+        .clips()
+        .iter()
+        .map(|clip| (clip.start(), clip.duration()))
+        .collect();
+    // The arrangement clip around the take, then one pass of the first clip.
+    assert_eq!(
+        placed,
+        [(0, 4_000), (4_000, 4_000), (8_000, 4_000), (12_000, 4_000)]
+    );
+}

@@ -223,3 +223,23 @@ fn a_jam_over_arrangement_clips_waits_for_a_choice(cx: &mut TestAppContext) {
     }
     jam.close();
 }
+
+#[gpui::test]
+fn a_canceled_jam_changes_nothing(cx: &mut TestAppContext) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    let before = jam.project();
+    jam.press("session-jam-record");
+    jam.command(PlaybackCommand::Play);
+    jam.launch(jam.clips[1]);
+    jam.run_until("beat 1", |seen| {
+        seen.playing && seen.performance_frame > BEAT + BEAT / 2
+    });
+    jam.press("session-jam-discard");
+    assert_eq!(jam.status(), "jam recording discarded");
+    jam.command(PlaybackCommand::Stop);
+    jam.run_until("the stop", |seen| !seen.playing);
+    assert_eq!(jam.project(), before);
+    assert!(jam.visual.debug_bounds("session-jam-discard").is_none());
+    jam.close();
+}

@@ -1,7 +1,7 @@
 //! Write what a Console performance played into the Arrangement as one edit.
 
 use crate::{
-    AudioClipEdit, AudioDomainClock, AudioViewMode, AudioViewPlacement, BeatTime, Clip, ClipFade,
+    AudioClipEdit, AudioDomainClock, AudioViewMode, AudioViewPlacement, BeatTime, Clip,
     ClipGroupContent, ClipGroupPreview, ClipId, Created, Invalid, MidiClip, Project,
     SessionAudioClip, SessionMidiClip, TempoMap, TrackId, console_to_arrangement::audio_placement,
 };

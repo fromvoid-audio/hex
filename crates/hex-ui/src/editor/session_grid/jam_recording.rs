@@ -1,8 +1,7 @@
 //! Record launches and stops from the console into the arrangement.
-use super::super::*;
+use super::*;
 use hex_audio::prepared::{
-    SESSION_ROUTE_CAPACITY, SessionRouteEntry, SessionRouteOwner, SessionRouteSnapshot, Status,
-    TransportObservation,
+    SessionRouteEntry, SessionRouteOwner, SessionRouteSnapshot, Status, TransportObservation,
 };
 use hex_engine::AppliedSessionRouteTarget;
 use hex_project::{BeatTime, Project, TrackId, grid_beat_at_frame};
@@ -157,19 +156,7 @@ impl EditorView {
                     )
                     .debug_selector(|| "session-jam-replace".into()),
                 )
-                .child(
-                    self.session_icon(
-                        theme,
-                        "×",
-                        "discard the recorded jam",
-                        "session-jam-discard",
-                        cx.listener(|view, _, _, cx| {
-                            view.discard_jam_recording();
-                            cx.notify();
-                        }),
-                    )
-                    .debug_selector(|| "session-jam-discard".into()),
-                );
+                .child(self.discard_jam_button(theme, cx));
         }
         let recording = self.session_grid.jam.is_recording();
         row.child(
@@ -188,10 +175,33 @@ impl EditorView {
                 }),
             )
             .when(recording, |button| {
-                button.text_color(rgb(theme.color(theme::PaletteRole::Recording)))
+                button.text_color(rgb(theme
+                    .active_theme()
+                    .color(theme::PaletteRole::Recording)))
             })
             .debug_selector(|| "session-jam-record".into()),
         )
+        .when(recording, |row| {
+            row.child(self.discard_jam_button(theme, cx))
+        })
+    }
+
+    fn discard_jam_button(
+        &self,
+        theme: impl theme::ThemeSource + Copy,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        self.session_icon(
+            theme,
+            "×",
+            "discard the recorded jam",
+            "session-jam-discard",
+            cx.listener(|view, _, _, cx| {
+                view.discard_jam_recording();
+                cx.notify();
+            }),
+        )
+        .debug_selector(|| "session-jam-discard".into())
     }
 
     /// Start, or finish the running recording.
