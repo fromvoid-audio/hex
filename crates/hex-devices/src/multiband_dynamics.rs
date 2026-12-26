@@ -16,16 +16,21 @@
 //!   silence never blows up) for levels below `below_thresh`.
 //! - Per-band **Attack**, **Release** (scaled by global **Time**), and **Gain**,
 //!   plus global **Amount** (`0..1` dynamics depth) and **Output Gain**.
+//! - Solo auditions the union of soloed bands. Mute always silences its band.
+//!   Disabling processing passes the crossover output without dynamics or trim.
 //!
 //! Zero algorithmic latency (`0` frames), fixed-inline `Copy` runtime with zero
 //! callback heap allocations, full sample-rate parameter automation, smoothed
 //! bypass, and finite quiescent tail.
 //!
 //! # Saved-State Compatibility
-//! - **Version 1 (current)**: 27 little-endian 32-bit words (108 bytes) in
+//! - **Version 1**: 27 little-endian 32-bit words (108 bytes) in
 //!   descriptor order (`freq_low`, `freq_high`, `detector`, `amount`, `time`,
 //!   `output_gain`, followed by 7 parameters each for `low`, `mid`, `high`).
-//! - Newer (`> 1`), zero, or malformed payloads are refused explicitly without
+//! - **Version 2 (current)**: retains those words, then appends enabled, solo
+//!   and mute for low, mid and high as nine little-endian 0/1 words. Version 1
+//!   migrates in memory with all bands enabled and no solos or mutes.
+//! - Newer (`> 2`), zero, or malformed payloads are refused explicitly without
 //!   mutating or discarding project data.
 
 mod crossover;
@@ -45,8 +50,9 @@ pub use runtime::MultibandDynamicsRuntime;
 
 pub const MULTIBAND_DYNAMICS_TYPE_ID: DeviceTypeId =
     DeviceTypeId::from_static("hex.multiband_dynamics");
-pub const MULTIBAND_DYNAMICS_STATE_VERSION: u32 = 1;
-const STATE_WORDS: usize = 27;
+pub const MULTIBAND_DYNAMICS_STATE_VERSION: u32 = 2;
+const V1_WORDS: usize = 27;
+const STATE_WORDS: usize = V1_WORDS + 9;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
 const SMOOTHING_MS: f64 = 5.0;
 const RMS_WINDOW_SECONDS: f64 = 0.010;
@@ -89,4 +95,14 @@ pub mod parameter {
     pub const HIGH_ATTACK: ParameterId = ParameterId::from_static(25);
     pub const HIGH_RELEASE: ParameterId = ParameterId::from_static(26);
     pub const HIGH_GAIN: ParameterId = ParameterId::from_static(27);
+
+    pub const LOW_ENABLED: ParameterId = ParameterId::from_static(28);
+    pub const LOW_SOLO: ParameterId = ParameterId::from_static(29);
+    pub const LOW_MUTE: ParameterId = ParameterId::from_static(30);
+    pub const MID_ENABLED: ParameterId = ParameterId::from_static(31);
+    pub const MID_SOLO: ParameterId = ParameterId::from_static(32);
+    pub const MID_MUTE: ParameterId = ParameterId::from_static(33);
+    pub const HIGH_ENABLED: ParameterId = ParameterId::from_static(34);
+    pub const HIGH_SOLO: ParameterId = ParameterId::from_static(35);
+    pub const HIGH_MUTE: ParameterId = ParameterId::from_static(36);
 }

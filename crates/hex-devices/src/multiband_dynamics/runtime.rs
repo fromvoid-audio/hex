@@ -7,10 +7,37 @@ use super::{
     },
     settings::{BINDINGS, Settings},
 };
-use hex_dsp::OnePoleSmoother;
+use hex_dsp::{LinearRamp, OnePoleSmoother};
 use hex_lattice::{BandReading, DeviceMeter, NativeProcessorRuntime, StereoFrame};
 use hex_lattice_contract::{DeviceContractError, ParameterId};
 use std::any::Any;
+
+// Keep the detector and crossover running while auditioning. A double click,
+// automation step or graph handoff can reverse either fade partway through.
+#[derive(Clone, Copy, Debug)]
+struct BandMix {
+    audible: LinearRamp,
+    wet: LinearRamp,
+}
+
+impl BandMix {
+    fn for_settings(settings: &Settings) -> [Self; 3] {
+        let solo = settings.bands.iter().any(|b| b.solo);
+        settings.bands.map(|b| Self {
+            audible: LinearRamp::settled(if !b.mute && (!solo || b.solo) { 1. } else { 0. }),
+            wet: LinearRamp::settled(if b.enabled { 1. } else { 0. }),
+        })
+    }
+
+    fn approach(&mut self, next: Self, frames: u32) {
+        if self.audible.target() != next.audible.target() {
+            self.audible.retarget(next.audible.target(), frames);
+        }
+        if self.wet.target() != next.wet.target() {
+            self.wet.retarget(next.wet.target(), frames);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct MultibandDynamicsRuntime {
@@ -22,6 +49,7 @@ pub struct MultibandDynamicsRuntime {
     amount: OnePoleSmoother,
     output_gain: OnePoleSmoother,
     band_gains: [OnePoleSmoother; 3],
+    mix: [BandMix; 3],
     crossover: Lr4Crossover,
     channels: [CrossoverChannelState; 2],
     bands: [BandDetectorState; 3],
@@ -59,6 +87,7 @@ impl MultibandDynamicsRuntime {
             amount: base.amount,
             output_gain: base.output_gain,
             band_gains: base.band_gains,
+            mix: BandMix::for_settings(&base.settings),
             crossover: base.crossover,
             channels,
             bands,
@@ -70,9 +99,20 @@ impl MultibandDynamicsRuntime {
         }
     }
 
+    fn update_mix(&mut self) {
+        for (mix, target) in self
+            .mix
+            .iter_mut()
+            .zip(BandMix::for_settings(&self.current))
+        {
+            mix.approach(target, self.base.switch_frames);
+        }
+    }
+
     fn apply_targets(&mut self, next: Settings) {
         let prev = self.current;
         self.current = next;
+        self.update_mix();
         let time_changed = next.time.to_bits() != prev.time.to_bits();
         let time_scale = f64::from(next.time).clamp(0.1, 10.0);
         for b in 0..3 {
@@ -99,7 +139,7 @@ impl MultibandDynamicsRuntime {
     }
 
     #[inline(always)]
-    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
+    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool, apply_switches: bool) {
         let freq_moving = !self.freq_low.is_settled() || !self.freq_high.is_settled();
         let freq_low = self.freq_low.advance();
         let freq_high = self.freq_high.advance();
@@ -169,24 +209,37 @@ impl MultibandDynamicsRuntime {
                 let c = if attacking { attack_c } else { release_c };
                 det.gain_db = c * det.gain_db + (1.0 - c) * target_db;
             }
-            // Capture the applied envelope at this very sample, before band
-            // trim, even at unity ratio. Only commit touches the shared meter.
+            let (audible, wet) = if apply_switches {
+                (self.mix[b].audible.advance(), self.mix[b].wet.advance())
+            } else {
+                (1., 1.)
+            };
+            if audible == 0. {
+                continue;
+            }
+            // Report the applied envelope before trim, excluding the audition fade.
+            let applied_db = det.gain_db * wet;
             if !bypassed && level as f32 >= self.readings[b].level {
                 self.readings[b] = BandReading {
                     level: level as f32,
-                    gain_db: det.gain_db as f32,
+                    gain_db: applied_db as f32,
                 };
             }
-            let dyn_linear = if det.gain_db == 0.0 {
+            let dyn_linear = if applied_db == 0.0 {
                 1.0
-            } else if det.gain_db == self.band_gain_cache[b].0 {
+            } else if applied_db == self.band_gain_cache[b].0 {
                 self.band_gain_cache[b].1
             } else {
-                let lin = db_to_linear(det.gain_db);
-                self.band_gain_cache[b] = (det.gain_db, lin);
+                let lin = db_to_linear(applied_db);
+                self.band_gain_cache[b] = (applied_db, lin);
                 lin
             };
-            let linear = dyn_linear * band_out_gains[b];
+            let trim = if wet == 1. {
+                band_out_gains[b]
+            } else {
+                1. + wet * (band_out_gains[b] - 1.)
+            };
+            let linear = dyn_linear * trim * audible;
             sum_l += bl * linear;
             sum_r += br * linear;
         }
@@ -217,19 +270,36 @@ impl MultibandDynamicsRuntime {
         if frames.is_empty() {
             return;
         }
+        let settled = self
+            .mix
+            .iter()
+            .all(|m| m.wet.is_settled() && m.audible.is_settled());
         if self.quiescent
             && self.freq_low.is_settled()
             && self.freq_high.is_settled()
             && self.amount.is_settled()
             && self.output_gain.is_settled()
             && self.band_gains.iter().all(|s| s.is_settled())
+            && settled
             && frames.iter().all(|&f| f == [0.0; 2])
         {
             return;
         }
         self.quiescent = false;
-        for frame in frames {
-            self.process_frame(frame, bypassed);
+        // Keep six ramp reads and the audition math out of the usual signal path.
+        if settled
+            && self
+                .mix
+                .iter()
+                .all(|m| m.wet.value() == 1. && m.audible.value() == 1.)
+        {
+            for frame in frames {
+                self.process_frame(frame, bypassed, false);
+            }
+        } else {
+            for frame in frames {
+                self.process_frame(frame, bypassed, true);
+            }
         }
         self.flush_block_state();
     }
@@ -263,7 +333,7 @@ impl MultibandDynamicsRuntime {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
             }
-            self.process_frame(frame, bypassed);
+            self.process_frame(frame, bypassed, true);
         }
         self.flush_block_state();
         Ok(())
@@ -301,6 +371,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         self.amount = self.base.amount;
         self.output_gain = self.base.output_gain;
         self.band_gains = self.base.band_gains;
+        self.mix = BandMix::for_settings(&self.current);
         self.crossover = self.base.crossover;
         self.channels = [CrossoverChannelState::default(); 2];
         self.bands = [BandDetectorState::default(); 3];
@@ -326,6 +397,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         };
         self.channels = previous.channels;
         self.bands = previous.bands;
+        self.mix = previous.mix;
         self.readings = Default::default();
         self.silent_frames = previous.silent_frames;
         self.quiescent = previous.quiescent;
@@ -354,6 +426,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
                 dst.set_target(src.target());
             }
         }
+        self.update_mix();
     }
     fn as_any(&self) -> &dyn Any {
         self
