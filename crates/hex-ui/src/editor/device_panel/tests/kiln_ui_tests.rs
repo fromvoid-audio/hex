@@ -225,17 +225,26 @@ fn kiln_routing_switches_the_signal_path_and_keeps_stage_edits(cx: &mut TestAppC
         actor_native_effect_fixture(hex_devices::kiln::KILN_TYPE_ID);
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1440.), px(900.)));
+    // The fixture puts an instrument before Kiln. Keep C's mute in the viewport.
+    visual.simulate_resize(size(px(2200.), px(900.)));
     visual.run_until_parked();
     let id = device.value();
     let routing = hex_lattice_contract::ParameterId::from_static(1);
     let mute = hex_lattice_contract::ParameterId::from_static(45);
+    let check_edit = |cx: &mut TestAppContext, parameter, expected| {
+        pump_until(&editor, cx, |view| {
+            view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+        });
+        editor.read_with(cx, |view, _| {
+            assert_eq!(
+                parameter_value(view.state.as_ref().unwrap(), track, device, parameter),
+                expected
+            );
+        });
+    };
     press(&mut visual, format!("kiln-filter-{id}"));
     press(&mut visual, format!("device-{id}-parameter-45"));
-    pump_until(&editor, cx, |view| {
-        parameter_value(view.state.as_ref().unwrap(), track, device, mute)
-            == ParameterValue::Bool(true)
-    });
+    check_edit(cx, mute, ParameterValue::Bool(true));
     visual.run_until_parked();
     for (mode, role) in [
         (1, "last"),
@@ -249,10 +258,7 @@ fn kiln_routing_switches_the_signal_path_and_keeps_stage_edits(cx: &mut TestAppC
             &mut visual,
             format!("device-{id}-parameter-1-option-{mode}"),
         );
-        pump_until(&editor, cx, |view| {
-            parameter_value(view.state.as_ref().unwrap(), track, device, routing)
-                == ParameterValue::Choice(mode)
-        });
+        check_edit(cx, routing, ParameterValue::Choice(mode));
         visual.run_until_parked();
         let mut bounds = |key: String| visual.debug_bounds(Box::leak(key.into_boxed_str()));
         let stage = if mode == 5 { "a" } else { "c" };
@@ -284,10 +290,7 @@ fn kiln_routing_switches_the_signal_path_and_keeps_stage_edits(cx: &mut TestAppC
         );
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
-    pump_until(&editor, cx, |view| {
-        parameter_value(view.state.as_ref().unwrap(), track, device, routing)
-            == ParameterValue::Choice(5)
-    });
+    check_edit(cx, routing, ParameterValue::Choice(5));
 }
 
 #[gpui::test]
