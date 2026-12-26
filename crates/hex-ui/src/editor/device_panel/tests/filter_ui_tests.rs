@@ -162,6 +162,12 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
         };
         assert!(contained(scope), "{name} {scope:?} outside {body:?}");
         let mut occupied = vec![scope];
+        if kind == hex_devices::redux::REDUX_TYPE_ID {
+            let wave = bounds(format!("crush-preview-{device}"));
+            assert!(contained(wave) && !wave.intersects(&scope));
+            assert!(wave.size.width >= px(200.) && wave.size.height >= px(72.));
+            occupied.push(wave);
+        }
         if kind == hex_devices::drum_bus::TYPE_ID {
             editor.read_with(cx, |view, app| {
                 for (id, expected) in [
@@ -390,6 +396,12 @@ fn crush_readouts_and_filter_switches_follow_their_own_parameters(cx: &mut TestA
                 && bool_value(state, track, device, POST_FILTER) == post
         });
     }
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        let state = view.state.as_ref().unwrap();
+        bool_value(state, track, device, PRE_FILTER)
+            && bool_value(state, track, device, POST_FILTER)
+    });
 }
 
 #[gpui::test]

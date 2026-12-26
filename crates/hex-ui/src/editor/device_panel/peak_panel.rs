@@ -4,6 +4,7 @@ use super::*;
 use hex_lattice_contract::DeviceTypeId;
 use hex_widgets::CurvePlotGrid;
 
+mod crush;
 mod drum_bus;
 mod tone;
 
@@ -14,6 +15,8 @@ pub(super) fn width(kind: DeviceTypeId) -> f32 {
         drum_bus::WIDTH
     } else if hex_devices::effect_panel_type(kind) == hex_devices::eq_three::EQ_THREE_TYPE_ID {
         420.
+    } else if hex_devices::effect_panel_type(kind) == hex_devices::redux::REDUX_TYPE_ID {
+        408.
     } else {
         WIDTH
     }
