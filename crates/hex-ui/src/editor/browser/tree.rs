@@ -216,7 +216,10 @@ impl EditorView {
         self.browser.tree.refresh();
         if matches!(
             self.browser.section,
-            BrowserSection::Place(_) | BrowserSection::Projects | BrowserSection::All
+            BrowserSection::Place(_)
+                | BrowserSection::Projects
+                | BrowserSection::All
+                | BrowserSection::Instruments
         ) {
             self.request_browser_scan(self.browser.directory.clone(), cx);
         }

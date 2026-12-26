@@ -365,3 +365,46 @@ fn automation_fast_paths_bypass_silence_wakeup_and_history_copy() {
     copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
     assert_eq!(a, b);
 }
+
+#[test]
+fn preview_exposes_real_holds_and_the_unprocessed_reference() {
+    let patch = |state: &NativeDeviceState, id, value| {
+        REDUX_DEFINITION.patch_parameter(state, id, value).unwrap()
+    };
+    let base = REDUX_DEFINITION.default_state().unwrap();
+    let slow = patch(&base, parameter::RATE, ParameterValue::Float(6_000.));
+    let wet = preview(&slow, 48_000).unwrap();
+    for held in wet.output.chunks_exact(8) {
+        assert!(held.iter().all(|&sample| sample == held[0]));
+    }
+    assert!(wet.output.windows(2).any(|p| p[0] != p[1]));
+    let dry = preview(
+        &patch(&slow, parameter::DRY_WET, ParameterValue::Float(0.)),
+        48_000,
+    )
+    .unwrap();
+    assert_eq!(dry.input, dry.output);
+    assert_eq!(dry.input, wet.input);
+    assert!(preview(&base, 0).is_err());
+    let very_slow = patch(&base, parameter::RATE, ParameterValue::Float(20.));
+    let expanded = preview(&very_slow, 48_000).unwrap();
+    assert_eq!(expanded.span_ms, 64.);
+    assert_eq!(expanded.with_state(&base).unwrap().span_ms, 64.);
+    assert_eq!(wet.with_state(&very_slow).unwrap().span_ms, 1.);
+    let coarse = patch(&slow, parameter::BITS, ParameterValue::Float(3.5));
+    let reduced = preview(&coarse, 48_000).unwrap();
+    assert_ne!(wet.output, reduced.output);
+    for (id, value) in [
+        (parameter::PRE_FILTER, ParameterValue::Bool(true)),
+        (parameter::POST_FILTER, ParameterValue::Bool(true)),
+        (parameter::SHAPE, ParameterValue::Float(0.9)),
+        (parameter::JITTER, ParameterValue::Float(1.)),
+    ] {
+        let state = patch(&coarse, id, value);
+        let result = preview(&state, 48_000).unwrap();
+        assert_eq!(result.input, reduced.input);
+        assert!(result.output.iter().all(|x| x.is_finite()));
+        assert_ne!(result.output, reduced.output, "{id:?}");
+        assert_eq!(result.output, preview(&state, 48_000).unwrap().output);
+    }
+}

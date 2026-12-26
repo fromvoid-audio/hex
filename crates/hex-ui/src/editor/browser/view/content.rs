@@ -10,6 +10,7 @@ impl EditorView {
     ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
         self.browser.scrollbar.begin_render();
+        self.browser.library_targets.clear();
         if !self.browser.open {
             let rail = div()
                 .w(px(COLLAPSED_WIDTH))
@@ -88,7 +89,10 @@ impl EditorView {
             }
         }
         let entries = self.browser_visible_entries(cx);
-        let devices = if matches!(section, BrowserSection::All | BrowserSection::Collection(_)) {
+        let devices = if matches!(
+            section,
+            BrowserSection::All | BrowserSection::Instruments | BrowserSection::Collection(_)
+        ) {
             self.browser_visible_devices(cx)
         } else {
             Vec::new()
@@ -376,8 +380,7 @@ impl EditorView {
                     .cloned();
                 match catalog_error {
                     None => {
-                        let entries = self.browser_visible_devices(cx);
-                        if entries.is_empty() {
+                        if row_count == 0 {
                             panel = panel.child(
                                 div()
                                     .flex_1()
@@ -389,28 +392,7 @@ impl EditorView {
                                     .child(theme::text("no matching devices")),
                             );
                         } else {
-                            let count = entries.len();
-                            let list = uniform_list(
-                                "native-device-browser-entries",
-                                count,
-                                cx.processor(
-                                    move |view, range: std::ops::Range<usize>, _window, cx| {
-                                        range
-                                            .filter_map(|index| {
-                                                entries.get(index).cloned().map(|(class, entry)| {
-                                                    view.browser_device_row(index, class, entry, cx)
-                                                })
-                                            })
-                                            .collect()
-                                    },
-                                ),
-                            )
-                            .h_full()
-                            .min_h_0()
-                            .w_full()
-                            .track_scroll(self.browser.scroll.clone())
-                            .flex_1();
-                            panel = panel.child(self.browser_results(list, count, cx));
+                            panel = panel.child(self.browser_results(rows, row_count, cx));
                         }
                     }
                     Some(error) => {
@@ -570,9 +552,14 @@ impl EditorView {
                 if let BrowserSection::Place(place) = &self.browser.section
                     && !self.browser_place_unavailable()
                     && !self.browser_place_missing(place)
-                    && self.device_panel.active_native_drag.is_some()
                 {
-                    Self::file_drop_target(files, self.browser.directory.clone(), cx)
+                    if self.device_panel.active_native_drag.is_some() {
+                        self.file_drop_target(files, self.browser.directory.clone(), cx)
+                    } else {
+                        self.library_drop_target(files, self.browser.directory.clone(), cx)
+                    }
+                } else if self.browser.section == BrowserSection::Instruments {
+                    self.library_drop_target(files, self.library_folder(), cx)
                 } else {
                     files
                 }
