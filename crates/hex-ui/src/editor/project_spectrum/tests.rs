@@ -1575,3 +1575,9 @@ fn terrain_switch_has_equal_panes_and_restores_the_original_plot(cx: &mut TestAp
         assert!(view.pending_requests.is_empty());
     });
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn replacing_a_terrain_image_preserves_in_flight_textures() {
+    TestAppContext::verify_image_retirement().expect("offscreen image retirement");
+}

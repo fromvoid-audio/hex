@@ -1,6 +1,6 @@
 use crate::{
     AtlasKey, AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, PlatformAtlas,
-    Point, Size, platform::AtlasTextureList,
+    Point, Scene, Size, platform::AtlasTextureList,
 };
 use anyhow::Result;
 use blade_graphics as gpu;
@@ -25,6 +25,9 @@ struct BladeAtlasState {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
     initializations: Vec<AtlasTextureId>,
     uploads: Vec<PendingUpload>,
+    // Empty pages stay addressable for queued uploads and replayed scenes.
+    retired: Vec<AtlasTextureId>,
+    reclaimable: Vec<AtlasTextureId>,
 }
 
 #[cfg(gles)]
@@ -54,6 +57,8 @@ impl BladeAtlas {
             tiles_by_key: Default::default(),
             initializations: Vec::new(),
             uploads: Vec::new(),
+            retired: Vec::new(),
+            reclaimable: Vec::new(),
         }))
     }
 
@@ -61,14 +66,18 @@ impl BladeAtlas {
         self.0.lock().destroy();
     }
 
-    pub fn before_frame(&self, gpu_encoder: &mut gpu::CommandEncoder) {
+    pub fn before_frame(&self, gpu_encoder: &mut gpu::CommandEncoder, scene: &Scene) {
         let mut lock = self.0.lock();
+        lock.prepare_retirement(scene);
         lock.flush(gpu_encoder);
     }
 
+    /// The previous submission must have finished. The new submission may
+    /// still be reading any page that was used by this scene or its uploads.
     pub fn after_frame(&self, sync_point: &gpu::SyncPoint) {
         let mut lock = self.0.lock();
         lock.upload_belt.flush(sync_point);
+        lock.reclaim_pages();
     }
 
     pub fn get_texture_info(&self, id: AtlasTextureId) -> BladeTextureInfo {
@@ -108,25 +117,48 @@ impl PlatformAtlas for BladeAtlas {
             return;
         };
 
-        let Some(texture_slot) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
+        let Some(Some(texture)) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
             return;
         };
-
-        if let Some(mut texture) = texture_slot.take() {
-            texture.decrement_ref_count();
-            if texture.is_unreferenced() {
-                lock.storage[id.kind]
-                    .free_list
-                    .push(texture.id.index as usize);
-                texture.destroy(&lock.gpu);
-            } else {
-                *texture_slot = Some(texture);
-            }
+        texture.decrement_ref_count();
+        if texture.is_unreferenced() {
+            lock.retired.push(id);
         }
     }
 }
 
 impl BladeAtlasState {
+    fn prepare_retirement(&mut self, scene: &Scene) {
+        self.retired.retain(|&id| {
+            let drawn = match id.kind {
+                AtlasTextureKind::Polychrome => scene
+                    .polychrome_sprites
+                    .iter()
+                    .any(|s| s.tile.texture_id == id),
+                AtlasTextureKind::Monochrome => scene
+                    .monochrome_sprites
+                    .iter()
+                    .any(|s| s.tile.texture_id == id),
+            };
+            if drawn || self.uploads.iter().any(|upload| upload.id == id) {
+                return true;
+            }
+            self.reclaimable.push(id);
+            false
+        });
+    }
+
+    fn reclaim_pages(&mut self) {
+        for id in self.reclaimable.drain(..) {
+            let textures = &mut self.storage[id.kind];
+            let index = id.index as usize;
+            if let Some(mut texture) = textures.textures[index].take() {
+                texture.destroy(&self.gpu);
+                textures.free_list.push(index);
+            }
+        }
+    }
+
     fn allocate(&mut self, size: Size<DevicePixels>, texture_kind: AtlasTextureKind) -> AtlasTile {
         {
             let textures = &mut self.storage[texture_kind];
@@ -134,6 +166,7 @@ impl BladeAtlasState {
             if let Some(tile) = textures
                 .iter_mut()
                 .rev()
+                .filter(|texture| !texture.is_unreferenced())
                 .find_map(|texture| texture.allocate(size))
             {
                 return tile;
@@ -345,7 +378,7 @@ impl BladeAtlasTexture {
         self.live_atlas_keys -= 1;
     }
 
-    fn is_unreferenced(&mut self) -> bool {
+    fn is_unreferenced(&self) -> bool {
         self.live_atlas_keys == 0
     }
 }
@@ -380,5 +413,80 @@ impl From<etagere::Rectangle> for Bounds<DevicePixels> {
             origin: rectangle.min.into(),
             size: rectangle.size().into(),
         }
+    }
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+impl crate::TestAppContext {
+    /// Exercise a real image allocation without opening a window.
+    pub fn verify_image_retirement() -> Result<()> {
+        let context = super::BladeContext::new()?;
+        let atlas = BladeAtlas::new(&context.gpu);
+        let key = AtlasKey::Image(crate::RenderImageParams {
+            image_id: crate::ImageId(1),
+            frame_index: 0,
+        });
+        let add = || {
+            atlas
+                .get_or_insert_with(&key, &mut || {
+                    let size = crate::size(DevicePixels(4), DevicePixels(4));
+                    Ok(Some((size, Cow::Owned(vec![0; 64]))))
+                })?
+                .ok_or_else(|| anyhow::anyhow!("missing image tile"))
+        };
+        let tile = add()?;
+        let id = tile.texture_id;
+        let live = || atlas.0.lock().storage[id.kind][id.index as usize].is_some();
+        atlas.remove(&key);
+        anyhow::ensure!(
+            live(),
+            "last image removal destroyed a texture before its queued upload"
+        );
+        let replacement = add()?;
+        anyhow::ensure!(
+            replacement.texture_id != id,
+            "reused a retired page before completion"
+        );
+
+        let gpu = &context.gpu;
+        let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc {
+            name: "atlas lifetime",
+            buffer_count: 2,
+        });
+        let mut scene = Scene::default();
+        for frame in 0..3 {
+            if frame == 1 {
+                // A retained scene can still draw the removed tile.
+                scene.polychrome_sprites.push(crate::PolychromeSprite {
+                    order: 0,
+                    pad: 0,
+                    grayscale: false,
+                    opacity: 1.0,
+                    bounds: Default::default(),
+                    content_mask: Default::default(),
+                    corner_radii: Default::default(),
+                    tile: tile.clone(),
+                });
+            } else {
+                scene.polychrome_sprites.clear();
+            }
+            encoder.start();
+            atlas.before_frame(&mut encoder, &scene);
+            let fence = gpu.submit(&mut encoder);
+            anyhow::ensure!(live(), "released a texture before the frame boundary");
+            atlas.after_frame(&fence);
+            anyhow::ensure!(
+                gpu.wait_for(&fence, 500),
+                "offscreen submission did not finish"
+            );
+            anyhow::ensure!(
+                live() == (frame < 2),
+                "unexpected atlas lifetime on frame {frame}"
+            );
+        }
+        anyhow::ensure!(add()? == replacement, "removed the replacement image");
+        gpu.destroy_command_encoder(&mut encoder);
+        atlas.destroy();
+        Ok(())
     }
 }
