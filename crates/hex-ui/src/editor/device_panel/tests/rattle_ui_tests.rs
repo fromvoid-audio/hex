@@ -293,7 +293,11 @@ fn rattle_track_return_panel_fits_and_drive_draft_commits_one_undo(cx: &mut Test
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
     assert!((f32::from(card.size.width - card.size.height)).abs() < 32.0);
-    assert!(display.size.height > px(70.0));
+    assert!(
+        knob.contains(&display.center()),
+        "the graphic itself must be the Drive control: {display:?}, {knob:?}"
+    );
+    assert!(display.size.width >= px(140.) && display.size.height >= px(140.));
     assert!(body.contains(&knob.center()));
     assert!(knob.bottom() <= body.bottom());
     let (original, initial) = editor.read_with(cx, |v, _| {
@@ -310,7 +314,7 @@ fn rattle_track_return_panel_fits_and_drive_draft_commits_one_undo(cx: &mut Test
             rattle_panel::displayed(v, device).unwrap(),
         )
     });
-    let from = knob.center();
+    let from = display.center() - point(px(42.), px(12.));
     let to = point(from.x, from.y - px(25.0));
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
@@ -406,15 +410,68 @@ fn rattle_track_return_panel_fits_and_drive_draft_commits_one_undo(cx: &mut Test
             .size,
         card.size
     );
+    let returned = visual
+        .debug_bounds(selector(return_device, "rattle-diamonds"))
+        .unwrap();
+    assert_eq!(returned.size, display.size);
     assert!(
         visual
-            .debug_bounds(selector(return_device, "rattle-diamonds"))
+            .debug_bounds(parameter(return_device))
             .unwrap()
-            .size
-            .height
-            > px(70.0)
+            .contains(&returned.center())
     );
-    assert!(visual.debug_bounds(parameter(return_device)).is_some());
+}
+
+#[gpui::test]
+fn rattle_percentage_and_graphic_edit_the_same_drive(cx: &mut TestAppContext) {
+    let (handle, editor, _, device) = window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    let drive = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| rattle_panel::displayed(v, device).unwrap().0)
+    };
+    let initial = drive(&visual);
+    let field = visual
+        .debug_bounds(Box::leak(
+            format!("{}-value", parameter(device)).into_boxed_str(),
+        ))
+        .unwrap();
+    let face = visual
+        .debug_bounds(selector(device, "rattle-diamonds"))
+        .unwrap();
+    assert!(face.bottom() <= field.top());
+    visual.simulate_click(field.center(), Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("73.25%");
+    visual.simulate_keystrokes("enter");
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert_eq!(drive(&visual), 0.7325);
+
+    let at = face.center() + point(px(48.), px(4.));
+    let fine = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    visual.simulate_mouse_down(at, MouseButton::Left, fine);
+    visual.simulate_mouse_move(at - point(px(0.), px(12.)), Some(MouseButton::Left), fine);
+    visual.run_until_parked();
+    assert!((drive(&visual) - 0.7425).abs() < 1e-6);
+    visual.simulate_keystrokes("escape");
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert_eq!(drive(&visual), 0.7325);
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    idle(&editor, cx);
+    visual.run_until_parked();
+    assert_eq!(drive(&visual), initial);
 }
 
 #[gpui::test]
