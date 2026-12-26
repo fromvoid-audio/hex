@@ -723,14 +723,14 @@ only in the split shape:
 
 evens out level, or ducks one sound under another.
 
-- **thresh** and **ratio**: where compression begins and how strong it is.
-- **attack**, **hold** and **release**: how fast it reacts and lets go. **auto** adapts the release.
-- **knee**: how gradually it sets in.
-- **range**: the most it may turn down.
-- **makeup** and **dry/wet**.
-- **mode**: compress or expand. **detect**: follow peaks or the average level.
-- **sidechain**: react to another track. **key mix** blends that track with the input, and the eq filters what the detector hears.
-- **lookahead**: catches fast peaks and adds latency.
+drag the dot on the curve to set **threshold**. the shaded area shows how much the output differs from the original level. switch to meters to see input, gain reduction and output, or to activity to see the last three seconds.
+
+- **ratio** sets how strongly the compressor reacts. **knee** softens the transition around the threshold.
+- **attack** and **release** set how fast it reacts and lets go. **auto release** adapts the timing to the signal.
+- **dry/wet** blends in the compressed sound. **output** adds gain and **auto makeup** compensates for compression.
+- beside the view buttons, choose **peak** for transients or **rms** for average level.
+- drag a track header onto **sidechain** to use it as the key. click the button to choose a different source or return to **internal**. **key mix** blends the key with the input, and the eq filters what the detector hears.
+- open **advanced** to switch between compression and expansion, shape the envelope, or set **hold** and **range**. range limits gain reduction. **lookahead** catches fast peaks and adds latency.
 
 ## multiband dynamics
 
