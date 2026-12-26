@@ -204,6 +204,8 @@ pub struct PreparedSessionTrack {
     pub balance: f32,
     pub muted: bool,
     pub soloed: bool,
+    /// Index after the last track inside this one. Children follow their group.
+    pub subtree_end: usize,
     pub work: SessionWorkEnvelope,
 }
 

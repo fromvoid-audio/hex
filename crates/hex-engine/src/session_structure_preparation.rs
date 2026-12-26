@@ -356,6 +356,9 @@ impl SessionStructureConstruction {
             self.scenes[index].value.name.push_str(scene.name());
         }
         let solo = crate::TrackSoloSelection::prepare(project);
+        let hierarchy = project
+            .track_hierarchy()
+            .map_err(|_| AudioStorageError::UnsupportedGraph)?;
         for track in project.tracks() {
             if !name_valid(track.name())
                 || !track.gain().is_finite()
@@ -376,6 +379,7 @@ impl SessionStructureConstruction {
                     balance: track.balance(),
                     muted: track.muted(),
                     soloed,
+                    subtree_end: hierarchy.rows()[index].subtree_range().end,
                     work: crate::SessionWorkEnvelope::default(),
                 },
                 disposal: Disposal::Unstarted,

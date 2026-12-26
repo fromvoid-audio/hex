@@ -362,3 +362,50 @@ fn console_midi_clip_drop_to_arrangement_keeps_final_preview_until_ack(cx: &mut 
         assert!(project.session_cell(source_track, scene).is_some());
     });
 }
+
+#[gpui::test]
+fn a_group_cell_launches_the_scene_inside_the_group(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) = live_tracks(cx, 2, false);
+    let group = group(&mut visual, &editor, &tracks[..1]);
+    let edit = |visual: &mut VisualTestContext, command: hex_project::ClipCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        receive(visual, &editor);
+    };
+    for name in ["first", "second"] {
+        let name = name.into();
+        edit(&mut visual, hex_project::ClipCommand::AddScene { name });
+    }
+    let scenes = editor.read_with(&visual, |view, _| {
+        let scenes = view.state.as_ref().unwrap().project.scenes();
+        [scenes[0].id(), scenes[1].id()]
+    });
+    // Only the first scene has something inside the group.
+    for (track, scene) in [(tracks[0], scenes[0]), (tracks[1], scenes[1])] {
+        let stop = hex_project::ClipCommand::SetSessionStopCell { track, scene };
+        edit(&mut visual, stop);
+    }
+    session(&mut visual, &editor);
+    let button = |scene: hex_project::SceneId| -> &'static str {
+        let name = format!("console-launch-group-{}-{}", group.value(), scene.value());
+        Box::leak(name.into_boxed_str())
+    };
+    assert!(visual.debug_bounds(button(scenes[1])).is_none());
+    let at = visual.debug_bounds(button(scenes[0])).unwrap().center();
+    visual.simulate_click(at, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.session_grid.selected_cell,
+            Some((group, scenes[0])),
+            "the group's cell is selected"
+        );
+        // Without an output the launch is refused, and only when it is sent.
+        let error = view.error.as_ref().map(ToString::to_string);
+        assert_eq!(
+            error.as_deref(),
+            Some("session playback requires an audio output")
+        );
+    });
+}
