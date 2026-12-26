@@ -217,6 +217,7 @@ impl UtilityDefinition {
             settings.bass_mono_audition,
         )
         .map_err(|_| DeviceContractError::MalformedState)?
+        .with_full_mono(settings.mono)
         .with_output_mute(settings.mute);
         let value = PreparedUtilityFilterRuntime(prepared, None);
         value.check_inline_ownership();
@@ -546,6 +547,7 @@ impl UtilityAutomation {
         let filters = if previous.is_some()
             && settings.dc_remove == self.effective.dc_remove
             && settings.bass_mono == self.effective.bass_mono
+            && (!settings.bass_mono || settings.mono == self.effective.mono)
             && settings.bass_mono_cutoff_hz == self.effective.bass_mono_cutoff_hz
             && settings.bass_mono_audition == self.effective.bass_mono_audition
             && settings.mute == self.effective.mute
@@ -561,6 +563,7 @@ impl UtilityAutomation {
                     settings.bass_mono_audition,
                 )
                 .map_err(|_| DeviceContractError::InvalidParameterValue)?
+                .with_full_mono(settings.mono)
                 .with_output_mute(settings.mute),
             )
         };

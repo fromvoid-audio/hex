@@ -165,20 +165,8 @@ fn return_track_reuses_compact_utility_panel(cx: &mut TestAppContext) {
         assert!(action.origin.x + action.size.width <= frame.origin.x + frame.size.width);
         assert!(action.bottom() <= title.top());
     }
-    assert!(
-        visual
-            .debug_bounds(Box::leak(
-                format!("utility-input-{}", device.value()).into_boxed_str()
-            ))
-            .is_some()
-    );
-    assert!(
-        visual
-            .debug_bounds(Box::leak(
-                format!("utility-output-{}", device.value()).into_boxed_str()
-            ))
-            .is_some()
-    );
+    assert!(visual.debug_bounds("utility-dials").is_some());
+    assert!(visual.debug_bounds("utility-bass").is_some());
 }
 
 #[gpui::test]

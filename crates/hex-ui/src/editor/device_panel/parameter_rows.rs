@@ -110,12 +110,14 @@ fn cell_height(parameter: &NativeDeviceParameterView) -> f32 {
 /// Reconcile all cached descriptors, including horizontally/vertically hidden ones.
 /// This never creates an entity for a parameter that has not mounted.
 pub(super) fn reconcile(view: &mut EditorView, cx: &mut Context<EditorView>) {
+    let editor = &*view;
     let descriptors: HashMap<_, _> = view
         .device_panel
         .views
         .iter()
         .flat_map(|(device, (class, _, result))| {
             result.as_ref().ok().into_iter().flat_map(move |metadata| {
+                let modes = utility_panel::Modes::for_panel(editor, *device, metadata);
                 metadata.parameters.iter().map(move |parameter| {
                     (
                         ParameterKey {
@@ -127,7 +129,7 @@ pub(super) fn reconcile(view: &mut EditorView, cx: &mut Context<EditorView>) {
                             metadata.type_id,
                             parameter.descriptor,
                             compatible(parameter),
-                            parameter.enabled,
+                            parameter.enabled && modes.allows(parameter.descriptor.id),
                         ),
                     )
                 })

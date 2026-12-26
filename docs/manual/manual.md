@@ -293,7 +293,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
-- a new clip plays once. switch **loop** on in the clip editor to repeat it.
+- a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
@@ -677,11 +677,12 @@ audio effects process the sound of a track, a group, a return or the main output
 
 level and stereo tools.
 
-- **gain** and **balance**.
-- **width**: from mono to extra wide. right-click it for **mid/side**, the balance between the center and the sides.
-- **channel**: use both channels, only one, or swap them. **ø l** and **ø r** flip the polarity.
-- **mono** and **bass mono**: make everything mono, or only what is below the cutoff.
-- **dc**: removes offset. **mute** silences the output.
+- use **gain** for level and **balance** for left and right.
+- drag **width** from mono to extra wide. the two marks show 100%. click the label or right-click the dial to switch to **mid/side**.
+- **channel** selects both channels, just one, or swaps them. **ø l** and **ø r** flip polarity.
+- **mono** folds the full signal to mono. width and the bass controls dim until you turn mono off. gain, balance and mid/side still work.
+- **bass mono** folds only the frequencies below the cutoff. hold the headphones to hear that band. drag up or down to adjust the cutoff, or hold space or enter and use the arrow keys. hold shift for finer steps. release to keep the frequency and hear the full signal again. escape cancels the adjustment.
+- **dc** removes offset. **mute** silences the output and disables the other mix controls. unmute to continue with the same settings.
 
 ## eq
 
