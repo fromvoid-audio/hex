@@ -313,6 +313,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - launches wait for the launch quantization in the toolbar.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
 - right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
+- to vary a part, choose **follow with…** and **random clip from the pool** on several clips of one track. these clips form the pool, and only they are picked. choose **another random clip from the pool** to never hear the same clip twice in a row. clips in the pool show ? after the number of passes. muted clips are left out.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - click **●** in the console toolbar to record a jam. every launch and stop that you hear while playing is written into the arrangement at that time when you click **●** again or stop playback. click **×** to drop the recording instead. if that would replace arrangement clips, hex shows how many and waits for **✓** to write it or **×** to discard it. stopped tracks clear the arrangement while recording, tracks playing the arrangement stay as they are, and one undo takes everything back. mixer and device moves are not recorded.
@@ -1733,6 +1734,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 
 - right-click a clip to toggle **loop**. see its position, repeats and launch countdown.
 - choose **follow with…** to play another clip on the same track after a set number of passes.
+- choose **random clip from the pool** in that menu on several clips to vary a part.
 - right-click a console scene to launch the next row after a set number of bars.
 - select time below scene headers on **main** to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place.
 - `command`-drag a piano roll note off the grid to see how early or late it starts.

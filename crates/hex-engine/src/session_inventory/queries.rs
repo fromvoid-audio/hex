@@ -295,6 +295,10 @@ impl PreparedSessionInventory {
     }
 
     /// Sparse stored cells in canonical project order; absent keys remain empty.
+    /// The track and content of one cell, copied so the callback keeps no borrow.
+    pub(crate) fn cell_route(&self, index: usize) -> Option<(TrackId, PreparedSessionCellContent)> {
+        self.cells.get(index).map(|cell| (cell.track, cell.content))
+    }
     pub fn cells(&self) -> &[PreparedSessionCell] {
         &self.cells
     }
@@ -325,12 +329,12 @@ impl PreparedSessionInventory {
     }
 
     /// The follow rule of a playing clip.
-    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<clip_follow::PreparedClipFollow> {
+    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<&clip_follow::PreparedClipFollow> {
         let (track, scene) = self.clip_place(clip)?;
         let (start, end) = self.scene_cell_range(scene)?;
         let indices = self.scene_cell_indices.get(start..end)?;
         let mut cells = indices.iter().filter_map(|&index| self.cells.get(index));
-        cells.find(|cell| cell.track == track)?.follow
+        cells.find(|cell| cell.track == track)?.follow.as_ref()
     }
 
     /// Next scene in canonical grid order immediately following `scene`, or

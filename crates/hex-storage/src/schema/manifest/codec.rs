@@ -134,11 +134,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         clip_follow_actions: project
             .clip_follow_actions()
             .into_iter()
-            .map(|entry| ClipFollowActionDto {
-                clip: entry.clip,
-                passes: entry.passes,
-                target: entry.target,
-            })
+            .map(ClipFollowActionDto::new)
             .collect(),
         scene_follow_actions: {
             let mut entries: Vec<_> = project
@@ -477,12 +473,8 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         clip_follow_actions: body
             .clip_follow_actions
             .into_iter()
-            .map(|entry| hex_project::ClipFollowActionSnapshot {
-                clip: entry.clip,
-                passes: entry.passes,
-                target: entry.target,
-            })
-            .collect(),
+            .map(ClipFollowActionDto::into_snapshot)
+            .collect::<Result<_, _>>()?,
         track_midi_processors: body
             .track_midi_processors
             .into_iter()

@@ -78,6 +78,8 @@ pub(super) struct TransportClocks {
     pub(super) historical_floor: Option<BeatTime>,
     pub(super) route_historical_floors: [Option<BeatTime>; MAX_TRACKS],
     pub(super) performance_frame: u64,
+    /// Counts the times playback went back to the start. Varies random follows.
+    pub(super) run: u64,
     pub(super) arrangement_frame: u64,
     pub(super) arrangement_loop_pass: u64,
     pub(super) playing: bool,
