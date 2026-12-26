@@ -731,9 +731,7 @@ impl LiveGain {
             self.from = self.current;
             self.target = target;
             self.elapsed = 0;
-            // A morph arrives at each step in time to leave for the next.
-            let ramp = rate.div_ceil(200);
-            self.duration = self.morph.map_or(ramp, |step| step.frames).max(1);
+            self.duration = rate.div_ceil(200).max(1);
         }
     }
 
