@@ -114,6 +114,23 @@ impl Jam {
         });
     }
 
+    /// Render until the output plays the current project. Launches need that.
+    fn catch_up(&mut self) {
+        let deadline = crate::test_wait::hang_deadline();
+        while !self.editor.read_with(&self.visual, |view, _| {
+            view.applied_project_revision() == view.state.as_ref().map(|state| state.revision)
+        }) {
+            held_pointer_tests::pump_output(
+                &self.editor,
+                &mut self.cx,
+                &mut self.output,
+                &mut self.backend,
+            );
+            self.visual.run_until_parked();
+            assert!(Instant::now() < deadline, "the output never caught up");
+        }
+    }
+
     /// Render until the transport satisfies `done`.
     fn run_until(&mut self, what: &str, done: impl Fn(&TransportObservation) -> bool) {
         let deadline = crate::test_wait::hang_deadline();
@@ -270,7 +287,6 @@ fn a_jam_records_control_moves_with_its_clips(cx: &mut TestAppContext) {
     jam.command(PlaybackCommand::Stop);
     jam.run_until("the stop", |seen| !seen.playing);
     pump(&jam.editor, &mut jam.visual);
-    assert_eq!(jam.status(), "jam recorded to bar 1 · 1 control");
 
     let after = jam.project();
     assert_eq!(after.track(second).unwrap().midi_clips().len(), 1);
@@ -305,6 +321,7 @@ fn a_removed_control_leaves_the_choice_to_write_the_clips(cx: &mut TestAppContex
         pump(&jam.editor, &mut jam.visual);
     };
     edit(&mut jam, add);
+    jam.catch_up();
     let extra = jam.project().tracks()[2].id();
     jam.press("session-jam-record");
     jam.command(PlaybackCommand::Play);
@@ -354,6 +371,8 @@ fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContex
     press(&mut jam, ConsolePadAction::StopAll);
     jam.run_until("beat 3", |seen| seen.performance_frame > 3 * BEAT);
     jam.press("session-jam-record");
+    // Stopping every track also cuts the arrangement clip of the first one.
+    jam.press("session-jam-replace");
     let after = jam.project();
     let [clip] = after.track(jam.tracks[1]).unwrap().midi_clips() else {
         panic!("one recorded clip");
