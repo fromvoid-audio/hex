@@ -261,7 +261,12 @@ impl ProjectCapture {
 
 /// Off-callback latest-wins handoff slot between `ProjectWorker` and `ProjectReader`.
 /// Newer analyzed frames overwrite an unread older frame instead of being dropped.
-pub(super) type LatestProjectSlot = Arc<Mutex<Option<PublishedProjectSpectrum>>>;
+#[derive(Default)]
+pub(super) struct ProjectDisplay {
+    pub latest: Option<PublishedProjectSpectrum>,
+    pub terrain: super::terrain::TerrainSender,
+}
+pub(super) type LatestProjectSlot = Arc<Mutex<ProjectDisplay>>;
 
 pub(crate) struct ProjectReader {
     pub(super) results: LatestProjectSlot,
@@ -269,6 +274,14 @@ pub(crate) struct ProjectReader {
     pub(super) identity: (usize, usize),
 }
 impl ProjectReader {
+    pub(crate) fn terrain_tap(&self, generation: u64) -> super::TerrainTap {
+        self.results
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .terrain
+            .subscribe(generation)
+    }
+
     pub(crate) fn ring_identity(&self) -> (usize, usize) {
         self.identity
     }
@@ -281,6 +294,7 @@ impl ProjectReader {
             .results
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .latest
             .take()
         {
             self.latest = Some(result);
