@@ -168,6 +168,7 @@ impl EditorView {
         };
         match Self::capture_arrangement_time_clipboard(&state.project, start, end) {
             Ok(captured) => {
+                self.timeline_nav.sections.copied_scenes = None;
                 self.timeline_nav.sections.clipboard = Some(clipboard::Captured {
                     generation: self.project_generation,
                     clipboard: Arc::new(captured),

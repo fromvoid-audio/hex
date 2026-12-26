@@ -1,7 +1,7 @@
 //! Exhaustive privacy-safe projection of `hex_project::SectionCommand`.
 
 use super::Description;
-use hex_project::SectionCommand;
+use hex_project::{SceneTimeEdit, SectionCommand};
 
 pub(super) fn section_command(value: &SectionCommand) -> Description {
     match value {
@@ -149,6 +149,20 @@ pub(super) fn section_command(value: &SectionCommand) -> Description {
         SectionCommand::SplitArrangementSection { section, at } => {
             describe!("split_arrangement_section"; ["section" => section.value(), "at_beats_q32" => at.raw()]; omitted="")
         }
+        SectionCommand::EditSceneTime(edit) => match edit {
+            SceneTimeEdit::Clear { start, end } => {
+                describe!("clear_scene_time"; ["start_beats_q32" => start.raw(), "end_beats_q32" => end.raw()]; omitted="")
+            }
+            SceneTimeEdit::Split { start, end } => {
+                describe!("split_scene_time"; ["start_beats_q32" => start.raw(), "end_beats_q32" => end.raw()]; omitted="")
+            }
+            SceneTimeEdit::Move { start, end, to } => {
+                describe!("move_scene_time"; ["start_beats_q32" => start.raw(), "end_beats_q32" => end.raw(), "to_beats_q32" => to.raw()]; omitted="")
+            }
+            SceneTimeEdit::Paste { copied, at } => {
+                describe!("paste_scene_time"; ["at_beats_q32" => at.raw(), "length_beats_q32" => copied.length().raw()]; omitted="scenes")
+            }
+        },
         SectionCommand::MergeArrangementSections(value0) => {
             describe!("merge_arrangement_sections"; ["value0_count" => value0.len()]; omitted="")
         }
