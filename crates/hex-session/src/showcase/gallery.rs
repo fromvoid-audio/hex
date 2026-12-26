@@ -380,6 +380,8 @@ mod tests {
         let (_, entries) = build_gallery_project(&sample).unwrap();
         let missing: Vec<_> = entries
             .iter()
+            // Test builds register an instrument that Hex does not ship.
+            .filter(|id| *id != hex_devices::TEST_INSTRUMENT_TYPE_ID.as_str().unwrap())
             .filter(|id| !manual.contains(&format!("(devices/{id}.png)")))
             .collect();
         assert!(missing.is_empty(), "not in the manual: {missing:?}");
