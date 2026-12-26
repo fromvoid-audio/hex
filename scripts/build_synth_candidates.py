@@ -1,4 +1,4 @@
-"""Sign independent Operator, Wavetable and Classic Sampler voice comparisons for a local host."""
+"""Sign independent Vector, Wavetable and Classic Sampler voice comparisons for a local host."""
 import argparse
 import os
 from pathlib import Path

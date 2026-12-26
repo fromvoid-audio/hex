@@ -657,9 +657,9 @@ fn true_peak_bounds_independent_dense_reconstruction_under_fast_gain_modulation(
         .collect();
     let output = render(runtime.as_mut(), &input, &[1, 63, 257]);
     let ceiling = 10.0f64.powf(-1.0 / 20.0);
-    // Independent 32x, 32-tap Blackman interpolation of actual output,
-    // using a separately implemented oracle with precomputed normalized kernels. This is a numerical oracle, not
-    // physical DAC or reference-device parity evidence.
+    // Estimate peak output independently with 32×, 32-tap Blackman
+    // interpolation and precomputed normalized kernels. Physical DAC
+    // output remains unmeasured.
     let (peak, index) = dense_reconstructed_peak(&output);
     assert!(
         peak <= ceiling + 1e-5,

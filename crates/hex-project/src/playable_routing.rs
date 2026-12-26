@@ -30,7 +30,7 @@ impl<'a> RoutingSnapshotSlices<'a> {
 pub const MAX_AUDIO_FEEDS: usize = crate::MAX_AUTHORED_ROUTES;
 pub const MAX_MIDI_ROUTES: usize = crate::MAX_TRACKS;
 
-/// Canonical per-track input monitoring mode (Live 12 §17.1 semantics).
+/// Canonical per-track input monitoring mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InputMonitoring {
     /// Pass the chosen input regardless of arm and suppress the track's clip playback.

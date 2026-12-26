@@ -20,8 +20,8 @@ inline constexpr size_t HOST_ATTRIBUTE_COUNT=16;
 inline constexpr size_t HOST_IDENTIFIER_BYTES=64;
 inline constexpr size_t HOST_TEXT_UNITS=256;
 inline constexpr size_t HOST_INLINE_BINARY_BYTES=1024;
-// Shared by the large attributes of one live message. Installed Pro-Q 3
-// exchanges attributes up to 25,853 bytes during audible playback.
+// Shared by the large attributes of one live message. During playback we
+// observed attributes of up to 25,853 bytes from an installed effect.
 inline constexpr size_t HOST_BINARY_BYTES=32*1024;
 inline bool same(const TUID a,const TUID b) { return a && b && std::memcmp(a,b,sizeof(TUID))==0; }
 

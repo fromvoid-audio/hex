@@ -1,4 +1,4 @@
-//! Prepared native instrument definition and shared analytic context for Operator.
+//! Prepared native instrument definition and shared analytic context for Vector.
 use super::{OPERATOR_TYPE_ID, OperatorMetadata, OperatorSettings, companion, harmonic_runtime};
 use crate::{
     SineTable,

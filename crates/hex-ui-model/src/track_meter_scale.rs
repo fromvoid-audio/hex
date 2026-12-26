@@ -34,8 +34,8 @@ pub struct ScaleTick {
     pub priority: u8,
 }
 
-/// Ordered top-to-bottom labeled ticks matching [`TICKS`] and the Ableton-style
-/// Console mixer dB ruler (`6, 0, 6, 12, ... 60`).
+/// Labeled ticks for the Console mixer dB ruler, ordered from top to bottom
+/// to match [`TICKS`] (`6, 0, 6, 12, ... 60`).
 pub const LABELED_TICKS: [ScaleTick; 12] = [
     ScaleTick {
         db: 6.0,

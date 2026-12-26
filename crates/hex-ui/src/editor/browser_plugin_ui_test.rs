@@ -371,7 +371,7 @@ fn vst3_groups_are_visible_without_becoming_keyboard_items(cx: &mut TestAppConte
     let mut catalog = hex_plugin_catalog::Catalog::default();
     for (module, name, role) in [
         ("A-delay.vst3", "Space Delay", Some("Fx")),
-        ("Z-synth.vst3", "Zebra Synth", Some("Instrument")),
+        ("Z-synth.vst3", "Z Synth", Some("Instrument")),
         ("other.vst3", "Unknown Processor", None),
     ] {
         let mut entry = original_plugin_catalog(physical.join(module))

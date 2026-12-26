@@ -1,4 +1,4 @@
-//! Private Hex-original Butterworth proof. Not registered or used by Operator.
+//! Private Hex-original Butterworth proof. Not registered or used by Vector.
 //! No finite tail, modulation, circuit, migration or callback admission claim.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

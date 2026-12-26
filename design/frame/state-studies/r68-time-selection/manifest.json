@@ -1,10 +1,9 @@
 {
   "revision": "hex-layout-r68",
   "files": {
-    "hex.frame.json": "79dbc7d63bfb93ebe06c3e0d52126c6987058871dbdebc9bf9809422b9407c8a",
-    "state-time-selection.png": "71ad2cec6038a428f12ec4bc644ea378d2c193bac75e2218a43cbe3bd69fe43f",
-    "review.json": "6e6f10400c0974883c6f943d0acd9556152011d3168640b3e353f456edac6702",
-    "theme_palette.py": "29a4ee9815d59d85bc0399298bee845308ea785375153f5a486d536e4162d11d",
+    "hex.frame.json": "b669023bdd376245ef54318e4ec33f59ff99a29783664ce3b0fbd94eabdb37f1",
+    "review.json": "a090408f4086f55f05b4dfc3504c3988f0cf6482860e1034b0177689edd672f4",
+    "theme_palette.py": "3f7a7e57a7491481a2a999598c01b1e270ef7e1e9cf6e112b36c4fb41146e3ed",
     "clip_palette.py": "64f4ed193d7b526006b819f8cfe3283dd1ca792cc8edb43023b357cc115e09ae"
   }
 }

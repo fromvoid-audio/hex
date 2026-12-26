@@ -124,8 +124,7 @@ impl AnalyticContinuation {
         })
     }
 
-    /// Five milliseconds rounded to the nearest frame, ties upward. This is
-    /// a Hex transition policy, not a measured reference-device law.
+    /// Five milliseconds rounded to the nearest frame, ties upward.
     pub fn default_duration(sample_rate: u32) -> Result<u32, AnalyticContinuationError> {
         if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(AnalyticContinuationError::InvalidDuration);
@@ -221,7 +220,7 @@ mod tests {
     }
 
     // An independent one-coefficient fixture proves admission, reversal and
-    // snapshot behavior without depending on Operator's future implementation.
+    // snapshot behavior without depending on Vector's future implementation.
     struct GainProvider {
         immutable_law: u32,
         gain: f64,

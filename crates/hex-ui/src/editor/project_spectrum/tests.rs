@@ -767,14 +767,14 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
         assert!((wide[0].points[96][1] - 84.0 / 96.0).abs() < 1e-5);
 
         // Cycling slope to Steep (6 dB/oct) lifts high frequencies relative to 1 kHz.
-        let prism_hi = wide[0].points.last().unwrap()[1];
+        let balanced_hi = wide[0].points.last().unwrap()[1];
         view.cycle_project_spectrum_slope(cx);
         assert_eq!(
             view.device_panel.project_spectrum.options.slope,
             SlopePreset::Steep
         );
         let steep = view.project_spectrum_layers(now, &*cx);
-        assert!(steep[0].points.last().unwrap()[1] > prism_hi);
+        assert!(steep[0].points.last().unwrap()[1] > balanced_hi);
 
         // Cycling through all smoothing widths and back to Fine stays
         // finite & bounded, and Fine keeps band 0 floor at 0 even under Steep slope.
@@ -810,8 +810,12 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
         let mut spike = [hex_audio::spectrum::FLOOR_DBFS; hex_audio::spectrum::SPECTRUM_BANDS];
         spike.fill(-48.0);
         spike[96] = -12.0;
-        let bell =
-            process_display_bands(&spike, 48_000, SlopePreset::Prism, SmoothingPreset::Human);
+        let bell = process_display_bands(
+            &spike,
+            48_000,
+            SlopePreset::Balanced,
+            SmoothingPreset::Human,
+        );
         assert!(bell[96] > bell[95] && bell[95] > bell[94] && bell[94] > bell[93]);
         assert!(bell[96] > bell[97] && bell[97] > bell[98] && bell[98] > bell[99]);
         // All-silent frame stays exact silence floor under ERB + Steep slope.

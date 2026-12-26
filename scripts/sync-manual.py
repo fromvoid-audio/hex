@@ -20,7 +20,6 @@ if _SCRIPTS_DIR not in sys.path:
 from changelog import codex_command, codex_executable  # noqa: E402
 from sync_manual_content import (  # noqa: E402, F401
     CODE_SPAN_RE,
-    FORBIDDEN_DAW_BRAND_RE,
     HEADING_RE,
     HISTORY_REL,
     INTERNAL_LINK_RE,
@@ -238,7 +237,7 @@ style:
 - short, plain and practical: what it is, then how to use it. no marketing, no comparisons, no roadmap, no lists of limitations.
 - all prose and every heading in **lowercase**. file paths, urls and inline `code` keep their case.
 - only describe what exists. mention a limit where it affects the reader, in that section.
-- never name other daws and never copy text from other manuals.
+- use original wording about hex. never name or compare other products or their devices.
 
 return valid json that follows the provided schema.
 

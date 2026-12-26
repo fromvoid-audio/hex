@@ -392,7 +392,7 @@ fn check_operator_opaque_roundtrip(state_version: u32) {
         _ => panic!("track"),
     };
 
-    // Valid Operator envelopes and waveform choices use only the existing
+    // Valid Vector envelopes and waveform choices use only the existing
     // opaque state contract; storage must preserve it without a device-codec edge.
     let mut fields = [0.0_f32; 56];
     fields[0] = 1.0;

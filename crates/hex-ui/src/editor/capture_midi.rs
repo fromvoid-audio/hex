@@ -1,4 +1,4 @@
-//! Ableton Live-style retrospective Capture MIDI state, nonblocking live ingress,
+//! Retrospective Capture MIDI state, nonblocking live ingress,
 //! and canonical command execution in `hex-ui`.
 //!
 //! Hardware MIDI (`controller_input/monitoring.rs`) and computer MIDI keyboard
