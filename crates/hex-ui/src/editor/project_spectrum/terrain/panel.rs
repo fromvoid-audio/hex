@@ -1,7 +1,7 @@
 //! Shared controls and two equally scaled, independently cached native surfaces.
 use super::*;
 use gpui::{App, Div, RenderImage, Stateful, relative};
-use raster::Raster;
+use raster::{Axis, Raster};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
@@ -257,9 +257,8 @@ impl Terrain {
             }
             if h >= 108. {
                 let mut occupied: Vec<(f32, f32)> = Vec::new();
-                let mut tick = |x: f32, y: f32, dx: f32, dy: f32, text: String| {
-                    let (a, b) = pic.raster.axis(x, y);
-                    let (left, top) = (a * w + dx, b * h + dy);
+                let mut tick = |axis, at, text: String| {
+                    let (left, top) = pic.raster.label(axis, at, w, h);
                     if left < 0.
                         || top < 18.
                         || top > h - 11.
@@ -277,6 +276,8 @@ impl Terrain {
                             .absolute()
                             .left(px(left))
                             .top(px(top))
+                            .w(px(38.))
+                            .text_center()
                             .text_color(rgb(style.muted))
                             .child(theme::text(text)),
                     )
@@ -305,13 +306,13 @@ impl Terrain {
                     .filter(|_| pic.surface.mapping.focus != Focus::All);
                 for (hz, caption) in ticks.into_iter().chain(extra) {
                     if let Some(y) = pic.surface.mapping.position(hz) {
-                        area = area.children(tick(1., y, 12., -6., caption.into()));
+                        area = area.children(tick(Axis::Frequency, y, caption.into()));
                     }
                 }
                 for k in 0..=4 {
                     let x = k as f32 * 0.25;
                     let time = pic.start + f64::from(x) * (pic.key.count - 1) as f64 * pic.hop;
-                    area = area.children(tick(x, 1., -15., 5., format!("{time:.1}s")));
+                    area = area.children(tick(Axis::Time, x, format!("{time:.1}s")));
                 }
             }
         } else {

@@ -84,6 +84,12 @@ impl Projection {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Axis {
+    Time,
+    Frequency,
+}
+
 pub(super) struct Raster {
     pub width: usize,
     pub height: usize,
@@ -319,6 +325,33 @@ impl Raster {
         (a / self.width as f32, b / self.height as f32)
     }
 
+    // Label the near edge of the floor. Its outward normal always has
+    // a downward screen component, so even a tall peak stays behind it.
+    pub fn label(&self, axis: Axis, t: f32, w: f32, h: f32) -> (f32, f32) {
+        let (sin, cos) = self.projection.yaw;
+        let pitch = self.projection.pitch.0;
+        let (x, y, nx, ny) = match axis {
+            Axis::Time => (
+                t,
+                if cos.is_sign_positive() { 1. } else { 0. },
+                -sin * pitch * cos.signum(),
+                cos.abs(),
+            ),
+            Axis::Frequency => (
+                if sin.is_sign_positive() { 1. } else { 0. },
+                t,
+                cos * pitch * sin.signum(),
+                sin.abs(),
+            ),
+        };
+        let norm = nx.hypot(ny);
+        let (nx, ny) = (nx / norm, ny / norm);
+        let (a, b) = self.axis(x, y);
+        // Keep the entire 38 × 12 logical pixel text box outside the plot.
+        let margin = 19. * nx.abs() + 6. * ny + 5.;
+        (a * w + margin * nx - 19., b * h + margin * ny - 6.)
+    }
+
     /// The depth buffer picks the frontmost triangle even at grazing angles.
     pub fn pick(&self, x: usize, y: usize) -> Option<(f32, f32)> {
         if x >= self.width || y >= self.height {
@@ -537,6 +570,38 @@ mod tests {
                         for z in [0., 1.05] {
                             let [x, y, _] = p.project(x, y, z);
                             assert!((0.0..800.).contains(&x) && (0.0..500.).contains(&y));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn axis_labels_clear_the_surface_as_the_camera_turns() {
+        let mut a = Surface::new(16_000.);
+        for _ in 0..170 {
+            a.push(Column {
+                bands: [[-16.; 2]; BANDS],
+                power: [0.02; 2],
+            });
+        }
+        let (w, h) = (662, 390);
+        for yaw in [-0.52, -0.0, 0.0, 1.31, 2.52, 3.8] {
+            let camera = Camera {
+                yaw,
+                ..Camera::default()
+            };
+            let r = Raster::draw(camera, w, h, &a, 170, false);
+            for axis in [Axis::Frequency, Axis::Time] {
+                for step in 0..=8 {
+                    let (left, top) = r.label(axis, step as f32 / 8., w as f32, h as f32);
+                    for y in top as usize..(top + 12.) as usize {
+                        for x in left as usize..(left + 38.) as usize {
+                            assert!(
+                                r.pick(x, y).is_none(),
+                                "label on the surface at {x},{y} yaw {yaw}"
+                            );
                         }
                     }
                 }
