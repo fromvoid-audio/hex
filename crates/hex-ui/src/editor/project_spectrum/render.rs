@@ -23,6 +23,21 @@ pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui:
         .flex_shrink_0()
         .items_center()
         .h(px(22.0))
+        .when(matches!(mode, Mode::Spectrum), |row| {
+            let terrain_editor = editor.clone();
+            row.child(
+                button(
+                    "show-terrain",
+                    "terrain",
+                    "compare the reference and mix over time",
+                )
+                .w(px(60.0))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = terrain_editor.update(cx, |view, cx| view.show_terrain(true, cx));
+                }),
+            )
+        })
         .child(match mode {
             Mode::Spectrum | Mode::Recorder => button(
                 "sample-recorder-mode",
@@ -95,6 +110,8 @@ impl EditorView {
                 .is_some_and(|state| state.project.main_mono()),
         };
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
+        self.device_panel.project_spectrum.terrain_mounted =
+            full_plot && self.device_panel.project_spectrum.terrain_shown;
         let options = self.device_panel.project_spectrum.options;
         let (remaining_w, stereo_w) = layout::panel_widths(window, height);
         let editor = cx.entity().downgrade();
@@ -119,7 +136,12 @@ impl EditorView {
             .flex()
             .flex_col()
             .text_xs();
-        if full_plot {
+        if self.device_panel.project_spectrum.terrain_mounted
+            && let Some(view) = self.device_panel.project_spectrum.terrain.clone()
+        {
+            self.tick_terrain(!self.persistence.opening_project, cx);
+            panel = panel.child(self.device_overlay_slot_or_inline(view));
+        } else if full_plot {
             let now = std::time::Instant::now();
             let waveform_view = if self.device_panel.reference_player.visible {
                 // Unmount the hidden canvas so it no longer schedules scroll repaints.

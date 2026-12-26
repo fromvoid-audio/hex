@@ -3,6 +3,7 @@
 mod capture;
 mod insight;
 mod selection;
+mod terrain;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -35,5 +36,6 @@ pub use insight::{
 };
 pub(crate) use selection::ProjectSelectionMailbox;
 pub use selection::{ProjectSelection, PublishedProjectSpectrum};
+pub use terrain::TerrainTap;
 pub(super) use worker::constructor_storage_quote;
 pub(crate) use worker::{ProjectWorker, channel};
