@@ -206,6 +206,7 @@ impl Command {
                 | ClipCommand::RenameScene { .. }
                 | ClipCommand::SetSceneFollowAction { .. }
                 | ClipCommand::SetSceneLeadIn { .. }
+                | ClipCommand::SetSceneRecall { .. }
                 | ClipCommand::SetConsolePad(..)
                 | ClipCommand::RemoveConsolePad(..)
                 | ClipCommand::SetClipFollowAction { .. }

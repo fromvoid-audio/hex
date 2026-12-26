@@ -256,7 +256,7 @@ mod tests {
             .execute(set(scene, vec![balance, gain(0.5)]))
             .unwrap();
         let recall = |editor: &Editor, scene: SceneId| {
-            let mut scenes = editor.project().session().scenes().iter();
+            let mut scenes = editor.project().scenes().iter();
             scenes
                 .find(|item| item.id() == scene)
                 .unwrap()
@@ -265,17 +265,17 @@ mod tests {
         };
         assert_eq!(recall(&editor, scene), [gain(0.5), balance]);
 
-        editor.undo().unwrap();
+        assert!(editor.undo());
         assert!(recall(&editor, scene).is_empty());
-        editor.redo().unwrap();
+        assert!(editor.redo());
 
-        let copy = ClipCommand::DuplicateScene { scene };
+        let copy = ClipCommand::DuplicateScene(scene);
         let Created::Scene(copy) = editor.execute(Command::from(copy)).unwrap() else {
             panic!("scene copy")
         };
         assert_eq!(recall(&editor, copy), [gain(0.5), balance]);
 
-        let remove = TrackCommand::RemoveTrack { track };
+        let remove = TrackCommand::RemoveTrack(track);
         editor.execute(Command::from(remove)).unwrap();
         assert!(!editor.project().has_recall_target(gain(0.5).target));
         assert_eq!(recall(&editor, scene).len(), 2);
