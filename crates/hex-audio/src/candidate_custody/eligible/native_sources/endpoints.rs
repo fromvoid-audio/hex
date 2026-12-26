@@ -41,6 +41,7 @@ pub(crate) struct NativeEndpointBank {
     routing: [usize; MAX_SOURCES],
     routing_len: usize,
     cycle: NativeEffectCycle,
+    callback_wave: Option<crate::worker_pool::CallbackWave>,
     // An exact stopped-runtime return or the last actual requested endpoint
     // return establishes the empty frontier. Consumed only by the first fresh
     // live constructor-paired endpoint after every old endpoint has returned.
@@ -48,6 +49,10 @@ pub(crate) struct NativeEndpointBank {
     ordinary_requirements: bool,
 }
 impl NativeEndpointBank {
+    pub(crate) fn attach_callback_wave(&mut self, wave: crate::worker_pool::CallbackWave) {
+        self.callback_wave = Some(wave);
+    }
+
     pub(crate) fn matches_paused_monitor(
         &self,
         source: (crate::prepared::AppliedAudioSource, u64),
@@ -285,6 +290,7 @@ impl NativeEndpointBank {
             routing: [0; MAX_SOURCES],
             routing_len: 0,
             cycle: NativeEffectCycle::default(),
+            callback_wave: None,
             epoch_returned: false,
             ordinary_requirements: false,
         })

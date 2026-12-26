@@ -94,6 +94,9 @@ impl NativeEndpointBank {
             .ok_or(DeviceContractError::ForeignProcessingUnavailable)
     }
     pub(crate) fn begin_rendering(&mut self, frames: usize) -> Result<(), Fault> {
+        if let Some(wave) = &self.callback_wave {
+            wave.begin();
+        }
         let Some(quantum) = self.quantum_frames() else {
             return Ok(());
         };
@@ -199,6 +202,16 @@ impl NativeEndpointBank {
                 .and_then(|e| e.0.callback.as_mut())
                 .ok_or(DeviceContractError::ForeignProcessingUnavailable)
                 .and_then(|entry| {
+                    // An inline owner can precede the missing slot in reclaim
+                    // order. Its audio will be discarded with the held wave.
+                    if self
+                        .callback_wave
+                        .as_ref()
+                        .is_some_and(|wave| !wave.stage())
+                    {
+                        frames.fill([0.0; 2]);
+                        return Ok(());
+                    }
                     entry.process(
                         extent,
                         crate::plugin_effects::SegmentInput {
@@ -323,6 +336,12 @@ impl ForeignProcessors for NativeEndpointBank {
                 .is_some_and(|entry| entry.callback().committed_tail_is_drained(node))
     }
     fn reject_callback(&mut self) {
+        // The engine unwinds the failed graph before the output owner can
+        // accept a silent hold. No input has been staged in this case.
+        // A failed host copy, Stop or close still rejects the entire cycle.
+        if self.cycle.active() && self.callback_wave.as_ref().is_some_and(|wave| wave.held()) {
+            return;
+        }
         self.reject_rendering();
     }
 }
