@@ -1,9 +1,9 @@
 //! Rattle’s Drive dial. Eleven nested diamonds show the target value.
-//! Their twist follows the setting directly, with no free-running animation.
+//! The traveling ripple follows the setting directly, with no free-running animation.
 //! Gesture/recording/pending overrides win over the selected authored envelope
 //! at the display playhead, then the ordinary base value. Public project queries
 //! own interpolation; this panel neither schedules audio nor reads processor state.
-use super::modulators::live_shape;
+use super::modulators::live_shape::{self, Diamond};
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     automation_tint, effective_parameter_value, numeric_display::NumericDisplayCodec,
@@ -23,32 +23,37 @@ const DIAMONDS: usize = 11;
 #[derive(Clone, Copy)]
 pub(super) struct PreviewCache {
     drive: f32,
-    corners: [[f32; 2]; DIAMONDS],
+    diamonds: [Diamond; DIAMONDS],
 }
 
-fn radii(drive: f32) -> Option<[f32; DIAMONDS]> {
+fn diamonds(drive: f32) -> Option<[Diamond; DIAMONDS]> {
+    use std::f32::consts::TAU;
     if !drive.is_finite() || !(0.0..=1.0).contains(&drive) {
         return None;
     }
-    // Close the spacing from both ends, keeping the outer contour near the rim.
+    // Two waves move from the center to the rim over the full sweep. Fade
+    // them at the stops so both endpoints resolve to straight-sided diamonds.
+    let phase = TAU * 2.0 * drive;
+    let strength = 4.0 * drive * (1.0 - drive);
+    let pulse = phase.sin();
+    let inner = 0.12 + 0.08 * drive + 0.06 * strength * pulse;
+    let outer = 0.99 - 0.04 * drive;
+    let sweep = TAU * 0.75 * drive;
+    // Ease the twist while the sides pinch inward to keep the contours apart.
+    let twist =
+        drive * (1.25 - 0.58 * drive) * (1.0 - 0.33 * strength * (1.0 - (phase - 0.85).cos()));
+
     Some(std::array::from_fn(|index| {
         let depth = index as f32 / (DIAMONDS - 1) as f32;
-        0.12 + 0.08 * drive + depth * (0.87 - 0.12 * drive)
-    }))
-}
-
-/// One corner per diamond. Quarter turns give the other three. The outside
-/// follows the dial sweep and the inside winds faster. Logarithmic twist keeps
-/// the sideways travel of adjacent corners even as their radii change.
-fn corners(drive: f32) -> Option<[[f32; 2]; DIAMONDS]> {
-    let radii = radii(drive)?;
-    let outer = radii[DIAMONDS - 1];
-    let sweep = drive * 3.0 * std::f32::consts::FRAC_PI_2;
-    let twist = drive * (1.4 - 0.6 * drive);
-    Some(radii.map(|radius| {
+        // Anchor the wave at both ends and delay the bend of the outer edges.
+        let offset = 0.065 * strength * ((TAU * depth - phase).sin() + pulse);
+        let radius = inner + (outer - inner) * (depth + offset);
         let angle = sweep + twist * (outer / radius).ln();
         let (sin, cos) = angle.sin_cos();
-        [radius * sin, -radius * cos]
+        Diamond {
+            corner: [radius * sin, -radius * cos],
+            weight: 0.5 + strength * (0.05 + 0.22 * (phase - 1.1 * depth).cos()),
+        }
     }))
 }
 
@@ -95,7 +100,7 @@ fn preview(view: &mut EditorView, device: &Device, base: ParameterValue) -> Opti
     }
     let preview = PreviewCache {
         drive,
-        corners: corners(drive)?,
+        diamonds: diamonds(drive)?,
     };
     view.device_panel
         .rattle_previews
@@ -134,7 +139,7 @@ pub(super) fn render_body(
             div().absolute().inset_0(),
             |state| {
                 let drive = live_shape::float(state, NativeDeviceClass::Effect, DRIVE)?;
-                Some(live_shape::Shape::Diamonds(corners(drive)?.to_vec()))
+                Some(live_shape::Shape::Diamonds(diamonds(drive)?.to_vec()))
             },
         );
         // The artwork sits behind the shared numeric control. Its face keeps
@@ -150,7 +155,7 @@ pub(super) fn render_body(
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
-                        live_shape::paint_diamonds(&preview.corners, bounds, color, window);
+                        live_shape::paint_diamonds(&preview.diamonds, bounds, color, window);
                     },
                 )
                 .absolute()
@@ -192,29 +197,67 @@ pub(super) fn render_body(
 pub(super) fn displayed(
     view: &EditorView,
     device: hex_project::DeviceId,
-) -> Option<(f32, [[f32; 2]; DIAMONDS])> {
+) -> Option<(f32, [Diamond; DIAMONDS])> {
     let preview = view.device_panel.rattle_previews.get(&device)?;
-    Some((preview.drive, preview.corners))
+    Some((preview.drive, preview.diamonds))
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
 
+    fn radii(drive: f32) -> Option<[f32; DIAMONDS]> {
+        Some(diamonds(drive)?.map(|diamond| {
+            let [x, y] = diamond.corner;
+            x.hypot(y)
+        }))
+    }
+
+    #[test]
+    fn a_wave_bows_the_edges_and_moves_the_tightest_gap_outward() {
+        let tightest_gap = |drive| {
+            let radii = radii(drive).unwrap();
+            radii
+                .windows(2)
+                .enumerate()
+                .min_by(|(_, a), (_, b)| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
+                .unwrap()
+                .0
+        };
+        assert!(tightest_gap(0.35) < tightest_gap(0.5));
+        assert!(tightest_gap(0.5) < tightest_gap(0.65));
+        // The center has opened while the rim is still pinched.
+        let wave = diamonds(0.4).unwrap();
+        assert!(wave[0].weight > 0.5 && wave[DIAMONDS - 1].weight < 0.5);
+        let radii = radii(0.5).unwrap();
+        let gaps = radii.windows(2).map(|p| p[1] - p[0]);
+        assert!(gaps.clone().fold(0., f32::max) > 1.8 * gaps.fold(1., f32::min));
+    }
+
     #[test]
     fn diamonds_wind_without_crossing_throughout_the_sweep() {
         for step in 0..=100 {
             let drive = step as f32 / 100.;
-            let points = corners(drive).unwrap();
+            let points = diamonds(drive).unwrap();
             for pair in points.windows(2) {
-                let [[x, y], [u, v]] = [pair[0], pair[1]];
-                // In the outer diamond's axes, every inner corner must be
-                // strictly inside the edge between two consecutive vertices.
-                let along = x * u + y * v;
-                let across = x * v - y * u;
-                assert!(along.abs() + across.abs() < u * u + v * v);
+                let [x, y] = pair[0].corner;
+                let [u, v] = pair[1].corner;
                 if step > 0 {
-                    assert!(across < 0., "inner corners lead the outside");
+                    assert!(x * v - y * u < 0., "inner corners lead the outside");
+                }
+                // By symmetry, one edge covers the full contour. Sample it in
+                // the outer diamond's axes, where the edge is a parabola.
+                for sample in 0..=32 {
+                    let t = sample as f32 / 32.;
+                    let bend = 2. * pair[0].weight * t * (1. - t);
+                    let a = (1. - t).powi(2) + bend;
+                    let b = t * t + bend;
+                    let (px, py) = (a * x - b * y, a * y + b * x);
+                    let r2 = u * u + v * v;
+                    let along = (px * u + py * v).abs() / r2;
+                    let across = (px * v - py * u).abs() / r2;
+                    let edge = 1. + (pair[1].weight - 0.5) * (1. - (along - across).powi(2));
+                    assert!(along + across < edge, "crossing at {drive}");
                 }
             }
         }

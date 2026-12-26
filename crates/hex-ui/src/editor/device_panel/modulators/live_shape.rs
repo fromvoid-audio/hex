@@ -5,6 +5,14 @@ use super::*;
 use gpui::AnyView;
 use hex_widgets::{ResponseGraph, ResponseGraphLive, ResponseGraphLiveNode};
 
+/// One corner in dial radii. Each edge is a quadratic Bézier whose control
+/// point lies on the bisector of two corners. A weight of 0.5 is a straight line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::editor::device_panel) struct Diamond {
+    pub corner: [f32; 2],
+    pub weight: f32,
+}
+
 /// Coordinates run from 0 to 1, with y upward, in the display's own area.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::editor::device_panel) enum Shape {
@@ -16,8 +24,7 @@ pub(in crate::editor::device_panel) enum Shape {
     Levels(Vec<f32>),
     /// Vertical lines, drawn like levels. A line outside the display is hidden.
     Marks(Vec<f32>),
-    /// One corner per concentric diamond, in units of the dial radius.
-    Diamonds(Vec<[f32; 2]>),
+    Diamonds(Vec<Diamond>),
 }
 
 impl Shape {
@@ -33,7 +40,9 @@ impl Shape {
             Self::Curve { points, node } => {
                 points.iter().chain(node).flatten().all(|v| v.is_finite())
             }
-            Self::Diamonds(corners) => corners.iter().flatten().all(|v| v.is_finite()),
+            Self::Diamonds(diamonds) => diamonds
+                .iter()
+                .all(|d| d.corner.iter().all(|v| v.is_finite()) && d.weight.is_finite()),
             Self::Levels(values) | Self::Marks(values) => values.iter().all(|v| v.is_finite()),
         }
     }
@@ -81,7 +90,7 @@ impl Shape {
                     path.line_to(at(to));
                 }
             }
-            Self::Diamonds(corners) => return paint_diamonds(corners, bounds, color, window),
+            Self::Diamonds(diamonds) => return paint_diamonds(diamonds, bounds, color, window),
         }
         if let Ok(path) = path.build() {
             window.paint_path(path, rgb(color));
@@ -92,7 +101,7 @@ impl Shape {
 /// Keep the setting and live overlay on the same axis, clear of the dial rail.
 /// Group contours by depth to give the outside more weight with four strokes.
 pub(in crate::editor::device_panel) fn paint_diamonds(
-    corners: &[[f32; 2]],
+    diamonds: &[Diamond],
     bounds: gpui::Bounds<Pixels>,
     color: u32,
     window: &mut Window,
@@ -102,15 +111,17 @@ pub(in crate::editor::device_panel) fn paint_diamonds(
         return;
     }
     let center = bounds.center();
-    for (layer, group) in corners.chunks(3).enumerate() {
+    for (layer, group) in diamonds.chunks(3).enumerate() {
         let mut path = gpui::PathBuilder::stroke(px(if layer == 3 { 1.25 } else { 1. }));
-        for &[x, y] in group {
-            let x = px(x * extent);
-            let y = px(y * extent);
-            path.move_to(center + gpui::point(x, y));
-            path.line_to(center + gpui::point(-y, x));
-            path.line_to(center + gpui::point(-x, -y));
-            path.line_to(center + gpui::point(y, -x));
+        for diamond in group {
+            let [x, y] = diamond.corner;
+            let mut corner = gpui::point(px(x * extent), px(y * extent));
+            path.move_to(center + corner);
+            for _ in 0..4 {
+                let next = gpui::point(-corner.y, corner.x);
+                path.curve_to(center + next, center + (corner + next) * diamond.weight);
+                corner = next;
+            }
             path.close();
         }
         if let Ok(path) = path.build() {
