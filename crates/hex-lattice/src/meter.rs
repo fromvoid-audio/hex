@@ -17,6 +17,13 @@ pub struct DynamicsMeter {
     pub post_input_peak: f32,
 }
 
+/// Linked detector amplitude and simultaneous signed dynamics gain, before trim.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BandReading {
+    pub level: f32,
+    pub gain_db: f32,
+}
+
 /// Sample peaks drained from one [`DeviceMeter`], as linear amplitude.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DevicePeaks {
@@ -73,12 +80,36 @@ pub struct DeviceMeter {
     output: [AtomicU32; 2],
     track_output: [AtomicU32; 2],
     reduction: [AtomicU32; 2],
+    multiband: [AtomicU64; 3],
     clipped: AtomicU32,
     post_input_peak: AtomicU32,
     render_work: RenderWorkMeter,
     instrument_work: RenderWorkMeter,
 }
 impl DeviceMeter {
+    /// Hold each band's strongest detector sample until the display drains it.
+    /// Packing the gain in the low word keeps the pair coherent across blocks.
+    pub fn observe_multiband(&self, bands: [BandReading; 3]) {
+        for (slot, band) in self.multiband.iter().zip(bands) {
+            if band.level > 0. && band.level.is_finite() && band.gain_db.is_finite() {
+                let pair =
+                    (u64::from(band.level.to_bits()) << 32) | u64::from(band.gain_db.to_bits());
+                slot.fetch_max(pair, Relaxed);
+            }
+        }
+    }
+
+    /// Drain low, mid and high independently of the stereo output meter.
+    pub fn take_multiband(&self) -> [BandReading; 3] {
+        self.multiband.each_ref().map(|slot| {
+            let pair = slot.swap(0, Relaxed);
+            BandReading {
+                level: f32::from_bits((pair >> 32) as u32),
+                gain_db: f32::from_bits(pair as u32),
+            }
+        })
+    }
+
     // One coherent scalar per slot: 16-bit refresh counter, 8-bit pad (zero for
     // a standalone sampler), 40-bit source frame + 1 (zero for silence).
     const FRAME_MASK: u64 = (1 << 40) - 1;
@@ -184,6 +215,7 @@ impl DeviceMeter {
             output: _,
             track_output: _,
             reduction: _,
+            multiband: _,
             clipped: _,
             post_input_peak: _,
             render_work: _,
@@ -365,6 +397,23 @@ impl DeviceMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multiband_peaks_keep_each_gain_paired_with_its_own_detector_sample() {
+        let meter = DeviceMeter::default();
+        let reading = |level, gain_db| BandReading { level, gain_db };
+        meter.observe_multiband([reading(0.9, -4.), reading(0.1, 8.), reading(f32::NAN, 2.)]);
+        meter.observe_multiband([
+            reading(0.2, 12.),
+            reading(0.2, -1.),
+            reading(1., f32::INFINITY),
+        ]);
+        assert_eq!(
+            meter.take_multiband(),
+            [reading(0.9, -4.), reading(0.2, -1.), BandReading::default()]
+        );
+        assert_eq!(meter.take_multiband(), [BandReading::default(); 3]);
+    }
+
     #[test]
     fn polyphonic_and_multi_pad_playheads_coexist_without_clobbering() {
         let meter = DeviceMeter::default();

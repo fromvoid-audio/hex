@@ -404,6 +404,8 @@ pub(in crate::editor::device_panel) fn effect_body(
         reverb_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.delay") {
         delay_panel::render_body(view, cx, device_id, device.state(), device_view)
+    } else if panel == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID {
+        multiband_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.kiln") {
         kiln_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.overdrive") {

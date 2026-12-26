@@ -13,6 +13,7 @@ pub(super) struct Scope {
     source: Option<DeviceTypeId>,
     start: Option<Instant>,
     peaks: [[f32; 2]; N],
+    pub(super) bands: Option<Entity<multiband_panel::meters::Meters>>,
 }
 
 impl Scope {
@@ -22,6 +23,7 @@ impl Scope {
             source: None,
             start: None,
             peaks: [[0.; 2]; N],
+            bands: None,
         }
     }
 
