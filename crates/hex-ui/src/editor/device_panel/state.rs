@@ -54,6 +54,9 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) bass_audition: Option<utility_panel::audition::Hold>,
     pub(super) audition_focus: HashMap<DeviceId, gpui::FocusHandle>,
     pub(super) parameter_rows: HashMap<DeviceId, parameter_rows::RowWindow>,
+    // Exercise generic rows with a real worker and unchanged parameter identities.
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) effect_panel_fixture: Option<hex_lattice_contract::DeviceTypeId>,
     pub(in crate::editor) package_snapshots:
         HashMap<DeviceId, hex_lattice_contract::package_ui::PackagePresentationSnapshot>,
     pub(super) curve_editor: Option<modulators::curve_editor::Draft>,

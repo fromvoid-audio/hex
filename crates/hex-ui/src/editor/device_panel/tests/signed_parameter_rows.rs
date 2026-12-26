@@ -87,7 +87,11 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
                 .id();
             (service, event.state, track, device)
         };
-        let (handle, _editor) = actor_editor_window(cx, service, state, track);
+        let (handle, editor) = actor_editor_window(cx, service, state, track);
+        if name == "filter_delay" && id == stock {
+            // Compare the same generic layout with the installed provider.
+            parameter_rows_tests::show_generic_effect(&editor, cx);
+        }
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1500.), px(850.)));
         visual.run_until_parked();

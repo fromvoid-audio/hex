@@ -683,11 +683,11 @@ a grid of pads, each with its own instrument and up to eight effects.
 
 ![the external instrument device.](devices/hex.external_instrument.png){.device}
 
-plays a hardware synthesizer. it sends midi out and brings the sound back through your audio interface.
+send midi to a hardware instrument and bring its audio back into the track. **saved ports** shows the midi output and audio return stored in the project. a saved port may be disconnected. with no audio return assigned, the instrument is silent.
 
-- **midi channel** and **program change**: what the hardware receives.
-- **gain**: level of the returning sound.
-- **hardware latency** and **latency compensation**: line the hardware up with the song.
+- set **midi channel** from 1 to 16. enter a **program** from 0 to 127, or type **off** to leave the hardware's program unchanged.
+- use **return** to adjust the level of the returning sound.
+- enter the **hardware latency** in milliseconds and turn on **compensate** to account for the delay.
 
 # audio effects
 
@@ -728,7 +728,7 @@ when you listen to selected frequencies in insight, the eq graph highlights thos
 a quick equalizer for the lows, mids and highs, with two shapes.
 
 - **shape**: **gentle** boosts or cuts each area softly. **split** divides the sound into three separate bands that you can turn down or off.
-- **low, mid, high**: the level of each area. the gentle shape goes up or down by up to 15 db. the split shape goes from silence up to 6 db.
+- **low**, **mid** and **high** stay in the same positions in both shapes. in **gentle**, the low and high bands have 15 db of cut or boost and the mid band has 12 db. in **split**, each band goes from silence up to 6 db.
 - **high pass**: removes rumble.
 - **output**: level.
 
@@ -738,8 +738,8 @@ only in the gentle shape:
 
 only in the split shape:
 
-- **kill low, kill mid, kill high**: mute a band.
-- **freq low** and **freq high**: where the bands meet.
+- click **kill** under a band to mute it. click again to bring it back at the same level.
+- **freq low** and **freq high** set where the bands meet.
 - **slope**: 24 or 48 db per octave. a higher slope separates the bands more sharply.
 
 ## compressor
@@ -920,12 +920,11 @@ bands you’ve left on.
 
 ![the crush device.](devices/hex.redux.png){.device}
 
-lowers sample rate and bit depth.
+lower **rate** for longer gaps between samples. raise **jitter** to vary the timing.
 
-- **rate** and **jitter**: the new sample rate, and how unsteady it is.
-- **bits** and **shape**: the new bit depth and how its steps are spread.
-- **pre filter** and **post filter**: soften the result.
-- **dry/wet**.
+- lower **bits** for coarser steps. fractional values work too. raise **shape** to keep more detail in quiet sounds.
+- turn on **pre filter** to reduce aliasing before the rate changes. **post filter** softens the steps afterwards. both filters follow **rate**.
+- **dry/wet** blends the processed signal with the original.
 
 ## fray
 
@@ -1017,12 +1016,12 @@ echoes with separate times for left and right.
 
 ![the filter delay device.](devices/hex.filter_delay.png){.device}
 
-three delays, for left, left plus right, and right, each with its own filter.
+each column is a separate delay. click **left**, **l+r** or **right** to switch that tap on or off. the middle tap takes the average of both input channels.
 
-- **on**, **time** and **feedback** for each delay.
-- **freq** and **width**: the filter.
-- **volume** and **pan**.
-- **dry**: level of the original sound.
+- **time** sets the delay in milliseconds. **feedback** controls how much of each repeat comes back.
+- **freq** sets the centre of the band-pass filter. raise **filter q** to narrow the band.
+- **level** and **pan** place each tap in the stereo mix.
+- **dry** sets the level of the original sound across all three taps.
 
 ## reverb
 
@@ -1061,12 +1060,11 @@ holds a chain of effects and blends it with the dry sound.
 
 ![the external audio effect device.](devices/hex.external_audio_effect.png){.device}
 
-sends a track through hardware and back.
+send audio through a hardware processor and blend the return with the original signal. **saved ports** shows the send and return stored in the project, including their stereo channel pairs. a saved port may be disconnected. with no return signal, you hear only the dry share of the mix. at 100% wet the output is silent.
 
-- **send gain** and **return gain**.
-- **hardware latency** and **latency compensation**: line the return up with the song.
-- **feedback guard**: protects against a loop between output and input.
-- **dry/wet**.
+- adjust **send** and **return** in db. **dry/wet** sets the share of the return in the mix.
+- enter the **hardware latency** in milliseconds and turn on **compensate** to account for the delay.
+- keep **feedback guard** on to block the send and the wet signal if send and return address the same port and stereo pair.
 
 # midi effects
 

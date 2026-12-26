@@ -3,6 +3,15 @@ use gpui::Focusable;
 
 use super::super::parameter_rows::tests::parameters;
 
+pub(super) fn show_generic_effect(editor: &Entity<EditorView>, cx: &mut TestAppContext) {
+    editor.update(cx, |view, cx| {
+        view.device_panel.effect_panel_fixture = Some(
+            hex_lattice_contract::DeviceTypeId::from_static("hex.test.rows"),
+        );
+        cx.notify();
+    });
+}
+
 fn scroll_rows(
     editor: &Entity<EditorView>,
     visual: &mut VisualTestContext,
@@ -433,6 +442,7 @@ fn generic_windowed_edit_and_removal_follow_worker_undo_redo(cx: &mut TestAppCon
     let (service, state, track, device) =
         actor_native_effect_fixture(hex_devices::filter_delay::FILTER_DELAY_TYPE_ID);
     let (handle, editor) = actor_editor_window(cx, service, state, track);
+    show_generic_effect(&editor, cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let key = ParameterKey {
