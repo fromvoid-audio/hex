@@ -327,6 +327,13 @@ fn set_analyzers_reuses_cached_static_paths_and_rebuilds_on_curve_or_size_change
         );
         assert!(graph.analyzer_layers()[0].is_some());
 
+        // Expiring a live frame must erase it even when no grab is active.
+        assert!(graph.set_analyzers(None, None, None, cx).unwrap());
+        assert!(!graph.set_analyzers(None, None, None, cx).unwrap());
+        assert_eq!(graph.analyzer_layers(), [None, None]);
+        assert!(graph.ensure_static_paths(bounds).is_some());
+        assert_eq!(graph.static_path_builds, 1);
+
         // Resizing invalidates the static path cache.
         let resized = Bounds {
             origin: point(px(0.0), px(0.0)),

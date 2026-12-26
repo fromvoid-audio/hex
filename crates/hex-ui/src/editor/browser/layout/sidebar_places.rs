@@ -38,6 +38,9 @@ impl EditorView {
                     picker_row(active_theme, active, false)
                         .id(("browser-section", index))
                         .debug_selector(move || format!("browser-section-{name}"))
+                        .when(section == BrowserSection::Instruments, |row| {
+                            self.library_drop_target(row, self.library_folder(), cx)
+                        })
                         .tooltip(move |_, cx| browser_label_tooltip(name, cx))
                         .cursor_pointer()
                         .on_mouse_down(
@@ -429,7 +432,7 @@ impl EditorView {
                     .id(("browser-place", index))
                     .debug_selector(move || format!("browser-place-{index}"))
                     .when(!missing, |row| {
-                        Self::file_drop_target(row, place.clone(), cx)
+                        self.file_drop_target(row, place.clone(), cx)
                     })
                     .tooltip(move |_, cx| browser_label_tooltip(&tooltip, cx))
                     .cursor_pointer()

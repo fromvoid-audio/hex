@@ -340,7 +340,7 @@ impl EditorView {
                     view.browser.random_context_sample = None;
                     view.select_browser_row(current, gpui::Modifiers::default());
                     if request.action == gpui::AccessibilityAction::Press
-                        && kind == EntryKind::WaveAudio
+                        && matches!(kind, EntryKind::WaveAudio | EntryKind::LibraryItem)
                     {
                         view.browser_selection_audition(Some(path.clone()), cx);
                     }
@@ -445,7 +445,8 @@ impl EditorView {
                     }
                     view.select_browser_row(current, event.modifiers);
                     view.browser_selection_audition(
-                        (click_kind == EntryKind::WaveAudio).then(|| click_path.clone()),
+                        matches!(click_kind, EntryKind::WaveAudio | EntryKind::LibraryItem)
+                            .then(|| click_path.clone()),
                         cx,
                     );
                     cx.notify();
@@ -470,6 +471,7 @@ impl EditorView {
                                 }
                                 cx.stop_propagation();
                             }
+                            EntryKind::LibraryItem => {}
                             EntryKind::DevicePackage => view.drop_external_paths(
                                 std::slice::from_ref(&click_path),
                                 window,
@@ -540,6 +542,8 @@ impl EditorView {
             } else {
                 Self::with_browser_audio_drag(row, payload, cx)
             };
+        } else if entry.kind == EntryKind::LibraryItem {
+            row = self.library_drag_row(row, path.clone(), cx);
         } else if entry.kind == EntryKind::DevicePreset
             && path
                 .extension()
@@ -565,7 +569,7 @@ impl EditorView {
             row = row.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone()));
         }
         if entry.kind == EntryKind::Directory && !self.browser_place_unavailable() {
-            row = Self::file_drop_target(row, path.clone(), cx);
+            row = self.file_drop_target(row, path.clone(), cx);
             let payload = self.browser_folder_drag(path.clone(), name);
             row = row.on_drag(payload, |payload, _, _, cx| {
                 cx.new(|_| folder_places::FolderGhost(payload.label.clone()))
