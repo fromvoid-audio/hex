@@ -224,7 +224,7 @@ fn a_launch_or_a_stop_replaces_the_follow() {
     advance(&mut playback, 1_500);
     let launch = SessionPlaybackCommand::LaunchClip {
         clip: c,
-        quantization: LaunchQuantization::NextBar,
+        quantization: LaunchQuantization::OneBar,
     };
     playback.apply(launch).unwrap();
     let bar = u64::from(RATE) * 2;

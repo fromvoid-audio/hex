@@ -2189,7 +2189,7 @@ fn console_clip_menu_picks_the_following_clip_and_its_passes(cx: &mut TestAppCon
             visual.run_until_parked();
             let row = editor.read_with(cx, |view, _| {
                 let items = &view.interaction.context_menu.as_ref().unwrap().items;
-                let mut labels = items.iter().map(super::context_menu::context_item_label);
+                let mut labels = items.iter().map(crate::editor::context_menu::context_item_label);
                 labels.position(|item| item.as_ref() == label).unwrap()
             });
             for _ in 0..row {
