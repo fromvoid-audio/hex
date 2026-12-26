@@ -1,4 +1,4 @@
-//! Control metadata, state migration, and parameter read/patch dispatch for Operator.
+//! Control metadata, state migration, and parameter read/patch dispatch for Vector.
 use super::{
     MOD_MATRIX_STATE_VERSION, OPERATOR_STATE_VERSION, OPERATOR_TYPE_ID, OperatorSettings,
     algorithms, automation,
@@ -11,7 +11,7 @@ use hex_lattice_contract::{
     ParameterDescriptor, ParameterId, ParameterValue,
 };
 
-/// Generic Operator control metadata and shared analytic instrument definition.
+/// Generic Vector control metadata and shared analytic instrument definition.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OperatorMetadata;
 pub static OPERATOR_METADATA: OperatorMetadata = OperatorMetadata;

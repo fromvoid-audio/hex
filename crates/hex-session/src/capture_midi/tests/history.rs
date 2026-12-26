@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn phrase_segmentation_sustain_pedal_and_consumed_cutoff_work_like_ableton_live() {
+fn capture_isolates_the_last_phrase_honors_sustain_and_consumes_it_once() {
     let (editor, track) = instrument_project();
     let mut buf = CaptureMidiBuffer::new();
 

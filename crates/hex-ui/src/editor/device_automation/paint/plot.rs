@@ -479,7 +479,7 @@ pub(super) fn plot(
                         let mouse = window.mouse_position();
                         let pos = [f32::from(mouse.x), f32::from(mouse.y)];
                         let alt_held = window.modifiers().alt;
-                        // Paint Ableton-style 8-handle transformation box over active time range.
+                        // Draw the eight transform handles around the selected time range.
                         let mut hovered_transform_handle = None;
                         if let Some(range) = active_range
                             && range.end > range.start

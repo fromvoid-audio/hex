@@ -40,7 +40,7 @@ use hex_project::Project;
 /// ADSR uses schema105, or schema106 alongside those touches.
 /// Free-running Steps uses schema107, or schema108 alongside those touches.
 /// Arrangement Steps uses schema109, or schema110 alongside those touches.
-/// Mutable Operator banks use schema111, or schema112 alongside those touches.
+/// Mutable Vector banks use schema111, or schema112 alongside those touches.
 /// Schema123 wraps the appropriate prior document for scoped musical event sources.
 /// Schema122 wraps the appropriate prior document for checked outer clip fades.
 /// Schema120 wraps a valid prior document and restores complete long granular edits.

@@ -1,4 +1,4 @@
-//! Editable Operator envelope graphs translated through canonical device gestures.
+//! Editable Vector envelope graphs translated through canonical device gestures.
 use super::super::modulators::live_shape;
 use super::super::*;
 use super::id;

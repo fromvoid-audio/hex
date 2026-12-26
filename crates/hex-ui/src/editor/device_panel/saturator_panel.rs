@@ -1,4 +1,4 @@
-//! Saturator transfer and level controls, with a fixed Waveshaper bank and tone strip.
+//! Saturator panel with shaping, Color EQ and Waveshaper sections.
 use super::modulators::live_shape;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,

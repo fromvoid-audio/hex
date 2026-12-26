@@ -899,9 +899,9 @@ fn transient_eight_quantum_burst_recovers_without_missing_output_on_256_frame_br
 
 #[test]
 fn transient_42ms_burst_recovers_without_missing_output_on_128_frame_bridge() {
-    // Regression: a ~42 ms transient SDK parameter-edit burst (e.g. Output
-    // Thermal while dragging a control) at 44.1 kHz / 128 frames (~2.90 ms per
-    // quantum) spans ~15 concealed quanta before the worker finishes the slow
+    // A ~42 ms burst of SDK parameter edits while dragging a control
+    // at 44.1 kHz / 128 frames (~2.90 ms per quantum) spans ~15
+    // concealed quanta before the worker finishes the slow
     // block and catches up the queued backlog. The bridge must conceal and
     // recover without terminal MissingOutput or callback allocation.
     let (control, mut callback, mut worker) =

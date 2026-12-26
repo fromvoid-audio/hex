@@ -2971,8 +2971,8 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
                 info_sha256: [0x33; 32],
             },
         },
-        component: Some(b"diva-component-v1"),
-        controller: Some(b"diva-controller-v1"),
+        component: Some(b"keys-component-v1"),
+        controller: Some(b"keys-controller-v1"),
     })
     .unwrap();
     let fx_state = hex_plugin_state::encode(hex_plugin_state::State {
@@ -2983,8 +2983,8 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
                 info_sha256: [0x66; 32],
             },
         },
-        component: Some(b"valhalla-component-v1"),
-        controller: Some(b"valhalla-controller-v1"),
+        component: Some(b"effect-component-v1"),
+        controller: Some(b"effect-controller-v1"),
     })
     .unwrap();
 

@@ -97,8 +97,8 @@ pub enum GateMode {
     Trigger,
 }
 
-/// Original mode laws, pending a pinned-reference audit. Slice starts are
-/// strictly increasing, include region.start, and map from base_note upwards.
+/// Slice starts are strictly increasing, include region.start, and map
+/// from base_note upwards.
 /// Each selected slice stops at the next marker or region.end, without looping
 /// or chromatic transposition from the selecting key.
 #[derive(Clone, Copy, Debug)]
