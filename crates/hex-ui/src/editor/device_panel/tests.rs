@@ -1927,12 +1927,21 @@ fn assert_modulation_mapping(
         }
         let square = editor.read_with(cx, |view, _| {
             let project = &view.state.as_ref().unwrap().project;
+            let device_schema =
+                if device_type == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID {
+                    hex_storage::MULTIBAND_SWITCHES_SCHEMA_VERSION
+                } else {
+                    hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                };
             assert_eq!(
                 hex_storage::schema_version_for(project),
-                hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
-                    .max(hex_storage::LFO_SHAPE_SCHEMA_VERSION)
+                device_schema.max(hex_storage::LFO_SHAPE_SCHEMA_VERSION)
             );
             let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+            assert_eq!(
+                reopened.device(device).unwrap().state(),
+                project.device(device).unwrap().state()
+            );
             assert_eq!(
                 reopened.device(device).unwrap().modulation(),
                 project.device(device).unwrap().modulation()
