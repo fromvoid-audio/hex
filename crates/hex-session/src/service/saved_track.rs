@@ -16,11 +16,16 @@ pub struct SavedTrack {
     id: TrackId,
     name: Arc<str>,
     depth: usize,
+    existing: Option<TrackId>,
+    beat: hex_project::BeatTime,
 }
 
 impl PartialEq for SavedTrack {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && Arc::ptr_eq(&self.source, &other.source)
+        self.id == other.id
+            && self.existing == other.existing
+            && self.beat == other.beat
+            && Arc::ptr_eq(&self.source, &other.source)
     }
 }
 impl Eq for SavedTrack {}
@@ -35,14 +40,21 @@ impl std::fmt::Debug for SavedTrack {
 /// Read on a background executor. Does not open or replace the active song.
 pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
     let path = absolute_document_path(&path)?;
-    let (project, token) = hex_storage::load_with_token(&path).map_err(project_save::display)?;
-    let (project, _) = project.with_shared_sources_on_groups();
-    let project = hex_engine::eq8_conversion::project_with_eq(&project)
-        .map_err(project_save::display)?
-        .map_or(project, |(converted, _)| converted);
-    let project = hex_engine::removed_devices::project_without_removed(&project)
-        .map_err(project_save::display)?
-        .map_or(project, |(remaining, _)| remaining);
+    let library = LibraryItemKind::from_path(&path);
+    let (project, token) = if library.is_some() {
+        hex_storage::library_item::load_with_token(&path).map_err(project_save::display)?
+    } else {
+        let (project, token) =
+            hex_storage::load_with_token(&path).map_err(project_save::display)?;
+        let (project, _) = project.with_shared_sources_on_groups();
+        let project = hex_engine::eq8_conversion::project_with_eq(&project)
+            .map_err(project_save::display)?
+            .map_or(project, |(converted, _)| converted);
+        let project = hex_engine::removed_devices::project_without_removed(&project)
+            .map_err(project_save::display)?
+            .map_or(project, |(remaining, _)| remaining);
+        (project, token)
+    };
     let project = match path.parent() {
         Some(folder) => bounced_tracks::with_resolved_media(project, folder)?,
         None => project,
@@ -58,7 +70,10 @@ pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
         .tracks()
         .iter()
         .zip(hierarchy.rows())
+        .filter(|(_, row)| library.is_none() || row.depth() == 0)
         .map(|(track, row)| SavedTrack {
+            existing: None,
+            beat: hex_project::BeatTime::ZERO,
             id: track.id(),
             name: track.name().into(),
             depth: row.depth(),
@@ -78,6 +93,17 @@ impl SavedTrack {
         self.depth
     }
 
+    /// Place a library clip at this beat or keep a saved track's timeline.
+    pub fn at_library_drop(
+        mut self,
+        existing: Option<TrackId>,
+        beat: hex_project::BeatTime,
+    ) -> Self {
+        self.existing = existing;
+        self.beat = beat;
+        self
+    }
+
     pub(super) fn command(
         &self,
         destination: &Project,
@@ -88,9 +114,17 @@ impl SavedTrack {
             .check_unchanged(&self.source.path)
             .map_err(|_| "saved project changed or moved · expand it again".to_owned())?;
         let base = self.source.path.parent().ok_or("missing project folder")?;
-        let clipboard = destination
-            .prepare_track_transfer(&self.source.project, self.id, base)
-            .map_err(project_save::display)?;
+        let clipboard = if let Some(kind) = LibraryItemKind::from_path(&self.source.path) {
+            destination.prepare_library_transfer(
+                &self.source.project,
+                base,
+                self.existing,
+                (kind == LibraryItemKind::Clip).then_some(self.beat),
+            )
+        } else {
+            destination.prepare_track_transfer(&self.source.project, self.id, base)
+        }
+        .map_err(project_save::display)?;
         Ok(Command::from(TrackCommand::PasteTracks {
             clipboard: Arc::new(clipboard),
             destination: destination

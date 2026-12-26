@@ -352,6 +352,7 @@ impl WorkerLoop {
         }
         let bounce_complete = match &request {
             Request::BounceArrangement { control, .. }
+            | Request::SaveLibraryItem { control, .. }
             | Request::CollectBouncedSamples { control, .. }
             | Request::PasteBounce { control, .. } => Some(control.clone()),
             _ => None,

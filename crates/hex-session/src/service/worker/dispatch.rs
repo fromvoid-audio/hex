@@ -278,6 +278,7 @@ impl WorkerLoop {
                 }
                 req @ (Request::ArmGainRecording { .. }
                 | Request::BounceArrangement { .. }
+                | Request::SaveLibraryItem { .. }
                 | Request::CollectBouncedSamples { .. }
                 | Request::PasteBounce { .. }
                 | Request::CommitMidiTake { .. }
@@ -529,6 +530,7 @@ pub(super) fn refuse_request(
         input.cancel();
     }
     if let Request::BounceArrangement { control, .. }
+    | Request::SaveLibraryItem { control, .. }
     | Request::CollectBouncedSamples { control, .. }
     | Request::PasteBounce { control, .. } = request
     {
