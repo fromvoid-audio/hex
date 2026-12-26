@@ -379,6 +379,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save coincident device automation points",
         crate::schema::coincident_automation::contains,
     ),
+    SchemaFeature::manifest(
+        "console_pads",
+        crate::CONSOLE_PADS_SCHEMA_VERSION,
+        "older schema cannot save console midi pads",
+        |project| !project.console_pads().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 185 cannot carry console midi pads",
+            present: |project| !project.console_pads.is_empty(),
+        },
+    ),
     SchemaFeature::legacy(
         "content_view_resampler",
         crate::CONTENT_VIEW_RESAMPLER_SCHEMA_VERSION,

@@ -199,6 +199,7 @@ pub(super) enum EditorContextAction {
     },
     ClipFollow(ClipFollowMenuAction),
     SceneLeadIn(SceneLeadInMenuAction),
+    ConsolePad(super::controller_input::ConsolePadMenuAction),
     UtilityMode(UtilityModeAction),
     AddModulator(device_panel::AddModulatorAction),
     DeviceComparison(super::device_comparison::Intent),

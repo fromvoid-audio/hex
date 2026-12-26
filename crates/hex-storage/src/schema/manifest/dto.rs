@@ -173,6 +173,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) console_pads: Vec<ConsolePadDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
@@ -571,6 +573,84 @@ pub(super) struct SceneLeadInDto {
     pub(super) clip: u64,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConsolePadControlDto {
+    Note(u8),
+    Controller(u8),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConsolePadActionDto {
+    LaunchScene(u64),
+    LaunchClip(u64),
+    LaunchSelected,
+    StopAll,
+    CancelQueued,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ConsolePadDto {
+    port: u32,
+    port_name: String,
+    channel: u8,
+    control: ConsolePadControlDto,
+    action: ConsolePadActionDto,
+}
+
+impl From<hex_project::ConsolePadSnapshot> for ConsolePadDto {
+    fn from(pad: hex_project::ConsolePadSnapshot) -> Self {
+        use hex_project::{ConsolePadAction as Action, ConsolePadControl as Control};
+        Self {
+            port: pad.port,
+            port_name: pad.port_name,
+            channel: pad.channel,
+            control: match pad.control {
+                Control::Note(number) => ConsolePadControlDto::Note(number),
+                Control::Controller(number) => ConsolePadControlDto::Controller(number),
+            },
+            action: match pad.action {
+                Action::LaunchScene(scene) => ConsolePadActionDto::LaunchScene(scene),
+                Action::LaunchClip(clip) => ConsolePadActionDto::LaunchClip(clip),
+                Action::LaunchSelected => ConsolePadActionDto::LaunchSelected,
+                Action::StopAll => ConsolePadActionDto::StopAll,
+                Action::CancelQueued => ConsolePadActionDto::CancelQueued,
+            },
+        }
+    }
+}
+
+impl From<ConsolePadDto> for hex_project::ConsolePadSnapshot {
+    fn from(pad: ConsolePadDto) -> Self {
+        use hex_project::{ConsolePadAction as Action, ConsolePadControl as Control};
+        Self {
+            port: pad.port,
+            port_name: pad.port_name,
+            channel: pad.channel,
+            control: match pad.control {
+                ConsolePadControlDto::Note(number) => Control::Note(number),
+                ConsolePadControlDto::Controller(number) => Control::Controller(number),
+            },
+            action: match pad.action {
+                ConsolePadActionDto::LaunchScene(scene) => Action::LaunchScene(scene),
+                ConsolePadActionDto::LaunchClip(clip) => Action::LaunchClip(clip),
+                ConsolePadActionDto::LaunchSelected => Action::LaunchSelected,
+                ConsolePadActionDto::StopAll => Action::StopAll,
+                ConsolePadActionDto::CancelQueued => Action::CancelQueued,
+            },
+        }
+    }
+}
+
+fn read_console_pads<'de, D>(deserializer: D) -> Result<Vec<ConsolePadDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_CONSOLE_PADS)
+}
+
 fn read_scene_lead_ins<'de, D>(deserializer: D) -> Result<Vec<SceneLeadInDto>, D::Error>
 where
     D: Deserializer<'de>,
@@ -653,6 +733,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(default, deserialize_with = "read_clip_follow_actions")]
     pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
+    #[serde(default, deserialize_with = "read_console_pads")]
+    pub(super) console_pads: Vec<ConsolePadDto>,
     #[serde(default, deserialize_with = "read_scene_lead_ins")]
     pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
     #[serde(default, borrow, deserialize_with = "read_track_midi_processors")]

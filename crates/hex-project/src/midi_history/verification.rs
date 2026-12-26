@@ -476,6 +476,7 @@ pub(super) fn same_shell(
     let crate::SessionGrid {
         scenes: _,
         cells: _,
+        pads,
     } = &*a.session;
     let Project {
         aliases,
@@ -569,6 +570,7 @@ pub(super) fn same_shell(
     if !aliases_match
         || native_sources != &b.native_sources
         || !auto_sections_match
+        || pads != &b.session.pads
         || track_sounds != &b.track_sounds
         || review_markers != &b.review_markers
         || arrangement_locators != &b.arrangement_locators

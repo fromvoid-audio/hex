@@ -3086,6 +3086,14 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
         hex_project::MAX_SESSION_CELLS,
     );
     check_bounded(
+        "console_pads",
+        serde_json::json!({
+            "port": 1, "port_name": "", "channel": 0,
+            "control": { "note": 1 }, "action": "stop_all"
+        }),
+        hex_project::MAX_CONSOLE_PADS,
+    );
+    check_bounded(
         "scene_lead_ins",
         serde_json::json!({ "scene": 1, "clip": 2 }),
         hex_project::MAX_SCENES,
@@ -4862,5 +4870,44 @@ fn schema184_scene_lead_ins_round_trip_and_refuse_a_downgrade() {
     json["version"] = (crate::SCENE_LEAD_IN_SCHEMA_VERSION - 1).into();
     let capabilities = json["capabilities"].as_array_mut().unwrap();
     capabilities.retain(|capability| capability != "scene_lead_in");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema185_console_pads_round_trip_and_refuse_a_downgrade() {
+    use hex_project::{ClipCommand, ConsolePad, ConsolePadAction as Action, ConsolePadControl};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let add_scene = ClipCommand::AddScene {
+        name: "drop".into(),
+    };
+    let Created::Scene(scene) = editor.execute(Command::from(add_scene)).unwrap() else {
+        panic!("scene")
+    };
+    let pads = [
+        (ConsolePadControl::Note(36), Action::LaunchScene(scene)),
+        (ConsolePadControl::Note(37), Action::LaunchSelected),
+        (ConsolePadControl::Controller(20), Action::StopAll),
+        (ConsolePadControl::Controller(21), Action::CancelQueued),
+    ];
+    for (control, action) in pads {
+        let pad = ConsolePad {
+            port: 7,
+            port_name: "pads".into(),
+            channel: 9,
+            control,
+            action,
+        };
+        let set = ClipCommand::SetConsolePad(pad);
+        editor.execute(Command::from(set)).unwrap();
+    }
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::CONSOLE_PADS_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    json["version"] = (crate::CONSOLE_PADS_SCHEMA_VERSION - 1).into();
+    let capabilities = json["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "console_pads");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }

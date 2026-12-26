@@ -294,7 +294,8 @@ mod snapshot;
 mod split_tracks;
 pub use session::{
     ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, ClipFollowTargetSnapshot,
-    MAX_CLIP_FOLLOW_PASSES, MAX_SCENE_FOLLOW_BARS, Scene, SceneFollowAction,
+    ConsolePad, ConsolePadAction, ConsolePadControl, ConsolePadSnapshot, MAX_CLIP_FOLLOW_PASSES,
+    MAX_CONSOLE_PAD_PORT_BYTES, MAX_CONSOLE_PADS, MAX_SCENE_FOLLOW_BARS, Scene, SceneFollowAction,
     SceneFollowActionSnapshot, SceneLeadInSnapshot, SceneTimeline, SessionAudioClip,
     SessionAudioLoop, SessionCell, SessionCellContent, SessionGrid, SessionMidiClip,
     SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
