@@ -33,6 +33,7 @@
 
 mod definition;
 mod dsp;
+mod preview;
 mod runtime;
 mod settings;
 #[cfg(test)]
@@ -41,6 +42,7 @@ mod tests;
 use hex_lattice_contract::DeviceTypeId;
 
 pub use definition::{FILTER_DELAY_DEFINITION, FilterDelayDefinition, PreparedFilterDelay};
+pub use preview::{FilterDelayTap, preview};
 pub use runtime::FilterDelayRuntime;
 
 pub const FILTER_DELAY_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.filter_delay");
