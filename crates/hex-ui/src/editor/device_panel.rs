@@ -64,6 +64,7 @@ mod output_routing;
 pub(super) use compressor_panel::sidechain::drop_track_key;
 mod eq_automation;
 mod eq_panel;
+mod external_panel;
 mod limiter_panel;
 pub(super) use eq_panel::after_scroll_worker_event as eq_scroll_after_worker_event;
 pub(super) use eq_panel::reconcile_spectrum as reconcile_eq_spectrum;

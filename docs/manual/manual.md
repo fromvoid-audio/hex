@@ -682,11 +682,11 @@ a grid of pads, each with its own instrument and up to eight effects.
 
 ![the external instrument device.](devices/hex.external_instrument.png){.device}
 
-plays a hardware synthesizer. it sends midi out and brings the sound back through your audio interface.
+send midi to a hardware instrument and bring its audio back into the track. **saved ports** shows the midi output and audio return stored in the project. a saved port may be disconnected. with no audio return assigned, the instrument is silent.
 
-- **midi channel** and **program change**: what the hardware receives.
-- **gain**: level of the returning sound.
-- **hardware latency** and **latency compensation**: line the hardware up with the song.
+- set **midi channel** from 1 to 16. enter a **program** from 0 to 127, or type **off** to leave the hardware's program unchanged.
+- use **return** to adjust the level of the returning sound.
+- enter the **hardware latency** in milliseconds and turn on **compensate** to account for the delay.
 
 # audio effects
 
@@ -1060,12 +1060,11 @@ holds a chain of effects and blends it with the dry sound.
 
 ![the external audio effect device.](devices/hex.external_audio_effect.png){.device}
 
-sends a track through hardware and back.
+send audio through a hardware processor and blend the return with the original signal. **saved ports** shows the send and return stored in the project, including their stereo channel pairs. a saved port may be disconnected. with no return signal, you hear only the dry share of the mix. at 100% wet the output is silent.
 
-- **send gain** and **return gain**.
-- **hardware latency** and **latency compensation**: line the return up with the song.
-- **feedback guard**: protects against a loop between output and input.
-- **dry/wet**.
+- adjust **send** and **return** in db. **dry/wet** sets the share of the return in the mix.
+- enter the **hardware latency** in milliseconds and turn on **compensate** to account for the delay.
+- keep **feedback guard** on to block the send and the wet signal if send and return address the same port and stereo pair.
 
 # midi effects
 

@@ -13,6 +13,8 @@ pub(super) enum NumericDisplayCodec {
     AmplitudeDb,
     Seconds,
     Number,
+    Integer,
+    MidiProgram,
     /// The native value is already in display units (e.g. 50 for 50%).
     Unscaled(&'static str),
 }
@@ -55,6 +57,8 @@ impl NumericDisplayCodec {
                 }
                 Self::Hertz | Self::HertzOffset => format!("{} hz", format_number(value, 2)),
                 Self::Number => format_number(value, 2),
+                Self::MidiProgram if value == -1.0 => "off".to_owned(),
+                Self::MidiProgram | Self::Integer => format_number(value, 0),
                 Self::Unscaled(suffix) => format!("{}{suffix}", format_number(value, 2)),
                 Self::AmplitudeDb if value == 0.0 => "-inf db".to_owned(),
                 Self::AmplitudeDb => format!("{:.1} db", 20.0 * value.log10()),
@@ -71,6 +75,8 @@ impl NumericDisplayCodec {
                         .parse()
                         .ok()
                 }
+                Self::MidiProgram if text.trim().eq_ignore_ascii_case("off") => Some(-1.0),
+                Self::MidiProgram | Self::Integer => text.trim().parse().ok(),
                 Self::Number => text
                     .trim()
                     .strip_suffix('x')

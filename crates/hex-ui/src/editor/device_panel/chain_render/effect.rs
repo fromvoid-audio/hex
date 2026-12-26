@@ -392,6 +392,8 @@ pub(in crate::editor::device_panel) fn effect_body(
             .items_center()
             .justify_center()
             .child(control)
+    } else if device_view.type_id == hex_lattice_contract::EXTERNAL_AUDIO_EFFECT_TYPE_ID {
+        external_panel::render_body(view, cx, device, device_view)
     } else if panel.as_str() == Ok("hex.utility") {
         utility_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.limiter") {
