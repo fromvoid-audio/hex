@@ -2320,6 +2320,29 @@ fn held_midi_play_start_reschedules_notes_in_the_playing_arrangement() {
 
 #[test]
 fn live_paste_reuses_verified_browser_audio_during_playback() {
+    live_paste_during_playback(None);
+}
+
+#[test]
+fn live_paste_installed_just_before_the_next_page_of_the_hit_has_no_gap() {
+    live_paste_during_playback(Some(PageBoundary::Hit));
+}
+
+#[test]
+fn live_paste_installed_just_before_the_next_page_of_the_clip_has_no_gap() {
+    live_paste_during_playback(Some(PageBoundary::Clip));
+}
+
+/// The sound whose next disk page starts right after the edit is installed.
+#[derive(Clone, Copy)]
+enum PageBoundary {
+    /// What the player hears at once, from the start of the sample.
+    Hit,
+    /// The pasted clip, which the timeline has already played into.
+    Clip,
+}
+
+fn live_paste_during_playback(boundary: Option<PageBoundary>) {
     use hex_engine::playback::BrowserAuditionTiming;
     use hex_session::{
         import_batch::AudioBatchDestination, import_batch_decode::AudioBatchContext,
@@ -2440,6 +2463,19 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
         .trigger_live_paste_window(target, head, epoch, revision);
     let hit_frame = position(&h);
     let before_commit = h.render();
+    let page = hex_engine::STREAM_PAGE_FRAMES as u64;
+    let page_start = boundary.map(|boundary| match boundary {
+        PageBoundary::Hit => hit_frame + page,
+        PageBoundary::Clip => start + 2 * page,
+    });
+    if let Some(page_start) = page_start {
+        // One block asks for the pages and the next one installs the edit.
+        while position(&h) + 128 < page_start {
+            let played = usize::try_from(position(&h) - hit_frame).unwrap() / 64;
+            assert_eq!(h.render(), [heard(played); 64]);
+        }
+        assert_eq!(position(&h) + 128, page_start);
+    }
     resume.send(()).unwrap();
     let pasted = h.next();
     assert!(pasted.error.is_none(), "{:?}", pasted.error);
@@ -2464,7 +2500,22 @@ fn live_paste_reuses_verified_browser_audio_during_playback() {
     while !installed(&h) {
         h.render();
         assert!(Instant::now() < until, "the paste was never installed");
-        std::thread::sleep(Duration::from_millis(1));
+        // Give the page reader ample time, except once the edit has landed.
+        if !installed(&h) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if let Some(page_start) = page_start {
+        assert_eq!(
+            position(&h),
+            page_start,
+            "the edit should land in the last block before the page"
+        );
+        // Play on at once: the page must not depend on time after the edit.
+        for _ in 0..6 {
+            let played = usize::try_from(position(&h) - hit_frame).unwrap() / 64;
+            assert_eq!(h.render(), [heard(played); 64], "gap after the edit");
+        }
     }
     let (applied, _) = h.applied(applied);
     assert_eq!(pasted.state.project.assets().count(), 1);

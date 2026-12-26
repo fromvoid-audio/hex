@@ -1,6 +1,9 @@
 //! Stream window preparation, commit, and role clearing on `StateView`.
 use super::*;
 
+/// The longest stretch of audio whose pages one preparation can protect.
+const MAX_WINDOW_FRAMES: usize = 256;
+
 impl StateView<'_> {
     pub(in crate::candidate_custody::eligible::publication) fn cancel_stream_pending(
         &mut self,
@@ -62,7 +65,18 @@ impl StateView<'_> {
         // readiness reservation. At most nine pure attempts halve the 256-frame
         // maximum to one, without allocating or publishing a partial intent.
         // Failure at one frame retains the existing refusal.
-        let mut frames = request.frames.min(256);
+        let mut frames = request.frames.min(MAX_WINDOW_FRAMES);
+        // An edit that lands just before a page boundary needs the next page
+        // within a few milliseconds, sooner than a reader can deliver it. Ask
+        // for a full window while the old output still plays. The part beyond
+        // this callback is optional: capacity pressure halves it again below.
+        if role == ProtectionRole::Candidate
+            && due.is_none()
+            && frames != 0
+            && request.confirmed_fade.is_none()
+        {
+            frames = MAX_WINDOW_FRAMES;
+        }
         // Only an immediate successor shrinks after shared-pool capacity
         // refusal. Each retry replans its exact source and clock; the owner
         // cancels every partial domain intent before retrying. Current demand
