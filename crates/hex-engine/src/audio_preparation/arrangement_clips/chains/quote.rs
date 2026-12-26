@@ -142,19 +142,6 @@ impl ChainCustody {
                         OwnedShared::<hex_devices::eq_three::PreparedEqThree>::declared_parts(),
                     )?),
                 )
-            } else if state.type_id() == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID {
-                let migrated = hex_devices::channel_eq::CHANNEL_EQ_DEFINITION
-                    .migrate_state(state)
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
-                hex_devices::channel_eq::ChannelEqDefinition::prepare_owned(&migrated, rate, &[])
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
-                largest_copy = largest_copy.max(migrated.payload().len());
-                (
-                    migrated.payload().len(),
-                    Some(parts(OwnedShared::<
-                        hex_devices::channel_eq::PreparedChannelEq,
-                    >::declared_parts())?),
-                )
             } else if state.type_id() == hex_devices::redux::REDUX_TYPE_ID {
                 let migrated = hex_devices::redux::REDUX_DEFINITION
                     .migrate_state(state)

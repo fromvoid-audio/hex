@@ -1,4 +1,4 @@
-//! Stereo TDF-II biquad cascade kernels and 2-stage speculative runners for Channel EQ.
+//! Stereo TDF-II biquad cascade kernels and 2-stage speculative runners for the gentle shape.
 
 use super::filter_bank::FilterBank;
 use hex_dsp::{BiquadCoefficients, QUIET_FLOOR, flush_quiet};

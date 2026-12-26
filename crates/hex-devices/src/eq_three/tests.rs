@@ -1,533 +1,265 @@
-use super::crossover::CrossoverPair;
-use super::settings::decode;
+//! What the two shapes share: the state codec, parameter ranges and routing.
+use super::split::{PARAMETERS as SPLIT_PARAMETERS, PreparedSplit};
 use super::*;
-use hex_dsp::BiquadCoefficients;
-use hex_lattice::{NativeProcessorRuntime, StereoFrame};
+use crate::inline_owned::InlinePreparedProcessor;
+use hex_lattice::{
+    EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, NativeProcessorRuntime, StereoFrame,
+};
 use hex_lattice_contract::{
-    DeviceContractError, NativeDeviceMetadata, NativeDeviceState, ParameterId, ParameterValue,
+    NativeDeviceMetadata, NativeDeviceState, ParameterId, ParameterKind, ParameterValue,
 };
 
-fn rms_of_sine(state: &NativeDeviceState, sample_rate: u32, freq_hz: f64) -> f64 {
-    let prepared = EqThreeDefinition::prepare_owned(state, sample_rate, &[]).unwrap();
-    let mut runtime =
-        crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
-    let total = sample_rate as usize / 2;
-    let settle = total / 2;
-    let mut frames = Vec::with_capacity(total);
-    for i in 0..total {
-        let x = (std::f64::consts::TAU * freq_hz * i as f64 / f64::from(sample_rate)).sin() as f32;
-        frames.push([x, x]);
-    }
-    runtime.process_block(&mut frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    let energy: f64 = frames[settle..]
-        .iter()
-        .map(|f| f64::from(f[0]) * f64::from(f[0]))
-        .sum();
-    (energy / (total - settle) as f64).sqrt()
+const RATE: u32 = 48_000;
+
+fn patched(values: &[(ParameterId, ParameterValue)]) -> NativeDeviceState {
+    values.iter().fold(
+        EQ_THREE_DEFINITION.default_state().unwrap(),
+        |state, &(id, value)| {
+            EQ_THREE_DEFINITION
+                .patch_parameter(&state, id, value)
+                .unwrap()
+        },
+    )
+}
+
+fn runtime(state: &NativeDeviceState, parameters: &[ParameterId]) -> EqThreeRuntime {
+    EqThreeDefinition::prepare_owned(state, RATE, parameters)
+        .unwrap()
+        .create_inline_runtime()
+}
+
+fn sine(hz: f32, frames: usize) -> Vec<StereoFrame> {
+    (0..frames)
+        .map(|i| [(std::f32::consts::TAU * hz * i as f32 / RATE as f32).sin() * 0.5; 2])
+        .collect()
+}
+
+fn level_db(state: &NativeDeviceState, hz: f32) -> f32 {
+    let input = sine(hz, 48_000);
+    let mut output = input.clone();
+    runtime(state, &[]).process_block(&mut output, &EMPTY_DEVICE_RESOURCES);
+    let energy = |frames: &[StereoFrame]| frames[24_000..].iter().map(|f| f[0] * f[0]).sum::<f32>();
+    10.0 * (energy(&output) / energy(&input)).log10()
+}
+
+/// A state as EQ Three saved it.
+fn version_1(slope: u32) -> NativeDeviceState {
+    let words = [
+        (-7.5_f32).to_bits(),
+        3.25_f32.to_bits(),
+        6.0_f32.to_bits(),
+        0,
+        0,
+        1,
+        180.0_f32.to_bits(),
+        3_300.0_f32.to_bits(),
+        slope,
+    ];
+    let bytes = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    NativeDeviceState::new(EQ_THREE_TYPE_ID, 1, bytes).unwrap()
 }
 
 #[test]
-fn flat_sum_is_unity_across_audio_band_for_both_lr4_and_lr8_slopes() {
-    let ref_rms = std::f64::consts::FRAC_1_SQRT_2;
-    for slope in [0u32, 1u32] {
-        let state = EQ_THREE_DEFINITION
-            .patch_parameter(
-                &EQ_THREE_DEFINITION.default_state().unwrap(),
-                parameter::SLOPE,
-                ParameterValue::Choice(slope),
-            )
-            .unwrap();
-        for freq in [60.0, 250.0, 800.0, 2_500.0, 8_000.0] {
-            let rms = rms_of_sine(&state, 48_000, freq);
-            let db_err = 20.0 * (rms / ref_rms).log10();
-            assert!(
-                db_err.abs() < 0.05,
-                "slope={slope} freq={freq} hz deviated by {db_err:.4} db from flat unity"
-            );
+fn a_saved_eq_three_opens_as_the_split_shape_and_sounds_identical() {
+    for slope in [0, 1] {
+        let saved = version_1(slope);
+        let opened = EQ_THREE_DEFINITION.migrate_state(&saved).unwrap();
+        assert_eq!(opened.state_version(), EQ_THREE_STATE_VERSION);
+        let read = |id| EQ_THREE_DEFINITION.read_parameter(&opened, id).unwrap();
+        assert_eq!(read(parameter::SHAPE), ParameterValue::Choice(SPLIT));
+        assert_eq!(read(parameter::LOW), ParameterValue::Float(-7.5));
+        assert_eq!(read(parameter::KILL_HIGH), ParameterValue::Bool(true));
+        assert_eq!(read(parameter::SLOPE), ParameterValue::Choice(slope));
+        assert_eq!(read(parameter::HIGH_PASS), ParameterValue::Bool(false));
+
+        // The crossover alone is what EQ Three was.
+        let settings = settings::decode(&saved).unwrap().split();
+        let mut alone = PreparedSplit::new(settings, RATE, [false; SPLIT_PARAMETERS])
+            .unwrap()
+            .create_runtime();
+        let mut expected = sine(700.0, 2_048);
+        let mut actual = expected.clone();
+        alone.process_frames(&mut expected, false);
+        runtime(&opened, &[]).process_block(&mut actual, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn malformed_and_newer_states_are_refused() {
+    let state = |version, bytes| NativeDeviceState::new(EQ_THREE_TYPE_ID, version, bytes).unwrap();
+    let good = EQ_THREE_DEFINITION.default_state().unwrap();
+    for refused in [
+        state(3, good.payload().to_vec()),
+        state(1, good.payload().to_vec()),
+        state(2, version_1(0).payload().to_vec()),
+        state(2, vec![0; 4]),
+    ] {
+        assert!(settings::decode(&refused).is_err());
+    }
+    // Bad switch values, an unknown slope, an unknown shape and a level that is
+    // outside the range of the stored shape.
+    for (word, value) in [
+        (3, 2),
+        (8, 2),
+        (9, 2),
+        (10, 2),
+        (0, (-40.0_f32).to_bits()),
+        (12, f32::NAN.to_bits()),
+    ] {
+        let mut bytes = good.payload().to_vec();
+        bytes[word * 4..word * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(settings::decode(&state(2, bytes)).is_err(), "word {word}");
+    }
+}
+
+#[test]
+fn changing_the_shape_changes_the_level_range_and_keeps_everything_else() {
+    let low_range = |state: &NativeDeviceState| {
+        let descriptors = EQ_THREE_DEFINITION.descriptors_for_state(state).unwrap();
+        match descriptors[0].kind {
+            ParameterKind::Float { min, max, .. } => (min, max),
+            _ => panic!("low is a level"),
         }
-    }
-}
-
-#[test]
-fn band_kills_and_gains_isolate_low_mid_and_high_cleanly() {
-    let base = EQ_THREE_DEFINITION.default_state().unwrap();
-    // Kill mid + high -> only low passes.
-    let low_only = EQ_THREE_DEFINITION
-        .patch_parameter(&base, parameter::KILL_MID, ParameterValue::Bool(true))
-        .and_then(|s| {
-            EQ_THREE_DEFINITION.patch_parameter(
-                &s,
-                parameter::KILL_HIGH,
-                ParameterValue::Bool(true),
-            )
-        })
-        .unwrap();
-    let low_at_60 = rms_of_sine(&low_only, 48_000, 60.0);
-    let low_at_4k = rms_of_sine(&low_only, 48_000, 4_000.0);
-    assert!(low_at_60 > 0.65, "low passband should retain 60 hz");
-    assert!(
-        20.0 * (low_at_4k / low_at_60).log10() < -40.0,
-        "low band must attenuate 4 khz by > 40 db"
+    };
+    let gentle = patched(&[
+        (parameter::LOW, ParameterValue::Float(12.0)),
+        (parameter::MID, ParameterValue::Float(-4.0)),
+        (parameter::MID_FREQ, ParameterValue::Float(700.0)),
+    ]);
+    assert_eq!(low_range(&gentle), (-15.0, 15.0));
+    let shape = |state: &NativeDeviceState, shape| {
+        EQ_THREE_DEFINITION
+            .patch_parameter(state, parameter::SHAPE, ParameterValue::Choice(shape))
+            .unwrap()
+    };
+    let split = shape(&gentle, SPLIT);
+    assert_eq!(low_range(&split), (-60.0, 6.0));
+    let read = |state, id| EQ_THREE_DEFINITION.read_parameter(state, id).unwrap();
+    assert_eq!(read(&split, parameter::LOW), ParameterValue::Float(6.0));
+    assert_eq!(read(&split, parameter::MID), ParameterValue::Float(-4.0));
+    assert_eq!(
+        read(&split, parameter::MID_FREQ),
+        ParameterValue::Float(700.0)
     );
-
-    // Kill low + high -> only mid passes.
-    let mid_only = EQ_THREE_DEFINITION
-        .patch_parameter(&base, parameter::KILL_LOW, ParameterValue::Bool(true))
-        .and_then(|s| {
-            EQ_THREE_DEFINITION.patch_parameter(
-                &s,
-                parameter::KILL_HIGH,
-                ParameterValue::Bool(true),
-            )
-        })
+    let silent = EQ_THREE_DEFINITION
+        .patch_parameter(&split, parameter::HIGH, ParameterValue::Float(-60.0))
         .unwrap();
-    let mid_at_800 = rms_of_sine(&mid_only, 48_000, 800.0);
-    let mid_at_50 = rms_of_sine(&mid_only, 48_000, 50.0);
-    let mid_at_10k = rms_of_sine(&mid_only, 48_000, 10_000.0);
-    assert!(mid_at_800 > 0.65);
-    assert!(20.0 * (mid_at_50 / mid_at_800).log10() < -25.0);
-    assert!(20.0 * (mid_at_10k / mid_at_800).log10() < -20.0);
-
-    // +6 dB boost on high band amplifies 8 kHz by ~6 dB.
-    let high_boost = EQ_THREE_DEFINITION
-        .patch_parameter(&base, parameter::GAIN_HIGH, ParameterValue::Float(6.0))
-        .unwrap();
-    let boost_db = 20.0
-        * (rms_of_sine(&high_boost, 48_000, 8_000.0) / std::f64::consts::FRAC_1_SQRT_2).log10();
-    assert!(
-        (boost_db - 6.0).abs() < 0.2,
-        "expected +6 db boost at 8 khz, got {boost_db:.3} db"
+    assert_eq!(
+        read(&shape(&silent, GENTLE), parameter::HIGH),
+        ParameterValue::Float(-15.0)
     );
 }
 
 #[test]
-fn block_partition_invariant_finite_tail_and_malformed_state_refusal() {
-    let state = EQ_THREE_DEFINITION
-        .patch_parameter(
-            &EQ_THREE_DEFINITION.default_state().unwrap(),
-            parameter::GAIN_LOW,
-            ParameterValue::Float(-12.0),
-        )
-        .unwrap();
-    let prepared = EqThreeDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
-    let mut single = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
-    let mut chunked =
-        crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
-
-    let input: Vec<StereoFrame> = (0..512)
-        .map(|i| {
-            let s = ((i as f32) * 0.13).sin() * 0.5;
-            [s, -s * 0.7]
-        })
-        .collect();
-    let mut out_single = input.clone();
-    single.process_block(&mut out_single, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-
-    let mut out_chunked = input;
-    let mut pos = 0;
-    for size in [1, 7, 19, 64, 128, 293] {
-        let end = (pos + size).min(out_chunked.len());
-        chunked.process_block(
-            &mut out_chunked[pos..end],
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-        );
-        pos = end;
+fn the_high_pass_and_output_level_work_in_both_shapes() {
+    for shape in [GENTLE, SPLIT] {
+        let state = patched(&[
+            (parameter::SHAPE, ParameterValue::Choice(shape)),
+            (parameter::HIGH_PASS, ParameterValue::Bool(true)),
+            (parameter::OUTPUT_GAIN, ParameterValue::Float(-6.0)),
+        ]);
+        assert!((level_db(&state, 1_000.0) + 6.0).abs() < 0.1, "{shape}");
+        assert!(level_db(&state, 30.0) < -20.0, "{shape}");
     }
-    assert_eq!(out_single, out_chunked);
-
-    // Finite tail reaches quiescence after silence window.
-    let mut silence = vec![[0.0f32; 2]; 25_000];
-    single.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert!(single.is_quiescent());
-
-    // Malformed states refused cleanly.
-    assert!(
-        decode(&NativeDeviceState::new(EQ_THREE_TYPE_ID, 2, vec![0; STATE_BYTES]).unwrap())
-            .is_err()
-    );
-    assert!(decode(&NativeDeviceState::new(EQ_THREE_TYPE_ID, 1, vec![0; 4]).unwrap()).is_err());
-    let mut bad_bool = state.payload().to_vec();
-    bad_bool[12..16].copy_from_slice(&2u32.to_le_bytes());
-    assert!(decode(&NativeDeviceState::new(EQ_THREE_TYPE_ID, 1, bad_bool).unwrap()).is_err());
 }
 
-struct TestAutomation {
+#[test]
+fn switching_the_high_pass_off_in_the_split_shape_glides_and_then_stops_its_filters() {
+    let on = patched(&[
+        (parameter::SHAPE, ParameterValue::Choice(SPLIT)),
+        (parameter::HIGH_PASS, ParameterValue::Bool(true)),
+    ]);
+    let off = EQ_THREE_DEFINITION
+        .patch_parameter(&on, parameter::HIGH_PASS, ParameterValue::Bool(false))
+        .unwrap();
+    let mut before = runtime(&on, &[]);
+    let mut input = sine(60.0, 9_600);
+    before.process_block(&mut input[..4_800], &EMPTY_DEVICE_RESOURCES);
+    let mut after = runtime(&off, &[]);
+    assert!(after.can_copy_history_from(&before));
+    after.copy_history_from(&before);
+    after.process_block(&mut input[4_800..], &EMPTY_DEVICE_RESOURCES);
+    let steepest = input[4_000..]
+        .windows(2)
+        .map(|pair| (pair[1][0] - pair[0][0]).abs())
+        .fold(0.0, f32::max);
+    assert!(steepest < 0.02, "jump of {steepest}");
+    let mut silence = vec![[0.0; 2]; 24_001];
+    after.process_block(&mut silence, &EMPTY_DEVICE_RESOURCES);
+    assert!(after.is_quiescent());
+
+    let gentle = patched(&[]);
+    assert!(!runtime(&gentle, &[]).can_copy_history_from(&before));
+}
+
+struct Ramps {
     ids: Vec<ParameterId>,
-    values: Vec<Vec<Option<ParameterValue>>>,
-    advertise_constant: bool,
+    offset: usize,
 }
 
-impl hex_lattice::NativeParameterAutomation for TestAutomation {
+impl NativeParameterAutomation for Ramps {
     fn parameter_ids(&self) -> &[ParameterId] {
         &self.ids
     }
     fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
-        let idx = self.ids.iter().position(|&p| p == id)?;
-        self.values[idx][offset]
-    }
-    fn constant_block_values(
-        &self,
-        _frames: usize,
-        output: &mut [Option<ParameterValue>],
-    ) -> Result<bool, DeviceContractError> {
-        if !self.advertise_constant {
-            return Ok(false);
-        }
-        for (slot, lane) in output.iter_mut().zip(&self.values) {
-            *slot = lane[0];
-        }
-        Ok(true)
+        let position = (offset + self.offset) as f32 / 256.0;
+        Some(match id {
+            parameter::HIGH_PASS | parameter::KILL_MID => ParameterValue::Bool(position > 0.5),
+            parameter::MID_FREQ => ParameterValue::Float(300.0 + 900.0 * position),
+            _ => ParameterValue::Float(-6.0 * position),
+        })
     }
 }
 
 #[test]
-fn automation_fast_paths_partial_crossover_bypass_and_silence() {
-    let base = EQ_THREE_DEFINITION.default_state().unwrap();
-    let state = EQ_THREE_DEFINITION
-        .patch_parameter(&base, parameter::SLOPE, ParameterValue::Choice(1))
-        .unwrap();
-    let params = [
-        parameter::GAIN_LOW,
-        parameter::FREQ_LOW,
-        parameter::FREQ_HIGH,
+fn each_shape_follows_its_own_automation_and_ignores_the_other() {
+    let ids = vec![
+        parameter::LOW,
+        parameter::KILL_MID,
+        parameter::HIGH_PASS,
+        parameter::MID_FREQ,
+        parameter::OUTPUT_GAIN,
     ];
-    let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &params).unwrap();
-    let input: Vec<StereoFrame> = (0..128)
-        .map(|i| {
-            [
-                (i as f32 * 0.13).sin() * 0.45,
-                (i as f32 * 0.19).cos() * 0.4,
-            ]
-        })
-        .collect();
-
-    // 1. Constant-block fast path vs scalar fallback (bit-identical).
-    let const_fast = TestAutomation {
-        ids: params.to_vec(),
-        values: vec![
-            vec![Some(ParameterValue::Float(-4.0)); input.len()],
-            vec![Some(ParameterValue::Float(220.0)); input.len()],
-            vec![Some(ParameterValue::Float(3_000.0)); input.len()],
-        ],
-        advertise_constant: true,
-    };
-    let const_scalar = TestAutomation {
-        ids: params.to_vec(),
-        values: const_fast.values.clone(),
-        advertise_constant: false,
-    };
-    let mut rt_fast = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-    let mut rt_scalar = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-    let mut out_fast = input.clone();
-    let mut out_scalar = input.clone();
-    rt_fast
-        .process_block_with_automation(
-            &mut out_fast,
-            None,
-            &const_fast,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-        )
-        .unwrap();
-    rt_scalar
-        .process_block_with_automation(
-            &mut out_scalar,
-            None,
-            &const_scalar,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-        )
-        .unwrap();
-    assert_eq!(out_fast, out_scalar);
-
-    // 2. Single-varying-lane on GAIN_LOW, FREQ_LOW, and FREQ_HIGH vs 1-frame reference.
-    for varying_lane in 0..3 {
-        let varying = TestAutomation {
-            ids: params.to_vec(),
-            values: vec![
-                if varying_lane == 0 {
-                    (0..input.len())
-                        .map(|i| Some(ParameterValue::Float(-12.0 + 12.0 * i as f32 / 128.0)))
-                        .collect()
-                } else {
-                    vec![Some(ParameterValue::Float(-2.0)); input.len()]
-                },
-                if varying_lane == 1 {
-                    (0..input.len())
-                        .map(|i| Some(ParameterValue::Float(120.0 + 400.0 * i as f32 / 128.0)))
-                        .collect()
-                } else {
-                    vec![Some(ParameterValue::Float(250.0)); input.len()]
-                },
-                if varying_lane == 2 {
-                    (0..input.len())
-                        .map(|i| Some(ParameterValue::Float(1_500.0 + 3_000.0 * i as f32 / 128.0)))
-                        .collect()
-                } else {
-                    vec![Some(ParameterValue::Float(2_500.0)); input.len()]
-                },
-            ],
-            advertise_constant: false,
+    for (shape, idle) in [(GENTLE, parameter::KILL_MID), (SPLIT, parameter::MID_FREQ)] {
+        let state = patched(&[
+            (parameter::MID, ParameterValue::Float(5.0)),
+            (parameter::SHAPE, ParameterValue::Choice(shape)),
+        ]);
+        let render = |ids: &[ParameterId], block: usize| {
+            let mut runtime = runtime(&state, ids);
+            let mut frames = sine(900.0, 256);
+            for (index, chunk) in frames.chunks_mut(block).enumerate() {
+                let lanes = Ramps {
+                    ids: ids.to_vec(),
+                    offset: index * block,
+                };
+                runtime
+                    .process_block_with_automation(chunk, None, &lanes, &EMPTY_DEVICE_RESOURCES)
+                    .unwrap();
+            }
+            frames
         };
-        let mut rt_single =
-            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-        let mut rt_ref = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-        let mut out_single = input.clone();
-        let mut out_ref = input.clone();
-        rt_single
-            .process_block_with_automation(
-                &mut out_single,
-                None,
-                &varying,
-                &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            )
-            .unwrap();
-        for (i, frame) in out_ref.iter_mut().enumerate() {
-            let one = TestAutomation {
-                ids: params.to_vec(),
-                values: vec![
-                    vec![varying.values[0][i]],
-                    vec![varying.values[1][i]],
-                    vec![varying.values[2][i]],
-                ],
-                advertise_constant: false,
-            };
-            rt_ref
-                .process_block_with_automation(
-                    std::slice::from_mut(frame),
-                    None,
-                    &one,
-                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                )
-                .unwrap();
+        let whole = render(&ids, 256);
+        assert_eq!(whole, render(&ids, 1), "{shape}");
+        for &id in &ids {
+            let mut fewer = ids.clone();
+            fewer.retain(|&other| other != id);
+            assert_eq!(whole == render(&fewer, 256), id == idle, "{shape} {id:?}");
         }
-        assert_eq!(out_single, out_ref, "varying_lane={varying_lane}");
     }
-
-    // 3. Bypass, silence quiescence, wake-up, and history copy.
-    let mut bypassed = input.clone();
-    rt_fast.process_bypassed_block(&mut bypassed, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert_eq!(bypassed, input);
-
-    let mut silence = vec![[0.0f32; 2]; 25_000];
-    rt_fast.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert!(rt_fast.is_quiescent());
-    let mut more_silence = vec![[0.0f32; 2]; 256];
-    rt_fast.process_block(&mut more_silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert!(rt_fast.is_quiescent());
-
-    let mut wake = input.clone();
-    rt_fast.process_block(&mut wake, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert!(!rt_fast.is_quiescent());
-
-    let mut copied = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-    copied.copy_history_from(&rt_fast);
-    assert!(!copied.is_quiescent());
-    let mut a = input.clone();
-    let mut b = input;
-    rt_fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-    assert_eq!(a, b);
+    let shape = parameter::SHAPE;
+    assert!(EqThreeDefinition::prepare_owned(&patched(&[]), RATE, &[shape]).is_err());
 }
 
 #[test]
-fn optimized_crossover_design_and_stereo_paths_match_scalar_oracle_bit_exact() {
-    let assert_coeff_bits_eq = |a: BiquadCoefficients, b: BiquadCoefficients| {
-        assert_eq!(a.b0.to_bits(), b.b0.to_bits());
-        assert_eq!(a.b1.to_bits(), b.b1.to_bits());
-        assert_eq!(a.b2.to_bits(), b.b2.to_bits());
-        assert_eq!(a.a1.to_bits(), b.a1.to_bits());
-        assert_eq!(a.a2.to_bits(), b.a2.to_bits());
+fn panels_show_only_the_controls_of_the_shape() {
+    let shown = |shape| {
+        EQ_THREE_DEFINITION
+            .descriptors()
+            .iter()
+            .filter(|descriptor| parameter_acts_in_shape(descriptor.id, shape))
+            .count()
     };
-    let q_48 = [
-        BiquadCoefficients::butterworth_section_q(2, 0).unwrap(),
-        BiquadCoefficients::butterworth_section_q(2, 1).unwrap(),
-    ];
-    for rate in [44_100_u32, 48_000, 96_000] {
-        for slope_48 in [false, true] {
-            for (fl, fh) in [(80.0, 1_200.0), (250.0, 2_500.0), (1_500.0, 8_000.0)] {
-                let cx = CrossoverPair::compute(fl, fh, slope_48, rate, q_48);
-                let r = f64::from(rate);
-                if !slope_48 {
-                    let q = std::f64::consts::FRAC_1_SQRT_2;
-                    assert_coeff_bits_eq(
-                        cx.low_lp[0],
-                        BiquadCoefficients::low_pass(fl, r, q).unwrap(),
-                    );
-                    assert_coeff_bits_eq(
-                        cx.low_hp[0],
-                        BiquadCoefficients::high_pass(fl, r, q).unwrap(),
-                    );
-                    assert_coeff_bits_eq(
-                        cx.high_lp[0],
-                        BiquadCoefficients::low_pass(fh, r, q).unwrap(),
-                    );
-                    assert_coeff_bits_eq(
-                        cx.high_hp[0],
-                        BiquadCoefficients::high_pass(fh, r, q).unwrap(),
-                    );
-                    assert_coeff_bits_eq(
-                        cx.low_phase_ap[0],
-                        BiquadCoefficients::all_pass(fh, r, q).unwrap(),
-                    );
-                } else {
-                    for (idx, &q) in q_48.iter().enumerate() {
-                        assert_coeff_bits_eq(
-                            cx.low_lp[idx],
-                            BiquadCoefficients::low_pass(fl, r, q).unwrap(),
-                        );
-                        assert_coeff_bits_eq(
-                            cx.low_hp[idx],
-                            BiquadCoefficients::high_pass(fl, r, q).unwrap(),
-                        );
-                        assert_coeff_bits_eq(
-                            cx.high_lp[idx],
-                            BiquadCoefficients::low_pass(fh, r, q).unwrap(),
-                        );
-                        assert_coeff_bits_eq(
-                            cx.high_hp[idx],
-                            BiquadCoefficients::high_pass(fh, r, q).unwrap(),
-                        );
-                        assert_coeff_bits_eq(
-                            cx.low_phase_ap[idx],
-                            BiquadCoefficients::all_pass(fh, r, q).unwrap(),
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    // Compare chunked steady, quiet-floor fallback, non-finite, zero, and bypassed blocks
-    // against 1-frame processing bit-for-bit across both 24 dB/oct and 48 dB/oct slopes.
-    let base = EQ_THREE_DEFINITION.default_state().unwrap();
-    for slope in [0_u32, 1] {
-        let state = EQ_THREE_DEFINITION
-            .patch_parameter(&base, parameter::SLOPE, ParameterValue::Choice(slope))
-            .and_then(|s| {
-                EQ_THREE_DEFINITION.patch_parameter(
-                    &s,
-                    parameter::GAIN_LOW,
-                    ParameterValue::Float(2.5),
-                )
-            })
-            .and_then(|s| {
-                EQ_THREE_DEFINITION.patch_parameter(
-                    &s,
-                    parameter::GAIN_MID,
-                    ParameterValue::Float(-4.0),
-                )
-            })
-            .and_then(|s| {
-                EQ_THREE_DEFINITION.patch_parameter(
-                    &s,
-                    parameter::GAIN_HIGH,
-                    ParameterValue::Float(1.5),
-                )
-            })
-            .unwrap();
-        let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
-        let mut block_rt =
-            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-        let mut scalar_rt =
-            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-
-        let blocks: Vec<Vec<StereoFrame>> = vec![
-            // Active block triggering speculative stereo path.
-            (0..131)
-                .map(|i| {
-                    [
-                        (i as f32 * 0.11).sin() * 0.4,
-                        (i as f32 * 0.17).cos() * 0.35,
-                    ]
-                })
-                .collect(),
-            // Ultra-quiet input triggering speculative quiet-floor fallback.
-            vec![[1.0e-34_f32, -1.0e-34_f32]; 70],
-            // Mixed non-finite and zero frames.
-            vec![
-                [0.2, -0.1],
-                [f32::NAN, 0.3],
-                [0.0, 0.0],
-                [f32::INFINITY, -0.2],
-                [-0.15, 0.25],
-            ],
-        ];
-        for src in blocks {
-            let mut a = src.clone();
-            let mut b = src;
-            block_rt.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-            for frame in &mut b {
-                scalar_rt.process_block(
-                    std::slice::from_mut(frame),
-                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                );
-            }
-            for (idx, (&fa, &fb)) in a.iter().zip(b.iter()).enumerate() {
-                assert_eq!(
-                    fa[0].to_bits(),
-                    fb[0].to_bits(),
-                    "slope={slope} idx={idx} L"
-                );
-                assert_eq!(
-                    fa[1].to_bits(),
-                    fb[1].to_bits(),
-                    "slope={slope} idx={idx} R"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn copy_history_preserves_steady_automated_slope() {
-    let base = EQ_THREE_DEFINITION.default_state().unwrap();
-    let state = EQ_THREE_DEFINITION
-        .patch_parameter(&base, parameter::GAIN_LOW, ParameterValue::Float(-12.0))
-        .unwrap();
-    let params = [parameter::SLOPE];
-    let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &params).unwrap();
-    let input: Vec<StereoFrame> = (0..128)
-        .map(|i| {
-            [
-                (i as f32 * 0.08).sin() * 0.5,
-                (i as f32 * 0.14).cos() * 0.45,
-            ]
-        })
-        .collect();
-    let auto = TestAutomation {
-        ids: params.to_vec(),
-        values: vec![vec![Some(ParameterValue::Choice(1)); input.len()]], // 48 dB/oct (default is 24)
-        advertise_constant: true,
-    };
-
-    let mut rt = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-    let mut warmup = input.clone();
-    rt.process_block_with_automation(
-        &mut warmup,
-        None,
-        &auto,
-        &hex_lattice::EMPTY_DEVICE_RESOURCES,
-    )
-    .unwrap();
-
-    let mut successor = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
-    successor.copy_history_from(&rt);
-
-    let mut out_orig = input.clone();
-    let mut out_copy = input;
-    rt.process_block_with_automation(
-        &mut out_orig,
-        None,
-        &auto,
-        &hex_lattice::EMPTY_DEVICE_RESOURCES,
-    )
-    .unwrap();
-    successor
-        .process_block_with_automation(
-            &mut out_copy,
-            None,
-            &auto,
-            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-        )
-        .unwrap();
-    assert_eq!(out_orig, out_copy);
+    assert_eq!((shown(GENTLE), shown(SPLIT)), (7, 12));
 }

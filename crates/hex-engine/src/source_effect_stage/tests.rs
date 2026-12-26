@@ -4561,7 +4561,6 @@ fn zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
     let registry = hex_devices::native_registry().unwrap();
     let effects = [
         hex_devices::eq_three::EQ_THREE_TYPE_ID,
-        hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID,
         hex_devices::transient_shaper::TYPE_ID,
         hex_devices::drum_bus::TYPE_ID,
         hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID,

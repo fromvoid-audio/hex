@@ -165,8 +165,6 @@ impl ChainCustody {
             let rattle = device.state().type_id() == hex_devices::rattle::RATTLE_TYPE_ID;
             let eq = device.state().type_id() == EQ_TYPE_ID;
             let eq_three = device.state().type_id() == hex_devices::eq_three::EQ_THREE_TYPE_ID;
-            let channel_eq =
-                device.state().type_id() == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID;
             let redux = device.state().type_id() == hex_devices::redux::REDUX_TYPE_ID;
             let erosion = device.state().type_id() == hex_devices::erosion::EROSION_TYPE_ID;
             let kiln = device.state().type_id() == hex_devices::kiln::KILN_TYPE_ID;
@@ -207,11 +205,6 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if eq_three {
                 hex_devices::eq_three::EQ_THREE_DEFINITION
-                    .migrate_state(device.state())
-                    .and_then(|state| state.with_host_metadata_from(device.state()))
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
-            } else if channel_eq {
-                hex_devices::channel_eq::CHANNEL_EQ_DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -424,7 +417,6 @@ impl ChainCustody {
                 || transient_shaper
                 || eq
                 || eq_three
-                || channel_eq
                 || redux
                 || erosion
                 || kiln
@@ -475,16 +467,6 @@ impl ChainCustody {
                 Some(
                     OwnedShared::new_owned(
                         hex_devices::eq_three::EqThreeDefinition::prepare_owned(
-                            &migrated, rate, parameters,
-                        )
-                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                    )
-                    .into_owned_processor_parts_on_control(),
-                )
-            } else if channel_eq {
-                Some(
-                    OwnedShared::new_owned(
-                        hex_devices::channel_eq::ChannelEqDefinition::prepare_owned(
                             &migrated, rate, parameters,
                         )
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?,

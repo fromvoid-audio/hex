@@ -1,24 +1,38 @@
-//! Prepared EQ Three state, steady/bypassed runtime processing, and host trait bindings.
-
+//! Prepared state and host trait bindings. The gentle core runs first and, in
+//! the split shape, only for the high pass and output level.
 use super::{
-    MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, SMOOTHING_MS, STATE_WORDS,
-    crossover::{CrossoverPair, band_linear_gain},
-    kernels::{
-        ChannelState, STEADY_CHUNK_FRAMES, frames_all_safe_nonzero, process_frame_split,
-        run_chunk_crossover_spec,
-    },
-    settings::{BINDINGS, EqThreeDefinition, Settings, automation_supported, decode},
+    GENTLE, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, SPLIT, STATE_WORDS,
+    gentle::{self, GentleRuntime, PreparedGentle},
+    lanes::Lanes,
+    parameter,
+    settings::{EqThreeDefinition, automation_supported, bindings, decode},
+    split::{self, PreparedSplit, SplitRuntime},
 };
-use hex_dsp::{BiquadCoefficients, OnePoleSmoother, flush_quiet};
+use crate::parameter_binding::{Binding, binding};
 use hex_lattice::{
-    DevicePreparationContext, NativeDeviceDefinition, NativeProcessorRuntime, OutputTail,
-    PreparedNativeProcessor, PreparedProcessorFactory, PreparedRuntimeDevice,
-    ProcessorInstanceIdentity, StereoFrame, StereoMatrix,
+    DevicePreparationContext, NativeDeviceDefinition, NativeParameterAutomation,
+    NativeProcessorRuntime, OutputTail, PreparedNativeProcessor, PreparedProcessorFactory,
+    PreparedRuntimeDevice, ProcessorInstanceIdentity, StereoFrame, StereoMatrix,
 };
 use hex_lattice_contract::{
     DeviceContractError, NativeDeviceState, ParameterDescriptor, ParameterId, ParameterSemantics,
 };
 use std::any::Any;
+
+/// Whether the gentle core reads `parameter` in `shape`.
+fn gentle_reads(shape: u32, parameter: ParameterId) -> bool {
+    match parameter {
+        parameter::HIGH_PASS | parameter::OUTPUT_GAIN => true,
+        parameter::LOW | parameter::MID | parameter::HIGH | parameter::MID_FREQ => shape == GENTLE,
+        _ => false,
+    }
+}
+
+fn split_reads(parameter: ParameterId) -> bool {
+    split::BINDINGS
+        .iter()
+        .any(|binding| binding.descriptor.id == parameter)
+}
 
 impl EqThreeDefinition {
     pub fn prepare_owned(
@@ -33,52 +47,46 @@ impl EqThreeDefinition {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let settings = decode(state)?;
+        let shape = settings.shape;
         let mut admitted = [false; STATE_WORDS];
         for &parameter in parameters {
-            let binding = crate::parameter_binding::binding(&BINDINGS, parameter)?;
+            let binding = binding(bindings(shape), parameter)?;
             binding.semantics.validate(binding.descriptor)?;
-            if !automation_supported(parameter) {
+            if !automation_supported(shape, parameter) {
                 return Err(DeviceContractError::UnsupportedProcessingClass);
             }
-            if let Some(index) = BINDINGS.iter().position(|b| b.descriptor.id == parameter) {
+            if let Some(index) = bindings(shape)
+                .iter()
+                .position(|b| b.descriptor.id == parameter)
+            {
                 admitted[index] = true;
             }
         }
-        let smoothing = hex_dsp::one_pole_coefficient(sample_rate, SMOOTHING_MS * 0.001)
-            .map_err(|_| DeviceContractError::InvalidParameterValue)?;
-        let make_smoother = |initial: f64| -> Result<OnePoleSmoother, DeviceContractError> {
-            OnePoleSmoother::from_coefficient(initial, smoothing)
-                .and_then(|s| s.with_snap_epsilon(1.0e-6))
-                .map_err(|_| DeviceContractError::InvalidParameterValue)
+        let gentle_admitted: [bool; gentle::PARAMETERS] = std::array::from_fn(|index| {
+            let id = gentle::BINDINGS[index].descriptor.id;
+            gentle_reads(shape, id) && parameters.contains(&id)
+        });
+        let split_admitted: [bool; split::PARAMETERS] = std::array::from_fn(|index| {
+            shape == SPLIT && parameters.contains(&split::BINDINGS[index].descriptor.id)
+        });
+        let strip = settings.gentle();
+        // The split core does not run in the gentle shape, where the band
+        // levels can lie outside its range.
+        let bands = if shape == SPLIT {
+            settings.split()
+        } else {
+            split::Settings::default()
         };
-        let gain_smoothers = [
-            make_smoother(band_linear_gain(settings.gain_low_db, settings.kill_low))?,
-            make_smoother(band_linear_gain(settings.gain_mid_db, settings.kill_mid))?,
-            make_smoother(band_linear_gain(settings.gain_high_db, settings.kill_high))?,
-        ];
-        let freq_low_smoother = make_smoother(f64::from(settings.freq_low_hz))?;
-        let freq_high_smoother = make_smoother(f64::from(settings.freq_high_hz))?;
-        let q_48 = [
-            BiquadCoefficients::butterworth_section_q(2, 0).unwrap_or(0.541_196_100_146),
-            BiquadCoefficients::butterworth_section_q(2, 1).unwrap_or(1.306_562_964_876),
-        ];
-        let crossover = CrossoverPair::compute(
-            f64::from(settings.freq_low_hz),
-            f64::from(settings.freq_high_hz),
-            settings.slope != 0,
-            sample_rate,
-            q_48,
-        );
         Ok(PreparedEqThree {
-            settings,
+            shape,
             sample_rate,
             admitted,
-            gain_smoothers,
-            freq_low_smoother,
-            freq_high_smoother,
-            q_48,
-            crossover,
-            silence_frames: sample_rate / 2,
+            gentle_always_runs: shape == GENTLE
+                || strip.high_pass
+                || strip.output_gain_db != 0.0
+                || gentle_admitted.contains(&true),
+            gentle: PreparedGentle::new(strip, sample_rate, gentle_admitted)?,
+            split: PreparedSplit::new(bands, sample_rate, split_admitted)?,
         })
     }
 }
@@ -92,12 +100,12 @@ impl NativeDeviceDefinition for EqThreeDefinition {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<bool, DeviceContractError> {
-        decode(state)?;
-        let Ok(binding) = crate::parameter_binding::binding(&BINDINGS, parameter) else {
+        let shape = decode(state)?.shape;
+        let Ok(binding) = binding(bindings(shape), parameter) else {
             return Ok(false);
         };
         binding.semantics.validate(binding.descriptor)?;
-        Ok(automation_supported(parameter))
+        Ok(automation_supported(shape, parameter))
     }
     fn prepare_automated_runtime_instance(
         &self,
@@ -148,23 +156,25 @@ impl NativeDeviceDefinition for EqThreeDefinition {
 
 #[derive(Clone, Copy, Debug)]
 pub struct PreparedEqThree {
-    pub(super) settings: Settings,
-    pub(super) sample_rate: u32,
-    pub(super) admitted: [bool; STATE_WORDS],
-    pub(super) gain_smoothers: [OnePoleSmoother; 3],
-    pub(super) freq_low_smoother: OnePoleSmoother,
-    pub(super) freq_high_smoother: OnePoleSmoother,
-    pub(super) q_48: [f64; 2],
-    pub(super) crossover: CrossoverPair,
-    pub(super) silence_frames: u32,
+    shape: u32,
+    sample_rate: u32,
+    admitted: [bool; STATE_WORDS],
+    /// False when the split shape leaves the high pass and output level alone.
+    gentle_always_runs: bool,
+    gentle: PreparedGentle,
+    split: PreparedSplit,
 }
 
 impl PreparedEqThree {
-    fn supports(&self, parameter: ParameterId) -> bool {
-        BINDINGS
+    fn supported(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<&'static Binding<super::settings::Settings>> {
+        bindings(self.shape)
             .iter()
-            .position(|b| b.descriptor.id == parameter)
-            .is_some_and(|index| self.admitted[index])
+            .zip(self.admitted)
+            .find(|(binding, admitted)| *admitted && binding.descriptor.id == parameter)
+            .map(|(binding, _)| binding)
     }
 }
 
@@ -179,28 +189,16 @@ impl PreparedNativeProcessor for PreparedEqThree {
         &self,
         parameter: ParameterId,
     ) -> Option<ParameterDescriptor> {
-        self.supports(parameter)
-            .then(|| {
-                crate::parameter_binding::binding(&BINDINGS, parameter)
-                    .ok()
-                    .map(|b| b.descriptor)
-            })
-            .flatten()
+        self.supported(parameter).map(|binding| binding.descriptor)
     }
     fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
-        self.supports(parameter)
+        self.supported(parameter).is_some()
     }
     fn parameter_modulation_semantics(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
-        self.supports(parameter)
-            .then(|| {
-                crate::parameter_binding::binding(&BINDINGS, parameter)
-                    .ok()
-                    .map(|b| b.semantics)
-            })
-            .flatten()
+        self.supported(parameter).map(|binding| binding.semantics)
     }
     fn runtime_version(&self) -> u32 {
-        1
+        2
     }
     fn declared_runtime_bytes(&self) -> usize {
         size_of::<EqThreeRuntime>()
@@ -212,9 +210,18 @@ impl PreparedNativeProcessor for PreparedEqThree {
         Some(0)
     }
     fn output_tail(&self) -> OutputTail {
+        // Each core that runs settles within half a second of its own input.
+        let cores = u64::from(self.gentle_always_runs) + u64::from(self.shape == SPLIT);
         OutputTail::Finite {
-            max_tail_frames: u64::from(self.silence_frames),
+            max_tail_frames: cores * u64::from(self.sample_rate / 2),
         }
+    }
+    fn frequency_response_at_hz(&self, frequency_hz: f32) -> Option<[f32; 2]> {
+        if self.shape != GENTLE || !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+            return None;
+        }
+        let magnitude = self.gentle.magnitude_at_hz(f64::from(frequency_hz)) as f32;
+        Some([magnitude, magnitude])
     }
 }
 
@@ -223,296 +230,75 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedEqThree {
     fn create_inline_runtime(&self) -> Self::Runtime {
         EqThreeRuntime {
             base: *self,
-            controls: crate::parameter_binding::Controls::new(self.settings, self.admitted),
-            gains: self.gain_smoothers,
-            freq_low: self.freq_low_smoother,
-            freq_high: self.freq_high_smoother,
-            slope_48: self.settings.slope != 0,
-            crossover: self.crossover,
-            channels: [ChannelState::default(); 2],
-            silent_frames: 0,
-            history_clear: true,
+            gentle: self.gentle.create_runtime(),
+            split: self.split.create_runtime(),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct EqThreeRuntime {
-    pub(super) base: PreparedEqThree,
-    pub(super) controls: crate::parameter_binding::Controls<Settings, STATE_WORDS>,
-    pub(super) gains: [OnePoleSmoother; 3],
-    pub(super) freq_low: OnePoleSmoother,
-    pub(super) freq_high: OnePoleSmoother,
-    pub(super) slope_48: bool,
-    pub(super) crossover: CrossoverPair,
-    pub(super) channels: [ChannelState; 2],
-    pub(super) silent_frames: u32,
-    pub(super) history_clear: bool,
+    base: PreparedEqThree,
+    gentle: GentleRuntime,
+    split: SplitRuntime,
 }
 
 impl EqThreeRuntime {
-    pub(super) fn apply_targets(&mut self, settings: Settings) {
-        self.gains[0].set_target(band_linear_gain(settings.gain_low_db, settings.kill_low));
-        self.gains[1].set_target(band_linear_gain(settings.gain_mid_db, settings.kill_mid));
-        self.gains[2].set_target(band_linear_gain(settings.gain_high_db, settings.kill_high));
-        self.freq_low.set_target(f64::from(settings.freq_low_hz));
-        self.freq_high.set_target(f64::from(settings.freq_high_hz));
-        let next_slope = settings.slope != 0;
-        if next_slope != self.slope_48 {
-            self.slope_48 = next_slope;
-            self.crossover = CrossoverPair::compute(
-                self.freq_low.value(),
-                self.freq_high.value(),
-                self.slope_48,
-                self.base.sample_rate,
-                self.base.q_48,
-            );
+    /// A high pass or output level that was just switched off still has to glide.
+    fn gentle_runs(&self) -> bool {
+        self.base.gentle_always_runs || !self.gentle.all_smoothers_settled()
+    }
+
+    fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if self.gentle_runs() {
+            self.gentle.process_frames(frames, bypassed);
+        } else {
+            self.gentle.clear_history();
+        }
+        if self.base.shape == SPLIT {
+            self.split.process_frames(frames, bypassed);
         }
     }
 
-    pub(super) fn apply_single_target(&mut self, slot: usize, settings: Settings) {
-        match slot {
-            0 | 3 => {
-                self.gains[0].set_target(band_linear_gain(settings.gain_low_db, settings.kill_low))
-            }
-            1 | 4 => {
-                self.gains[1].set_target(band_linear_gain(settings.gain_mid_db, settings.kill_mid))
-            }
-            2 | 5 => self.gains[2]
-                .set_target(band_linear_gain(settings.gain_high_db, settings.kill_high)),
-            6 => self.freq_low.set_target(f64::from(settings.freq_low_hz)),
-            7 => self.freq_high.set_target(f64::from(settings.freq_high_hz)),
-            _ => {
-                let next_slope = settings.slope != 0;
-                if next_slope != self.slope_48 {
-                    self.slope_48 = next_slope;
-                    self.crossover = CrossoverPair::compute(
-                        self.freq_low.value(),
-                        self.freq_high.value(),
-                        self.slope_48,
-                        self.base.sample_rate,
-                        self.base.q_48,
-                    );
-                }
-            }
-        }
-    }
-
-    pub(super) fn all_smoothers_settled(&self) -> bool {
-        self.gains[0].is_settled()
-            && self.gains[1].is_settled()
-            && self.gains[2].is_settled()
-            && self.freq_low.is_settled()
-            && self.freq_high.is_settled()
-    }
-
-    #[inline]
-    pub(super) fn advance_parameters(&mut self) -> [f64; 3] {
-        let gains = [
-            self.gains[0].advance(),
-            self.gains[1].advance(),
-            self.gains[2].advance(),
-        ];
-        if !self.freq_low.is_settled() || !self.freq_high.is_settled() {
-            let fl = self.freq_low.advance();
-            let fh = self.freq_high.advance();
-            self.crossover.update_frequencies(
-                fl,
-                fh,
-                self.slope_48,
-                self.base.sample_rate,
-                self.base.q_48,
-            );
-        }
-        gains
-    }
-
-    #[inline]
-    pub(super) fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
-        let gains = self.advance_parameters();
-        let silence_limit = self.base.silence_frames;
-        match (self.slope_48, bypassed) {
-            (false, false) => process_frame_split::<false, false>(
-                &mut self.channels,
-                &mut self.silent_frames,
-                &mut self.history_clear,
-                silence_limit,
-                &self.crossover,
-                gains,
-                frame,
-            ),
-            (true, false) => process_frame_split::<true, false>(
-                &mut self.channels,
-                &mut self.silent_frames,
-                &mut self.history_clear,
-                silence_limit,
-                &self.crossover,
-                gains,
-                frame,
-            ),
-            (false, true) => process_frame_split::<false, true>(
-                &mut self.channels,
-                &mut self.silent_frames,
-                &mut self.history_clear,
-                silence_limit,
-                &self.crossover,
-                gains,
-                frame,
-            ),
-            (true, true) => process_frame_split::<true, true>(
-                &mut self.channels,
-                &mut self.silent_frames,
-                &mut self.history_clear,
-                silence_limit,
-                &self.crossover,
-                gains,
-                frame,
-            ),
-        }
-    }
-
-    pub(super) fn process_steady_finite_nonzero<const SLOPE_48: bool, const BYPASSED: bool>(
+    fn process_automated(
         &mut self,
         frames: &mut [StereoFrame],
-        gains: [f64; 3],
-    ) {
-        let silence_limit = self.base.silence_frames;
-        let mut low_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
-        let mut upper_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
-        let mut mid_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
-        let g0 = gains[0];
-        let g1 = gains[1];
-        let g2 = gains[2];
-        for chunk in frames.chunks_mut(STEADY_CHUNK_FRAMES) {
-            let n = chunk.len();
-            if run_chunk_crossover_spec::<SLOPE_48>(
-                chunk,
-                &mut low_buf,
-                &mut upper_buf,
-                &mut mid_buf,
-                &mut self.channels,
-                &self.crossover,
-            ) {
-                self.silent_frames = 0;
-                self.history_clear = false;
-                if !BYPASSED {
-                    for i in 0..n {
-                        let l = flush_quiet(
-                            low_buf[i][0] * g0 + mid_buf[i][0] * g1 + upper_buf[i][0] * g2,
-                        );
-                        let r = flush_quiet(
-                            low_buf[i][1] * g0 + mid_buf[i][1] * g1 + upper_buf[i][1] * g2,
-                        );
-                        chunk[i] = [l as f32, r as f32];
-                    }
-                }
-            } else {
-                for frame in chunk.iter_mut() {
-                    process_frame_split::<SLOPE_48, BYPASSED>(
-                        &mut self.channels,
-                        &mut self.silent_frames,
-                        &mut self.history_clear,
-                        silence_limit,
-                        &self.crossover,
-                        gains,
-                        frame,
-                    );
-                }
-            }
+        values: &dyn NativeParameterAutomation,
+        bypassed: bool,
+    ) -> Result<(), DeviceContractError> {
+        let shape = self.base.shape;
+        if values
+            .parameter_ids()
+            .iter()
+            .any(|&id| self.base.supported(id).is_none())
+        {
+            return Err(DeviceContractError::UnknownParameter);
         }
+        if self.gentle_runs() {
+            let lanes = Lanes::new(values, |id| gentle_reads(shape, id))?;
+            self.gentle.process_automated(frames, &lanes, bypassed)?;
+        } else {
+            self.gentle.clear_history();
+        }
+        if shape == SPLIT {
+            let lanes = Lanes::new(values, split_reads)?;
+            self.split.process_automated(frames, &lanes, bypassed)?;
+        }
+        Ok(())
     }
 
-    pub(super) fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
-        if frames.is_empty() {
-            return;
-        }
-        if !self.all_smoothers_settled() {
-            for frame in frames {
-                self.process_frame(frame, bypassed);
-            }
-            return;
-        }
-        if self.history_clear
-            && self.silent_frames == self.base.silence_frames
-            && frames.iter().all(|&f| f == [0.0; 2])
-        {
-            return;
-        }
-        let gains = [
-            self.gains[0].value(),
-            self.gains[1].value(),
-            self.gains[2].value(),
-        ];
-        if frames_all_safe_nonzero(frames) {
-            match (self.slope_48, bypassed) {
-                (false, false) => self.process_steady_finite_nonzero::<false, false>(frames, gains),
-                (true, false) => self.process_steady_finite_nonzero::<true, false>(frames, gains),
-                (false, true) => self.process_steady_finite_nonzero::<false, true>(frames, gains),
-                (true, true) => self.process_steady_finite_nonzero::<true, true>(frames, gains),
-            }
-            return;
-        }
-        let silence_limit = self.base.silence_frames;
-        match (self.slope_48, bypassed) {
-            (false, false) => {
-                for frame in frames {
-                    process_frame_split::<false, false>(
-                        &mut self.channels,
-                        &mut self.silent_frames,
-                        &mut self.history_clear,
-                        silence_limit,
-                        &self.crossover,
-                        gains,
-                        frame,
-                    );
-                }
-            }
-            (true, false) => {
-                for frame in frames {
-                    process_frame_split::<true, false>(
-                        &mut self.channels,
-                        &mut self.silent_frames,
-                        &mut self.history_clear,
-                        silence_limit,
-                        &self.crossover,
-                        gains,
-                        frame,
-                    );
-                }
-            }
-            (false, true) => {
-                for frame in frames {
-                    process_frame_split::<false, true>(
-                        &mut self.channels,
-                        &mut self.silent_frames,
-                        &mut self.history_clear,
-                        silence_limit,
-                        &self.crossover,
-                        gains,
-                        frame,
-                    );
-                }
-            }
-            (true, true) => {
-                for frame in frames {
-                    process_frame_split::<true, true>(
-                        &mut self.channels,
-                        &mut self.silent_frames,
-                        &mut self.history_clear,
-                        silence_limit,
-                        &self.crossover,
-                        gains,
-                        frame,
-                    );
-                }
-            }
-        }
+    fn compatible<'a>(&self, previous: &'a dyn NativeProcessorRuntime) -> Option<&'a Self> {
+        // Another shape starts fresh, so the host fades between the two.
+        previous.as_any().downcast_ref::<Self>().filter(|previous| {
+            previous.base.sample_rate == self.base.sample_rate
+                && previous.base.shape == self.base.shape
+        })
     }
 }
 
 impl NativeProcessorRuntime for EqThreeRuntime {
     fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
-        self.base.supports(parameter)
+        self.base.supported(parameter).is_some()
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
@@ -526,58 +312,20 @@ impl NativeProcessorRuntime for EqThreeRuntime {
         self.process_frames(frames, true);
     }
     fn reset(&mut self) {
-        self.controls.reset();
-        self.gains = self.base.gain_smoothers;
-        self.freq_low = self.base.freq_low_smoother;
-        self.freq_high = self.base.freq_high_smoother;
-        self.slope_48 = self.base.settings.slope != 0;
-        self.crossover = self.base.crossover;
-        self.channels = [ChannelState::default(); 2];
-        self.silent_frames = 0;
-        self.history_clear = true;
+        self.gentle.reset();
+        self.split.reset();
     }
     fn is_quiescent(&self) -> bool {
-        self.history_clear || self.channels.iter().all(ChannelState::is_clear)
+        self.gentle.is_quiescent() && self.split.is_quiescent()
     }
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
-        previous
-            .as_any()
-            .downcast_ref::<Self>()
-            .is_some_and(|previous| previous.base.sample_rate == self.base.sample_rate)
+        self.compatible(previous).is_some()
     }
     fn copy_history_from(&mut self, previous: &dyn NativeProcessorRuntime) {
-        let Some(previous) = previous
-            .as_any()
-            .downcast_ref::<Self>()
-            .filter(|previous| previous.base.sample_rate == self.base.sample_rate)
-        else {
-            return;
-        };
-        self.channels = previous.channels;
-        self.silent_frames = previous.silent_frames;
-        self.history_clear =
-            previous.history_clear && self.channels.iter().all(ChannelState::is_clear);
-        for (dst, src) in self.gains.iter_mut().zip(&previous.gains) {
-            dst.inherit_value(src);
+        if let Some(previous) = self.compatible(previous) {
+            self.gentle.copy_history_from(&previous.gentle);
+            self.split.copy_history_from(&previous.split);
         }
-        self.freq_low.inherit_value(&previous.freq_low);
-        self.freq_high.inherit_value(&previous.freq_high);
-        if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
-            self.controls.inherit(&previous.controls);
-            self.slope_48 = previous.slope_48;
-            for (dst, src) in self.gains.iter_mut().zip(&previous.gains) {
-                dst.set_target(src.target());
-            }
-            self.freq_low.set_target(previous.freq_low.target());
-            self.freq_high.set_target(previous.freq_high.target());
-        }
-        self.crossover = CrossoverPair::compute(
-            self.freq_low.value(),
-            self.freq_high.value(),
-            self.slope_48,
-            self.base.sample_rate,
-            self.base.q_48,
-        );
     }
     fn can_retarget_parameters_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         self.can_copy_history_from(previous)

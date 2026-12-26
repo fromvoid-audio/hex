@@ -28,7 +28,6 @@ mod response;
 pub use response::{NativeResponseError, native_effect_frequency_response};
 
 pub mod auto_pan;
-pub mod channel_eq;
 pub mod chorus;
 pub mod clipper;
 pub mod compressor;
@@ -99,11 +98,10 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
     &utility::UTILITY_DEFINITION,
     &eq::EQ_DEFINITION,
     &eq_three::EQ_THREE_DEFINITION,
-    &channel_eq::CHANNEL_EQ_DEFINITION,
     &saturator::SATURATOR_DEFINITION,
     &compressor::COMPRESSOR_DEFINITION,
     &gate::GATE_DEFINITION,
@@ -754,7 +752,6 @@ mod tests {
         };
         let admitted = [
             eq_three::EQ_THREE_TYPE_ID,
-            channel_eq::CHANNEL_EQ_TYPE_ID,
             drum_bus::TYPE_ID,
             transient_shaper::TYPE_ID,
             phaser_flanger::PHASER_FLANGER_TYPE_ID,

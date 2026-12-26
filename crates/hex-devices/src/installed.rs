@@ -190,8 +190,6 @@ fn matching_panel(
         "hex.pkg.clipper.full" => "hex.clipper",
         "hex.pkg.transient-shaper.full" => "hex.transient-shaper",
         "hex.pkg.declick.full" => "hex.declick",
-        "hex.pkg.channel_eq.full" => "hex.channel_eq",
-        "hex.pkg.eq_three.full" => "hex.eq_three",
         "hex.pkg.redux.full" => "hex.redux",
         "hex.pkg.erosion.full" => "hex.erosion",
         "hex.pkg.phaser_flanger.full" => "hex.phaser_flanger",

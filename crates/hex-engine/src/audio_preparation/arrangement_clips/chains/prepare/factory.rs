@@ -186,8 +186,6 @@ pub(super) fn native_effect_metadata(
         Ok(&EQ_DEFINITION)
     } else if migrated_type == hex_devices::eq_three::EQ_THREE_TYPE_ID {
         Ok(&hex_devices::eq_three::EQ_THREE_DEFINITION)
-    } else if migrated_type == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID {
-        Ok(&hex_devices::channel_eq::CHANNEL_EQ_DEFINITION)
     } else if migrated_type == hex_devices::redux::REDUX_TYPE_ID {
         Ok(&hex_devices::redux::REDUX_DEFINITION)
     } else if migrated_type == hex_devices::erosion::EROSION_TYPE_ID {

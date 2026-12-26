@@ -367,7 +367,6 @@ fn source_provider_mapping_supported(state: &NativeDeviceState, parameter: Param
         || id == hex_devices::shifter::SHIFTER_TYPE_ID
         || id == hex_devices::reverb::REVERB_TYPE_ID
         || id == hex_devices::eq_three::EQ_THREE_TYPE_ID
-        || id == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID
         || id == hex_devices::eq::EQ_TYPE_ID
         || id == hex_devices::redux::REDUX_TYPE_ID
         || id == hex_devices::erosion::EROSION_TYPE_ID

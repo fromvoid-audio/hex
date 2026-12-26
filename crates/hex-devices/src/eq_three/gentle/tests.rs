@@ -1,6 +1,6 @@
 use super::filter_bank::{peaking_with_cached_gain, proportional_mid_q};
-use super::settings::decode;
-use super::*;
+use super::{HIGH_SHELF_HZ, LOW_SHELF_HZ, SHELF_SLOPE};
+use crate::eq_three::*;
 use hex_dsp::BiquadCoefficients;
 use hex_lattice::{NativeProcessorRuntime, PreparedNativeProcessor, StereoFrame};
 use hex_lattice_contract::{
@@ -8,7 +8,7 @@ use hex_lattice_contract::{
 };
 
 fn measure_gain_db(state: &NativeDeviceState, sample_rate: u32, freq_hz: f64) -> f64 {
-    let prepared = ChannelEqDefinition::prepare_owned(state, sample_rate, &[]).unwrap();
+    let prepared = EqThreeDefinition::prepare_owned(state, sample_rate, &[]).unwrap();
     let mut runtime =
         crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
     let total = sample_rate as usize / 2;
@@ -28,14 +28,14 @@ fn measure_gain_db(state: &NativeDeviceState, sample_rate: u32, freq_hz: f64) ->
 }
 
 #[test]
-fn default_channel_eq_is_transparent_and_matches_analytic_response() {
-    let default = CHANNEL_EQ_DEFINITION.default_state().unwrap();
-    let prepared = ChannelEqDefinition::prepare_owned(&default, 48_000, &[]).unwrap();
+fn default_gentle_shape_is_transparent_and_matches_analytic_response() {
+    let default = EQ_THREE_DEFINITION.default_state().unwrap();
+    let prepared = EqThreeDefinition::prepare_owned(&default, 48_000, &[]).unwrap();
     for freq in [40.0, 100.0, 1_000.0, 3_500.0, 10_000.0] {
         let measured = measure_gain_db(&default, 48_000, freq);
         assert!(
             measured.abs() < 0.01,
-            "default channel eq must be flat at {freq} hz (got {measured:.4} db)"
+            "default gentle shape must be flat at {freq} hz (got {measured:.4} db)"
         );
         let analytic = prepared.frequency_response_at_hz(freq as f32).unwrap()[0];
         assert!((analytic - 1.0).abs() < 1.0e-5);
@@ -44,46 +44,34 @@ fn default_channel_eq_is_transparent_and_matches_analytic_response() {
 
 #[test]
 fn hpf_shelves_mid_bell_and_output_trim_match_analytic_oracle() {
-    let base = CHANNEL_EQ_DEFINITION.default_state().unwrap();
-    let shaped = CHANNEL_EQ_DEFINITION
+    let base = EQ_THREE_DEFINITION.default_state().unwrap();
+    let shaped = EQ_THREE_DEFINITION
         .patch_parameter(&base, parameter::HIGH_PASS, ParameterValue::Bool(true))
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::LOW_GAIN,
-                ParameterValue::Float(6.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::LOW, ParameterValue::Float(6.0))
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
+            EQ_THREE_DEFINITION.patch_parameter(
                 &s,
                 parameter::MID_FREQ,
                 ParameterValue::Float(1_200.0),
             )
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::MID_GAIN,
-                ParameterValue::Float(-6.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::MID, ParameterValue::Float(-6.0))
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::HIGH_GAIN,
-                ParameterValue::Float(4.5),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::HIGH, ParameterValue::Float(4.5))
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
+            EQ_THREE_DEFINITION.patch_parameter(
                 &s,
                 parameter::OUTPUT_GAIN,
                 ParameterValue::Float(-3.0),
             )
         })
         .unwrap();
-    let prepared = ChannelEqDefinition::prepare_owned(&shaped, 48_000, &[]).unwrap();
+    let prepared = EqThreeDefinition::prepare_owned(&shaped, 48_000, &[]).unwrap();
     for freq in [35.0, 80.0, 1_200.0, 8_000.0] {
         let measured_db = measure_gain_db(&shaped, 48_000, freq);
         let analytic_mag = prepared.frequency_response_at_hz(freq as f32).unwrap()[0];
@@ -99,14 +87,14 @@ fn hpf_shelves_mid_bell_and_output_trim_match_analytic_oracle() {
 
 #[test]
 fn low_and_high_shelves_apply_requested_boost_and_cut_gains() {
-    let base = CHANNEL_EQ_DEFINITION.default_state().unwrap();
+    let base = EQ_THREE_DEFINITION.default_state().unwrap();
     let rate = 48_000_u32;
     for gain_db in [-12.0_f32, -6.0, 6.0, 12.0] {
         // Low shelf (100 Hz, slope 0.7): deep bass matches requested boost/cut; high band stays flat.
-        let low_state = CHANNEL_EQ_DEFINITION
-            .patch_parameter(&base, parameter::LOW_GAIN, ParameterValue::Float(gain_db))
+        let low_state = EQ_THREE_DEFINITION
+            .patch_parameter(&base, parameter::LOW, ParameterValue::Float(gain_db))
             .unwrap();
-        let low_prepared = ChannelEqDefinition::prepare_owned(&low_state, rate, &[]).unwrap();
+        let low_prepared = EqThreeDefinition::prepare_owned(&low_state, rate, &[]).unwrap();
         let expected_low = BiquadCoefficients::low_shelf_slope(
             LOW_SHELF_HZ,
             f64::from(rate),
@@ -140,10 +128,10 @@ fn low_and_high_shelves_apply_requested_boost_and_cut_gains() {
         );
 
         // High shelf (3.5 kHz, slope 0.7): high treble matches requested boost/cut; low band stays flat.
-        let high_state = CHANNEL_EQ_DEFINITION
-            .patch_parameter(&base, parameter::HIGH_GAIN, ParameterValue::Float(gain_db))
+        let high_state = EQ_THREE_DEFINITION
+            .patch_parameter(&base, parameter::HIGH, ParameterValue::Float(gain_db))
             .unwrap();
-        let high_prepared = ChannelEqDefinition::prepare_owned(&high_state, rate, &[]).unwrap();
+        let high_prepared = EqThreeDefinition::prepare_owned(&high_state, rate, &[]).unwrap();
         let expected_high = BiquadCoefficients::high_shelf_slope(
             HIGH_SHELF_HZ,
             f64::from(rate),
@@ -179,15 +167,15 @@ fn low_and_high_shelves_apply_requested_boost_and_cut_gains() {
 }
 
 #[test]
-fn block_partition_invariant_finite_tail_and_malformed_state_refusal() {
-    let state = CHANNEL_EQ_DEFINITION
+fn block_partition_invariant_and_finite_tail() {
+    let state = EQ_THREE_DEFINITION
         .patch_parameter(
-            &CHANNEL_EQ_DEFINITION.default_state().unwrap(),
-            parameter::MID_GAIN,
+            &EQ_THREE_DEFINITION.default_state().unwrap(),
+            parameter::MID,
             ParameterValue::Float(8.0),
         )
         .unwrap();
-    let prepared = ChannelEqDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+    let prepared = EqThreeDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
     let mut single = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
     let mut chunked =
         crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
@@ -214,15 +202,6 @@ fn block_partition_invariant_finite_tail_and_malformed_state_refusal() {
     let mut silence = vec![[0.0f32; 2]; 25_000];
     single.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
     assert!(single.is_quiescent());
-
-    assert!(
-        decode(&NativeDeviceState::new(CHANNEL_EQ_TYPE_ID, 2, vec![0; STATE_BYTES]).unwrap())
-            .is_err()
-    );
-    assert!(decode(&NativeDeviceState::new(CHANNEL_EQ_TYPE_ID, 1, vec![0; 4]).unwrap()).is_err());
-    let mut bad_bool = state.payload().to_vec();
-    bad_bool[0..4].copy_from_slice(&3u32.to_le_bytes());
-    assert!(decode(&NativeDeviceState::new(CHANNEL_EQ_TYPE_ID, 1, bad_bool).unwrap()).is_err());
 }
 
 struct TestAutomation {
@@ -256,26 +235,18 @@ impl hex_lattice::NativeParameterAutomation for TestAutomation {
 
 #[test]
 fn automation_fast_paths_partial_redesign_bypass_and_silence() {
-    let base = CHANNEL_EQ_DEFINITION.default_state().unwrap();
-    let state = CHANNEL_EQ_DEFINITION
+    let base = EQ_THREE_DEFINITION.default_state().unwrap();
+    let state = EQ_THREE_DEFINITION
         .patch_parameter(&base, parameter::HIGH_PASS, ParameterValue::Bool(true))
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::LOW_GAIN,
-                ParameterValue::Float(3.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::LOW, ParameterValue::Float(3.0))
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::MID_GAIN,
-                ParameterValue::Float(-3.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::MID, ParameterValue::Float(-3.0))
         })
         .unwrap();
     let params = [parameter::MID_FREQ, parameter::OUTPUT_GAIN];
-    let prep = ChannelEqDefinition::prepare_owned(&state, 48_000, &params).unwrap();
+    let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &params).unwrap();
     let input: Vec<StereoFrame> = (0..128)
         .map(|i| {
             [
@@ -422,30 +393,22 @@ fn optimized_peaking_and_stereo_paths_match_scalar_oracle_bit_exact() {
     // Verify steady (both full-active and partial-identity bands), quiet-floor fallback,
     // non-finite inputs, and single-lane OUTPUT_GAIN / MID_FREQ automation match 1-frame
     // processing bit-for-bit.
-    let base = CHANNEL_EQ_DEFINITION.default_state().unwrap();
-    let partial = CHANNEL_EQ_DEFINITION
+    let base = EQ_THREE_DEFINITION.default_state().unwrap();
+    let partial = EQ_THREE_DEFINITION
         .patch_parameter(&base, parameter::HIGH_PASS, ParameterValue::Bool(true))
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::MID_GAIN,
-                ParameterValue::Float(-4.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::MID, ParameterValue::Float(-4.0))
         })
         .unwrap();
-    let full = CHANNEL_EQ_DEFINITION
-        .patch_parameter(&partial, parameter::LOW_GAIN, ParameterValue::Float(3.0))
+    let full = EQ_THREE_DEFINITION
+        .patch_parameter(&partial, parameter::LOW, ParameterValue::Float(3.0))
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                parameter::HIGH_GAIN,
-                ParameterValue::Float(2.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::HIGH, ParameterValue::Float(2.0))
         })
         .unwrap();
 
     for state in [partial, full] {
-        let prep = ChannelEqDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+        let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
         let mut block_rt =
             crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
         let mut scalar_rt =

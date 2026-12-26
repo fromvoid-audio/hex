@@ -1,7 +1,7 @@
-//! Sample-accurate automation fast paths and per-frame fallback for EQ Three.
+//! Sample-accurate automation fast paths and per-frame fallback for the split shape.
 
 use super::{
-    STATE_WORDS,
+    PARAMETERS,
     crossover::{CrossoverPair, effective_frequencies},
     kernels::{
         STEADY_CHUNK_FRAMES, frames_all_safe_nonzero, process_frame_split,
@@ -10,7 +10,7 @@ use super::{
         tdf2_unflushed_stereo,
     },
     parameter,
-    runtime::EqThreeRuntime,
+    runtime::SplitRuntime,
     settings::BINDINGS,
 };
 use hex_dsp::{QUIET_FLOOR, flush_quiet};
@@ -23,12 +23,12 @@ struct FreqLowFastParams {
     gains: [f64; 3],
 }
 
-impl EqThreeRuntime {
+impl SplitRuntime {
     #[inline(never)]
     fn process_automated_gains_fast<const SLOPE_48: bool, const BYPASSED: bool>(
         &mut self,
         frames: &mut [StereoFrame],
-        resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
+        resolved: &mut crate::parameter_binding::Resolved<PARAMETERS>,
         varying_slot: usize,
         lane_values: &[Option<ParameterValue>],
     ) -> Result<(), DeviceContractError> {
@@ -103,7 +103,7 @@ impl EqThreeRuntime {
     fn process_automated_freq_low_fast<const SLOPE_48: bool, const BYPASSED: bool>(
         &mut self,
         frames: &mut [StereoFrame],
-        resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
+        resolved: &mut crate::parameter_binding::Resolved<PARAMETERS>,
         varying_slot: usize,
         lane_values: &[Option<ParameterValue>],
         params: FreqLowFastParams,
@@ -414,7 +414,7 @@ impl EqThreeRuntime {
         Ok(())
     }
 
-    pub(super) fn process_automated(
+    pub(in crate::eq_three) fn process_automated(
         &mut self,
         frames: &mut [StereoFrame],
         values: &dyn hex_lattice::NativeParameterAutomation,
@@ -464,9 +464,9 @@ impl EqThreeRuntime {
             }
             if matches!(
                 varying_id,
-                parameter::GAIN_LOW
-                    | parameter::GAIN_MID
-                    | parameter::GAIN_HIGH
+                parameter::LOW
+                    | parameter::MID
+                    | parameter::HIGH
                     | parameter::KILL_LOW
                     | parameter::KILL_MID
                     | parameter::KILL_HIGH
