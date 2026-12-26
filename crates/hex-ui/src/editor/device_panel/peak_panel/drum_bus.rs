@@ -194,7 +194,7 @@ pub(super) fn render(
             _ => NumericDisplayCodec::Unscaled("%"),
         };
         let presentation = match id {
-            3 | 5 | 7 | 8 => ControlPresentation::CompactDial,
+            3 | 5 | 7 | 8 => ControlPresentation::CenteredCompactDial,
             1 | 10 | 12 | 16 => ControlPresentation::InlineValue,
             _ => ControlPresentation::FilledSlider,
         };
@@ -215,7 +215,7 @@ pub(super) fn render(
                 codec: Some(codec),
             },
         );
-        if presentation == ControlPresentation::CompactDial {
+        if presentation == ControlPresentation::CenteredCompactDial {
             return bound;
         }
         if presentation == ControlPresentation::InlineValue

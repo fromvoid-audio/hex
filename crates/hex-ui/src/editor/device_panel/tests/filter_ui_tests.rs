@@ -164,7 +164,16 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
         let mut occupied = vec![scope];
         if kind == hex_devices::drum_bus::TYPE_ID {
             editor.read_with(cx, |view, app| {
-                for (id, expected) in [(6, "20 khz"), (10, "55 hz"), (12, "300 ms"), (15, "100%")] {
+                for (id, expected) in [
+                    (3, "0%"),
+                    (5, "0%"),
+                    (6, "20 khz"),
+                    (7, "0%"),
+                    (8, "0%"),
+                    (10, "55 hz"),
+                    (12, "300 ms"),
+                    (15, "100%"),
+                ] {
                     let key = ParameterKey {
                         device: device_id,
                         parameter: hex_lattice_contract::ParameterId::from_static(id),
@@ -174,6 +183,12 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                         panic!("expected numeric control {id}")
                     };
                     assert_eq!(entity.read(app).display_text(), expected);
+                    if matches!(id, 3 | 5 | 7 | 8) {
+                        assert_eq!(
+                            entity.read(app).device_dial().map(|(_, layout)| layout),
+                            Some(DialLayout::BottomGap)
+                        );
+                    }
                 }
             });
             let preview = bounds(format!("drum-bus-resonance-{device}"));
