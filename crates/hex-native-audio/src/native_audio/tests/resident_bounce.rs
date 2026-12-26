@@ -1119,3 +1119,156 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     let _ = (fresh_synth_track, applied);
     assert_eq!(fs::read(&sampler_wav).unwrap(), original_wav_bytes);
 }
+
+/// Muting the sources of a bounce while they ring, then soloing and warping the
+/// bounced clip, must all apply without a stop (Pulse #16849).
+#[test]
+fn bounce_with_muted_sources_then_solo_and_warp_apply_while_playing() {
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = bounce_harness(&files, 4_000_000);
+    h.next();
+    let (mut applied, _) = h.applied(0);
+    let imported = h.run(Request::ImportToNewTrack {
+        path: files.wav(48_000, 96_000),
+        before_track: None,
+        start: 0,
+    });
+    (applied, _) = h.applied(applied);
+    let audio = imported.state.project.tracks()[0].id();
+    let added = edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        }),
+    );
+    let Some(Created::Track(synth)) = added.created else {
+        panic!("track")
+    };
+    let state = |class, id| {
+        hex_engine::default_native_device_state_for_class(
+            class,
+            hex_engine::DeviceTypeId::from_static(id),
+        )
+        .unwrap()
+    };
+    use hex_engine::NativeDeviceClass::{Effect, Instrument};
+    edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
+            track: synth,
+            state: state(Instrument, "hex.instrument.operator"),
+        }),
+    );
+    for track in [audio, synth] {
+        for id in ["hex.delay", "hex.reverb"] {
+            edit(
+                &mut h,
+                &mut applied,
+                Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: state(Effect, id),
+                }),
+            );
+        }
+    }
+    let placed = edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: synth,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        }),
+    );
+    let Some(Created::Clip(midi)) = placed.created else {
+        panic!("clip")
+    };
+    let ready = edit(
+        &mut h,
+        &mut applied,
+        Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip: midi,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(3).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }),
+    );
+    let source = ready.state.project.track(audio).unwrap().clips()[0].id();
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    for _ in 0..40 {
+        h.render();
+    }
+    let bounced = super::resident_sections::run_callback(
+        &mut h,
+        Request::BounceArrangement {
+            project_generation: 0,
+            revision: ready.state.revision,
+            target: hex_project::BounceTarget::Clips(vec![source, midi]),
+            in_place: false,
+            adoption: hex_project::BounceAdoption::NewTracksMutingSources,
+            control: hex_export::ExportControl::default(),
+        },
+    );
+    assert!(bounced.error.is_none(), "{:?}", bounced.error);
+    // Playback must follow each edit; the harness panics on a refused revision.
+    (applied, _) = h.applied(applied);
+    let known = ready.state.project.tracks();
+    let created: Vec<_> = bounced
+        .state
+        .project
+        .tracks()
+        .iter()
+        .filter(|track| known.iter().all(|old| old.id() != track.id()))
+        .map(|track| {
+            let clip = &track.clips()[0];
+            let region = (
+                clip.source_offset(),
+                clip.source_offset() + clip.source_length(),
+            );
+            (track.id(), clip.id(), region)
+        })
+        .collect();
+    assert!(!created.is_empty());
+    for (track, clip, region) in created {
+        for command in [
+            Command::from(hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: true,
+            }),
+            Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(hex_project::WarpSettings {
+                    mode: hex_project::WarpMode::Complex,
+                    markers: vec![
+                        hex_project::WarpMarker {
+                            source_frame: region.0,
+                            beat: BeatTime::ZERO,
+                        },
+                        hex_project::WarpMarker {
+                            source_frame: region.1,
+                            beat: BeatTime::from_quarters(5).unwrap(),
+                        },
+                    ],
+                }),
+            }),
+        ] {
+            let event = super::resident_sections::run_callback(&mut h, Request::Edit(command));
+            assert!(event.error.is_none(), "{:?}", event.error);
+            (applied, _) = h.applied(applied);
+            let status = h.audio.as_ref().unwrap().status().unwrap();
+            assert!(status.playing.load(std::sync::atomic::Ordering::Acquire));
+        }
+        assert!(h.render().iter().any(|frame| frame[0].abs() > 1e-3));
+    }
+}
