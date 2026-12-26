@@ -1,4 +1,4 @@
-//! Real-time Redux processor runtime, automation fast paths, and history transfer.
+//! Real-time Crush processor runtime, automation fast paths, and history transfer.
 
 use super::bindings::{BINDINGS, STATE_WORDS, Settings};
 use super::definition::PreparedRedux;
