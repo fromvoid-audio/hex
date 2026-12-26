@@ -461,7 +461,6 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             hex_devices::eq::NodeParameter::Frequency,
             hex_devices::eq::NodeParameter::Gain,
             hex_devices::eq::NodeParameter::Q,
-            hex_devices::eq::NodeParameter::Slope,
         ] {
             names.push(format!(
                 "eq-control-{}-{}",
@@ -481,6 +480,17 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
         ] {
             names.push(format!("{prefix}-{}", device.value()));
         }
+        let slope = node
+            .parameter(hex_devices::eq::NodeParameter::Slope)
+            .unwrap();
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("eq-control-{}-{}", device.value(), slope.value()).into_boxed_str()
+                ))
+                .is_none(),
+            "a bell has no slope control"
+        );
         let mut placed: Vec<gpui::Bounds<gpui::Pixels>> = Vec::new();
         for name in names {
             let bounds = visual
