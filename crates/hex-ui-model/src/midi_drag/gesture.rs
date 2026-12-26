@@ -3,6 +3,7 @@ use super::geometry::{
     HitKind, beat_at_point, pitch_at_point, point_is_inside, signed_beat_at_point,
 };
 use super::grid::{MidiGrid, advance_grid_latch, is_on_grid, snap_signed_aligned};
+use super::timing::TimingOffset;
 use hex_project::{BeatTime, ClipId, NoteId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,20 @@ pub struct NoteGesture {
     pub pitch: crate::midi_pitch_viewport::PitchViewport,
     pub grid: MidiGrid,
     pub grid_origin: u64,
+    /// The last update moved the note without snapping it.
+    pub(crate) free: bool,
+}
+
+impl NoteGesture {
+    /// Distance from the grid while the note is moved in time without snapping.
+    pub fn timing_offset(&self) -> Option<TimingOffset> {
+        let start = i128::from(self.preview.start) - i128::from(self.source_prefix);
+        (self.free
+            && matches!(self.kind, GestureKind::Move { .. })
+            && start != i128::from(self.original.start))
+        .then(|| TimingOffset::measure(start, self.grid, self.grid_origin))
+        .flatten()
+    }
 }
 
 pub struct GestureStart {
@@ -154,6 +169,7 @@ pub fn begin(start: GestureStart) -> Option<NoteGesture> {
         pitch: start.pitch,
         grid: start.grid,
         grid_origin: start.grid_origin,
+        free: false,
     })
 }
 
@@ -196,6 +212,7 @@ pub fn update_with_modifier(
                 gesture.grid_origin,
                 invert_snap,
             );
+            gesture.free = move_grid == MidiGrid::Off;
             let target_start = if raw_delta == 0 && !*snapped_to_grid {
                 i128::from(gesture.original.start)
             } else {
