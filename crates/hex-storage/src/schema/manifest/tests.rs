@@ -1338,7 +1338,7 @@ fn schema_133_round_trips_device_output_routes_preserves_schema_132_and_refuses_
                 name: "drums".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -3327,7 +3327,7 @@ fn schema155_round_trips_independent_track_sounds_and_refuses_downgrade() {
                 name: "lead".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
             .into(),
         )
@@ -3381,7 +3381,7 @@ fn schema156_preserves_section_alternatives_and_migrates_unrelated_console_scene
                 name: "lead".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
             .into(),
         )
@@ -4492,7 +4492,7 @@ fn scaled_automation_preserves_dense_lanes_and_requires_the_new_reader() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -4613,7 +4613,7 @@ fn schema179_group_instrument_round_trips_and_refuses_a_downgrade() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: group,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -4657,7 +4657,7 @@ fn schema180_group_device_automation_round_trips_and_refuses_a_downgrade() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: group,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

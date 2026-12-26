@@ -47,7 +47,7 @@ fn populated(service: &Service) -> (hex_project::ClipId, Event) {
             name: "instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         }),
     );
     let Some(Created::Track(track)) = track_event.created else {
@@ -171,7 +171,7 @@ fn open_playable_instrument_and_reject_invalid_candidate_atomically() {
                 name: "instrument".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -331,7 +331,7 @@ fn batch_onset_budget_rejection_keeps_dirty_revision_redo_and_project() {
                 name: "instrument".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -448,7 +448,7 @@ fn batch_note_admission_commits_once_and_rejects_density_without_publication() {
             name: "batch instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         }),
     );
     let Some(Created::Track(track)) = track_event.created else {
@@ -596,7 +596,7 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
             name: "notes".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
     )
     .created
@@ -695,7 +695,7 @@ fn mixed_note_edit_admission_preserves_original_revision_on_compile_rejection() 
             name: "mixed instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         }),
     );
     let Some(Created::Track(track)) = track_event.created else {

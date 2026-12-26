@@ -21,7 +21,7 @@ fn fixture(position: usize) -> (Editor, TrackId, TrackId, DeviceId, Vec<DeviceId
     let Created::Device(instrument) = editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -33,7 +33,7 @@ fn fixture(position: usize) -> (Editor, TrackId, TrackId, DeviceId, Vec<DeviceId
             .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {
@@ -85,7 +85,7 @@ fn selected_track_move_keeps_subtrees_and_instrument_in_source_order() {
         .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: destination,
             before: None,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -102,7 +102,7 @@ fn selected_track_move_keeps_subtrees_and_instrument_in_source_order() {
     editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: destination,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap();
     let occupied = editor.project().snapshot();
@@ -381,7 +381,7 @@ fn transfer_fixture(
     let Created::Device(instrument) = editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track: target,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -393,7 +393,7 @@ fn transfer_fixture(
             .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: target,
                 before: None,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

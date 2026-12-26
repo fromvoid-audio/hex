@@ -72,7 +72,7 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let state = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Instrument,
-        hex_devices::SINE_INSTRUMENT_TYPE_ID,
+        hex_devices::TEST_INSTRUMENT_TYPE_ID,
     )
     .unwrap();
     let Created::NativeSource(source) = editor
@@ -231,7 +231,7 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         let kind = if mutable {
             hex_devices::operator_state::OPERATOR_TYPE_ID
         } else {
-            hex_devices::SINE_INSTRUMENT_TYPE_ID
+            hex_devices::TEST_INSTRUMENT_TYPE_ID
         };
         let mut state = crate::default_native_device_state_for_class(
             crate::NativeDeviceClass::Instrument,

@@ -291,7 +291,7 @@ fn offline_units_preserve_order_power_and_child_targets_across_all_effect_owners
 fn offline_unit_admission_refuses_unknown_and_instrument_children_even_when_parent_is_off() {
     use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
     for state in [
-        hex_project::default_instrument_state().unwrap(),
+        hex_project::test_instrument_state().unwrap(),
         NativeDeviceState::new(
             DeviceTypeId::from_static("fixture.missing.effect"),
             1,
@@ -504,7 +504,7 @@ fn refused_child_replacement_preserves_the_published_unit_and_history() {
     let refused: Result<_, hex_engine::Invalid> = editor.execute_prepared(
         Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device: child,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
         |candidate| {
             hex_engine::PreparedRevision::prepare(

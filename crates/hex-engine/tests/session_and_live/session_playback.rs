@@ -40,7 +40,7 @@ fn fixture_with_session_note_duration(
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("instrument track")
@@ -185,7 +185,7 @@ fn session_audio_and_midi_routes_use_the_prepared_track_device_matrix() {
                 name: "midi".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("midi track")
@@ -319,7 +319,7 @@ fn one_hybrid_track_switches_audio_midi_audio_and_releases_the_midi_tail() {
                 name: "hybrid".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("hybrid track")
@@ -1045,7 +1045,7 @@ fn inherited_tail_occupancy_does_not_block_another_tracks_pending_transition() {
                 name: "other keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("second instrument track")
@@ -1402,7 +1402,7 @@ fn a_late_chunk_failure_rolls_back_a_due_pending_route_and_zeros_earlier_audio()
                 name: "second keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("second instrument track")
@@ -1598,7 +1598,7 @@ fn mixed_audio_session_midi_and_explicit_silence_match_independent_source_compos
                 name: "session midi".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("Session instrument track")
@@ -1612,7 +1612,7 @@ fn mixed_audio_session_midi_and_explicit_silence_match_independent_source_compos
                 name: "stopped midi".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("silenced instrument track")

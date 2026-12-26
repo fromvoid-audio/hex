@@ -75,7 +75,7 @@ mod tests {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: receiver,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -91,7 +91,7 @@ mod tests {
                 .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: receiver,
                     before,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 }))
                 .unwrap();
         }

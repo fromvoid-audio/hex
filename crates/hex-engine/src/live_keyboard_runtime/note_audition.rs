@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn exact_velocity_chord_matches_independent_pcm_and_audio_gate_cannot_retrigger() {
         let (project, track) = fixture();
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
         let a = instrument.prepare_note(60, 37).unwrap();
         let b = instrument.prepare_note(64, 93).unwrap();
         for partition in [1, 17, 127, 256] {
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn rejected_audio_transaction_does_not_consume_the_audition_gate() {
         let (_, track) = fixture();
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
         let input = Arc::new(
             ComputerKeyboardInput::default()
                 .with_note_audition(&[(60, 37)], 64)

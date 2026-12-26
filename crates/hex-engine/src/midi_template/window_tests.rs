@@ -839,7 +839,7 @@ fn render_with_origin_and_suppression_match_scalar_oracle_bit_exact() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

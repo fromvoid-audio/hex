@@ -10,14 +10,14 @@ use std::{collections::BTreeMap, sync::Arc};
 
 const RATE: u32 = 48_000;
 const KINDS: [DeviceTypeId; 2] = [
-    hex_devices::SINE_INSTRUMENT_TYPE_ID,
+    hex_devices::TEST_INSTRUMENT_TYPE_ID,
     hex_devices::operator_state::OPERATOR_TYPE_ID,
 ];
 
 fn tone_state(kind: DeviceTypeId) -> NativeDeviceState {
     let registry = hex_devices::native_instrument_registry().unwrap();
     let mut state = registry.default_state(kind).unwrap();
-    if kind == hex_devices::SINE_INSTRUMENT_TYPE_ID {
+    if kind == hex_devices::TEST_INSTRUMENT_TYPE_ID {
         return state;
     }
     use hex_devices::operator_state::parameter as p;
@@ -250,7 +250,7 @@ fn native_tuning_registered_generators_render_unequal_non_octave_pitch_in_both_h
                         "{kind:?}, {count} degrees/{period}cents, key{key}, session={session}: measured{actual} vs independent{hz}"
                     );
                     assert!(output.iter().any(|f| f[0].abs() > 0.001));
-                    if kind == hex_devices::SINE_INSTRUMENT_TYPE_ID {
+                    if kind == hex_devices::TEST_INSTRUMENT_TYPE_ID {
                         for (age, frame) in output.iter().enumerate() {
                             let expected =
                                 (std::f64::consts::TAU * hz * age as f64 / f64::from(RATE)).sin()
@@ -518,7 +518,7 @@ fn native_tuning_held_and_released_live_voices_retarget_unequal_maps_without_res
                 (measured_hz(&pcm) - hz).abs() < 0.01,
                 "{kind:?} released={released}: carried voice must use new mapped pitch"
             );
-            if kind == hex_devices::SINE_INSTRUMENT_TYPE_ID {
+            if kind == hex_devices::TEST_INSTRUMENT_TYPE_ID {
                 let (_, a_cents, a_count, a_period) = unequal_tuning(true);
                 let prior_hz = expected_hz(69, &a_cents, a_count, a_period);
                 for (offset, frame) in pcm.iter().enumerate() {

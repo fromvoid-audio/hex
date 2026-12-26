@@ -230,8 +230,8 @@ pub use native_sources::{
 };
 mod device_assets;
 pub use device::{
-    DEFAULT_INSTRUMENT_TYPE_ID, Device, MAX_DEVICES, MAX_DEVICES_PER_TRACK,
-    MAX_MIDI_PROCESSORS_PER_TRACK, default_instrument_state,
+    Device, MAX_DEVICES, MAX_DEVICES_PER_TRACK, MAX_MIDI_PROCESSORS_PER_TRACK,
+    TEST_INSTRUMENT_TYPE_ID, test_instrument_state,
 };
 mod edit;
 pub use clip_fragment::{preview_clip_fragment, preview_clip_fragment_with_tempo};

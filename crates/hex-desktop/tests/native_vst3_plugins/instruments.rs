@@ -82,7 +82,7 @@ fn hosted_instrument_replacement_keeps_the_sounding_predecessor_during_preparati
     (applied, _) = h.applied(applied);
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
+        hex_engine::DeviceTypeId::from_static("hex.test.sine"),
     )
     .unwrap();
     let before = h.run(Request::Edit(Command::from(
@@ -1512,7 +1512,7 @@ fn second_vst3_instrument_sounds_during_the_same_playback() {
     let (effect_applied, metadata) = harness.applied(renewed);
     assert_eq!(metadata.context.editor_revision, added.state.revision);
 
-    let replacement = hex_engine::DeviceTypeId::from_static("hex.instrument.sine");
+    let replacement = hex_engine::DeviceTypeId::from_static("hex.test.sine");
     let edited = harness.run(Request::ReplaceNativeDevice {
         device: *first,
         class: hex_engine::NativeDeviceClass::Instrument,

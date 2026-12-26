@@ -33,7 +33,7 @@ fn grouping_differently_gained_clips_uses_one_curve_for_release_tails() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -122,7 +122,7 @@ fn grouping_different_curves_uses_one_curve_for_release_tails() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -245,7 +245,7 @@ fn real_finite_voices_keep_independent_gain_endpoint_tails_and_partition_identit
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

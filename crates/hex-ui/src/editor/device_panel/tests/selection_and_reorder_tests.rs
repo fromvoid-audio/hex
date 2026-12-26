@@ -1169,7 +1169,7 @@ fn browser_instrument_dropped_on_instrument_card_replaces_in_place_and_retires_o
     });
 
     let sine_source = visual
-        .debug_bounds("browser-device-instrument-hex.instrument.sine")
+        .debug_bounds("browser-device-instrument-hex.test.sine")
         .expect("sine browser row");
     let operator_card = visual
         .debug_bounds(card_selector)
@@ -1234,7 +1234,7 @@ fn browser_instrument_dropped_on_instrument_card_replaces_in_place_and_retires_o
             .as_ref()
             .and_then(|state| state.project.track(track))
             .and_then(|track| track.instrument())
-            .is_some_and(|device| device.state().type_id().as_str() == Ok("hex.instrument.sine"))
+            .is_some_and(|device| device.state().type_id().as_str() == Ok("hex.test.sine"))
     });
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {

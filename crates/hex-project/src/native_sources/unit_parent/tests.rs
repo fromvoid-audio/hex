@@ -5,7 +5,7 @@ fn fixture(count: usize, instrument_index: usize) -> (Editor, SourceId, Vec<Devi
     let Created::NativeSource(source) = editor
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "unit".into(),
-            devices: vec![crate::default_instrument_state().unwrap(); count],
+            devices: vec![crate::test_instrument_state().unwrap(); count],
             instrument_index,
         }))
         .unwrap()
@@ -30,7 +30,7 @@ fn fixture(count: usize, instrument_index: usize) -> (Editor, SourceId, Vec<Devi
 fn initialized_source_children_insert_in_one_prepared_history_step() {
     let (mut editor, source, ids) = fixture(3, 1);
     let original = editor.project().native_source(source).unwrap().clone();
-    let state = crate::default_instrument_state()
+    let state = crate::test_instrument_state()
         .unwrap()
         .with_output_gain_millidb(-3000)
         .unwrap();
@@ -163,7 +163,7 @@ fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
     let Created::NativeSource(other) = editor
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "other".into(),
-            devices: vec![crate::default_instrument_state().unwrap()],
+            devices: vec![crate::test_instrument_state().unwrap()],
             instrument_index: 0,
         }))
         .unwrap()
@@ -209,7 +209,7 @@ fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
         }),
         Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: ids[1],
-            state: crate::default_instrument_state()
+            state: crate::test_instrument_state()
                 .unwrap()
                 .with_asset_references(vec![hex_lattice_contract::DeviceAssetReference {
                     slot: hex_lattice_contract::DeviceAssetSlot::new(1).unwrap(),
@@ -241,7 +241,7 @@ fn source_depth_and_node_limits_refuse_atomically() {
         }),
         Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: ids[7],
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }),
     ] {
         assert!(editor.execute(command).is_err());
@@ -254,7 +254,7 @@ fn source_depth_and_node_limits_refuse_atomically() {
         editor
             .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent: ids[0],
-                state: crate::default_instrument_state().unwrap()
+                state: crate::test_instrument_state().unwrap()
             }))
             .unwrap_err(),
         Invalid("source device limit reached")
@@ -293,7 +293,7 @@ fn bound_source_child_edit_commits_only_after_preparation_and_updates_the_bindin
             .execute_prepared(
                 Command::from(crate::DeviceCommand::InsertNestedDevice {
                     parent: ids[0],
-                    state: crate::default_instrument_state().unwrap()
+                    state: crate::test_instrument_state().unwrap()
                 }),
                 |candidate| {
                     assert_eq!(
@@ -321,7 +321,7 @@ fn bound_source_child_edit_commits_only_after_preparation_and_updates_the_bindin
     let Created::Device(child) = editor
         .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: ids[0],
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

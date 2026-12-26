@@ -2684,7 +2684,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         );
     }
 
-    // 1. Clean offline first launch installs all 9 factory packages (6 effects + 3 instruments).
+    // 1. Clean offline first launch installs all 8 factory packages (6 effects + 2 instruments).
     let lib_dir = tmp.path().join("library");
     let report1 = bootstrap_factory_library(
         &lib_dir,
@@ -2698,7 +2698,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     assert_eq!(report1.failed_count(), 0);
     assert_eq!(report1.missing_count(), 0);
 
-    // 2. Repeated launch is idempotent: 11 already_installed, 0 newly installed.
+    // 2. Repeated launch is idempotent: 8 already_installed, 0 newly installed.
     let report_repeat = bootstrap_factory_library(
         &lib_dir,
         &bundle_v1,
@@ -2713,21 +2713,21 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     assert_eq!(report_repeat.installed_count(), 0);
 
     // 3. Pin a user-selected default on `hex.pkg.utility` (1.0.0) and install a conflicting
-    // user-origin package at `(hex.pkg.sine, 1.1.0)` BEFORE running app upgrade to 1.1.0!
+    // user-origin package at `(hex.pkg.operator, 1.1.0)` BEFORE running app upgrade to 1.1.0!
     let catalog = DevicePackageCatalog::open_and_recover(&lib_dir).unwrap();
     let v1_util = catalog
         .select_default_generation("hex.pkg.utility", (1, 0, 0), false)
         .unwrap();
-    let custom_sine_pkg = tmp.path().join("custom-sine-1.1.0.hexdevice");
-    let custom_sine_rcpt = tmp.path().join("custom-sine-1.1.0.receipt.json");
+    let custom_synth_pkg = tmp.path().join("custom-synth-1.1.0.hexdevice");
+    let custom_synth_rcpt = tmp.path().join("custom-synth-1.1.0.receipt.json");
     let build_custom = Command::new("python3")
         .arg(root.join("scripts/build_device_package.py"))
         .arg("--source")
-        .arg(root.join("third_party/hex-device-abi-qual/fixtures/sine_v1.c"))
+        .arg(root.join("third_party/hex-device-abi-qual/fixtures/operator_v1.c"))
         .arg("--type-id")
-        .arg("hex.pkg.sine")
+        .arg("hex.pkg.operator")
         .arg("--display-name")
-        .arg("sine custom")
+        .arg("synth custom")
         .arg("--publisher-id")
         .arg("hex.factory")
         .arg("--device-kind")
@@ -2738,7 +2738,9 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
                 | CAP_PARAMETER_EVENTS
                 | CAP_NOTE_EVENTS
                 | CAP_ZERO_LATENCY
-                | CAP_STATE_PERSISTENCE)
+                | CAP_STATE_PERSISTENCE
+                | hex_lattice_contract::package_abi::CAP_NOTE_EXPRESSION
+                | hex_lattice_contract::package_abi::CAP_CHANNEL_EXPRESSION)
                 .to_string(),
         )
         .arg("--version")
@@ -2746,24 +2748,24 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         .arg("--auth-token")
         .arg(token)
         .arg("--out-archive")
-        .arg(&custom_sine_pkg)
+        .arg(&custom_synth_pkg)
         .arg("--out-receipt")
-        .arg(&custom_sine_rcpt)
+        .arg(&custom_synth_rcpt)
         .output()
         .unwrap();
     assert!(build_custom.status.success());
-    let custom_sine_rec = match catalog
-        .install_file(&custom_sine_pkg, &policy, None)
+    let custom_synth_rec = match catalog
+        .install_file(&custom_synth_pkg, &policy, None)
         .unwrap()
     {
         InstallOutcome::Installed(rec) => rec,
-        other => panic!("expected Installed custom sine, got {other:?}"),
+        other => panic!("expected Installed custom synth, got {other:?}"),
     };
-    assert_eq!(custom_sine_rec.origin, PackageOrigin::User);
+    assert_eq!(custom_synth_rec.origin, PackageOrigin::User);
 
     // 4. App upgrade to v1.1.0:
-    // - installs 8 new factory v1.1.0 generations
-    // - preserves the conflicting user-origin `hex.pkg.sine 1.1.0` without overwriting!
+    // - installs 7 new factory v1.1.0 generations
+    // - preserves the conflicting user-origin `hex.pkg.operator 1.1.0` without overwriting!
     // - preserves the user-pinned default on `hex.pkg.utility 1.0.0`!
     let report_upgrade = bootstrap_factory_library(
         &lib_dir,
@@ -2772,7 +2774,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         FactoryBootstrapMode::StartupOrUpgrade,
         None,
     );
-    assert_eq!(report_upgrade.installed_count(), 8);
+    assert_eq!(report_upgrade.installed_count(), 7);
     assert_eq!(report_upgrade.preserved_user_conflicts(), 1);
     assert_eq!(
         catalog
@@ -2785,11 +2787,11 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     );
     assert_eq!(
         catalog
-            .default_generation_for("hex.pkg.sine")
+            .default_generation_for("hex.pkg.operator")
             .unwrap()
             .unwrap()
             .package_sha256,
-        custom_sine_rec.package_sha256,
+        custom_synth_rec.package_sha256,
         "factory upgrade must never overwrite same-ID conflicting user content"
     );
 
@@ -2880,7 +2882,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         let rec = catalog
             .default_generation_for(spec.type_id)
             .unwrap()
-            .expect("all 9 devices discoverable via catalog");
+            .expect("all 8 devices discoverable via catalog");
         load_entries.push(InstalledPackageLoadEntry {
             dylib_path: lib_dir
                 .join(&rec.generation_rel_dir)
@@ -2892,25 +2894,25 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     }
     let bank = InstalledPackageRuntimeBank::load_on_control(&load_entries).unwrap();
     assert_eq!(bank.effects().len(), 6);
-    assert_eq!(bank.instruments().len(), 3);
+    assert_eq!(bank.instruments().len(), 2);
     let eff_refs = bank.effect_refs();
     let inst_refs = bank.instrument_refs();
     let eff_reg = NativeDeviceRegistry::new(&eff_refs).unwrap();
     let inst_reg = NativeInstrumentRegistry::new(&inst_refs).unwrap();
 
-    // Render one live audio block through catalog-loaded Sine -> catalog-loaded Utility with zero callback allocs!
+    // Render one live audio block through catalog-loaded Vector -> catalog-loaded Utility with zero callback allocs!
     let tuning = TuningTable::default();
     let ctx = DevicePreparationContext {
         sample_rate: 48_000,
         tuning: &tuning,
         resources: &EMPTY_DEVICE_RESOURCES,
     };
-    let sine_state = inst_reg
-        .default_state(DeviceTypeId::new("hex.pkg.sine").unwrap())
+    let synth_state = inst_reg
+        .default_state(DeviceTypeId::new("hex.pkg.operator").unwrap())
         .unwrap();
-    let prepared_sine = inst_reg.prepare_instrument(&sine_state, &ctx).unwrap();
+    let prepared_synth = inst_reg.prepare_instrument(&synth_state, &ctx).unwrap();
     let mut pair = NativeInstrumentRuntimePair::new(
-        prepared_sine
+        prepared_synth
             .prepare_mutable_runtime()
             .unwrap()
             .unwrap()
@@ -2951,7 +2953,7 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     util_rt.begin_block();
     util_rt.process_block(&mut buf, &EMPTY_DEVICE_RESOURCES);
     util_rt.commit_block();
-    assert!(buf[4][0].abs() > 0.01);
+    assert!(buf.iter().any(|frame| frame[0] != 0.0));
 
     #[cfg(feature = "allocation-probe")]
     {

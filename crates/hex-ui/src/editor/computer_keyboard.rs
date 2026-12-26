@@ -587,7 +587,7 @@ mod tests {
                     track,
                     state: hex_engine::default_native_device_state_for_class(
                         hex_engine::NativeDeviceClass::Instrument,
-                        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
                     )
                     .unwrap(),
                 },
@@ -775,7 +775,7 @@ mod tests {
                     name: "keys".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

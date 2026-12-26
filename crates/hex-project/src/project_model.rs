@@ -208,8 +208,9 @@ impl Project {
         self.sample_rate
     }
 
-    /// Install the explicit default instrument on tracks decoded from schema
-    /// versions that predate the canonical slot. New schema data must preserve
+    /// Install the Sine that tracks played implicitly in schema versions that
+    /// predate the canonical slot. Hex no longer has Sine, so opening the project
+    /// then removes it and names the tracks. New schema data must preserve
     /// `None` as an intentional silent slot and must not call this migration.
     pub fn install_legacy_default_instruments(&mut self) -> Result<(), Invalid> {
         let missing = self
@@ -243,7 +244,12 @@ impl Project {
                 "legacy instrument source identities exceed project limits",
             ));
         }
-        let state = default_instrument_state()?;
+        let state = hex_lattice_contract::NativeDeviceState::new(
+            hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+            1,
+            Vec::new(),
+        )
+        .map_err(|_| Invalid("could not construct legacy instrument state"))?;
         let targets: Vec<_> = self
             .tracks
             .iter()

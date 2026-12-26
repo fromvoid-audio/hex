@@ -298,7 +298,7 @@ fn hardware_step_refuses_old_instrument_before_port_reconciliation(cx: &mut gpui
         assert!(view.enqueue(hex_session::service::Request::Edit(
             hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             })
         )));
     });

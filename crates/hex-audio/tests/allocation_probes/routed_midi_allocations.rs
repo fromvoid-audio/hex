@@ -184,7 +184,7 @@ fn compensated_session_analytic_midi_renders_without_callback_allocations() {
                 name: "midi".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -281,7 +281,7 @@ fn compensated_arrangement_analytic_midi_renders_without_callback_allocations() 
                 name: "midi".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -363,8 +363,7 @@ fn source_only_midi_fanout_launch_release_relaunch_and_handoff_have_no_callback_
                     name: "midi".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()
@@ -529,7 +528,7 @@ fn source_delay_history_survives_live_receiver_move_without_callback_allocations
                 name: "receiver".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1082,7 +1081,7 @@ fn selected_session_note_chase_off_handoff_and_pause_allocate_nothing() {
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_engine::default_native_device_state_for_class(
                     hex_engine::NativeDeviceClass::Instrument,
-                    hex_devices::SINE_INSTRUMENT_TYPE_ID,
+                    hex_devices::TEST_INSTRUMENT_TYPE_ID,
                 )
                 .unwrap(),
             },

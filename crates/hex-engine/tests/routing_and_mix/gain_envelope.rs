@@ -388,7 +388,7 @@ fn automated_hybrid_track_matches_static_unity_oracle_and_tempo_edit_reprepares_
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: f.track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

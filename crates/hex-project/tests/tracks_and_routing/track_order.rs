@@ -29,7 +29,7 @@ fn fixture() -> (Project, [TrackId; 3]) {
                     name: name.into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

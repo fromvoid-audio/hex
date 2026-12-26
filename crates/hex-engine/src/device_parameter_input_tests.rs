@@ -482,7 +482,7 @@ fn native_input_refuses_unsupported_foreign_and_source_owners() {
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![
-                    hex_project::default_instrument_state().unwrap(),
+                    hex_project::test_instrument_state().unwrap(),
                     UTILITY_DEFINITION.default_state().unwrap(),
                 ],
                 instrument_index: 0,

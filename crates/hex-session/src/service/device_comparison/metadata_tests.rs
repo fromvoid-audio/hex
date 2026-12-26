@@ -85,8 +85,7 @@ fn comparison_metadata_both_modes_save_status_history_keep_exact_preparation_sou
                     name: "notes".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             )),
         );
@@ -259,7 +258,7 @@ fn comparison_metadata_event_backpressure_keeps_native_source_and_order_without_
                 name: "held".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )),
     );

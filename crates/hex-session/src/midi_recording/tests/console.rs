@@ -9,7 +9,7 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
                 name: "console".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

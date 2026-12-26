@@ -125,7 +125,7 @@ fn routed_session_fixture() -> (
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -138,7 +138,7 @@ fn routed_session_fixture() -> (
                 name: "destination".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

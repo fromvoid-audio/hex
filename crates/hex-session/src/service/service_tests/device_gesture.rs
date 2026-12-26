@@ -108,7 +108,7 @@ fn canonical_instrument_requests_route_by_slot_and_preserve_identity_and_bypass(
                 name: "instrument slot".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .expect("add track");
@@ -732,7 +732,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
                 name: "operator gesture".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .expect("add track");
@@ -1438,7 +1438,7 @@ fn native_device_drops_add_move_and_reject_stale_or_occupied_targets() {
     assert_eq!(added_effect.status.as_deref(), Some("device added"));
     let utility_id = added_effect.state.project.tracks()[0].devices()[0].id();
 
-    let sine = hex_lattice_contract::DeviceTypeId::new("hex.instrument.sine").unwrap();
+    let sine = hex_lattice_contract::DeviceTypeId::new("hex.test.sine").unwrap();
     service
         .submit(Request::DropNativeDevice {
             project_generation: 0,

@@ -87,7 +87,7 @@ fn note_bearing_empty_track_is_silent_then_explicit_instrument_plays_with_undo_r
         &service,
         Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
     );
     let instrument = inserted
@@ -139,7 +139,7 @@ fn worker_midi_clip_transfer_retains_source_devices_and_empty_destination_with_o
                 name: "authored source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }),
         );
         let Some(Created::Track(source)) = added.created else {

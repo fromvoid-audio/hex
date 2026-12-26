@@ -267,7 +267,7 @@ fn malformed_versions_lengths_flags_and_values_keep_decoder_refusals() {
     }
     cases.push(
         NativeDeviceState::new(
-            crate::SINE_INSTRUMENT_TYPE_ID,
+            crate::TEST_INSTRUMENT_TYPE_ID,
             8,
             current.payload().to_vec(),
         )

@@ -1273,7 +1273,7 @@ fn monitored_keyboard_blocks_match_scalar_press_and_release() {
     .unwrap();
     for instrument in [
         drum,
-        hex_project::default_instrument_state().unwrap(),
+        hex_project::test_instrument_state().unwrap(),
         hex_devices::operator_state::OPERATOR_METADATA
             .default_state()
             .unwrap(),

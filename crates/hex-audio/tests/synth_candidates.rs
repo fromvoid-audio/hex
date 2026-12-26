@@ -39,7 +39,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 4);
+    assert_eq!(modules.lines().count(), 3);
     let mut hz = *TuningTable::neutral().frequencies();
     for (pitch, frequency) in hz.iter_mut().enumerate() {
         *frequency *= 1.0 + ((pitch % 11) as f64 + 1.) * 0.001;
@@ -178,12 +178,8 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             continue;
         }
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
-        if name == "wavetable" {
-            compare_sampled(name, stock, &package, tuning);
-            continue;
-        }
-        assert_eq!(name, "sine");
-        compare_analytic_sine(stock, &package, tuning);
+        assert_eq!(name, "wavetable");
+        compare_sampled(name, stock, &package, tuning);
     }
 }
 
@@ -363,163 +359,6 @@ fn check_sample_pad(rack: &hex_lattice_contract::NativeDeviceState, events: &[Ev
         (0, 0, 0, 0)
     );
     assert!(frames.iter().any(|f| f[0] != 0.));
-}
-
-fn compare_analytic_sine(
-    stock: &dyn NativeInstrumentDefinition,
-    package: &InstalledPackageInstrument,
-    tuning: &TuningTable,
-) {
-    for sample_rate in [44100, 48000, 96000] {
-        let ctx = DevicePreparationContext {
-            sample_rate,
-            tuning,
-            resources: &EMPTY_DEVICE_RESOURCES,
-        };
-        let native = stock
-            .prepare_instrument(&stock.default_state().unwrap(), &ctx)
-            .unwrap();
-        let a = native.prepare_note(57, 127).unwrap();
-        let b = native.prepare_note(72, 59).unwrap();
-        let overlap = native.prepare_note(57, 48).unwrap();
-        let factory = package
-            .prepare_instrument(&package.default_state().unwrap(), &ctx)
-            .unwrap()
-            .prepare_mutable_runtime()
-            .unwrap()
-            .unwrap();
-        assert!(factory.supports_occurrence_gain());
-        let mut rt = factory.create_runtime();
-        assert_eq!(rt.fixed_storage_bytes(), factory.declared_twin_bytes());
-        let notes = [
-            Event::NoteOn {
-                frame_offset: 0,
-                occurrence_id: 1,
-                pitch: 57,
-                velocity: 127,
-            },
-            Event::NoteOn {
-                frame_offset: 123,
-                occurrence_id: 2,
-                pitch: 72,
-                velocity: 59,
-            },
-            Event::NoteOn {
-                frame_offset: 160,
-                occurrence_id: 3,
-                pitch: 57,
-                velocity: 48,
-            },
-            Event::NoteOff {
-                frame_offset: 211,
-                occurrence_id: 3,
-            },
-            Event::NoteOff {
-                frame_offset: 357,
-                occurrence_id: 1,
-            },
-            Event::NoteOff {
-                frame_offset: 576,
-                occurrence_id: 2,
-            },
-        ];
-        let mut offset = 0;
-        for len in [701, 257, 513, 4093] {
-            handoff(&mut rt, factory.create_runtime());
-            let events = if offset == 0 { &notes[..] } else { &[] };
-            let mut out = vec![[0.; 2]; len];
-            rt.preflight_events(events, len, ctx.resources).unwrap();
-            let gain = hex_lattice::NativeInstrumentOccurrenceGain::new(1, 0.7, 1.4, 701, 0)
-                .unwrap()
-                .with_attenuation(0.25, 1., 800, 20)
-                .unwrap();
-            let gains = if offset == 0 {
-                std::slice::from_ref(&gain)
-            } else {
-                &[]
-            };
-            if offset == 0 {
-                assert!(rt.preflight_occurrence_gains(&[], gains).is_err());
-            }
-            rt.preflight_occurrence_gains(events, gains).unwrap();
-            let stats = allocation_counter::measure(|| {
-                rt.process_block_with_clock_and_occurrence_gains(
-                    events,
-                    &mut out,
-                    None,
-                    gains,
-                    ctx.resources,
-                )
-            });
-            assert_eq!(
-                (
-                    stats.count_total,
-                    stats.bytes_total,
-                    stats.count_current,
-                    stats.bytes_current
-                ),
-                (0, 0, 0, 0)
-            );
-            for frame in out {
-                let mut expected = a.sample(offset, 357, ctx.resources)[0];
-                if offset < 701 {
-                    expected = (f64::from(expected) * gain.value_at_offset(offset)) as f32;
-                }
-                if offset >= 123 {
-                    expected += b.sample(offset - 123, 453, ctx.resources)[0];
-                }
-                if offset >= 160 {
-                    expected += overlap.sample(offset - 160, 51, ctx.resources)[0];
-                }
-                assert_eq!(frame, [expected; 2], "{sample_rate} at {offset}");
-                offset += 1;
-            }
-        }
-        let mut active = [[0.; 2]; 701];
-        rt.process_block(&notes, &mut active, ctx.resources);
-        assert!(active[700][0] != 0.);
-        rt.reset();
-        let mut silent = [[0.; 2]; 79];
-        rt.process_block(&[], &mut silent, ctx.resources);
-        assert_eq!(silent, [[0.; 2]; 79]);
-
-        // Identity 129 and its zero gain both cross the legacy prefixes.
-        let mut dense = Vec::new();
-        let mut gains = Vec::new();
-        for occurrence_id in 1..=129 {
-            dense.push(Event::NoteOn {
-                frame_offset: 0,
-                occurrence_id,
-                pitch: 57,
-                velocity: 127,
-            });
-            if occurrence_id != 129 {
-                dense.push(Event::NoteOff {
-                    frame_offset: 0,
-                    occurrence_id,
-                });
-            }
-            gains.push(
-                hex_lattice::NativeInstrumentOccurrenceGain::new(occurrence_id, 0., 0., 79, 0)
-                    .unwrap(),
-            );
-        }
-        rt.preflight_events(&dense, 79, ctx.resources).unwrap();
-        rt.preflight_occurrence_gains(&dense, &gains).unwrap();
-        rt.process_block_with_clock_and_occurrence_gains(
-            &dense,
-            &mut silent,
-            None,
-            &gains,
-            ctx.resources,
-        );
-        assert_eq!(silent, [[0.; 2]; 79]);
-        let mut ids = [0; 64];
-        let count = rt.active_occurrence_ids(&mut ids).unwrap();
-        assert_eq!(ids[..count].last(), Some(&129));
-        rt.process_block(&[], &mut silent, ctx.resources);
-        assert!(silent.iter().any(|frame| frame[0] != 0.));
-    }
 }
 
 fn compare_synced_operator(

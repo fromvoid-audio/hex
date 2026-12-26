@@ -175,7 +175,7 @@ fn browser_instrument_enter_uses_selected_registered_state_and_single_worker_und
     let mut visual = VisualTestContext::from_window(handle, cx);
     for (kind, name) in [
         ("hex.instrument.operator", "vector"),
-        ("hex.instrument.sine", "sine"),
+        ("hex.test.sine", "sine"),
     ] {
         visual.run_until_parked();
         let selector = Box::leak(format!("browser-device-instrument-{kind}").into_boxed_str());

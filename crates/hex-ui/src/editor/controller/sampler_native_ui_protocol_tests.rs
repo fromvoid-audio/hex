@@ -54,7 +54,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             name: "ack fixture".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         })
     };
     service.submit(Request::Edit(command)).unwrap();

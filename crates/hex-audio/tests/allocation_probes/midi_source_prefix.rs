@@ -53,7 +53,7 @@ fn compare(mutable: bool, block_size: usize, looping: bool) -> Result<(), Box<dy
         }
         state
     } else {
-        hex_project::default_instrument_state()?
+        hex_project::test_instrument_state()?
     };
     let Created::Track(track) = editor.execute(Command::from(
         hex_project::TrackCommand::InsertTrackWithDevice {

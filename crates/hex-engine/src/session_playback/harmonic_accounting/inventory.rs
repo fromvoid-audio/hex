@@ -26,7 +26,7 @@ pub(super) struct Shape {
 
 fn operator(kind: Instrument) -> hex_lattice_contract::NativeDeviceState {
     let type_id = match kind {
-        Instrument::Sine => hex_devices::SINE_INSTRUMENT_TYPE_ID,
+        Instrument::Sine => hex_devices::TEST_INSTRUMENT_TYPE_ID,
         _ => hex_devices::operator_state::OPERATOR_TYPE_ID,
     };
     let state = if matches!(kind, Instrument::Sine) {
@@ -90,7 +90,7 @@ pub(super) fn revision(shape: &Shape, held: bool, first_id: u64) -> Arc<Prepared
                 name: "admission proof".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap();

@@ -269,8 +269,7 @@ fn shared_context_table_admits_the_full_track_bound_without_duplicate_owners() {
                     name: format!("context {index}"),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()
@@ -676,7 +675,7 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
                 name: "short source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -690,7 +689,7 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
                 name: "held source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -867,7 +866,7 @@ fn mutable_arrangement_continuity_uses_track_ids_after_an_earlier_track_is_remov
                 name: "removed mutable track".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -881,7 +880,7 @@ fn mutable_arrangement_continuity_uses_track_ids_after_an_earlier_track_is_remov
                 name: "retained mutable track".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

@@ -8,7 +8,7 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
         let Created::NativeSource(source) = editor
             .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
-                devices: vec![crate::default_instrument_state().unwrap(); count],
+                devices: vec![crate::test_instrument_state().unwrap(); count],
                 instrument_index: 0,
             }))
             .unwrap()
@@ -87,7 +87,7 @@ fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
     let Created::NativeSource(source) = setup
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
-            devices: vec![crate::default_instrument_state().unwrap(); 6],
+            devices: vec![crate::test_instrument_state().unwrap(); 6],
             instrument_index: 2,
         }))
         .unwrap()

@@ -381,7 +381,7 @@ mod tests {
         };
         let sine = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+            hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
         )
         .unwrap();
         let Created::Device(instrument) = editor

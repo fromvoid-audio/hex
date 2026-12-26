@@ -176,8 +176,7 @@ fn two_registered_analytic_definitions_prepare_arrangement_and_session_notes() {
                     name: name.into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()

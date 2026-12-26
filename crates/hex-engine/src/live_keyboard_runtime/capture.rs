@@ -343,7 +343,7 @@ mod tests {
         input.set_key(1, None).unwrap();
         let mut before_arm = [[0.0; 2]; 32];
         runtime.render(&mut before_arm).unwrap();
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
         let held = instrument.prepare_note(60, 100).unwrap();
         for (offset, actual) in before_arm.into_iter().enumerate() {
             assert_eq!(
@@ -463,7 +463,7 @@ mod tests {
         runtime.render(&mut [[0.0; 2]; 1]).unwrap();
         let mut output = [[0.0; 2]; 32];
         runtime.render(&mut output).unwrap();
-        let held = hex_devices::prepare_legacy_sine_instrument(48_000)
+        let held = hex_devices::prepare_test_instrument(48_000)
             .unwrap()
             .prepare_note(60, 100)
             .unwrap();
@@ -921,7 +921,7 @@ mod tests {
                     name: "console".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

@@ -25,7 +25,7 @@ fn a_track_shows_its_groups_instrument_as_a_link_and_not_as_its_own(cx: &mut Tes
     let Created::Device(instrument) = editor
         .execute(Command::from(DeviceCommand::InsertInstrument {
             track: group,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

@@ -105,7 +105,7 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
     h.run(Request::AddNativeDevice {
         track,
         class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.instrument.sine")),
+        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.test.sine")),
         before: None,
     });
     let (applied, _) = h.applied(applied);
@@ -908,7 +908,7 @@ fn held_verified_mixed_file_and_midi_move_auditions_and_commits_without_callback
     let inst = h.run(Request::AddNativeDevice {
         track: midi_track,
         class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.instrument.sine")),
+        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.test.sine")),
         before: None,
     });
     assert!(
@@ -1123,7 +1123,7 @@ fn measure_held_clip_move_audition_latency_release() {
     h.run(Request::AddNativeDevice {
         track: midi_track,
         class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.instrument.sine")),
+        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.test.sine")),
         before: None,
     });
     let (applied, _) = h.applied(applied);
@@ -2227,7 +2227,7 @@ fn held_midi_play_start_reschedules_notes_in_the_playing_arrangement() {
     h.run(Request::AddNativeDevice {
         track,
         class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.instrument.sine")),
+        type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.test.sine")),
         before: None,
     });
     (applied, _) = h.applied(applied);
@@ -6219,7 +6219,7 @@ fn midi_recording_wire_and_physical_input_deliver_then_commit_one_native_history
             name: "record".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     )));
     let track = added.state.project.tracks()[0].id();
@@ -6720,7 +6720,7 @@ fn resident_picker_replacement_cancels_the_exact_queued_graph() {
     let class = NativeDeviceClass::Instrument;
     let state = hex_engine::default_native_device_state_for_class(
         class,
-        DeviceTypeId::from_static("hex.instrument.sine"),
+        DeviceTypeId::from_static("hex.test.sine"),
     )
     .unwrap();
     let seeded = h.run(Request::Edit(Command::from(
@@ -7270,7 +7270,7 @@ fn assert_held_instrument_move_history(instrument: HeldMoveInstrument) {
             )
             .unwrap()
         } else {
-            hex_project::default_instrument_state().unwrap()
+            hex_project::test_instrument_state().unwrap()
         };
         let added = h.run(Request::Edit(Command::from(
             hex_project::TrackCommand::InsertTrackWithDevice {

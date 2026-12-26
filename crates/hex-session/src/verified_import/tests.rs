@@ -107,7 +107,7 @@ fn uses_ordinary_worker_publication_for_command_covers_instrument_tracks_and_pas
     };
     assert!(!session.uses_ordinary_worker_publication());
 
-    let instr_state = hex_project::default_instrument_state().unwrap();
+    let instr_state = hex_project::test_instrument_state().unwrap();
 
     // Instrument track creation commands require ordinary worker publication;
     // audio-effect-only track creation stays on the verified path.

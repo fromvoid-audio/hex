@@ -183,7 +183,7 @@ fn fenced_retained_restart_preview_matches_committed_stream_demand() {
                 name: "receiver".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

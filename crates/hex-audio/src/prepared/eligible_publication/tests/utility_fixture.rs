@@ -12,7 +12,7 @@ pub(super) fn project_with_loop(duration: u64) -> (hex_project::Project, hex_pro
                 name: "audio".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -126,8 +126,7 @@ pub(super) fn abc_project() -> (hex_project::Project, [hex_project::TrackId; 3])
                     name: name.into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()

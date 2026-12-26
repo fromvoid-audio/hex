@@ -97,7 +97,7 @@ fn worker_duplicates_reorders_saves_and_reopens_session_scenes() {
             name: "keys".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         }),
     )
     .created

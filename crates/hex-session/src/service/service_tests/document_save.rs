@@ -153,7 +153,7 @@ fn builtin_vector_state_edits_save_reopen_undo_redo_and_reject_fixed_edges_atomi
                 name: "vector persistence".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )))
         .expect("add track");

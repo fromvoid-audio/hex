@@ -132,7 +132,7 @@ fn fixture(workload: Workload) -> Result<Project, Box<dyn Error>> {
                         DeviceTypeId::from_static("hex.instrument.operator"),
                     )?
                 } else {
-                    hex_project::default_instrument_state()?
+                    hex_project::test_instrument_state()?
                 },
             }),
             instrument_position: Some(workload.instrument_position),

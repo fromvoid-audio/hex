@@ -8,7 +8,7 @@ fn legacy_fixture() -> Project {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -25,7 +25,7 @@ fn legacy_fixture() -> Project {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -303,7 +303,7 @@ fn bound_source_effect_schema_preserves_colored_slots_and_requires_upgrade_conse
         .execute(Command::from(
             hex_project::DeviceCommand::InsertNestedDevice {
                 parent,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -336,7 +336,7 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertNestedDevice {
                 parent,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -426,7 +426,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
         .execute(Command::from(
             hex_project::DeviceCommand::InsertNestedDevice {
                 parent,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

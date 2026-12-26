@@ -1150,7 +1150,7 @@ fn printed_audio_bypasses_source_chain_and_aligns_before_fader() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: f.tracks[0],
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -1224,7 +1224,7 @@ fn zero_latency_printed_branch_still_requires_compensated_routing() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: f.tracks[0],
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

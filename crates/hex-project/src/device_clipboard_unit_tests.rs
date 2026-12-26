@@ -37,7 +37,7 @@ fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, AssetId) {
     };
     let mut ids = Vec::new();
     for _ in 0..4 {
-        let state = crate::default_instrument_state().unwrap();
+        let state = crate::test_instrument_state().unwrap();
         let command = match owner {
             DeviceChainOwner::Main => Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
@@ -413,7 +413,7 @@ fn select_all_can_remove_a_full_track_chain_and_undo() {
     editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap();
     for _ in 0..crate::MAX_MIDI_PROCESSORS_PER_TRACK {
@@ -424,7 +424,7 @@ fn select_all_can_remove_a_full_track_chain_and_undo() {
             .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap();
     }

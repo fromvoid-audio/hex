@@ -15,7 +15,7 @@ pub(super) fn fixture() -> (Project, TrackId) {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -108,7 +108,7 @@ fn stopped_keyboard_pairs_cover_real_device_input_output_and_freeze_clocks() {
 fn computer_keyboard_stopped_polyphony_release_matches_independent_sine_pcm_and_freezes_transport()
 {
     let (project, track) = fixture();
-    let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+    let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
     let a = instrument.prepare_note(60, 100).unwrap();
     let b = instrument.prepare_note(64, 80).unwrap();
     for partition in [1, 17, 127, 256] {
@@ -543,7 +543,7 @@ mod integration_tests {
         let mut snapshot = editor.project().snapshot();
         snapshot.tracks[0].gain = 0.25;
         let project = Project::from_snapshot(snapshot).unwrap();
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48000).unwrap();
         let live = instrument.prepare_note(60, 100).unwrap();
         let authored = instrument.prepare_note(48, 80).unwrap();
         for playing in [false, true] {
@@ -608,7 +608,7 @@ mod integration_tests {
             .unwrap();
         let mut output = [[0.0; 2]; 256];
         runtime.render(&mut output).unwrap();
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48000).unwrap();
         let note = instrument.prepare_note(60, 100).unwrap();
         for (age, actual) in output.iter().enumerate() {
             assert_eq!(
@@ -666,7 +666,7 @@ mod integration_tests {
             .unwrap();
         let mut output = [[0.0; 2]; 512];
         playback.render(&mut output).unwrap();
-        let instrument = hex_devices::prepare_legacy_sine_instrument(48_000).unwrap();
+        let instrument = hex_devices::prepare_test_instrument(48_000).unwrap();
         let note = instrument.prepare_note(60, 100).unwrap();
         for (age, actual) in output.into_iter().enumerate() {
             let sample = note.sample(age as u64, u64::MAX, &hex_lattice::EMPTY_DEVICE_RESOURCES)[0];

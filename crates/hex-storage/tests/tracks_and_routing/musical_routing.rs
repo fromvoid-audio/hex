@@ -93,7 +93,7 @@ fn schema25_combines_roots_session_gain_routes_lanes_provenance_and_host_trims()
     e.execute(Command::from(
         hex_project::DeviceCommand::InsertInstrument {
             track: source,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     ))
     .unwrap();
@@ -103,7 +103,7 @@ fn schema25_combines_roots_session_gain_routes_lanes_provenance_and_host_trims()
                 name: "target".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

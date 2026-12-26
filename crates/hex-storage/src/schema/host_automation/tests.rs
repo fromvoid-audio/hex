@@ -14,7 +14,7 @@ fn fixture() -> Project {
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

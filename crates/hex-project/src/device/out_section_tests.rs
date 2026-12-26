@@ -15,7 +15,7 @@ fn fx(label: &str) -> NativeDeviceState {
 }
 
 fn instrument_state() -> NativeDeviceState {
-    crate::default_instrument_state().unwrap()
+    crate::test_instrument_state().unwrap()
 }
 
 fn editor_with_track_and_return() -> (Editor, crate::TrackId, crate::ReturnId) {

@@ -1378,7 +1378,7 @@ mod admission_tests {
                     name: "a".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -1629,7 +1629,7 @@ mod admission_tests {
                     project_generation: generation,
                     revision: start_rev,
                     class: NativeDeviceClass::Instrument,
-                    type_id: DeviceTypeId::from_static("hex.instrument.sine"),
+                    type_id: DeviceTypeId::from_static("hex.test.sine"),
                     new_track_gain: None,
                     control: None,
                 })

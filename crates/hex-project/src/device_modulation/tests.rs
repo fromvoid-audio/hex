@@ -33,7 +33,7 @@ fn fixture() -> (Editor, DeviceId) {
     let Created::Device(id) = editor
         .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -43,7 +43,7 @@ fn fixture() -> (Editor, DeviceId) {
 }
 fn bank_at(first: u64) -> DeviceModulation {
     let destination = ModulationDestination::Device {
-        device_type: crate::DEFAULT_INSTRUMENT_TYPE_ID,
+        device_type: crate::TEST_INSTRUMENT_TYPE_ID,
         target: DeviceAutomationTarget::HostOutputGain,
         vst3_class: None,
     };
@@ -218,7 +218,7 @@ fn cycles_missing_sources_stale_providers_and_invalid_values_refuse_atomically()
     let original = bank();
     let mut routes = original.routes().to_vec();
     routes[0].destination = ModulationDestination::Device {
-        device_type: crate::DEFAULT_INSTRUMENT_TYPE_ID,
+        device_type: crate::TEST_INSTRUMENT_TYPE_ID,
         target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
         vst3_class: None,
     };
@@ -272,7 +272,7 @@ fn retained_instrument_has_one_canonical_modulation_bank_and_borrowed_bindings()
     let Created::Device(id) = editor
         .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {
@@ -370,7 +370,7 @@ fn device_copy_and_move_preserve_local_mapping_identity_and_host_targets() {
     );
     assert_eq!(
         editor.project().device(id).unwrap().state().type_id(),
-        crate::DEFAULT_INSTRUMENT_TYPE_ID
+        crate::TEST_INSTRUMENT_TYPE_ID
     );
 }
 
@@ -392,7 +392,7 @@ fn per_device_and_project_capacity_refusals_preserve_the_last_valid_project() {
         let Created::Device(id) = editor
             .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {
@@ -583,7 +583,7 @@ fn modulator_slots_retain_their_historical_envelope_limit() {
 fn removing_a_slot_modulator_removes_all_its_mappings_in_one_undoable_edit() {
     let (mut editor, device) = fixture();
     let dest = ModulationDestination::Device {
-        device_type: crate::DEFAULT_INSTRUMENT_TYPE_ID,
+        device_type: crate::TEST_INSTRUMENT_TYPE_ID,
         target: DeviceAutomationTarget::HostOutputGain,
         vst3_class: None,
     };

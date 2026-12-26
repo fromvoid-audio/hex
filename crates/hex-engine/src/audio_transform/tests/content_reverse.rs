@@ -431,7 +431,7 @@ fn reverse_finite_midi_keeps_occurrence_identity_and_static_resident_gate_agreem
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

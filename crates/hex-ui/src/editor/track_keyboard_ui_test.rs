@@ -132,7 +132,7 @@ fn t_uses_existing_insert_track_and_one_canonical_undo(cx: &mut TestAppContext) 
     assert!(visual.debug_bounds("device-add-menu").is_some());
     assert!(
         visual
-            .debug_bounds("add-native-instrument-hex.instrument.sine")
+            .debug_bounds("add-native-instrument-hex.test.sine")
             .is_some(),
         "explicit instrument choice remains available"
     );

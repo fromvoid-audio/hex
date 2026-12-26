@@ -145,7 +145,7 @@ fn vst3_requires_known_clock_valid_source_and_raw_identity_before_publication() 
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

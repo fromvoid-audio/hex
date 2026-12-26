@@ -864,7 +864,7 @@ mod tests {
                     name: "lead".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -877,7 +877,7 @@ mod tests {
                     name: "bass".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -1203,7 +1203,7 @@ mod tests {
                     name: "synth".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -2032,7 +2032,7 @@ mod tests {
                     name: "lead".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -2045,7 +2045,7 @@ mod tests {
                     name: "pad".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

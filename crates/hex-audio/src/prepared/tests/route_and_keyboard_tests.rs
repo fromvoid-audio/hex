@@ -123,7 +123,7 @@ fn contextual_monitor_input_rebind_keeps_keys_across_edits_and_fresh_seek_withou
                     name: "keys".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -254,8 +254,7 @@ fn computer_keyboard_callback_publication_polyphony_release_pressure_stop_and_re
                     name: "keys".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state()
-                        .expect("fixture instrument state"),
+                    state: hex_project::test_instrument_state().expect("fixture instrument state"),
                 },
             ))
             .unwrap()

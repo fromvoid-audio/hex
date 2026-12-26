@@ -50,7 +50,7 @@ fn resident_controller_and_keyboard_publications_keep_source_identity_through_wo
             name: "vector".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     )));
     let track = added.state.project.tracks()[0].id();

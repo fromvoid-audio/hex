@@ -14,7 +14,7 @@ fn fixture() -> (Session, hex_project::TrackId, ClipId) {
                 name: "bounce".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()
@@ -454,7 +454,7 @@ fn looped_and_mutable_bounces_chase_history_and_isolate_other_clips() {
                     name: "independent voice".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()
@@ -554,7 +554,7 @@ fn isolated_clip_source_omits_unrelated_retained_source_media_without_changing_l
     else {
         panic!("asset")
     };
-    let state = hex_project::default_instrument_state()
+    let state = hex_project::test_instrument_state()
         .unwrap()
         .with_asset_references(vec![hex_lattice_contract::DeviceAssetReference {
             slot: hex_lattice_contract::DeviceAssetSlot::new(1).unwrap(),

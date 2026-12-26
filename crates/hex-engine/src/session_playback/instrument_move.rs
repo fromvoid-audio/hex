@@ -192,9 +192,7 @@ impl Track {
             self.instrument_state.as_ref()?.type_id(),
             self.has_mutable_instrument(),
         ) {
-            (hex_project::DEFAULT_INSTRUMENT_TYPE_ID, false) => {
-                Some(InstrumentMoveKind::AnalyticSine)
-            }
+            (hex_project::TEST_INSTRUMENT_TYPE_ID, false) => Some(InstrumentMoveKind::AnalyticSine),
             (hex_devices::operator_state::OPERATOR_TYPE_ID, true) => {
                 Some(InstrumentMoveKind::Mutable {
                     requires_original_sample: false,
@@ -270,7 +268,7 @@ mod tests {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: source,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();

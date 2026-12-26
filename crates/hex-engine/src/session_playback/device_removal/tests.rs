@@ -173,7 +173,7 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
                 .execute(Command::from(
                     hex_project::DeviceCommand::InsertInstrument {
                         track: track_b,
-                        state: hex_project::default_instrument_state().unwrap(),
+                        state: hex_project::test_instrument_state().unwrap(),
                     },
                 ))
                 .unwrap();
@@ -434,7 +434,7 @@ fn held_clip_only_needs_a_placement_fade_when_moved() {
                 name: "held".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

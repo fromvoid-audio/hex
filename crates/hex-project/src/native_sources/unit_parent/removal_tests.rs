@@ -16,7 +16,7 @@ fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_med
     let Created::NativeSource(source) = editor
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
-            devices: vec![crate::default_instrument_state().unwrap(); 6],
+            devices: vec![crate::test_instrument_state().unwrap(); 6],
             instrument_index: 2,
         }))
         .unwrap()
@@ -109,7 +109,7 @@ fn source_instrument_and_missing_device_removal_refuse_without_losing_redo() {
     let Created::NativeSource(source) = editor
         .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "source".into(),
-            devices: vec![crate::default_instrument_state().unwrap()],
+            devices: vec![crate::test_instrument_state().unwrap()],
             instrument_index: 0,
         }))
         .unwrap()

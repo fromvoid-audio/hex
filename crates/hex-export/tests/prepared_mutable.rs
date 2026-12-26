@@ -407,7 +407,7 @@ fn prepared_hybrid_with_state_at_rate(
                 name: "hybrid".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("track")
@@ -732,7 +732,7 @@ fn nonmutable_prepared_export_keeps_nonzero_range_support() {
                 name: "analytic".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("track")

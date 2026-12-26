@@ -7,7 +7,7 @@
 //! Failed small-stack trials run in child processes: a Rust stack overflow aborts
 //! its process, so it must never take down the invoking shell or test runner.
 
-use hex_devices::{SINE_INSTRUMENT_TYPE_ID, SineTable, utility::UTILITY_DEFINITION};
+use hex_devices::{SineTable, TEST_INSTRUMENT_TYPE_ID, utility::UTILITY_DEFINITION};
 use hex_engine::{PreparedRevision, SessionPlayback};
 use hex_lattice::{NativeInstrumentDefinition, NativeInstrumentRegistry};
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata, NativeDeviceState, ParameterValue};
@@ -299,7 +299,7 @@ fn project_fixture(
     let instrument_type = if fixture == Fixture::DenseMutable {
         MUTABLE_TYPE
     } else {
-        SINE_INSTRUMENT_TYPE_ID
+        TEST_INSTRUMENT_TYPE_ID
     };
     let instrument_definition = (fixture == Fixture::DenseMutable).then_some(&PROBE_INSTRUMENT);
     let mut utility_state = UTILITY_DEFINITION.default_state()?;

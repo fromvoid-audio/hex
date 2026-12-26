@@ -622,7 +622,7 @@ fn verified_import_into_existing_track_preserves_its_instrument_and_native_refus
                 name: "existing".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         )),
     );

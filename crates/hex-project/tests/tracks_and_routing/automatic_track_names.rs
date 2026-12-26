@@ -11,7 +11,7 @@ fn track(result: Created) -> TrackId {
     }
 }
 fn instrument() -> NativeDeviceState {
-    hex_project::default_instrument_state().unwrap()
+    hex_project::test_instrument_state().unwrap()
 }
 fn effect() -> NativeDeviceState {
     NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, Vec::new()).unwrap()

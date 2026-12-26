@@ -1293,7 +1293,7 @@ fn device_comparison_review_metadata_keeps_actual_callback_graph_and_worker_arc(
             name: "held".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     )));
     let track = e.state.project.tracks()[0].id();
@@ -1541,7 +1541,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
                 name: "held".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         )))
         .unwrap();

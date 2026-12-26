@@ -15,7 +15,7 @@ mod default_tests {
             .execute(Command::from(
                 hex_project::DeviceCommand::CreateNativeSource {
                     name: "source".into(),
-                    devices: vec![hex_project::default_instrument_state().unwrap(); 2],
+                    devices: vec![hex_project::test_instrument_state().unwrap(); 2],
                     instrument_index: 0,
                 },
             ))

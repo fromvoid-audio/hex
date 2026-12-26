@@ -20,7 +20,7 @@ fn controller_flood_algorithm_handoff_cancel_and_shutdown_do_not_allocate_or_dea
             name: "vector globals".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {

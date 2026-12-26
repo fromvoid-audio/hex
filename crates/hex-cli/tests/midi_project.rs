@@ -39,7 +39,7 @@ fn saved_mixed_project_preserves_midi_and_renders_audible_mix() {
                 name: "Original-MiXeD instrument".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

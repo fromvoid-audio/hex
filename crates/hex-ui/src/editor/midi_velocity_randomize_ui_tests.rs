@@ -85,7 +85,7 @@ fn randomizer_selected_only_exact_history_roundtrip_and_playback(cx: &mut TestAp
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
-                state: hex_project::default_instrument_state().unwrap()
+                state: hex_project::test_instrument_state().unwrap()
             }
         ))));
     });

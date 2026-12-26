@@ -362,10 +362,7 @@ fn effect_bus_invalid_deferred_intent_cannot_finalize_unrelated_live_control(
                     *destination = hex_session::service::EffectBusDestination::Return(missing);
                     *anchor = Some(device);
                 }
-                _ => {
-                    *type_id =
-                        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine")
-                }
+                _ => *type_id = hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
             }
             assert!(!v.enqueue_device_barrier(request));
             assert!(v.error.is_some());

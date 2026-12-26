@@ -20,7 +20,7 @@ fn fixture(return_chain: bool) -> (Editor, Vec<DeviceId>, DeviceId) {
     };
     let mut ids = Vec::new();
     for _ in 0..7 {
-        let state = crate::default_instrument_state().unwrap();
+        let state = crate::test_instrument_state().unwrap();
         let command = if return_chain {
             Command::from(crate::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
@@ -42,7 +42,7 @@ fn fixture(return_chain: bool) -> (Editor, Vec<DeviceId>, DeviceId) {
         .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
             return_track: other,
             before: None,
-            state: crate::default_instrument_state().unwrap(),
+            state: crate::test_instrument_state().unwrap(),
         }))
         .unwrap()
     else {

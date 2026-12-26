@@ -233,7 +233,7 @@ fn schema24_combined_model_roundtrip_keeps_trimmed_devices_routes_automation_and
                 name: "combined".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .unwrap()

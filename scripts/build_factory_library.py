@@ -45,14 +45,14 @@ SYNTH_EXPR_CAPS = (
     | CAP_NOTE_EXPRESSION
     | CAP_CHANNEL_EXPRESSION
 )
-SINE_CAPS = (
+SAMPLER_CAPS = (
     CAP_INSTRUMENT
     | CAP_PARAMETER_EVENTS
     | CAP_NOTE_EVENTS
     | CAP_ZERO_LATENCY
     | CAP_STATE_PERSISTENCE
+    | CAP_BORROWED_RESOURCES
 )
-SAMPLER_CAPS = SINE_CAPS | CAP_BORROWED_RESOURCES
 
 FACTORY_DEVICES: list[dict[str, Any]] = [
     # 6 stock audio effects
@@ -104,15 +104,7 @@ FACTORY_DEVICES: list[dict[str, Any]] = [
         "device_kind": 1,
         "capabilities": EFFECT_BASE_CAPS,
     },
-    # 3 stock instruments
-    {
-        "source": "sine_v1.c",
-        "type_id": "hex.pkg.sine",
-        "display_name": "sine",
-        "filename": "hex.pkg.sine.hexdevice",
-        "device_kind": 2,
-        "capabilities": SINE_CAPS,
-    },
+    # 2 stock instruments
     {
         "source": "operator_v1.c",
         "type_id": "hex.pkg.operator",

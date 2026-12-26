@@ -226,7 +226,7 @@ fn paused_keyboard_with_hosted_effect_preserves_queued_pcm_and_effect_history() 
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

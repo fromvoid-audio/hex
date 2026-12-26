@@ -245,7 +245,7 @@ fn shared_instrument_effect_range_matches_the_uninterrupted_export() {
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

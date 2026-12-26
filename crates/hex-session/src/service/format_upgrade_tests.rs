@@ -91,7 +91,7 @@ fn shared_source_opens_on_a_group_and_leaves_the_original_file_alone() {
         .execute(hex_project::Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -1138,5 +1138,25 @@ fn an_older_project_with_a_removed_device_opens_without_it_and_keeps_its_file() 
 
     let tracks = crate::service::saved_track::saved_project_tracks(path.clone()).unwrap();
     assert_eq!(tracks.len(), 1);
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn the_oldest_projects_open_without_the_sine_they_played_implicitly() {
+    let original =
+        include_bytes!("../../../hex-storage/tests/fixtures/early/schema1-oracle13-89674b36.json");
+    let files = Files::new();
+    let path = files.0.join("oldest.hex");
+    fs::write(&path, original).unwrap();
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next(&service);
+
+    let opened = request(&service, Request::Open(path.clone()));
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    let status = opened.status.as_deref().unwrap();
+    assert!(status.contains("sine removed from"), "{status}");
+    let tracks = opened.state.project.tracks();
+    assert!(!tracks.is_empty());
+    assert!(tracks.iter().all(|track| track.instrument().is_none()));
     assert_eq!(fs::read(&path).unwrap(), original);
 }

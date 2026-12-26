@@ -77,7 +77,7 @@ mod tests {
             .execute(Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track,
                 replacing: None,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
                 device_name: "sine".into(),
             }))
             .unwrap();

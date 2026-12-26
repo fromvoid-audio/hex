@@ -1,4 +1,4 @@
-"""Sign independent Sine, Operator, Wavetable and Classic Sampler voice comparisons for a local host."""
+"""Sign independent Operator, Wavetable and Classic Sampler voice comparisons for a local host."""
 import argparse
 import os
 from pathlib import Path
@@ -26,13 +26,11 @@ def main():
         modules = []
         # Absolute ceilings. Mutable voices report the actual prepared release.
         for name, release_ms in (
-            ("sine", 50), ("operator", 600_000), ("wavetable", 10_000), ("sampler", 60_000),
+            ("operator", 600_000), ("wavetable", 10_000), ("sampler", 60_000),
         ):
-            analytic = name == "sine"
-            prepare = not analytic
             wide = name in ("operator", "wavetable")
-            expressive = name not in ("sine", "operator")
-            capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | (1 << 28) | (1 << 33) | (1 << 32) | (1 << 31) | (1 << 16) | (0 if analytic else 4 | 128 | 1024)
+            expressive = name != "operator"
+            capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | (1 << 28) | (1 << 33) | (1 << 32) | (1 << 31) | (1 << 16) | 4 | 128 | 1024 | (1 << 17) | (1 << 18)
             modulation = name == "operator"
             if modulation:
                 capabilities |= 1 << 29
@@ -44,8 +42,6 @@ def main():
                 capabilities |= 1 << 25
             elif expressive:
                 capabilities |= 1 << 6
-            if prepare:
-                capabilities |= (1 << 17) | (1 << 18)
             borrowed = name in ("wavetable", "sampler")
             if borrowed:
                 capabilities |= (1 << 8) | (1 << 19)
@@ -58,7 +54,7 @@ def main():
             if resource_tail:
                 capabilities |= 1 << 21
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
-            patch = {"sine": 6, "operator": 9, "sampler": 9, "wavetable": 16}.get(name, 7)
+            patch = {"operator": 9, "sampler": 9, "wavetable": 16}.get(name, 7)
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
@@ -67,12 +63,10 @@ def main():
                               f'#define STATEFUL {int(stateful)}\n'
                               f'#define RESOURCE_TAIL {int(resource_tail)}\n'
                               f'#define WIDE {int(wide)}\n'
-                              f'#define PREPARE {int(prepare)}\n'
                               f'#define MODULATION {int(modulation)}\n'
                               f'#define CLOCKED {int(clocked)}\n'
                               f'#define PITCH_TIMBRE {int(pitch_timbre)}\n'
                               f'#define EXPRESSIVE {int(expressive)}\n'
-                              f'#define ANALYTIC {int(analytic)}\n'
                               f'#define TAIL_FRAMES {release_ms * 384}u\n' + (SOURCE / "device.c").read_text())
             archive = args.out / f"{name}.hexdevice"
             builder.build_package(

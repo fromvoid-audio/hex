@@ -387,7 +387,7 @@ fn failed_prepared_import_preserves_project_ids_and_resident_media() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("add instrument track")
@@ -547,7 +547,7 @@ fn offline_export_renders_repeated_midi_from_the_prepared_session_graph() {
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("instrument track")
@@ -951,7 +951,7 @@ fn ordered_instrument_candidate_prepares_and_roundtrips_history() {
                 name: "chain".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+                state: hex_project::test_instrument_state().expect("fixture instrument state"),
             },
         ))
         .expect("track")
@@ -1246,7 +1246,7 @@ fn clip_loop_resize_midi_trimmed_window_reopens_and_exports_the_same_prepared_no
                 name: "loop keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1372,7 +1372,7 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
     else {
         panic!("import")
     };
-    let state = hex_project::default_instrument_state()
+    let state = hex_project::test_instrument_state()
         .unwrap()
         .with_asset_references(vec![DeviceAssetReference {
             slot: DeviceAssetSlot::new(1).unwrap(),
@@ -1497,7 +1497,7 @@ fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_u
         .command(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -1538,7 +1538,7 @@ fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_u
                 name: "sine oracle".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

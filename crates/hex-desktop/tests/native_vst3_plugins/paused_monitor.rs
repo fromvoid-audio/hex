@@ -35,7 +35,7 @@ fn session_automatically_auditions_notes_after_pause_without_physical_input() {
     let instrument = h.run(Request::Edit(Command::from(
         hex_project::DeviceCommand::InsertInstrument {
             track,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     )));
     assert!(instrument.error.is_none(), "{:?}", instrument.error);

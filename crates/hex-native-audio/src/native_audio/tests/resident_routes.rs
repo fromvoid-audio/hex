@@ -362,7 +362,7 @@ fn resource_free_library_import_and_audible_comparison_publish_native_graphs() {
             name: "sine".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     )));
     let Some(Created::Track(track)) = added.created else {

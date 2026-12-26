@@ -185,7 +185,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         panic!("asset")
     };
     let registry = hex_devices::native_instrument_registry().unwrap();
-    let sine_state = hex_project::default_instrument_state().unwrap();
+    let sine_state = hex_project::test_instrument_state().unwrap();
     let mut sampler_state =
         hex_devices::sampler::state::SamplerState::for_source_frames(4).unwrap();
     sampler_state.mode = hex_devices::sampler::state::AuthoredMode::OneShot {

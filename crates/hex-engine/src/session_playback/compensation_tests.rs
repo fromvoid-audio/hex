@@ -17,7 +17,7 @@ fn idle_pause_freezes_queued_arrangement_pcm() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -73,7 +73,7 @@ fn paused_keyboard_audition_preserves_queued_arrangement_pcm() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -160,7 +160,7 @@ fn resident_keyboard_pause_resumes_with_the_arrangement_history() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -243,7 +243,7 @@ fn paused_keyboard_monitor_checks_admission_and_exact_revision() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -296,7 +296,7 @@ fn paused_keyboard_monitor_checks_admission_and_exact_revision() {
 
 #[test]
 fn authored_pause_release_keeps_queued_arrangement_pcm() {
-    check_authored_pause_release(hex_project::default_instrument_state().unwrap(), false);
+    check_authored_pause_release(hex_project::test_instrument_state().unwrap(), false);
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn compensated_pause_still_renders_a_held_note_release() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -2619,7 +2619,7 @@ fn computer_keyboard_plays_through_positive_latency_on_another_track() {
             .execute(hex_project::Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: f.tracks[1],
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -2691,7 +2691,7 @@ fn paused_source_monitor_preserves_buffered_arrangement_audio() {
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: keyboard_track,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -2764,7 +2764,7 @@ fn paused_keyboard_preserves_same_track_device_history() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: f.tracks[0],
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -2811,7 +2811,7 @@ fn paused_keyboard_sounds_without_consuming_same_track_clip_history() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: f.tracks[0],
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();
@@ -2883,7 +2883,7 @@ fn operator_sync_companions_preserve_pcm_through_compensated_startup_and_partiti
             .execute(Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
                     track: f.tracks[0],
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();

@@ -191,7 +191,7 @@ fn native_picker_replacement_keeps_the_instrument_until_its_terminal(cx: &mut Te
     editor.update(&mut visual, |view, _| {
         let state = hex_engine::default_native_device_state_for_class(
             NativeDeviceClass::Instrument,
-            hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+            hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
         )
         .unwrap();
         assert!(view.enqueue(Request::Edit(Command::from(
@@ -290,7 +290,7 @@ fn device_picker_plus_on_first_effect_of_multi_effect_track_inserts_native_instr
 
     // Reveal and click `+` on the first effect card (so `before == Some(second_effect)`), then pick a native instrument.
     device_add::reveal_and_click_after(&editor, &mut visual, first_effect);
-    visual.simulate_input("hex.instrument.sine");
+    visual.simulate_input("hex.test.sine");
     visual.simulate_keystrokes("enter");
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
     visual.run_until_parked();
@@ -307,7 +307,7 @@ fn device_picker_plus_on_first_effect_of_multi_effect_track_inserts_native_instr
             .expect("native instrument must be inserted");
         assert_eq!(
             instrument.state().type_id().as_str().unwrap(),
-            "hex.instrument.sine"
+            "hex.test.sine"
         );
         assert_eq!(track_ref.devices(), effects_before.as_slice());
         assert_eq!(track_ref.devices()[1].id(), second_effect);
@@ -354,7 +354,7 @@ fn device_picker_offers_instruments_and_effects_on_a_group(cx: &mut TestAppConte
     visual.run_until_parked();
     assert!(
         visual
-            .debug_bounds("add-native-instrument-hex.instrument.sine")
+            .debug_bounds("add-native-instrument-hex.test.sine")
             .is_some(),
         "group track device picker must offer native instruments"
     );

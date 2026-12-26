@@ -57,7 +57,7 @@ fn all_creation_routes_choose_unused_hues_and_keep_history() {
     else {
         panic!("midi clip")
     };
-    let instrument = hex_project::default_instrument_state().unwrap();
+    let instrument = hex_project::test_instrument_state().unwrap();
     let commands = [
         Command::from(hex_project::TrackCommand::AddTrack {
             name: "command-t".into(),

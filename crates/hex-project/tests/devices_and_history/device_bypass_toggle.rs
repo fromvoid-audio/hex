@@ -18,7 +18,7 @@ fn toggle_is_ordered_and_undoable_for_all_device_owners() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -169,7 +169,7 @@ fn toggling_shared_source_updates_all_bindings_without_changing_identity() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: first,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

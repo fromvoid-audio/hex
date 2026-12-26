@@ -598,7 +598,7 @@ fn retained_receiver_refuses_closed_preparation_without_losing_inputs() {
         .execute(hex_project::Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

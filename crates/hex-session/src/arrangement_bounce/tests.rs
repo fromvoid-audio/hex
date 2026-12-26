@@ -28,7 +28,7 @@ fn fixture_at_rate(rate: u32) -> (Session, TrackId, ClipId) {
                 name: "source".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -492,7 +492,7 @@ fn multi_track_failure_and_cancellation_after_render_preserve_the_entire_transac
                 name: "second".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -3200,7 +3200,7 @@ fn in_place_and_new_track_bounce_render_with_unrelated_routing_and_custom_output
                 name: "other b".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

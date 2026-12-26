@@ -17,7 +17,7 @@ fn workload(compensated: bool) -> Project {
                         slot: hex_project::TrackDeviceSlot::Instrument,
                         state: crate::default_native_device_state_for_class(
                             crate::NativeDeviceClass::Instrument,
-                            hex_devices::SINE_INSTRUMENT_TYPE_ID,
+                            hex_devices::TEST_INSTRUMENT_TYPE_ID,
                         )
                         .unwrap(),
                     },

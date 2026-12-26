@@ -1085,7 +1085,7 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             }
         ))));
     });

@@ -25,7 +25,7 @@ fn copied_device_and_independent_instrument_roundtrip() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: source,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

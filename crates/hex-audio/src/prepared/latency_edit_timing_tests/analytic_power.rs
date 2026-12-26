@@ -14,7 +14,7 @@ fn deleting_a_releasing_analytic_instrument_cuts_its_voice_without_cutting_anoth
                 name: "sine".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -163,7 +163,7 @@ fn analytic_note() -> (Editor, hex_project::DeviceId, impl Fn(&Editor) -> Playba
                 name: "sine".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

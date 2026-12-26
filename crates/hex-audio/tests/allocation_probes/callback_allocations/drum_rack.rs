@@ -705,7 +705,7 @@ fn analytic_pad_releases_overlapping_notes_independently_without_callback_alloca
     let state = hex_devices::drum_rack_drop::build_pad_instrument_state(
         &rack,
         id(1),
-        hex_devices::SINE_INSTRUMENT_TYPE_ID,
+        hex_devices::TEST_INSTRUMENT_TYPE_ID,
         None,
     )
     .unwrap();
@@ -810,7 +810,7 @@ fn pad_filter_processes_only_its_voice_before_summing_without_allocating() {
         dry = pad::build_pad_instrument_state(
             &dry,
             id(slot),
-            hex_devices::SINE_INSTRUMENT_TYPE_ID,
+            hex_devices::TEST_INSTRUMENT_TYPE_ID,
             None,
         )
         .unwrap();

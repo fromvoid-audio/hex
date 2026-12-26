@@ -1232,7 +1232,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     // the keyboard, expression and publication checks below.
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_devices::SINE_INSTRUMENT_TYPE_ID,
+        hex_devices::TEST_INSTRUMENT_TYPE_ID,
     )
     .unwrap();
     service
@@ -1560,7 +1560,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
             device,
             class: hex_engine::NativeDeviceClass::Instrument,
             type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
-                "hex.instrument.sine",
+                "hex.test.sine",
             )),
         },
         Request::Edit(Command::from(
@@ -2041,7 +2041,7 @@ fn session_with_paused_instrument(
 fn resident_publication_charges_large_pause_graph_separately() {
     use hex_devices::delay;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
-    let state = hex_project::default_instrument_state().unwrap();
+    let state = hex_project::test_instrument_state().unwrap();
     let (mut session, track) = session_with_paused_instrument(44_100, state);
     // Below 64 bpm, live Delay still needs the full 16-second history.
     // Keep one graph below 192 MiB and the two independent graphs above it.
@@ -2264,7 +2264,7 @@ fn captured_seek_refuses_a_later_accepted_input_selection_at_the_same_project_re
                 name: "keys".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

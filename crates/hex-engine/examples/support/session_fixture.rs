@@ -73,7 +73,7 @@ pub fn project_with_tracks(
                 comparison: None,
                 id: instrument,
                 bypassed: false,
-                state: hex_project::default_instrument_state()?,
+                state: hex_project::test_instrument_state()?,
             }),
             instrument_position: Some(0),
             content: TrackContentSnapshot::Instrument(vec![MidiClipSnapshot {

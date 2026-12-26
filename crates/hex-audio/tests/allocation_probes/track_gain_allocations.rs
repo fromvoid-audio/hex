@@ -60,7 +60,7 @@ fn gain_callback(mutable: bool, session: bool, solo_muted: bool) -> Result<(), B
             name: "held volume".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))?
     else {

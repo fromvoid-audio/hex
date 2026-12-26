@@ -341,7 +341,7 @@ Keep occurrence IDs intact across overlapping notes. Preflight must leave
 history unchanged. Bound event counts and work, support twin history copies,
 and flush held notes when requested. Use the query callback only within the call.
 
-## Package Sine, Operator and Wavetable
+## Package Operator and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
 and `--verify` arguments as the effects builder. These comparison packages keep separate
@@ -383,12 +383,10 @@ order when preparing a voice bank. Use this for new patches. The shared editor u
 model and the LFO receives transport timing. Existing built-in patches keep
 their original provider.
 
-Sine handles `HEX_CAP_INSTRUMENT_RESET`. With this capability, check
-`HEX_PROCESS_RESET` before applying events on the next process call.
-Clear held notes and tails, even if the new block starts with a note.
-Hex sends current control values again. There is no synthetic reset frame.
-The comparison Sine bank reserves 64 voices including releases. When
-full, it retires the oldest released note before admitting a new one.
+For `HEX_CAP_INSTRUMENT_RESET`, check `HEX_PROCESS_RESET` before applying
+events on the next process call. Clear held notes and tails, even if the new
+block starts with a note. Hex sends current control values again. There is no
+synthetic reset frame.
 
 ## Prepare instrument parameters
 

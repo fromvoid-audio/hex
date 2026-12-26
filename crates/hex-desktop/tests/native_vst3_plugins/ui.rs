@@ -172,7 +172,7 @@ fn open_browser_metadata(
     if seed_instrument {
         let instrument = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
+            hex_engine::DeviceTypeId::from_static("hex.test.sine"),
         )
         .unwrap();
         state = h

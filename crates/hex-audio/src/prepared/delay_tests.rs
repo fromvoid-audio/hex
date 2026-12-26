@@ -39,7 +39,7 @@ fn editor_with_delay() -> (Editor, hex_project::TrackId, hex_project::DeviceId) 
                 name: "delay".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

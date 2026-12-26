@@ -76,7 +76,7 @@ fn input_quantization_across_faster_tempo_keeps_one_rendered_frame() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

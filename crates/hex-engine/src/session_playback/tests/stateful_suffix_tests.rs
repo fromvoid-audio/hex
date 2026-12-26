@@ -1262,7 +1262,7 @@ fn compatible_stateful_history_survives_crossing_the_instrument_gap() {
 
     let table = Arc::new(hex_devices::SineTable::new());
     let mut snapshot = audio_project(0, 32, 4).snapshot();
-    let instrument_state = hex_project::default_instrument_state().unwrap();
+    let instrument_state = hex_project::test_instrument_state().unwrap();
     let instrument_id = snapshot.next_id;
     snapshot.next_id += 1;
     let device_id = snapshot.next_id;

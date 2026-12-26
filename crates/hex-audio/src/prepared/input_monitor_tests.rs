@@ -70,7 +70,7 @@ fn render_paused_fixture_block(callback: &mut Callback) -> [Frame; 64] {
 
 #[test]
 fn paused_source_render_preserves_callback_allocation_budget() {
-    check_paused_source_allocation(hex_project::default_instrument_state().unwrap(), None);
+    check_paused_source_allocation(hex_project::test_instrument_state().unwrap(), None);
 }
 
 #[test]
@@ -83,10 +83,7 @@ fn paused_source_reverb_preserves_callback_allocation_budget() {
         DeviceTypeId::from_static("hex.reverb"),
     )
     .unwrap();
-    check_paused_source_allocation(
-        hex_project::default_instrument_state().unwrap(),
-        Some(effect),
-    );
+    check_paused_source_allocation(hex_project::test_instrument_state().unwrap(), Some(effect));
 }
 
 #[test]

@@ -672,7 +672,7 @@ mod tests {
                 slot: TrackDeviceSlot::Instrument,
                 state: hex_devices::native_instrument_registry()
                     .unwrap()
-                    .default_state(hex_devices::SINE_INSTRUMENT_TYPE_ID)
+                    .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
                     .unwrap(),
             }))
             .unwrap()
@@ -918,10 +918,7 @@ mod tests {
             });
             settled(visual)
         };
-        let first = load(
-            &mut visual,
-            DeviceTypeId::from_static("hex.instrument.sine"),
-        );
+        let first = load(&mut visual, DeviceTypeId::from_static("hex.test.sine"));
         assert!(
             visual
                 .debug_bounds(format!("drum-child-{id}-36").leak())
@@ -929,7 +926,7 @@ mod tests {
         );
         assert_eq!(
             first[0].occupied_type,
-            Some(hex_devices::SINE_INSTRUMENT_TYPE_ID)
+            Some(hex_devices::TEST_INSTRUMENT_TYPE_ID)
         );
         click(&mut visual, format!("drum-pad-{id}-36"));
         pump_until(&editor, &mut visual, |v| {

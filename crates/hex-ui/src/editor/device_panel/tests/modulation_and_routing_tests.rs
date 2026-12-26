@@ -926,10 +926,7 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
     let created = edit(Command::from(
         hex_project::DeviceCommand::CreateNativeSource {
             name: "shared".into(),
-            devices: vec![
-                hex_project::default_instrument_state().unwrap(),
-                base.clone(),
-            ],
+            devices: vec![hex_project::test_instrument_state().unwrap(), base.clone()],
             instrument_index: 0,
         },
     ));

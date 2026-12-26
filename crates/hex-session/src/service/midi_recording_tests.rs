@@ -15,7 +15,7 @@ fn midi_take_worker_refuses_stale_and_malformed_then_commits_one_history_edit_wi
                 name: "record".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         )))
         .unwrap();

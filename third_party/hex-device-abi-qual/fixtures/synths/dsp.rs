@@ -132,10 +132,7 @@ fn typed(d: &ParameterDescriptor, value: f32) -> Option<ParameterValue> {
     d.validate(v).ok()?;
     Some(v)
 }
-mod sine;
-
 pub enum Synth {
-    Analytic(sine::Bank),
     Unbound(WavetableState, u32, &'static [ParameterId]),
     Sampler(sampler::Settings),
     Mutable(Voices),
@@ -146,8 +143,7 @@ pub extern "C" fn synth_compatible(next: &Synth, old: &Synth) -> bool {
         (Synth::Mutable(a), Synth::Mutable(b)) => {
             a.controls.ids == b.controls.ids && a.runtime.can_copy_history_from(b.runtime.as_ref())
         }
-        (Synth::Analytic(_), Synth::Analytic(_))
-        | (Synth::Unbound(..), Synth::Unbound(..))
+        (Synth::Unbound(..), Synth::Unbound(..))
         | (Synth::Sampler(_), Synth::Sampler(_)) => true,
         _ => false,
     }
@@ -161,7 +157,6 @@ pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
             a.controls.modulation = b.controls.modulation;
             a.controls.values.copy_from_slice(&b.controls.values);
         }
-        (Synth::Analytic(a), Synth::Analytic(b)) => a.copy_history(b),
         _ => {}
     }
 }
@@ -181,10 +176,6 @@ pub extern "C" fn synth_new(
     hz: &mut [f64; 128],
 ) -> Option<Box<Synth>> {
     *hz = *TuningTable::neutral().frequencies();
-    let d = definition(name)?;
-    if d.type_id() == hex_devices::SINE_INSTRUMENT_TYPE_ID {
-        return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate, hz)?)));
-    }
     prepare(
         name,
         sample_rate,
@@ -192,14 +183,6 @@ pub extern "C" fn synth_new(
         &mut 0,
         TuningTable::neutral(),
     )
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn synth_tune_sine(s: &mut Synth, rate: u32, hz: &[f64; 128]) -> bool {
-    let Some(bank) = sine::Bank::new(rate, hz) else {
-        return false;
-    };
-    *s = Synth::Analytic(bank);
-    true
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_restore(
@@ -563,11 +546,6 @@ pub extern "C" fn synth_status(s: &Synth, out: &mut AbiVoiceStatus) -> bool {
             };
             n
         }
-        Synth::Analytic(bank) => {
-            out.capacity = 64;
-            out.steals_releasing = 1;
-            bank.active_ids(&mut out.ids)
-        }
         Synth::Unbound(authored, ..) => {
             out.capacity = u32::from(authored.voice_limit);
             out.steals_releasing = 1;
@@ -661,12 +639,6 @@ pub extern "C" fn synth_render(
             Synth::Unbound(..) | Synth::Sampler(_) => {
                 block.fill([0.; 2]);
                 (flags == 0 || flags == PROCESS_RESET) && resources.is_empty()
-            }
-            Synth::Analytic(bank) => {
-                params.is_empty()
-                    && bank
-                        .render(block, notes, &ids[..notes.len()], gains, flags)
-                        .is_some()
             }
             Synth::Mutable(voices) => {
                 if flags == PROCESS_RESET {

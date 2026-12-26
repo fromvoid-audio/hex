@@ -394,7 +394,7 @@ fn missing_defaults_use_factory_errors_preserve_project_and_supplied_state_ignor
 fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechain() {
     let directory = TestDir::new();
     let operator_type = DeviceTypeId::from_static("hex.instrument.operator");
-    let sine_type = DeviceTypeId::from_static("hex.instrument.sine");
+    let sine_type = DeviceTypeId::from_static("hex.test.sine");
     let delay_type = DeviceTypeId::from_static("hex.delay");
     let utility_type = DeviceTypeId::from_static("hex.utility");
     let compressor_type = DeviceTypeId::from_static("hex.compressor");
@@ -521,7 +521,7 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
     let saved_delay = next_event(&service);
     assert!(saved_delay.error.is_none(), "{:?}", saved_delay.error);
 
-    // 1. Replace `hex.instrument.sine` with `hex.instrument.operator` across all three replacement routes.
+    // 1. Replace `hex.test.sine` with `hex.instrument.operator` across all three replacement routes.
     for route in 0..3 {
         let sine_state = hex_engine::default_native_device_state_for_class(
             NativeDeviceClass::Instrument,

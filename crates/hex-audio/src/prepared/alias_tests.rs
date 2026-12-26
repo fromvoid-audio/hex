@@ -27,7 +27,7 @@ fn alias_edit_unique_removal_and_shutdown_do_not_reclaim_sources_in_callback() {
                 name: "aliases".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -125,7 +125,7 @@ fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
                 name: "aliases".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -222,7 +222,7 @@ fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
                     name: "reference".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap()

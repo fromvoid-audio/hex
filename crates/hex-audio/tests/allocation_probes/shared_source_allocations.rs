@@ -93,7 +93,7 @@ fn compensated_shared_analytic_receiver_has_no_callback_allocations() -> Result<
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
-        hex_devices::SINE_INSTRUMENT_TYPE_ID,
+        hex_devices::TEST_INSTRUMENT_TYPE_ID,
     )?;
     let Created::NativeSource(source) = editor.execute(Command::from(
         hex_project::DeviceCommand::CreateNativeSource {
@@ -816,7 +816,7 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
             name: "source".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {

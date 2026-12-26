@@ -58,7 +58,7 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
             name: "held source".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
     );
     let Some(Created::Track(contributor)) = inserted.created else {

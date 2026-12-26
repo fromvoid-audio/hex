@@ -154,7 +154,7 @@ fn capture_retains_other_tracks_and_uses_the_destination_bar() {
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: b,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

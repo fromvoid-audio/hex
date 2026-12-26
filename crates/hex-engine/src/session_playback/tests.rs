@@ -904,7 +904,7 @@ impl hex_lattice::MutableInstrumentRuntime for MutableFeedbackRuntime {
 /// These hand-authored fixtures model the schema 1–14
 /// migration that installs a default sine slot on every track carrying MIDI.
 fn legacy_project_from_snapshot(mut snapshot: Snapshot) -> Result<Project, hex_project::Invalid> {
-    let state = hex_project::default_instrument_state()?;
+    let state = hex_project::test_instrument_state()?;
     for track in &mut snapshot.tracks {
         let has_midi = match &track.content {
             TrackContentSnapshot::Instrument(clips) => !clips.is_empty(),

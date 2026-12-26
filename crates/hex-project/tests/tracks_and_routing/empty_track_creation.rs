@@ -68,7 +68,7 @@ fn ordinary_audio_midi_menu_and_import_routes_create_empty_stable_tracks() {
 #[test]
 fn explicit_device_drop_creates_only_chosen_device_and_keeps_existing_tracks() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let state = hex_project::default_instrument_state().unwrap();
+    let state = hex_project::test_instrument_state().unwrap();
     let instrument = track(
         editor
             .execute(Command::from(
@@ -139,7 +139,7 @@ fn ordinary_creation_allocates_only_track_identity_and_later_instrument_is_expli
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: id,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()
@@ -171,7 +171,7 @@ fn midi_clip_transfer_to_new_track_keeps_destination_empty_and_source_devices_ow
                         name: "authored source".into(),
                         before_track: None,
                         slot: TrackDeviceSlot::Instrument,
-                        state: hex_project::default_instrument_state().unwrap(),
+                        state: hex_project::test_instrument_state().unwrap(),
                     },
                 ))
                 .unwrap(),

@@ -315,7 +315,7 @@ fn group_content_and_track_limit_refusals_preserve_ids_and_redo() {
         e.execute(Command::from(
             hex_project::DeviceCommand::InsertMidiProcessor {
                 track: g,
-                state: hex_project::default_instrument_state().unwrap()
+                state: hex_project::test_instrument_state().unwrap()
             }
         ))
         .is_err()

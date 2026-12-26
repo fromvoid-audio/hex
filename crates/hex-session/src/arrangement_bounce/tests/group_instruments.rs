@@ -61,7 +61,7 @@ fn song() -> Song {
     for command in [
         Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: group,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
         Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,

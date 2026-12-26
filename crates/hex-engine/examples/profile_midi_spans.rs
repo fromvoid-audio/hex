@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     editor.execute(Command::from(
         hex_project::DeviceCommand::InsertInstrument {
             track,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?;
     let source_length = BeatTime::from_quarters(8)?;

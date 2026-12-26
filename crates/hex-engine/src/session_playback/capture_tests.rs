@@ -1587,7 +1587,7 @@ fn removed_midi_contributor_cannot_capture_a_separate_shared_source_stem() {
                 name: "receiver".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap()

@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     e.execute(Command::from(hex_project::TrackCommand::InsertTrack { name: "track 1".into(), before_track: None }))?;
     e.execute(Command::from(hex_project::TrackCommand::InsertTrack { name: "audio 2".into(), before_track: None }))?;
     e.execute(Command::from(hex_project::TrackCommand::AddTrack { name: "lead".into() }))?;
-    let Created::Track(_) = e.execute(Command::from(hex_project::TrackCommand::InsertTrackWithDevice { name: "new track".into(), before_track: None, slot: TrackDeviceSlot::Instrument, state: hex_project::default_instrument_state()? }))? else { return Err("instrument".into()) };
+    let Created::Track(_) = e.execute(Command::from(hex_project::TrackCommand::InsertTrackWithDevice { name: "new track".into(), before_track: None, slot: TrackDeviceSlot::Instrument, state: hex_project::test_instrument_state()? }))? else { return Err("instrument".into()) };
     let encoded = hex_storage::encode(e.project())?;
     if hex_storage::decode(&encoded)?.snapshot() != e.project().snapshot() { return Err("round trip".into()); }
     std::fs::write(path, encoded)?;

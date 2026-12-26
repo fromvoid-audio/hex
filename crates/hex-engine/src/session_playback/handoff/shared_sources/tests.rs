@@ -217,7 +217,7 @@ fn shared_analytic_release_through_receiver_suffix(
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceState {
                     device,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -383,7 +383,7 @@ fn analytic_pause_advances_release_age_without_clock_or_resume_retrigger() {
                 .execute(Command::from(
                     hex_project::DeviceCommand::ReplaceDeviceState {
                         device,
-                        state: hex_project::default_instrument_state().unwrap(),
+                        state: hex_project::test_instrument_state().unwrap(),
                     },
                 ))
                 .unwrap();
@@ -495,7 +495,7 @@ fn analytic_pause_suppresses_only_the_current_arrangement_loop_pass() {
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceState {
                     device,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -3052,7 +3052,7 @@ fn rapid_shared_analytic_reenable_keeps_the_first_power_off_deadline() {
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceState {
                     device,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();
@@ -3627,7 +3627,7 @@ fn ended_one_shot_cannot_chase_authored_or_held_input_into_analytic_class() {
                     .execute(Command::from(
                         hex_project::DeviceCommand::ReplaceDeviceState {
                             device,
-                            state: hex_project::default_instrument_state().unwrap(),
+                            state: hex_project::test_instrument_state().unwrap(),
                         },
                     ))
                     .unwrap();
@@ -3664,7 +3664,7 @@ fn ended_one_shot_cannot_chase_authored_or_held_input_into_analytic_class() {
                     .execute(Command::from(
                         hex_project::DeviceCommand::ReplaceDeviceState {
                             device,
-                            state: hex_project::default_instrument_state().unwrap(),
+                            state: hex_project::test_instrument_state().unwrap(),
                         },
                     ))
                     .unwrap();
@@ -4027,7 +4027,7 @@ fn shared_analytic_receiver_change_preserves_every_held_phase() {
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceState {
                     device,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 },
             ))
             .unwrap();

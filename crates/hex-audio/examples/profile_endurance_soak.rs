@@ -408,7 +408,7 @@ fn build_100_track_workload(tag: &str) -> Result<BuiltWorkload, Box<dyn Error>> 
         editor.execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: hex_project::default_instrument_state()?,
+                state: hex_project::test_instrument_state()?,
             },
         ))?;
         device_count += 1;

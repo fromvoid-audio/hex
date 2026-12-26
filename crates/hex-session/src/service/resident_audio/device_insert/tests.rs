@@ -561,7 +561,7 @@ fn catalog_proposal_keeps_selection_and_the_exact_terminal_for_each_entry_point(
         let prior_instrument = if matches!(inbox, Inbox::ReplaceInstrument) {
             let state = hex_engine::default_native_device_state_for_class(
                 NativeDeviceClass::Instrument,
-                DeviceTypeId::from_static("hex.instrument.sine"),
+                DeviceTypeId::from_static("hex.test.sine"),
             )
             .unwrap();
             service
@@ -1086,10 +1086,7 @@ fn assert_native_move_history(layout: NativeMoveLayout) {
         install_candidate(&service, &fixture);
     }
     let (class, type_id) = match layout {
-        NativeMoveLayout::Sine => (
-            hex_engine::NativeDeviceClass::Instrument,
-            "hex.instrument.sine",
-        ),
+        NativeMoveLayout::Sine => (hex_engine::NativeDeviceClass::Instrument, "hex.test.sine"),
         NativeMoveLayout::Vector => (
             hex_engine::NativeDeviceClass::Instrument,
             "hex.instrument.operator",
@@ -2671,7 +2668,7 @@ fn resident_device_graph_edits_and_history_defer_while_publication_is_pending() 
             project_generation: 0,
             revision: 0,
             class: hex_engine::NativeDeviceClass::Instrument,
-            type_id: DeviceTypeId::from_static("hex.instrument.sine"),
+            type_id: DeviceTypeId::from_static("hex.test.sine"),
             new_track_gain: None,
             control: None,
         },
@@ -2796,7 +2793,7 @@ fn resident_no_output_allows_native_inserts_and_main_vst3_bypass_offline() {
 
     let utility = DeviceTypeId::from_static("hex.utility");
     let utility_state = hex_engine::default_native_device_state(utility).unwrap();
-    let sine = DeviceTypeId::from_static("hex.instrument.sine");
+    let sine = DeviceTypeId::from_static("hex.test.sine");
     let sine_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         sine,

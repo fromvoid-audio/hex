@@ -101,7 +101,7 @@ fn shared_source_retains_independent_console_cells_and_bounds_combined_voices() 
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track: first,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
             },
         ))
         .unwrap();

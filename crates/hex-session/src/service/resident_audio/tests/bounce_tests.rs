@@ -703,7 +703,7 @@ fn resident_multi_track_bounce_spills_when_admission_headroom_is_tight() {
                     name: format!("tight-{i}"),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
+                    state: hex_project::test_instrument_state().unwrap(),
                 }),
                 ctx(rev),
                 &mut sink,
@@ -1423,7 +1423,7 @@ fn paste_bounce_renders_copied_clips_and_ranges_onto_target_track_keeping_target
             name: "synth".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     )));
     let src_midi = midi_track_ev.state.project.tracks().last().unwrap().id();

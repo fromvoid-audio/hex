@@ -738,7 +738,7 @@ fn injected_mutable_instrument_process_handoff_and_retirement_are_allocation_fre
             name: "mutable".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -899,7 +899,7 @@ fn shared_analytic_context_release_survives_handoff_and_drops_on_control()
             name: "shared context".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -1113,7 +1113,7 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
             name: "mutable arrangement".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -1297,7 +1297,7 @@ fn moving_then_disabling_held_midi_note_allocates_and_frees_nothing_in_callback(
             name: "notes".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?
     else {
@@ -1434,7 +1434,7 @@ fn hybrid_arrangement_audio_and_midi_callback_is_allocation_free_and_exact()
             name: "hybrid".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -2511,7 +2511,7 @@ fn midi_session_project() -> Result<(Project, TrackId, SceneId, SceneId), Box<dy
             name: "keys".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -2918,7 +2918,7 @@ fn stateful_utility_handoff_at_position(
             name: "keys".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -3066,7 +3066,7 @@ fn builtin_vector_render_state_handoff_and_retirement_are_callback_allocation_fr
             name: "vector arrangement".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -3301,7 +3301,7 @@ fn check_operator_callback_lifecycle(mixed_waveforms: bool) -> Result<(), Box<dy
             name: "operator arrangement".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -3455,7 +3455,7 @@ fn arrangement_instrument_bypass_at_position(
             name: "arrangement keys".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -3487,7 +3487,7 @@ fn arrangement_instrument_bypass_at_position(
     changed_editor.execute(Command::from(
         hex_project::DeviceCommand::InsertInstrument {
             track,
-            state: hex_project::default_instrument_state()?,
+            state: hex_project::test_instrument_state()?,
         },
     ))?;
     let changed_instrument = changed_editor
@@ -3779,7 +3779,7 @@ fn mutable_session_source_loop_callback_is_allocation_and_deallocation_free()
             name: "looping mutable".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -3877,7 +3877,7 @@ fn mutable_arrangement_transport_loop_callback_is_allocation_and_deallocation_fr
             name: "transport loop".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,
@@ -3962,7 +3962,7 @@ fn mutable_arrangement_source_and_transport_loops_are_callback_allocation_free()
             name: "combined loop".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            state: hex_project::test_instrument_state().expect("fixture instrument state"),
         },
     ))? {
         Created::Track(track) => track,

@@ -31,7 +31,7 @@ fn device_card_drop_target_distinguishes_vst3_instrument_replacement_and_effect_
     };
     let sine = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
+        hex_lattice_contract::DeviceTypeId::from_static("hex.test.sine"),
     )
     .unwrap();
     let utility = hex_engine::default_native_device_state(

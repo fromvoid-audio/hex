@@ -796,7 +796,7 @@ mod tests {
         );
         // An ordinary definition refuses bindings before trying to migrate the
         // deliberately unsupported authored version or executing its provider.
-        let ordinary = NativeDeviceState::new(crate::SINE_INSTRUMENT_TYPE_ID, 999, vec![])
+        let ordinary = NativeDeviceState::new(crate::TEST_INSTRUMENT_TYPE_ID, 999, vec![])
             .unwrap()
             .with_asset_references(state.asset_references().to_vec())
             .unwrap();

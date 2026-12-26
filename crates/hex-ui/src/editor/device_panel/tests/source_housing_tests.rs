@@ -31,7 +31,7 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
         hex_project::DeviceCommand::CreateNativeSource {
             name: "shared".into(),
             devices: vec![
-                hex_project::default_instrument_state().unwrap(),
+                hex_project::test_instrument_state().unwrap(),
                 effect.clone(),
             ],
             instrument_index: 0,
@@ -284,7 +284,7 @@ fn shared_source_utility_matrix_with_filter(
         hex_project::DeviceCommand::CreateNativeSource {
             name: "shared".into(),
             devices: vec![
-                hex_project::default_instrument_state().unwrap(),
+                hex_project::test_instrument_state().unwrap(),
                 utility.clone(),
             ],
             instrument_index: 0,
@@ -469,7 +469,7 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![
-                    hex_project::default_instrument_state().unwrap(),
+                    hex_project::test_instrument_state().unwrap(),
                     hex_devices::utility::UTILITY_DEFINITION
                         .default_state()
                         .unwrap(),
@@ -783,7 +783,7 @@ fn shared_source_mode_inner(
         hex_project::DeviceCommand::CreateNativeSource {
             name: "shared".into(),
             devices: vec![
-                hex_project::default_instrument_state().unwrap(),
+                hex_project::test_instrument_state().unwrap(),
                 utility.clone(),
             ],
             instrument_index: 0,
@@ -1074,7 +1074,7 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
             name: "receiver".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         },
     ))
     .created
@@ -1291,7 +1291,7 @@ fn single_instrument_omits_housing_outline_while_multi_card_source_paints_outlin
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::CreateNativeSource {
                 name: "grouped".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap(), effect],
+                devices: vec![hex_project::test_instrument_state().unwrap(), effect],
                 instrument_index: 0,
             }
         ))));

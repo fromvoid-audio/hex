@@ -537,7 +537,7 @@ mod tests {
         let Created::Device(instrument) = editor
             .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track: source,
-                state: crate::default_instrument_state().unwrap(),
+                state: crate::test_instrument_state().unwrap(),
             }))
             .unwrap()
         else {

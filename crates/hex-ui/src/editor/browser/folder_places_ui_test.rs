@@ -1031,7 +1031,7 @@ fn existing_audio_device_escape_precede_folder_fallback_and_idle_escape_clears_q
     visual.simulate_input("sine");
     settle(&editor, visual);
     let device = visual
-        .debug_bounds("browser-device-instrument-hex.instrument.sine")
+        .debug_bounds("browser-device-instrument-hex.test.sine")
         .unwrap()
         .center();
     visual.simulate_mouse_down(device, MouseButton::Left, Modifiers::default());

@@ -9,7 +9,7 @@ fn edit_save_and_play_beyond_the_old_note_ceiling() {
             hex_project::TrackCommand::InsertTrackWithDevice {
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
+                state: hex_project::test_instrument_state().unwrap(),
                 name: "long".into(),
             }
             .into(),

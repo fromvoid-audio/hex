@@ -45,7 +45,7 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
     for command in [
         Command::from(hex_project::DeviceCommand::InsertInstrument {
             track: editor.read_with(&visual, |v, _| v.selected_track.unwrap()),
-            state: hex_project::default_instrument_state().unwrap(),
+            state: hex_project::test_instrument_state().unwrap(),
         }),
         Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
