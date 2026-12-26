@@ -112,7 +112,7 @@ public:
         if(view->isPlatformTypeSupported(kPlatformTypeNSView)!=kResultOk) return unavailable();
         ViewRect rect{};
         const auto size_result=view->getSize(&rect);
-        // Some views (Guitar Rig 7) need an NSView before they can report a
+        // Some views need an NSView before they can report a
         // size. Keep the temporary panel hidden until the view confirms it.
         const bool deferred_size=size_result==kNotInitialized;
         NSSize size=NSMakeSize(640,480);

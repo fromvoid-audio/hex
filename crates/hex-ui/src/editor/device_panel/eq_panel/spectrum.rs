@@ -457,7 +457,7 @@ pub(super) fn focus_listener(
                     {
                         view.device_panel.select_only(Some(device));
                         // Focus is delivered after paint; dirty the next frame,
-                        // following the existing Operator focus subscription seam.
+                        // following the existing Vector focus subscription seam.
                         cx.defer_in(window, |_, _, cx| cx.notify());
                     }
                 };

@@ -108,6 +108,7 @@ mod operator_voice_ui_tests;
 mod operator_waveform_editor_tests;
 
 mod kiln_ui_tests;
+mod multiband_ui_tests;
 mod overdrive_ui_tests;
 
 mod out_section_ui_tests;
@@ -619,13 +620,13 @@ fn operator_parameter_value(
         .track(track)
         .and_then(hex_project::Track::instrument)
         .filter(|instrument| instrument.id() == device)
-        .expect("canonical Operator instrument");
+        .expect("canonical Vector instrument");
     hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, instrument.state())
-        .expect("Operator parameter view")
+        .expect("Vector parameter view")
         .parameters
         .into_iter()
         .find(|item| item.descriptor.id.value() == parameter)
-        .expect("Operator envelope parameter")
+        .expect("Vector envelope parameter")
         .value
 }
 

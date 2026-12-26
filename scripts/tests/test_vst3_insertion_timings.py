@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vst3_insertion_timings import attempts
 
 
-def ui(stage, name='Thermal', destination='Track(TrackId(3))'):
+def ui(stage, name='FixtureEffect', destination='Track(TrackId(3))'):
     return f'vst3_load v=1 stage={stage} class="{name}" generation=1 revision=4 rate_hz=48000 destination={destination}'
 
 
@@ -51,7 +51,7 @@ class InsertionTimingsTests(unittest.TestCase):
         first, second = attempts([b, a])
         self.assertEqual((first['status'], second['status']), ('complete', 'complete'))
         self.assertEqual((first['source'], first['class'], first['instance'], first['graph']),
-                         ('abc:clean', 'Thermal', '3', '5'))
+                         ('abc:clean', 'FixtureEffect', '3', '5'))
         self.assertEqual((first['paint_ms'], first['facts_ms'], first['installed_ms'], first['editor_reply_ms']),
                          ('1.000000', '3.000000', '5.000000', '8.000000'))
         self.assertEqual(first['instance_to_facts_ms'], '1.800000')

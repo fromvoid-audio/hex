@@ -1,4 +1,4 @@
-//! Provider-defined enable-only continuation for immutable Operator contexts.
+//! Provider-defined enable-only continuation for immutable Vector contexts.
 use super::*;
 use hex_lattice::{
     analytic::ANALYTIC_CONTINUATION_WORDS, analytic::AnalyticContinuation,

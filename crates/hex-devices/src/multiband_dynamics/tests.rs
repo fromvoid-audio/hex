@@ -372,3 +372,72 @@ fn negative_zero_silence_counts_toward_finite_tail_quiescence() {
         "negative zero (-0.0) silence must advance quiescence countdown"
     );
 }
+
+#[test]
+fn metering_follows_band_detector_and_applied_dynamics_before_trim() {
+    let def = &MULTIBAND_DYNAMICS_DEFINITION;
+    for (band, hz, amplitude, ratio, detector) in [
+        (0, 30., 0.8, parameter::LOW_ABOVE_RATIO, 0),
+        (1, 600., 0.001, parameter::MID_BELOW_RATIO, 1),
+        (2, 12000., 0.5, parameter::HIGH_ABOVE_RATIO, 0),
+    ] {
+        let state = def.default_state().unwrap();
+        let state = def
+            .patch_parameter(&state, ratio, ParameterValue::Float(4.))
+            .unwrap();
+        let state = def
+            .patch_parameter(
+                &state,
+                parameter::DETECTOR,
+                ParameterValue::Choice(detector),
+            )
+            .unwrap();
+        let state = def
+            .patch_parameter(&state, parameter::LOW_GAIN, ParameterValue::Float(6.))
+            .unwrap();
+        let prepared = MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+        let mut runtime = prepared.create_runtime();
+        let meter = hex_lattice::DeviceMeter::default();
+        let mut frames = sine_block(hz, amplitude, 24000, 48000);
+        // At 12 kHz there are only four samples per cycle. Crossover phase
+        // changes the sample peak even when the passband gain is near unity.
+        let mut channel = crossover::CrossoverChannelState::default();
+        let sample_peak = frames
+            .iter()
+            .map(|frame| channel.split(f64::from(frame[0]), &prepared.crossover)[band].abs() as f32)
+            .skip(22000)
+            .fold(0., f32::max);
+        runtime.process_block(&mut frames[..22000], &EMPTY_DEVICE_RESOURCES);
+        runtime.publish_meters(None);
+        for block in frames[22000..].chunks_mut(127) {
+            runtime.process_block(block, &EMPTY_DEVICE_RESOURCES);
+            runtime.publish_meters(Some(&meter));
+        }
+        let readings = meter.take_multiband();
+        let selected = readings[band];
+        if detector == 1 {
+            let expected = amplitude * std::f32::consts::FRAC_1_SQRT_2;
+            assert!(
+                (selected.level - expected).abs() < amplitude * 0.06,
+                "{readings:?}"
+            );
+        } else {
+            assert_eq!(selected.level, sample_peak);
+        }
+        for (i, reading) in readings.iter().enumerate() {
+            if i != band {
+                assert!(reading.level < amplitude * 0.1);
+                assert_eq!(reading.gain_db, 0.);
+            }
+        }
+        if band == 1 {
+            assert!(selected.gain_db > 3.);
+        } else {
+            assert!(selected.gain_db < -1.);
+        }
+        assert_eq!(
+            meter.take_multiband(),
+            [hex_lattice::BandReading::default(); 3]
+        );
+    }
+}

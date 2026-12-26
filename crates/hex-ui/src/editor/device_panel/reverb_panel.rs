@@ -1,5 +1,5 @@
-//! Native reference-workflow composition. Every control uses canonical bindings;
-//! graphs are cached provider queries, never audio processing in paint.
+//! Reverb panel. Every control uses canonical bindings.
+//! Graphs read cached provider data. Painting never processes audio.
 use super::modulators::live_shape;
 use super::{
     ControlPresentation as P, ControlText, DeviceControlIdentity, EditorView, ParameterControl,

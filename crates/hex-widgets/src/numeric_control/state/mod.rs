@@ -10,6 +10,7 @@ use crate::text_edit_core::{TextEditCore, TextEditPolicy};
 #[derive(Clone, Copy)]
 pub(in crate::numeric_control) enum PressTarget {
     Control,
+    Horizontal { travel: f32 },
     Value,
     // A slider handle scrubs like a readout but does not enter text on click.
     Fader,

@@ -1,7 +1,6 @@
 //! Original native stereo delay. State/scalar laws and DSP history stay provider-owned.
 //! Browser/UI/history use the existing registry and canonical command contracts.
-//! See state and runtime modules for exact laws and bounded storage; no acoustic
-//! or proprietary algorithm identity with the reference is claimed.
+//! See state and runtime modules for exact laws and bounded storage.
 use hex_lattice::{
     NativeDeviceDefinition, OutputTail, OwnedProcessorRuntime, PreparedOwnedProcessorRuntime,
     PreparedProcessorFactory, StereoFrame, StereoMatrix,

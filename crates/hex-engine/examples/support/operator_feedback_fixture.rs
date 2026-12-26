@@ -1,4 +1,4 @@
-//! Canonical project fixture for the registered Operator feedback profiler.
+//! Canonical project fixture for the registered Vector feedback profiler.
 use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
 use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState, ParameterValue};
 use hex_project::{
@@ -184,7 +184,7 @@ pub fn project(
     })
 }
 
-/// Shared-source workload with one registered Operator instance and all tracks
+/// Shared-source workload with one registered Vector instance and all tracks
 /// contributing MIDI to its single receiver. Notes use the independent fixture's
 /// pitches, simultaneous onset and 120-beat hold so steady measurements cover
 /// the same sustained workload. Larger workloads exceed the source voice bound.
@@ -202,7 +202,7 @@ pub fn shared_source_project(
     let source_voice_capacity = hex_engine::midi_compile::MAX_SIMULTANEOUS_VOICES_PER_TRACK;
     if authored_notes > source_voice_capacity {
         return Err(format!(
-            "shared Operator fixture needs {authored_notes} source voice slots, beyond the current {source_voice_capacity}-voice shared-source capacity"
+            "shared Vector fixture needs {authored_notes} source voice slots, beyond the current {source_voice_capacity}-voice shared-source capacity"
         )
         .into());
     }

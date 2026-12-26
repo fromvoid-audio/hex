@@ -10,18 +10,22 @@ const PERIOD: Duration = Duration::from_millis(20);
 
 pub(super) struct Scope {
     id: u64,
-    source: Option<DeviceTypeId>,
+    kind: Option<DeviceTypeId>,
+    available: bool,
     start: Option<Instant>,
     peaks: [[f32; 2]; N],
+    pub(super) bands: Option<Entity<multiband_panel::meters::Meters>>,
 }
 
 impl Scope {
     pub(super) fn new(id: u64) -> Self {
         Self {
             id,
-            source: None,
+            kind: None,
+            available: false,
             start: None,
             peaks: [[0.; 2]; N],
+            bands: None,
         }
     }
 
@@ -38,9 +42,10 @@ impl Scope {
         input: f32,
         output: [f32; 2],
     ) -> bool {
-        let source = available.then_some(kind);
-        let mut changed = self.source != source;
-        self.source = source;
+        // A missing meter clears the history, but the legend still describes the device.
+        let mut changed = self.kind != Some(kind) || self.available != available;
+        self.kind = Some(kind);
+        self.available = available;
         if changed || !playing {
             changed |= self.start.take().is_some();
             if changed {
@@ -85,14 +90,14 @@ impl gpui::Render for Scope {
         let clip = theme::meter_colors(theme).clipping;
         let peaks = self.peaks;
         let id = self.id;
-        let label = if self.source.is_none() {
+        let label = if !self.available {
             "no signal source"
         } else if self.start.is_none() {
             "stopped"
         } else {
             "2 s · peak dbfs"
         };
-        let input_label = if self.source == Some(hex_devices::drum_bus::TYPE_ID) {
+        let input_label = if self.kind == Some(hex_devices::drum_bus::TYPE_ID) {
             "bass"
         } else {
             "in"

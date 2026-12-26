@@ -126,7 +126,7 @@ impl Playback {
         self.prepare_computer_keyboard_impl(project, track, input, Some(hint))
     }
     /// Controller-only publication retains the same checked lease promotion
-    /// hint after a tuned Operator has returned to neutral through Undo.
+    /// hint after a tuned Vector has returned to neutral through Undo.
     pub fn prepare_computer_keyboard_for_controller_activation_with_tuning_hint(
         &mut self,
         project: &hex_project::Project,
