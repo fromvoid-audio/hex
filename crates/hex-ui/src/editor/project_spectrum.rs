@@ -1,4 +1,4 @@
-//! Project analyzer and temporary mix/reference listening controls with Prism-inspired calibrated display,
+//! Project analyzer and temporary mix/reference listening controls with a calibrated display,
 //! interactive crosshair/note readout, display-side slope/smoothing/range/peak
 //! controls, freeze capture, and an isolated canvas entity so 60 Hz spectrum
 //! animation and crosshair movement repaint without invalidating `EditorView`.

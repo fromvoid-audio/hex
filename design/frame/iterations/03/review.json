@@ -11,7 +11,7 @@
   },
   "default": {
     "kind": "visual",
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "revisionId": "hex-layout-r70",
     "viewport": {
       "width": 1900,
@@ -21,7 +21,7 @@
   },
   "playing": {
     "kind": "visual",
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "revisionId": "hex-layout-r70",
     "viewport": {
       "width": 1900,
@@ -31,7 +31,7 @@
   },
   "session": {
     "kind": "visual",
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "revisionId": "hex-layout-r70",
     "viewport": {
       "width": 1900,
@@ -41,7 +41,7 @@
   },
   "session-playing": {
     "kind": "visual",
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "revisionId": "hex-layout-r70",
     "viewport": {
       "width": 1900,
@@ -51,7 +51,7 @@
   },
   "clip-colors": {
     "kind": "visual",
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "revisionId": "hex-layout-r70",
     "viewport": {
       "width": 1900,
@@ -61,7 +61,7 @@
   },
   "time-selection": {
     "kind": "visual",
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "revisionId": "hex-layout-r70",
     "viewport": {
       "width": 1900,
@@ -76,7 +76,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -91,7 +91,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -106,7 +106,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -121,7 +121,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -136,7 +136,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -151,7 +151,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -166,7 +166,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,
@@ -181,7 +181,7 @@
       "passed": true,
       "visual": {
         "kind": "visual",
-        "designId": "hex-yield-workstation",
+        "designId": "hex-orbital-workstation",
         "revisionId": "hex-layout-r70",
         "viewport": {
           "width": 1900,

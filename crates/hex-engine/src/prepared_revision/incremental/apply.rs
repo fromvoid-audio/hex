@@ -90,7 +90,7 @@ pub(super) fn prepare_arrangement_midi(
                 }
                 (None, built_in_limits)
             } else {
-                // Built-in non-resource instrument (Sine, Operator): lightweight single-track
+                // Built-in non-resource instrument (Sine, Vector): lightweight single-track
                 // preparation ensures exact `validate_event_note` semantics (e.g., custom tuning).
                 let context = hex_lattice::DevicePreparationContext {
                     sample_rate: project.sample_rate(),

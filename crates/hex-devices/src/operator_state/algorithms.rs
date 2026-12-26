@@ -6,7 +6,7 @@ use hex_lattice_contract::{
     DeviceContractError, ParameterDescriptor, ParameterKind, ParameterPresentation, ParameterValue,
 };
 
-/// Operator indices are zero-based: a, b, c, d.
+/// FM operator indices are zero-based: a, b, c, d.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Algorithm {
     pub edges: &'static [(usize, usize)],

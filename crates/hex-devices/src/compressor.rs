@@ -1,4 +1,4 @@
-//! Stereo-linked feed-forward dynamics processor with Ableton Live 12 parity controls.
+//! Stereo-linked feed-forward dynamics processor.
 //!
 //! Supports Compress and Expand modes, Peak/RMS detection, Linear and Logarithmic
 //! envelopes, program-dependent Auto Release, Auto Makeup, 0/1/10 ms Lookahead

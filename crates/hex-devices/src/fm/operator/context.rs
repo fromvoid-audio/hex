@@ -26,7 +26,7 @@ fn next_configuration_id() -> Result<u64, Invalid> {
         .map_err(|_| Invalid("operator configuration identity exhausted"))
 }
 
-/// Immutable rate-specific original Operator configuration, with no heap owners.
+/// Immutable rate-specific original Vector configuration, with no heap owners.
 /// The caller keeps it alive for every note prepared against it. Native host
 /// identity, ownership and retirement are separate Lattice responsibilities.
 #[derive(Debug, Clone)]

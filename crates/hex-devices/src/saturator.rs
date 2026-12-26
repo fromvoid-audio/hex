@@ -1,6 +1,6 @@
 //! Original nonlinear stereo saturation for the native Lattice device chain.
 //!
-//! Supports all eight Ableton Live 12–equivalent shaping modes (`analog clip`,
+//! Supports eight shaping modes (`analog clip`,
 //! `digital clip`, `soft sine`, `medium curve`, `hard curve`, `sinoid fold`,
 //! `bass shaper`, and the 6-parameter `waveshaper`), pre/post complementary
 //! `base` low-shelf and `color` peaking EQ stages, a post-shaper `dc` blocker,

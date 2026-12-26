@@ -29,7 +29,7 @@ fn finalize_controls_with_excluded_graph(
 }
 
 /// Finish every device edit except controls whose pointer-down must continue
-/// into a new gesture in the same update (for example an Operator shell row
+/// into a new gesture in the same update (for example a Vector shell row
 /// that is changing which oscillator is shown in the center panel) and an
 /// optional response graph whose active pointer capture initiated this check.
 pub(in super::super) fn finalize_controls_except(

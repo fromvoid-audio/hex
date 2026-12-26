@@ -5,7 +5,7 @@ pub(in crate::editor) enum SlopePreset {
     Flat,
     Pink,
     #[default]
-    Prism,
+    Balanced,
     Steep,
 }
 
@@ -14,7 +14,7 @@ impl SlopePreset {
         match self {
             Self::Flat => 0.0,
             Self::Pink => 3.0,
-            Self::Prism => 4.5,
+            Self::Balanced => 4.5,
             Self::Steep => 6.0,
         }
     }
@@ -23,7 +23,7 @@ impl SlopePreset {
         match self {
             Self::Flat => "0 db",
             Self::Pink => "3 db",
-            Self::Prism => "4.5 db",
+            Self::Balanced => "4.5 db",
             Self::Steep => "6 db",
         }
     }
@@ -31,8 +31,8 @@ impl SlopePreset {
     pub(super) fn next(self) -> Self {
         match self {
             Self::Flat => Self::Pink,
-            Self::Pink => Self::Prism,
-            Self::Prism => Self::Steep,
+            Self::Pink => Self::Balanced,
+            Self::Balanced => Self::Steep,
             Self::Steep => Self::Flat,
         }
     }

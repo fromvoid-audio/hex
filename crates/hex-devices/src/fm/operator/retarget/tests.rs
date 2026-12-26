@@ -39,7 +39,7 @@ fn config(
         tuning,
         amplitude_velocity,
     )
-    .expect("valid Operator configuration")
+    .expect("valid Vector configuration")
 }
 
 fn standard_config(

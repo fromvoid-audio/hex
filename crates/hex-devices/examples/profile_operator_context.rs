@@ -1,4 +1,4 @@
-//! Original standalone Operator comparison; no native callback/deadline claim.
+//! Original standalone Vector comparison; no native callback/deadline claim.
 use hex_devices::{
     SineTable,
     fm::{Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm, Routing},
@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Complete measured-range comparison is outside the timing region.
     for block in 0..2100 {
         if full_render(block * 128) != compact_render(block * 128) {
-            return Err("compact Operator PCM differs from standalone kernel".into());
+            return Err("compact Vector PCM differs from standalone kernel".into());
         }
     }
     println!(
