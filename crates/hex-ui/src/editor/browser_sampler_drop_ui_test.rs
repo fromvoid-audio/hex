@@ -198,7 +198,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
     use crate::editor::{EditorMode, device_panel::DevicePanelOwner, worker_ui_fixture};
     use gpui::size;
     use hex_session::service::Request;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     for &route in routes {
         let directory = PreferencesTestDirectory::new();
@@ -504,7 +504,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
 fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppContext) {
     use crate::editor::{EditorMode, worker_ui_fixture};
     use hex_session::service::Request;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     let directory = PreferencesTestDirectory::new();
     let path = directory.0.join("loop.wav");

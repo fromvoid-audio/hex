@@ -81,7 +81,7 @@ fn next_seek_event(view: &EditorView) -> Event {
 #[gpui::test]
 fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     use hex_engine::{LaunchQuantization, PlaybackCommand};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     cx.update(super::super::bind_editor_keys);
     let environment = super::super::test_environment::Environment::new().unwrap();
