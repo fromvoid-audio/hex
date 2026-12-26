@@ -56,7 +56,9 @@ pub(super) fn create_parameter_control(
             }
             let appearance = match presentation {
                 ControlPresentation::GroupedDial(_) => NumericControlPresentation::GroupedDial,
-                ControlPresentation::CompactDial => NumericControlPresentation::CompactDial,
+                ControlPresentation::CompactDial | ControlPresentation::CenteredCompactDial => {
+                    NumericControlPresentation::CompactDial
+                }
                 ControlPresentation::MicroDial => NumericControlPresentation::MicroDial,
                 ControlPresentation::WideMicroDial => NumericControlPresentation::WideMicroDial,
                 ControlPresentation::InlineValue | ControlPresentation::GraphValue => {
@@ -90,6 +92,8 @@ pub(super) fn create_parameter_control(
                     )
                 ) {
                     DialLayout::Pan
+                } else if presentation == ControlPresentation::CenteredCompactDial {
+                    DialLayout::BottomGap
                 } else {
                     DialLayout::ReadoutGap
                 },

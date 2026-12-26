@@ -22,10 +22,6 @@ impl NumericControl {
         matches!(self.kind, NumericControlKind::VerticalSlider)
     }
 
-    pub(crate) fn centered_readout(&self) -> bool {
-        self.appearance == NumericControlAppearance::GroupedDial
-    }
-
     /// Local knob bounds and sweep for passive overlays on device dials.
     pub fn device_dial(&self) -> Option<(Bounds<Pixels>, DialLayout)> {
         let (x, y, size) = match self.appearance {
@@ -177,6 +173,9 @@ impl gpui::Render for NumericControl {
         let label = self.label.clone();
         let value_text = NumericTextElement {
             input: entity.clone(),
+            centered: self.appearance == NumericControlAppearance::GroupedDial
+                || (self.appearance == NumericControlAppearance::CompactDial
+                    && self.dial_layout == DialLayout::BottomGap),
         };
 
         if self.focus_blur.is_none() {
@@ -345,7 +344,7 @@ impl gpui::Render for NumericControl {
                 NumericControlKind::Knob,
                 NumericControlAppearance::CompactDial | NumericControlAppearance::GroupedDial,
             ) => {
-                let grouped = self.centered_readout();
+                let grouped = self.appearance == NumericControlAppearance::GroupedDial;
                 let (width, height, label_height, label_size, knob_size, value_height, gap) =
                     if grouped {
                         (44.0, 87.0, 14.0, 9.0, 40.0, 14.0, 4.0)

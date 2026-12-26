@@ -951,6 +951,7 @@ impl CompressorDisplayView {
         let bounds_for_press = Rc::clone(&self.curve_bounds);
         let handle_selector = self.ids.curve_threshold_handle.clone();
         let marker = detector_marker(curve, detector);
+        let points = curve.points;
         let plot = plot
             .id(("compressor-transfer-plot", device.value()))
             .overflow_hidden()
@@ -994,26 +995,46 @@ impl CompressorDisplayView {
                                 bounds.origin.y + bounds.size.height * (1.0 - y_up),
                             )
                         };
-                        // 1:1 unity reference line: input -60..0 dB mapped onto -66..24 dB output axis.
-                        let mut unity = PathBuilder::stroke(px(0.5));
-                        unity.move_to(pos(0.0, 6.0 / 90.0));
-                        unity.line_to(pos(1.0, 66.0 / 90.0));
+                        // Shade the difference from unity, including makeup and dry/wet.
+                        // The input spans -60..0 dB and the output spans -66..24 dB.
+                        let unity_y = |x: f32| (6.0 + 60.0 * x) / 90.0;
+                        let mut area = PathBuilder::fill();
+                        area.move_to(pos(0.0, unity_y(0.0)));
+                        for &[x, y] in &points {
+                            area.line_to(pos(x, y));
+                        }
+                        area.line_to(pos(1.0, unity_y(1.0)));
+                        area.close();
+                        if let Ok(path) = area.build() {
+                            window.paint_path(
+                                path,
+                                gpui::Hsla::from(rgb(style.accent)).opacity(0.16),
+                            );
+                        }
+                        let mut unity = PathBuilder::stroke(px(0.7));
+                        for i in 0..22 {
+                            let x = i as f32 / 22.0;
+                            let end = x + 0.5 / 22.0;
+                            unity.move_to(pos(x, unity_y(x)));
+                            unity.line_to(pos(end, unity_y(end)));
+                        }
                         if let Ok(path) = unity.build() {
-                            window.paint_path(path, rgb(style.border));
+                            window
+                                .paint_path(path, gpui::Hsla::from(rgb(style.muted)).opacity(0.55));
                         }
                         if let Some([x, y]) = marker {
                             let mut change = PathBuilder::stroke(px(1.0));
-                            change.move_to(pos(x, (6.0 + 60.0 * x) / 90.0));
+                            change.move_to(pos(x, unity_y(x)));
                             change.line_to(pos(x, y));
                             if let Ok(path) = change.build() {
                                 window.paint_path(path, rgb(marker_color));
                             }
                         }
-                        if let Some(x) = threshold_fraction {
+                        if let Some([x, y]) = knee_point {
                             let mut guide =
                                 PathBuilder::stroke(px(if active || hovered { 1.0 } else { 0.5 }));
                             guide.move_to(pos(x, 0.0));
-                            guide.line_to(pos(x, 1.0));
+                            guide.line_to(pos(x, y));
                             if let Ok(path) = guide.build() {
                                 window.paint_path(path, rgb(handle_color));
                             }
@@ -1063,7 +1084,33 @@ impl CompressorDisplayView {
                 )
             })
             .children(self.live_layer(HandleTarget::Threshold));
-        graph.child(plot)
+        graph
+            .flex()
+            .flex_col()
+            .child(plot.flex_1().min_h_0())
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .h(px(12.0))
+                    .flex_shrink_0()
+                    .items_center()
+                    .text_color(rgb(style.muted))
+                    .relative()
+                    .child(theme::text("−60"))
+                    .children(
+                        [(0.25, "−45"), (0.5, "−30"), (0.75, "−15")].map(|(x, label)| {
+                            div()
+                                .absolute()
+                                .left(relative(x))
+                                .w(px(20.0))
+                                .ml(px(-10.0))
+                                .text_center()
+                                .child(theme::text(label))
+                        }),
+                    )
+                    .child(theme::text("0")),
+            )
     }
 
     fn render_activity(
@@ -1121,18 +1168,18 @@ impl CompressorDisplayView {
                     .flex()
                     .justify_between()
                     .flex_shrink_0()
-                    .px(px(3.0))
+                    .px(px(1.0))
                     .child(
                         div()
                             .flex()
-                            .gap(px(5.0))
+                            .gap(px(3.0))
                             .children(traces.map(|(label, color)| {
                                 div().text_color(rgb(color)).child(theme::text(label))
                             })),
                     )
                     .child(theme::text(self.history.peak_reduction().map_or_else(
-                        || "3 s · idle".to_owned(),
-                        |peak| format!("3 s peak {peak:.1} db"),
+                        || "3s · idle".to_owned(),
+                        |peak| format!("3s peak {peak:.1}db"),
                     ))),
             )
             .child(

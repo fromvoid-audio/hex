@@ -255,6 +255,7 @@ pub(super) enum ControlPresentation {
     Standard,
     CompactDial,
     GroupedDial(DialLayout),
+    CenteredCompactDial,
     MicroDial,
     WideMicroDial,
     FilledSlider,
@@ -522,7 +523,7 @@ pub(super) fn render_parameter(
             }
             let (width, height) = match presentation {
                 ControlPresentation::GroupedDial(_) => (44.0, 87.0),
-                ControlPresentation::CompactDial => (
+                ControlPresentation::CompactDial | ControlPresentation::CenteredCompactDial => (
                     hex_widgets::COMPACT_DIAL_WIDTH,
                     hex_widgets::COMPACT_DIAL_HEIGHT,
                 ),
