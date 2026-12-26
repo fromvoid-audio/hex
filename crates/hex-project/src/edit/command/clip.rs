@@ -629,6 +629,8 @@ pub enum ClipCommand {
         track: TrackId,
         start: crate::BeatTime,
     },
+    /// Write a recorded Console performance over the ranges it played.
+    PlaceConsolePerformance(std::sync::Arc<[crate::ConsoleTake]>),
     /// Create one normal track and optional scene, then copy through the same
     /// Session law. Editor prepares the whole candidate and commits one history edge.
     CopyArrangementAudioClipToNewSessionTrack {

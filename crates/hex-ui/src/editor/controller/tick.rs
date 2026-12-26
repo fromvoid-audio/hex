@@ -241,6 +241,7 @@ impl EditorView {
         );
         visible_change |= outcomes_changed;
         visible_change |= self.reconcile_audio_faults_and_routes_for_tick(&action_errors);
+        visible_change |= self.tick_jam_recording();
         let playing = self
             .audio_status()
             .map(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));

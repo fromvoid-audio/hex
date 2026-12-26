@@ -1,172 +1,166 @@
-//! Bounded accumulator for delivery-confirmed Session route transitions.
+//! Bounded accumulator for confirmed Console route transitions.
 
-use super::binding::{
-    DeliveredRouteTransition, SessionPerformanceBinding, SessionPerformanceError,
-};
-use hex_engine::AppliedSessionRouteTransition;
+use super::timeline::{SessionPerformanceTake, resolve};
+use hex_engine::{AppliedSessionRouteTarget, AppliedSessionRouteTransition};
+use hex_project::{BeatTime, Project, TempoMap, TrackId};
+use std::collections::BTreeMap;
 
-/// Maximum number of delivered route transitions admitted in one finite
-/// Session performance capture.
+/// Maximum number of route transitions in one take.
 pub const MAX_SESSION_PERFORMANCE_EVENTS: usize = 4_096;
 
-/// Bounded accumulator for delivery-confirmed Session route transitions over
-/// one finite recording interval.
+/// An applied route transition with the output and transport run it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeliveredRouteTransition {
+    pub output_identity: u64,
+    pub transport_epoch: u64,
+    pub transition: AppliedSessionRouteTransition,
+}
+
+/// Where a playing transport is. Both frames belong to one callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionPerformanceClock {
+    pub output_identity: u64,
+    pub transport_epoch: u64,
+    pub performance_frame: u64,
+    pub content_frame: u64,
+    /// Active half-open Arrangement loop, if the transport loops.
+    pub loop_region: Option<(u64, u64)>,
+}
+
+/// The clock and the applied owner of every recorded track at the start.
+#[derive(Clone, Debug)]
+pub struct SessionPerformanceStart {
+    pub clock: SessionPerformanceClock,
+    /// Console beat at the start, on the clock that clip launches use.
+    pub performance_beat: BeatTime,
+    pub routes: Vec<(TrackId, AppliedSessionRouteTarget)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionPerformanceError {
+    /// The callback or this take ran out of room, so a launch is missing.
+    Overflow,
+    /// The tempo or sample rate no longer matches the recorded frames.
+    TempoChanged,
+    ClipRemoved,
+    TrackRemoved,
+    InvalidTiming,
+}
+
+impl std::fmt::Display for SessionPerformanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Overflow => "too many launches to record",
+            Self::TempoChanged => "the tempo changed while recording",
+            Self::ClipRemoved => "a recorded clip was removed",
+            Self::TrackRemoved => "a recorded track was removed",
+            Self::InvalidTiming => "the recorded timing is not valid",
+        })
+    }
+}
+
+impl std::error::Error for SessionPerformanceError {}
+
+/// One recording, from its start to the last frame the callback confirmed.
 #[derive(Clone, Debug)]
 pub struct SessionPerformanceCapture {
-    pub(super) binding: SessionPerformanceBinding,
+    pub(super) start: SessionPerformanceClock,
+    pub(super) start_beat: BeatTime,
+    pub(super) end: u64,
+    pub(super) tempo: TempoMap,
+    pub(super) routes: BTreeMap<TrackId, AppliedSessionRouteTarget>,
     pub(super) events: Vec<AppliedSessionRouteTransition>,
-    last_performance_frame: Option<u64>,
-    last_content_frame: Option<u64>,
-    last_loop_pass: Option<u64>,
-    pub(super) overflowed: bool,
-    pub(super) cancelled: bool,
-    pub(super) failure: Option<SessionPerformanceError>,
-    pub(super) finished_end_frame: Option<u64>,
+    ended: bool,
+    overflowed: bool,
 }
 
 impl SessionPerformanceCapture {
-    pub fn new(binding: SessionPerformanceBinding) -> Self {
+    pub fn new(project: &Project, start: SessionPerformanceStart) -> Self {
         Self {
-            binding,
+            start: start.clock,
+            start_beat: start.performance_beat,
+            end: start.clock.performance_frame,
+            tempo: project.tempo_map().clone(),
+            routes: start.routes.into_iter().collect(),
             events: Vec::new(),
-            last_performance_frame: None,
-            last_content_frame: None,
-            last_loop_pass: None,
+            ended: false,
             overflowed: false,
-            cancelled: false,
-            failure: None,
-            finished_end_frame: None,
         }
     }
 
-    pub fn binding(&self) -> &SessionPerformanceBinding {
-        &self.binding
+    /// Arrangement frame for a performance frame at or after the start.
+    pub(super) fn content_at(&self, performance: u64) -> Option<u64> {
+        let content = performance
+            .checked_sub(self.start.performance_frame)?
+            .checked_add(self.start.content_frame)?;
+        Some(match self.start.loop_region {
+            Some((start, end)) if start < end && self.start.content_frame < end => {
+                if content < end {
+                    content
+                } else {
+                    start + (content - end) % (end - start)
+                }
+            }
+            _ => content,
+        })
     }
 
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled
+    /// Follow the transport. Returns `false` once the take has ended.
+    pub fn observe(&mut self, clock: SessionPerformanceClock) -> bool {
+        let same_run = clock.output_identity == self.start.output_identity
+            && clock.transport_epoch == self.start.transport_epoch
+            && clock.loop_region == self.start.loop_region
+            && clock.performance_frame >= self.end
+            && self.content_at(clock.performance_frame) == Some(clock.content_frame);
+        if same_run && !self.ended {
+            self.end = clock.performance_frame;
+        } else {
+            self.ended = true;
+        }
+        !self.ended
     }
 
-    pub fn is_overflowed(&self) -> bool {
-        self.overflowed
-    }
-
-    /// Record a batch of callback-delivered route transitions. Surfaces
-    /// overflow, stale observations, and timing discontinuities explicitly.
-    pub fn record_batch(
-        &mut self,
-        observations: &[DeliveredRouteTransition],
-        batch_overflowed: bool,
-    ) -> Result<(), SessionPerformanceError> {
-        if self.cancelled {
-            return Err(SessionPerformanceError::Cancelled);
-        }
-        if let Some(error) = self.failure {
-            return Err(error);
-        }
-        if self.finished_end_frame.is_some() {
-            return Err(SessionPerformanceError::AlreadyFinished);
-        }
-        if batch_overflowed {
-            self.overflowed = true;
-            return Err(SessionPerformanceError::Overflow);
-        }
-        for &obs in observations {
-            if obs.output_identity != self.binding.output_identity
-                || obs.audio_revision != self.binding.audio_revision
-                || obs.control_generation != self.binding.control_generation
-                || obs.transport_epoch != self.binding.transport_epoch
+    /// Add transitions in delivery order. Those of another output or transport
+    /// run are not part of this take.
+    pub fn record(&mut self, delivered: &[DeliveredRouteTransition], overflowed: bool) {
+        self.overflowed |= overflowed;
+        for item in delivered {
+            let event = item.transition;
+            if self.ended
+                || item.output_identity != self.start.output_identity
+                || item.transport_epoch != self.start.transport_epoch
+                || !self.routes.contains_key(&event.track)
             {
-                self.failure = Some(SessionPerformanceError::StaleObservation);
-                return Err(SessionPerformanceError::StaleObservation);
-            }
-            let event = obs.transition;
-            if event.performance_frame < self.binding.start_frame {
-                self.failure = Some(SessionPerformanceError::TimingDiscontinuity);
-                return Err(SessionPerformanceError::TimingDiscontinuity);
-            }
-            if self
-                .last_performance_frame
-                .is_some_and(|prev| event.performance_frame < prev)
-            {
-                self.failure = Some(SessionPerformanceError::TimingDiscontinuity);
-                return Err(SessionPerformanceError::TimingDiscontinuity);
-            }
-            if let Some(region) = self.binding.loop_region {
-                if self
-                    .last_loop_pass
-                    .is_some_and(|prev| event.loop_pass < prev)
-                {
-                    self.failure = Some(SessionPerformanceError::TimingDiscontinuity);
-                    return Err(SessionPerformanceError::TimingDiscontinuity);
-                }
-                if event.loop_pass > 0
-                    && (event.content_frame < region.start() || event.content_frame >= region.end())
-                {
-                    self.failure = Some(SessionPerformanceError::TimingDiscontinuity);
-                    return Err(SessionPerformanceError::TimingDiscontinuity);
-                }
-            } else {
-                // Linear mode: content frame must advance in lockstep with performance frame
-                // (no pre-first-event or mid-recording seek jumps).
-                if let (Some(prev_perf), Some(prev_content)) =
-                    (self.last_performance_frame, self.last_content_frame)
-                {
-                    let delta = event.performance_frame - prev_perf;
-                    if prev_content.checked_add(delta) != Some(event.content_frame) {
-                        self.failure = Some(SessionPerformanceError::TimingDiscontinuity);
-                        return Err(SessionPerformanceError::TimingDiscontinuity);
-                    }
-                } else if event.content_frame != event.performance_frame {
-                    self.failure = Some(SessionPerformanceError::TimingDiscontinuity);
-                    return Err(SessionPerformanceError::TimingDiscontinuity);
-                }
-            }
-            self.last_performance_frame = Some(event.performance_frame);
-            self.last_content_frame = Some(event.content_frame);
-            self.last_loop_pass = Some(event.loop_pass);
-
-            if !self.binding.tracks.contains(&event.track) {
                 continue;
             }
-            if self.events.len() >= MAX_SESSION_PERFORMANCE_EVENTS {
+            if event.performance_frame <= self.start.performance_frame {
+                self.routes.insert(event.track, event.target);
+            } else if self.content_at(event.performance_frame) != Some(event.content_frame) {
+                self.ended = true;
+            } else if self.events.len() == MAX_SESSION_PERFORMANCE_EVENTS {
                 self.overflowed = true;
-                return Err(SessionPerformanceError::Overflow);
+            } else {
+                if !self.events.iter().any(|other| other.track == event.track) {
+                    // The caller may have read its routes after this change.
+                    self.routes.insert(event.track, event.previous);
+                }
+                self.end = self.end.max(event.performance_frame);
+                self.events.push(event);
             }
-            self.events.push(event);
         }
-        Ok(())
     }
 
-    /// Cancel capture so a subsequent commit refuses without mutating the project.
-    pub fn cancel(&mut self) {
-        self.cancelled = true;
-    }
-
-    /// Freeze the finite recording interval `[start_frame, end_frame)`.
-    pub fn finish(&mut self, end_frame: u64) -> Result<(), SessionPerformanceError> {
-        if self.cancelled {
-            return Err(SessionPerformanceError::Cancelled);
-        }
+    /// Place the take on the timeline of the current project.
+    pub fn resolve(
+        &self,
+        project: &Project,
+    ) -> Result<SessionPerformanceTake, SessionPerformanceError> {
         if self.overflowed {
             return Err(SessionPerformanceError::Overflow);
         }
-        if let Some(error) = self.failure {
-            return Err(error);
+        if project.tempo_map() != &self.tempo {
+            return Err(SessionPerformanceError::TempoChanged);
         }
-        if self.finished_end_frame.is_some() {
-            return Err(SessionPerformanceError::AlreadyFinished);
-        }
-        if end_frame <= self.binding.start_frame {
-            return Err(SessionPerformanceError::TimingDiscontinuity);
-        }
-        if self
-            .last_performance_frame
-            .is_some_and(|last| end_frame < last)
-        {
-            return Err(SessionPerformanceError::TimingDiscontinuity);
-        }
-        self.finished_end_frame = Some(end_frame);
-        Ok(())
+        resolve(self, project)
     }
 }
