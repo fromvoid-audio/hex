@@ -1054,7 +1054,7 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
     // Audio-effect prefix before instrument remains refused.
     let Created::NativeSource(bad_source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "bad-audio-prefix".into(),
                 devices: vec![utility_state.clone(), sub_state.clone()],
                 instrument_index: 1,
@@ -1066,17 +1066,19 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
     };
     assert!(
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(bad_source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(bad_source),
+                }
+            ))
             .is_err()
     );
 
     // Valid pre-instrument MIDI processor prefix + Wavetable + post-instrument Utility.
     let Created::NativeSource(source_id) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "midi-prefix-source".into(),
                 devices: vec![pitch_state, sub_state, utility_state],
                 instrument_index: 1,
@@ -1087,10 +1089,12 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
         panic!("source");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source_id),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source_id),
+            },
+        ))
         .unwrap();
 
     let src = editor.project().native_source(source_id).unwrap();

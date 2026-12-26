@@ -233,10 +233,12 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
         panic!("contributor")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source_id),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source_id),
+            },
+        ))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
@@ -330,10 +332,12 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
         }
     }
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: None,
+            },
+        ))
         .unwrap();
     control
         .publish_with_policy_and_context_generation(
@@ -428,10 +432,12 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
         panic!("contributor")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor

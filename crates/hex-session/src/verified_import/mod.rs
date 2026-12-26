@@ -125,8 +125,6 @@ impl Session {
                 DeviceCommand::InsertInstrument { .. }
                 | DeviceCommand::LoadInstrument { .. }
                 | DeviceCommand::ReplaceTrackInstrument { .. }
-                | DeviceCommand::CreateNativeSource { .. }
-                | DeviceCommand::BindTrackSource { .. }
                 | DeviceCommand::ImportDeviceAssetIntoNewInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetForDeviceState { .. } => true,

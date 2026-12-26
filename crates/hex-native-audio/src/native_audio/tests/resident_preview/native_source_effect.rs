@@ -69,7 +69,7 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
     let instrument = track.instrument().unwrap().id();
     edit(
         &mut h,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
+        Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
             track: contributor,
             source: None,
         }),
@@ -90,7 +90,7 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
     for track in [receiver, contributor] {
         edit(
             &mut h,
-            Command::from(hex_project::DeviceCommand::BindTrackSource {
+            Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source_id),
             }),
@@ -341,7 +341,7 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
             DraftAbortReason, DraftOutcome, DraftReadLimits, DraftReader,
         };
         let rebind = || {
-            Command::from(hex_project::DeviceCommand::SetNativeSourceReceiver {
+            Command::from(hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source: source_id,
                 track: Some(contributor),
             })

@@ -214,7 +214,7 @@ fn replaces_retained_subtree_and_keeps_source_owner_and_unrelated_effect() {
     );
     let source = editor.project().track(track).unwrap().source_id().unwrap();
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: other,
             source: Some(source),
         }))

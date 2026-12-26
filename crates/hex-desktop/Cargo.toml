@@ -60,9 +60,9 @@ hex-stream = { path = "../hex-stream" }
 hex-audio = { path = "../hex-audio", features = ["stream-test-support"] }
 hex-session = { path = "../hex-session", features = ["recovery-checkpoint-test-support"] }
 hex-plugin-state = { path = "../hex-plugin-state" }
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
 hex-storage = { path = "../hex-storage" }
 hex-tuning = { path = "../hex-tuning" }
-hex-project = { path = "../hex-project" }
 allocation-counter = "=0.8.1"
 
 [lints]

@@ -214,10 +214,12 @@ fn shared_contributors_compile_only_the_receiver_and_unbound_tracks_compile_noth
         panic!("track")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: second,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: second,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let registry = hex_devices::native_instrument_registry().unwrap();
     let tuning = hex_lattice::TuningTable::default();
@@ -256,10 +258,12 @@ fn shared_contributors_compile_only_the_receiver_and_unbound_tracks_compile_noth
     assert_eq!(bytes, programs[0].values.storage_bytes().unwrap());
     for track in [first, second] {
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: None,
+                },
+            ))
             .unwrap();
     }
     assert!(
@@ -348,10 +352,12 @@ fn ordinary_construction_quote_counts_shared_receiving_program_once() {
                 panic!("track")
             };
             editor
-                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track: contributor,
-                    source: Some(source),
-                }))
+                .execute(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track: contributor,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             assert_eq!(
                 construction_bytes(editor.project(), None).unwrap(),
@@ -656,7 +662,7 @@ fn saved_level_routes_compose_with_authored_curves_and_keep_phase_at_live_handof
     );
     editor
         .execute_prepared(
-            Command::from(hex_project::DeviceCommand::BindTrackSource {
+            Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source_id),
             }),

@@ -35,6 +35,7 @@ name = "profile_stateful_tails"
 required-features = ["instrument-test-support"]
 
 [dev-dependencies]
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
 hex-devices = { path = "../hex-devices", features = ["test-support"] }
 hex-tuning = { path = "../hex-tuning" }
 hex-lattice = { path = "../hex-lattice", features = ["conformance"] }

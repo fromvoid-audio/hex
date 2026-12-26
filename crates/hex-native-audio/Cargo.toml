@@ -24,6 +24,7 @@ hex-session = { path = "../hex-session" }
 hex-stream = { path = "../hex-stream" }
 
 [dev-dependencies]
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
 allocation-counter = "=0.8.1"
 hex-audio = { path = "../hex-audio", features = ["stream-test-support"] }
 hex-devices = { path = "../hex-devices" }
@@ -31,7 +32,6 @@ hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
 hex-live-input = { path = "../hex-live-input" }
 hex-midi = { path = "../hex-midi" }
 hex-plugin-state = { path = "../hex-plugin-state" }
-hex-project = { path = "../hex-project" }
 hex-session = { path = "../hex-session", features = ["recovery-checkpoint-test-support"] }
 hex-storage = { path = "../hex-storage" }
 hex-tuning = { path = "../hex-tuning" }

@@ -830,8 +830,7 @@ impl BounceLock {
             | hex_project::DeviceCommand::ReplaceTrackDevice { track, .. }
             | hex_project::DeviceCommand::InsertMidiProcessor { track, .. }
             | hex_project::DeviceCommand::RemoveMidiProcessor { track }
-            | hex_project::DeviceCommand::ReplaceTrackMidiProcessor { track, .. }
-            | hex_project::DeviceCommand::BindTrackSource { track, .. } => Some(*track),
+            | hex_project::DeviceCommand::ReplaceTrackMidiProcessor { track, .. } => Some(*track),
             hex_project::DeviceCommand::MoveDevice { device, track, .. }
             | hex_project::DeviceCommand::MoveTrackDevice { device, track, .. } => {
                 if self.whole_tracks.contains(track) {

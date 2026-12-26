@@ -176,7 +176,7 @@ fn build_shared_drum_project(
     let instrument = build_instrument(asset);
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared-drum-rack".into(),
                 devices: vec![instrument],
                 instrument_index: 0,
@@ -217,10 +217,12 @@ fn build_shared_drum_project(
                 .unwrap();
         }
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     assert_eq!(editor.project().native_sources().len(), 1);

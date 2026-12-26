@@ -479,7 +479,7 @@ fn native_input_refuses_unsupported_foreign_and_source_owners() {
     }
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![
                     hex_project::test_instrument_state().unwrap(),

@@ -726,7 +726,7 @@ fn replacement_snapshot_counts_old_original_and_legacy_pcm_before_compiler_entry
 }
 
 #[test]
-fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_original_pcm_or_state() {
+fn removed_sampler_keeps_its_retained_source_through_save_and_reopen() {
     let files = Files::new(true);
     let saved = files.source.with_file_name("retained-source.hex");
     let service = Service::with_native_reservation(16000, 32, 1024, reservation()).unwrap();
@@ -744,17 +744,13 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
         .source_id()
         .unwrap();
     let definition = loaded.state.project.native_source(source).unwrap().clone();
-    let device = definition.instrument().id();
     let mut expected_definition = hex_project::NativeSourceSnapshot::from(&definition);
     expected_definition.receiver = None;
     let expected = export_pcm(&service, files.source.with_file_name("before.wav"));
     assert!(expected.iter().any(|f| *f != [0; 2]));
     let unlinked = edit(
         &service,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }),
+        Command::from(hex_project::DeviceCommand::RemoveInstrument { track }),
     );
     assert!(unlinked.error.is_none(), "{:?}", unlinked.error);
     assert_eq!(
@@ -801,96 +797,5 @@ fn retained_sampler_source_reopens_unassigned_and_rebinds_without_losing_origina
             .native_source(source)
             .map(hex_project::NativeSourceSnapshot::from),
         Some(expected_definition.clone())
-    );
-    let new_track = edit(
-        &service,
-        Command::from(hex_project::MidiCommand::AddMidiTrack {
-            name: "reuse".into(),
-        }),
-    );
-    let Some(Created::Track(new_track)) = new_track.created else {
-        panic!("new track")
-    };
-    let rebound = edit(
-        &service,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: new_track,
-            source: Some(source),
-        }),
-    );
-    assert!(rebound.error.is_none(), "{:?}", rebound.error);
-    expected_definition.receiver = Some(new_track.value());
-    assert_eq!(
-        rebound
-            .state
-            .project
-            .native_source(source)
-            .map(hex_project::NativeSourceSnapshot::from),
-        Some(expected_definition.clone())
-    );
-    assert_eq!(
-        rebound
-            .state
-            .project
-            .track(new_track)
-            .unwrap()
-            .instrument()
-            .unwrap()
-            .id(),
-        device
-    );
-    assert!(
-        rebound
-            .state
-            .project
-            .track(new_track)
-            .unwrap()
-            .devices()
-            .is_empty()
-    );
-    let placed = edit(
-        &service,
-        Command::from(hex_project::MidiCommand::PlaceMidiClip {
-            track: new_track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }),
-    );
-    let Some(Created::Clip(clip)) = placed.created else {
-        panic!("clip")
-    };
-    assert!(
-        edit(
-            &service,
-            Command::from(hex_project::MidiCommand::AddMidiNote {
-                clip,
-                start: hex_project::BeatTime::ZERO,
-                duration: hex_project::BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 127
-            })
-        )
-        .error
-        .is_none()
-    );
-    assert_eq!(
-        export_pcm(&service, files.source.with_file_name("reused.wav")),
-        expected
-    );
-    service
-        .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(source),
-        )))
-        .unwrap();
-    let refused = event(&service);
-    assert!(refused.error.is_some(), "bound source removal must refuse");
-    assert_eq!(
-        refused
-            .state
-            .project
-            .native_source(source)
-            .map(hex_project::NativeSourceSnapshot::from),
-        Some(expected_definition)
     );
 }

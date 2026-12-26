@@ -7,7 +7,7 @@ fn shared_fixture() -> (Fixture, SourceId, [ClipId; 2]) {
     let Created::NativeSource(source) = f
         .editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![InstrumentDefinition.default_state().unwrap()],
                 instrument_index: 0,
@@ -20,10 +20,12 @@ fn shared_fixture() -> (Fixture, SourceId, [ClipId; 2]) {
     let mut clips = Vec::new();
     for (index, track) in f.tracks.iter().copied().enumerate() {
         f.editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = f
             .editor
@@ -77,7 +79,7 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
     .unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![state],
                 instrument_index: 0,
@@ -98,10 +100,12 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
             panic!("track")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
             .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -127,7 +131,7 @@ fn shared_analytic_receiver_compensation_preserves_mixed_routes_and_loop_partiti
     }
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(tracks[1]),
             },
@@ -250,7 +254,7 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let Created::NativeSource(source) = editor
             .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: "shared".into(),
                     devices: vec![state],
                     instrument_index: 0,
@@ -271,10 +275,12 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
                 panic!("track")
             };
             editor
-                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track,
-                    source: Some(source),
-                }))
+                .execute(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             editor
                 .execute(Command::from(hex_project::TrackCommand::Gain {
@@ -312,7 +318,7 @@ fn shared_source_main_only_latency_preserves_receiver_mix_and_partitions() {
         }
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(tracks[1]),
                 },
@@ -432,7 +438,7 @@ fn receiver_none_preserves_authored_midi_without_any_generator() {
     let (mut f, source, _) = shared_fixture();
     f.editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -467,7 +473,7 @@ fn history_mapping_refuses_a_removed_latent_generator() {
     assert!(bound.pre_main_history_maps_from(bound));
     f.editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },

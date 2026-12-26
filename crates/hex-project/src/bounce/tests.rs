@@ -158,7 +158,7 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
         panic!("peer")
     };
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: peer,
             source: Some(source),
         }))
@@ -253,7 +253,7 @@ fn retained_receiver_adoption_keeps_source_devices_and_peer_while_replacing_mate
     // Re-bouncing a retained path must not remove its devices just because
     // its last peer was subsequently unlinked.
     candidate
-        .apply(Command::from(crate::DeviceCommand::BindTrackSource {
+        .apply(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: peer,
             source: None,
         }))
@@ -325,7 +325,7 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
         panic!("peer")
     };
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: peer,
             source: Some(source),
         }))
@@ -411,7 +411,7 @@ fn whole_track_shared_receiver_bounce_preserves_retained_source_path_and_contrib
     // Reassigning receiver to `peer` succeeds and clears `retained_source_path` on `receiver`.
     editor
         .execute(Command::from(
-            crate::DeviceCommand::SetNativeSourceReceiver {
+            crate::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(peer),
             },
@@ -1603,7 +1603,7 @@ fn shared_source_multi_track_bounce_clears_receiver_when_peer_only_has_deactivat
         panic!("peer")
     };
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: peer,
             source: Some(source),
         }))

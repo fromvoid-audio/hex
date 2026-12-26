@@ -620,10 +620,12 @@ fn shared_chase_and_handoff(limiter: Option<bool>, handoff_frames: &[usize]) {
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
             .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

@@ -910,7 +910,7 @@ mod tests {
         };
         muted_editor
             .execute(hex_project::Command::from(
-                hex_project::DeviceCommand::BindTrackSource {
+                hex_project::LinkedSourceEdit::BindTrackSource {
                     track: contributor,
                     source: Some(track2_source),
                 },

@@ -19,6 +19,9 @@ hex-lattice-contract = { path = "../hex-lattice-contract" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "raw_value"] }
 
+[dev-dependencies]
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.190"
 

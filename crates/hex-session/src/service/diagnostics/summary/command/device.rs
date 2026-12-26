@@ -10,25 +10,7 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
             description.nested("creation", command(initialization.command()));
             description
         }
-        DeviceCommand::CreateNativeSource {
-            name,
-            devices,
-            instrument_index,
-        } => {
-            describe!("create_native_source"; ["name_redacted_bytes" => name.len(), "devices_count" => devices.len(), "instrument_index" => instrument_index]; omitted="")
-        }
-        DeviceCommand::BindTrackSource { track, source } => {
-            describe!("bind_track_source"; ["track" => track.value(), "source" => source.map(|id| id.value())]; omitted="")
-        }
-        DeviceCommand::SetNativeSourceReceiver { source, track } => {
-            describe!("set_native_source_receiver"; ["source" => source.value(), "track" => track.map(|id| id.value())]; omitted="")
-        }
-        DeviceCommand::RenameNativeSource { source, name } => {
-            describe!("rename_native_source"; ["source" => source.value(), "name_redacted_bytes" => name.len()]; omitted="")
-        }
-        DeviceCommand::RemoveNativeSource(value0) => {
-            describe!("remove_native_source"; ["value0" => value0.value()]; omitted="")
-        }
+        DeviceCommand::LinkedSource(_) => describe!("linked_source"; []; omitted="edit"),
         DeviceCommand::InsertMainDevice { before, state } => {
             describe!("insert_main_device"; ["before" => before.map(|id| id.value()), "state_type" => state.type_id().as_str(), "state_state_version" => state.state_version(), "state_payload_bytes" => state.payload().len()]; omitted="")
         }

@@ -563,7 +563,7 @@ fn isolated_clip_source_omits_unrelated_retained_source_media_without_changing_l
         .unwrap();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "unassigned".into(),
                 devices: vec![state],
                 instrument_index: 0,
@@ -670,14 +670,16 @@ fn shared_contributor_conversion_renders_its_notes_without_moving_the_receiver()
         panic!("receiver")
     };
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: other,
-            source: Some(source),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: other,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     session
         .command(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(other),
             },

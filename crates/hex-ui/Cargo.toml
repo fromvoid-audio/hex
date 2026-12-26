@@ -80,6 +80,7 @@ serde_json = "=1.0.151"
 image = { version = "=0.25.9", default-features = false }
 
 [dev-dependencies]
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
 hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
 # Complete control-side EQ upgrade project save/reopen fixture only.
 hex-ui-model = { path = "../hex-ui-model", features = ["test-support"] }

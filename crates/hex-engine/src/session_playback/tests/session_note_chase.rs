@@ -278,14 +278,16 @@ fn selected_session_off_uses_the_midi_root_policy_in_a_shared_native_receiver() 
             panic!("receiver");
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: receiver,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: receiver,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(receiver),
                 },

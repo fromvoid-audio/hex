@@ -924,7 +924,7 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
     let device_type = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
     let base = hex_engine::default_native_device_state(device_type).unwrap();
     let created = edit(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "shared".into(),
             devices: vec![hex_project::test_instrument_state().unwrap(), base.clone()],
             instrument_index: 0,
@@ -944,14 +944,18 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
         &created.state.project,
         device
     ));
-    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: receiver,
-        source: Some(source),
-    }));
-    let bound = edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: contributor,
-        source: Some(source),
-    }));
+    edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: receiver,
+            source: Some(source),
+        },
+    ));
+    let bound = edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: contributor,
+            source: Some(source),
+        },
+    ));
     assert!(hex_engine::project_device_host_gain_modulation_supported(
         &bound.state.project,
         device

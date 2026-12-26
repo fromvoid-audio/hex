@@ -75,7 +75,7 @@ fn build_shared_source_project(
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared-rack".into(),
                 devices: vec![source_instrument],
                 instrument_index: 0,
@@ -116,10 +116,12 @@ fn build_shared_source_project(
                 .unwrap();
         }
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     // Single retained native source shared by two contributor tracks; track_a is the single receiver.
