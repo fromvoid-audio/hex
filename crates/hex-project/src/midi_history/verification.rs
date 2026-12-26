@@ -254,7 +254,6 @@ pub(super) fn birth_source(
     id: ClipId,
     copied: Option<ClipId>,
     length: BeatTime,
-    looping: bool,
 ) -> bool {
     if let Some(original) = copied.and_then(|id| project.midi_clip(id)) {
         name == original.name()
@@ -287,7 +286,6 @@ pub(super) fn birth_source(
             && source.source_start == BeatTime::ZERO
             && source.loop_start == BeatTime::ZERO
             && source.loop_end == length
-            && source.looping == looping
             && source.one_shot_boundary == crate::MidiOneShotBoundary::SourceEnd
     }
 }

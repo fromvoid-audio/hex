@@ -95,7 +95,7 @@ mod tests {
             editor.execute(command).unwrap();
             assert_eq!(console_clip_loops(editor.project(), clip), Some(expected));
         }
-        editor.undo().unwrap();
+        assert!(editor.undo());
         assert_eq!(console_clip_loops(editor.project(), clip), Some(!first));
     }
 
@@ -137,13 +137,10 @@ mod tests {
             panic!("clip")
         };
         let command = toggle_command(editor.project(), clip).unwrap().unwrap();
-        assert_eq!(
-            command,
-            Command::from(ClipCommand::SetSessionAudioClipLoop {
-                clip,
-                loop_range: Some(SessionAudioLoop::new(100, 900).unwrap()),
-            })
-        );
+        editor.execute(command).unwrap();
+        let audio = editor.project().session_audio_clip(clip).unwrap();
+        assert_eq!(audio.loop_range(), SessionAudioLoop::new(100, 900).ok());
+        assert!(editor.undo());
         switches_both_ways(&mut editor, clip, false);
     }
 }

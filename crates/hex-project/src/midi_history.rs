@@ -605,8 +605,8 @@ impl MidiHistoryEffect {
                                         clip,
                                         copied,
                                         length,
-                                        false,
                                     )
+                                    && (copied.is_some() || !c.source.looping)
                             })
                     }
                     Kind::ArrangeDeath { track, clip } => {
@@ -623,7 +623,7 @@ impl MidiHistoryEffect {
                         length,
                     } => {
                         source.session_cell(track, scene).is_none()
-                            && matches!(target.session_cell(track,scene), Some(SessionCellContent::Midi(c)) if c.id == clip && birth_volume(source,copied,&c.volume) && birth_source(source,&c.name,c.flavor,&c.source,clip,copied,length,true))
+                            && matches!(target.session_cell(track,scene), Some(SessionCellContent::Midi(c)) if c.id == clip && birth_volume(source,copied,&c.volume) && birth_source(source,&c.name,c.flavor,&c.source,clip,copied,length) && (copied.is_some() || c.source.looping))
                     }
                     Kind::ConsoleDeath { track, scene, clip } => {
                         matches!(source.session_cell(track,scene),Some(SessionCellContent::Midi(c)) if c.id == clip)
