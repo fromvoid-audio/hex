@@ -482,6 +482,19 @@ fn decode_preview_source(
     output_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<(PreviewPcm, Option<SourceFileIdentity>), PreviewFailure> {
+    if super::LibraryItemKind::from_path(path).is_some() {
+        let identity = SourceFileIdentity::observe(path).map_err(PreviewFailure::from_import)?;
+        let (rate, frames) = hex_storage::library_item::preview(path)
+            .map_err(|e| PreviewFailure::Failed(e.to_string()))?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(PreviewFailure::Cancelled);
+        }
+        if SourceFileIdentity::observe(path).map_err(PreviewFailure::from_import)? != identity {
+            return Err(PreviewFailure::SourceChanged);
+        }
+        let audio = Audio::new(rate, frames).map_err(|e| PreviewFailure::Failed(e.to_string()))?;
+        return Ok((PreviewPcm::Decoded(audio), identity));
+    }
     // This probe reads only the header. A failed probe takes the resident path.
     let probe = hex_media::WavFrameReader::open(
         path,

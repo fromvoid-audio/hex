@@ -699,6 +699,14 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("bounce_arrangement"; ["project_generation" => project_generation, "revision" => revision, "in_place" => in_place, "adoption" => adoption]; omitted="target,control")
         }
+        Request::SaveLibraryItem {
+            project_generation,
+            revision,
+            track,
+            ..
+        } => {
+            describe!("save_library_item"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value()]; omitted="clip,directory,control")
+        }
         Request::CollectBouncedSamples {
             project_generation,
             revision,
