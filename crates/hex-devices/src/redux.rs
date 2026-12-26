@@ -1,5 +1,5 @@
-//! Original stereo digital sample-rate reducer and bitcrusher (`hex.redux`) for
-//! the registered native host (`#2685`).
+//! Crush reduces sample rate and bit depth in stereo.
+//! Its saved type ID is `hex.redux` (`#2685`).
 //!
 //! # Signal Path
 //! 1. Optional pre-filter anti-aliasing 2nd-order Butterworth low-pass tracking

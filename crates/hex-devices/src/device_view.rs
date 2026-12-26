@@ -795,6 +795,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalog_and_saved_effects_use_the_same_display_names() {
+        // Version-one payloads in saved parameter order, independent of today's defaults.
+        let crusher = [
+            12_000.0_f32.to_bits(),
+            0.25_f32.to_bits(),
+            8.0_f32.to_bits(),
+            0.5_f32.to_bits(),
+            1,
+            0,
+            0.75_f32.to_bits(),
+        ];
+        let delay = [
+            1,
+            2_000.0_f32.to_bits(),
+            1.0_f32.to_bits(),
+            0.25_f32.to_bits(),
+        ];
+        let catalog = native_device_catalog().unwrap();
+        for (id, name, words, last_value) in [
+            ("hex.redux", "crush", crusher.as_slice(), 0.75),
+            ("hex.erosion", "fray", delay.as_slice(), 0.25),
+        ] {
+            let type_id = DeviceTypeId::from_static(id);
+            let payload = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            let state = NativeDeviceState::new(type_id, 1, payload).unwrap();
+            let entry = catalog.iter().find(|item| item.type_id == type_id).unwrap();
+            assert_eq!(entry.name, name);
+            let view = native_device_view(&state).unwrap();
+            assert_eq!(view.type_id, type_id);
+            assert_eq!(view.name, name);
+            assert_eq!(view.parameters.len(), words.len());
+            assert_eq!(
+                view.parameters.last().unwrap().value,
+                ParameterValue::Float(last_value)
+            );
+        }
+    }
+
+    #[test]
     fn fresh_sampler_plays_the_whole_hit() {
         use crate::sampler::{
             GateMode,
