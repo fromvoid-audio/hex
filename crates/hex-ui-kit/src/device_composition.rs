@@ -188,6 +188,7 @@ pub fn utility(
 
 pub fn utility_row() -> Div {
     device_layout(DeviceLayout::Row)
+        .gap(px(2.0))
         .w(px(130.0))
         .h(px(14.0))
         .flex_shrink_0()
