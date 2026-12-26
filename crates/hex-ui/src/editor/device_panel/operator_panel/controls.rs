@@ -1,4 +1,4 @@
-//! Shared Operator panel control builders, value lookups, and waveform helpers.
+//! Shared Vector panel control builders, value lookups, and waveform helpers.
 use super::*;
 
 pub(super) const FIELD_WIDTH: f32 = 46.0;
@@ -92,7 +92,7 @@ pub(super) fn detail_field(
         )
 }
 
-/// Bound Operator device context shared across compact and shell parameter builders.
+/// Bound Vector device context shared across compact and shell parameter builders.
 #[derive(Clone, Copy)]
 pub(super) struct OperatorBinding<'a> {
     pub(super) device: DeviceId,

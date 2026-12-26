@@ -1,8 +1,8 @@
-//! Create a saved Operator arrangement for listening to held-note enable edits.
+//! Create a saved Vector arrangement for listening to held-note enable edits.
 //!
 //! Run with `cargo run -p hex-session --example operator_enable_fixture -- analytic ./operator-analytic.hex`.
 //! The MIDI arrangement holds pitch 48 for 30 seconds, then leaves the three-second
-//! Operator release and additional silence inside the clip.
+//! Vector release and additional silence inside the clip.
 use hex_devices::SineTable;
 use hex_engine::{NativeDeviceClass, PreparedRevision};
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
@@ -217,7 +217,7 @@ mod tests {
             playback.render(&mut output[..count])?;
             for (offset, sample) in output[..count].iter().enumerate() {
                 if sample.iter().any(|channel| !channel.is_finite()) {
-                    return Err("Operator fixture rendered a non-finite sample".into());
+                    return Err("Vector fixture rendered a non-finite sample".into());
                 }
                 let at = frame + offset;
                 let window = if (GATE_START..GATE_END).contains(&at) {

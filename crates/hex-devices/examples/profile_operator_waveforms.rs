@@ -1,4 +1,4 @@
-//! Headless profile for the bounded Operator waveform table path.
+//! Headless profile for the bounded Vector waveform table path.
 use hex_devices::{
     SineTable,
     fm::{Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm, Routing},
@@ -127,10 +127,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for block in 0..2100 {
         let age = block * 128;
         if sine_render(age) != sine_waveforms_render(age) {
-            return Err("sine selector changed exact Operator PCM".into());
+            return Err("sine selector changed exact Vector PCM".into());
         }
         if mixed_render(age) != mixed_standalone_render(age) {
-            return Err("mixed compact Operator PCM differs from standalone".into());
+            return Err("mixed compact Vector PCM differs from standalone".into());
         }
     }
     println!(

@@ -1,4 +1,4 @@
-//! Standalone rendered Operator focus traversal with a real Session.
+//! Standalone rendered Vector focus traversal with a real Session.
 use gpui::TestAppContext;
 
 #[gpui::test]

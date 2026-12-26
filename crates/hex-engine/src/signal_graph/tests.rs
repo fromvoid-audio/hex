@@ -3380,7 +3380,7 @@ fn track_exclusive_output_routing_no_doubled_dry_and_sends_only_pcm_oracle() {
 fn input_monitoring_in_auto_off_transition_matrix_pcm_oracle() {
     use hex_project::InputMonitoring;
 
-    // Pure Live 12 §17.1 truth table across all 12 combinations.
+    // Check all 12 combinations of monitoring mode, record arm and clip playback.
     for armed in [false, true] {
         for clip_playing in [false, true] {
             assert!(crate::monitoring_passes_input(

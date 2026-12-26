@@ -1,4 +1,4 @@
-//! Public parameter IDs and field enumerations for Operator.
+//! Public parameter IDs and field enumerations for Vector.
 pub use super::automation::{FILTER_FREQUENCY, FILTER_MORPH, FILTER_RESONANCE};
 pub use super::core_parameters::{
     carrier, modulation, oscillator_level, oscillator_phase, oscillator_ratio,
@@ -32,7 +32,7 @@ pub enum EnvelopeField {
     Release,
 }
 
-/// Operator numbers are one-based. Zero denotes an invalid endpoint.
+/// FM operator numbers are one-based. Zero denotes an invalid endpoint.
 pub const fn envelope(operator: u32, field: EnvelopeField) -> ParameterId {
     if operator == 0 || operator > 4 {
         return ParameterId::from_static(0);
@@ -40,7 +40,7 @@ pub const fn envelope(operator: u32, field: EnvelopeField) -> ParameterId {
     ParameterId::from_static(33 + (operator - 1) * 6 + field as u32)
 }
 
-/// Operator numbers are one-based. Zero denotes an invalid endpoint.
+/// FM operator numbers are one-based. Zero denotes an invalid endpoint.
 pub const fn waveform(operator: u32) -> ParameterId {
     if operator == 0 || operator > 4 {
         return ParameterId::from_static(0);
@@ -58,14 +58,14 @@ pub const fn fixed_multiplier(operator: u32) -> ParameterId {
     tuning_parameter(operator, 2)
 }
 
-/// Operator numbers are one-based. Zero denotes an invalid endpoint.
+/// FM operator numbers are one-based. Zero denotes an invalid endpoint.
 pub const fn amplitude_velocity(operator: u32) -> ParameterId {
     if operator == 0 || operator > 4 {
         return ParameterId::from_static(0);
     }
     ParameterId::from_static(73 + operator)
 }
-/// Operator numbers are one-based. Zero denotes an invalid endpoint.
+/// FM operator numbers are one-based. Zero denotes an invalid endpoint.
 pub const fn feedback(operator: u32) -> ParameterId {
     if operator == 0 || operator > 4 {
         return ParameterId::from_static(0);
