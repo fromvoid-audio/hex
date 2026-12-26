@@ -295,6 +295,10 @@ impl PreparedSessionInventory {
     }
 
     /// Sparse stored cells in canonical project order; absent keys remain empty.
+    /// The track and content of one cell, copied so the callback keeps no borrow.
+    pub(crate) fn cell_route(&self, index: usize) -> Option<(TrackId, PreparedSessionCellContent)> {
+        self.cells.get(index).map(|cell| (cell.track, cell.content))
+    }
     pub fn cells(&self) -> &[PreparedSessionCell] {
         &self.cells
     }

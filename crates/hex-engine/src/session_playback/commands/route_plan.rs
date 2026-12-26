@@ -169,16 +169,16 @@ impl SessionPlayback {
                 .session()
                 .scene_cell_index(scene_position)
                 .ok_or(SessionPlaybackError::UnknownScene)?;
-            let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
+            let Some((cell_track, content)) = self.revision.session().cell_route(cell_index) else {
                 return Err(SessionPlaybackError::UnknownScene);
             };
             if group
                 .and_then(|group| self.revision.session().tracks_inside(group))
-                .is_some_and(|inside| inside.iter().all(|track| track.id != cell.track))
+                .is_some_and(|inside| inside.iter().all(|track| track.id != cell_track))
             {
                 continue;
             }
-            let target = match cell.content {
+            let target = match content {
                 crate::PreparedSessionCellContent::Stop => RouteTarget::Silence,
                 crate::PreparedSessionCellContent::Midi(clip) => {
                     let prepared = crate::session_inventory::EffectiveSessionMidi::new(
@@ -187,7 +187,7 @@ impl SessionPlayback {
                     )
                     .midi_clip(clip)
                     .ok_or(SessionPlaybackError::UnknownClip)?;
-                    if prepared.track != cell.track {
+                    if prepared.track != cell_track {
                         return Err(SessionPlaybackError::ClipTrackMismatch);
                     }
                     RouteTarget::Session(clip)
@@ -198,7 +198,7 @@ impl SessionPlayback {
                         .session()
                         .audio_clip(clip)
                         .ok_or(SessionPlaybackError::UnknownClip)?;
-                    if prepared.track != cell.track {
+                    if prepared.track != cell_track {
                         return Err(SessionPlaybackError::ClipTrackMismatch);
                     }
                     RouteTarget::Session(clip)
@@ -211,11 +211,11 @@ impl SessionPlayback {
                 .route_state
                 .routes
                 .get(position)
-                .is_some_and(|route| route.id == cell.track)
+                .is_some_and(|route| route.id == cell_track)
             {
                 position
             } else {
-                self.route_index(cell.track)?
+                self.route_index(cell_track)?
             };
             self.set_route(index, target, Some(scene), moment, None, note_chase)?;
         }
