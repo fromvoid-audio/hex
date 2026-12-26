@@ -1381,7 +1381,7 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
         .unwrap();
     let Created::NativeSource(source) = session
         .command(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "retained".into(),
                 devices: vec![state],
                 instrument_index: 0,
@@ -1424,7 +1424,7 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
     );
     reopened
         .command(Command::from(
-            hex_project::DeviceCommand::RenameNativeSource {
+            hex_project::LinkedSourceEdit::RenameNativeSource {
                 source,
                 name: "renamed".into(),
             },
@@ -1439,7 +1439,7 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
     );
     reopened
         .command(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(source),
+            hex_project::LinkedSourceEdit::RemoveNativeSource(source),
         ))
         .unwrap();
     assert!(reopened.project().native_source(source).is_none());
@@ -1584,10 +1584,12 @@ fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_u
         .unwrap()
         .receiver = None;
     reopened
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ))
         .unwrap();
     assert_eq!(
         reopened.project().snapshot().native_sources,

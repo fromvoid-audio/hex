@@ -359,10 +359,12 @@ fn section_duplicate_undo_restores_prefix_without_chasing_a_past_gate() {
                         panic!("peer")
                     };
                     editor
-                        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                            track: peer,
-                            source: Some(source),
-                        }))
+                        .execute(Command::from(
+                            hex_project::LinkedSourceEdit::BindTrackSource {
+                                track: peer,
+                                source: Some(source),
+                            },
+                        ))
                         .unwrap();
                     let Created::Clip(clip) = editor
                         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

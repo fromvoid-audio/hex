@@ -174,10 +174,12 @@ fn streamed_retained_restart_under_live_fence_keeps_audio_and_cursor() {
         panic!("peer track")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let original = editor.project().clone();
     let mut snapshot = original.snapshot();
@@ -2070,10 +2072,12 @@ fn pending_replacement_case(
             panic!("peer")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: peer,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: peer,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         Some(receiver)
     } else {

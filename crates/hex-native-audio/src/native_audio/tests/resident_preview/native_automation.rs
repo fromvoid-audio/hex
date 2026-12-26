@@ -69,10 +69,12 @@ fn verify_native_vector_take(with_source_effect: bool) {
             applied = h.applied(applied).0;
             event
         };
-        edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }));
+        edit(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ));
         let utility = hex_engine::default_native_device_state(
             hex_engine::DeviceTypeId::from_static("hex.utility"),
         )
@@ -91,14 +93,18 @@ fn verify_native_vector_take(with_source_effect: bool) {
                 state: utility,
             },
         ));
-        edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: receiver,
-            source: Some(source_id),
-        }));
-        let bound = edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source_id),
-        }));
+        edit(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: receiver,
+                source: Some(source_id),
+            },
+        ));
+        let bound = edit(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source_id),
+            },
+        ));
         assert_eq!(
             bound
                 .state

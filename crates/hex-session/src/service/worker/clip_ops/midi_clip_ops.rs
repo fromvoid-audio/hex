@@ -445,11 +445,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
-        Request::Edit(command)
-            if ctx.meta.private_sampler
-                || matches!(command.as_device(), Some(hex_project::DeviceCommand::BindTrackSource { source: Some(source), .. }) if ctx.worker.doc.session.project().native_source(*source).is_some_and(|definition|
-                    hex_engine::native_device_resources::requires_private_sampler_state(definition.instrument().state()))) =>
-        {
+        Request::Edit(command) if ctx.meta.private_sampler => {
             let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                 hex_engine::native_device_resources::ControlSamplerSelection {
                     sources: ctx.worker.media.current_sources.as_ref(),

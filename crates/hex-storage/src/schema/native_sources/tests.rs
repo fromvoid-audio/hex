@@ -16,7 +16,7 @@ fn larger_unbound_vst3_instrument_round_trips_without_group_mutes() {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "unbound instrument".into(),
                 devices: vec![state.clone()],
                 instrument_index: 0,
@@ -83,7 +83,7 @@ fn fixture() -> Project {
     };
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "Preserved Source".into(),
                 devices: vec![instrument.clone(), instrument.clone()],
                 instrument_index: 1,
@@ -758,7 +758,7 @@ fn saved_unassigned_source_reopens_without_history_and_failed_publication_preser
     let source = editor.project().native_sources()[0].id();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::RenameNativeSource {
+            hex_project::LinkedSourceEdit::RenameNativeSource {
                 source,
                 name: "Changed".into(),
             },
@@ -779,14 +779,16 @@ fn saved_unassigned_source_reopens_without_history_and_failed_publication_preser
     let second = editor.project().tracks()[1].id();
     let shared = editor.project().track(first).unwrap().source_id().unwrap();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: second,
-            source: Some(shared),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: second,
+                source: Some(shared),
+            },
+        ))
         .unwrap();
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source: shared,
                 track: Some(second),
             },

@@ -263,7 +263,7 @@ mod tests {
         let track = add_track("one");
         let other = add_track("two");
         let Created::NativeSource(source) = editor
-            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![state.clone()],
                 instrument_index: 0,
@@ -314,7 +314,7 @@ mod tests {
         });
         for owner in [track, other] {
             editor
-                .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+                .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                     track: owner,
                     source: Some(source),
                 }))
@@ -366,7 +366,7 @@ mod tests {
             DeviceOwner::Source(source)
         );
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track: other,
                 source: None,
             }))
@@ -523,7 +523,7 @@ mod tests {
             tracks.push(track);
         }
         let Created::NativeSource(shared) = editor
-            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![state.clone()],
                 instrument_index: 0,
@@ -534,7 +534,7 @@ mod tests {
         };
         for &track in &tracks {
             editor
-                .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+                .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                     track,
                     source: Some(shared),
                 }))
@@ -569,7 +569,7 @@ mod tests {
             }))
             .unwrap();
         let Created::NativeSource(unbound) = editor
-            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: "unbound chain".into(),
                 devices: vec![state.clone(), state.clone(), state],
                 instrument_index: 1,

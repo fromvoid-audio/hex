@@ -276,10 +276,12 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
             .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -493,7 +495,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         );
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(contributor),
                 },
@@ -513,7 +515,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         assert!(moved.lease_on_control(contributor).unwrap().is_some());
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: None,
                 },

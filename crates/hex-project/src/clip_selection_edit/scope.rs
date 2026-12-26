@@ -312,11 +312,7 @@ impl Command {
             },
             Self::Device(c) => match c.as_ref() {
                 DeviceCommand::InitializeDevice(_)
-                | DeviceCommand::CreateNativeSource { .. }
-                | DeviceCommand::BindTrackSource { .. }
-                | DeviceCommand::SetNativeSourceReceiver { .. }
-                | DeviceCommand::RenameNativeSource { .. }
-                | DeviceCommand::RemoveNativeSource(_)
+                | DeviceCommand::LinkedSource(_)
                 | DeviceCommand::InsertMainDevice { .. }
                 | DeviceCommand::ReplaceMainDevice { .. }
                 | DeviceCommand::MoveMainDevice { .. }

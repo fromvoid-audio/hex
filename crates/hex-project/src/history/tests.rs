@@ -254,7 +254,7 @@ mod retained_source_batch_tests {
             panic!("track")
         };
         let Created::NativeSource(source) = editor
-            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![crate::test_instrument_state().unwrap()],
                 instrument_index: 0,
@@ -264,7 +264,7 @@ mod retained_source_batch_tests {
             panic!("source")
         };
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track: receiver,
                 source: Some(source),
             }))
@@ -307,7 +307,7 @@ mod retained_source_batch_tests {
                     Command::from(crate::TrackCommand::AddTrack {
                         name: "temporary".into(),
                     }),
-                    Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
+                    Command::from(crate::LinkedSourceEdit::SetNativeSourceReceiver {
                         source,
                         track: Some(unbound),
                     }),
@@ -325,12 +325,12 @@ mod retained_source_batch_tests {
 
             // Unlinking or clearing a retained receiver succeeds and clears retained_source_path.
             let command = if unlink {
-                Command::from(crate::DeviceCommand::BindTrackSource {
+                Command::from(crate::LinkedSourceEdit::BindTrackSource {
                     track: receiver,
                     source: None,
                 })
             } else {
-                Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
+                Command::from(crate::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: None,
                 })
@@ -375,11 +375,11 @@ mod retained_source_batch_tests {
             editor
                 .execute_many_prepared(
                     vec![
-                        Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
+                        Command::from(crate::LinkedSourceEdit::SetNativeSourceReceiver {
                             source,
                             track: None,
                         }),
-                        Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
+                        Command::from(crate::LinkedSourceEdit::SetNativeSourceReceiver {
                             source,
                             track: Some(receiver),
                         }),
@@ -409,7 +409,7 @@ mod retained_source_batch_tests {
             panic!("peer")
         };
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track: peer,
                 source: Some(source),
             }))

@@ -30,10 +30,12 @@ fn source_effect_fixture() -> (Editor, hex_project::DeviceId) {
     let source = owner.source_id().unwrap();
     let instrument = owner.instrument().unwrap().id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ))
         .unwrap();
     let Created::Device(device) = editor
         .execute(Command::from(
@@ -47,10 +49,12 @@ fn source_effect_fixture() -> (Editor, hex_project::DeviceId) {
         panic!("source effect");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

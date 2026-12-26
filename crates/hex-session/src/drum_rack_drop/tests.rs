@@ -82,7 +82,7 @@ fn build_shared_drum_rack_session() -> (
     let Created::NativeSource(source) = session
         .editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "drum-rack".into(),
                 devices: vec![empty_rack],
                 instrument_index: 0,
@@ -127,10 +127,12 @@ fn build_shared_drum_rack_session() -> (
         }
         session
             .editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
     }
     let device = session

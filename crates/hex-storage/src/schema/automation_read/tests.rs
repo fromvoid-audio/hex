@@ -51,10 +51,12 @@ fn fixture() -> Project {
     else {
         panic!("alias")
     };
-    e.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: alias,
-        source: Some(source),
-    }))
+    e.execute(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: alias,
+            source: Some(source),
+        },
+    ))
     .unwrap();
     let Created::Device(main) = e
         .execute(Command::from(

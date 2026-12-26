@@ -13,7 +13,7 @@ mod default_tests {
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::NativeSource(source) = editor
             .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: "source".into(),
                     devices: vec![hex_project::test_instrument_state().unwrap(); 2],
                     instrument_index: 0,

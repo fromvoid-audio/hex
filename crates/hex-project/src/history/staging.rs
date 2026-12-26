@@ -22,32 +22,51 @@ impl Project {
         for mut command in commands {
             let alias_plan = crate::clip_alias_edit::Plan::capture(&candidate, &mut command)?;
             results.push(candidate.apply(command)?);
-            candidate.prune_deleted_sidechains();
-            candidate.prune_deleted_device_output_routes();
-            candidate.prune_invalid_midi_routes();
-            candidate.prune_invalid_modulation_routes();
+            candidate.prune_unreachable_routes();
             alias_changed |= alias_plan.finish(&mut candidate)?;
         }
         if alias_changed {
             candidate.validate_aliases()?;
         }
-        candidate.sync_edited_scene_cells(self)?;
-        candidate.sync_auto_first_section()?;
-        candidate.sync_group_instruments()?;
-        candidate.sync_combined_automation()?;
-        candidate.validate_serial_units()?;
-        candidate.validate_source_bindings()?;
-        candidate.validate_track_hierarchy()?;
-        candidate.validate_changed_midi_occupancy(self)?;
-        candidate.validate_changed_arrangement_occupancy(self)?;
-        candidate.validate_changed_retained_audio_roots(self)?;
-        candidate.validate_device_asset_references()?;
-        candidate.validate_reference_track()?;
-        candidate.validate_device_automation()?;
-        candidate.validate_device_modulation()?;
-        candidate.validate_changed_midi_volumes(self)?;
-        candidate.validate_playable_routes()?;
+        candidate.settle(self)?;
         Ok((candidate, results))
+    }
+
+    /// This project without a retained instrument that no track plays.
+    pub fn without_unplayed_source(&self, source: crate::SourceId) -> Result<Project, Invalid> {
+        let mut candidate = self.clone();
+        candidate.discard_unplayed_source(source)?;
+        candidate.prune_unreachable_routes();
+        candidate.settle(self)?;
+        Ok(candidate)
+    }
+
+    fn prune_unreachable_routes(&mut self) {
+        self.prune_deleted_sidechains();
+        self.prune_deleted_device_output_routes();
+        self.prune_invalid_midi_routes();
+        self.prune_invalid_modulation_routes();
+    }
+
+    /// Refresh derived state and validate what changed since `before`.
+    fn settle(&mut self, before: &Project) -> Result<(), Invalid> {
+        self.sync_edited_scene_cells(before)?;
+        self.sync_auto_first_section()?;
+        self.sync_group_instruments()?;
+        self.sync_combined_automation()?;
+        self.validate_serial_units()?;
+        self.validate_source_bindings()?;
+        self.validate_track_hierarchy()?;
+        self.validate_changed_midi_occupancy(before)?;
+        self.validate_changed_arrangement_occupancy(before)?;
+        self.validate_changed_retained_audio_roots(before)?;
+        self.validate_device_asset_references()?;
+        self.validate_reference_track()?;
+        self.validate_device_automation()?;
+        self.validate_device_modulation()?;
+        self.validate_changed_midi_volumes(before)?;
+        self.validate_playable_routes()?;
+        Ok(())
     }
 }
 
@@ -268,10 +287,7 @@ fn validate_and_diff_candidate(
         }
         _ => {
             candidate.sync_auto_first_section()?;
-            candidate.prune_deleted_sidechains();
-            candidate.prune_deleted_device_output_routes();
-            candidate.prune_invalid_midi_routes();
-            candidate.prune_invalid_modulation_routes();
+            candidate.prune_unreachable_routes();
             if alias_changed {
                 candidate.validate_aliases()?;
             }

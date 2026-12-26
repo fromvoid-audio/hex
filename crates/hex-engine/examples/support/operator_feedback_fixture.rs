@@ -207,7 +207,7 @@ pub fn shared_source_project(
     }
     let mut editor = Editor::new(Project::new(SAMPLE_RATE)?, 1)?;
     let Created::NativeSource(source) = editor.execute(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "shared operator".into(),
             devices: vec![state],
             instrument_index: 0,
@@ -232,10 +232,12 @@ pub fn shared_source_project(
         else {
             return Err("shared source fixture did not create a MIDI track".into());
         };
-        editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))?;
+        editor.execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))?;
         let Created::Clip(clip) =
             editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,

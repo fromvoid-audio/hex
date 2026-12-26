@@ -22,10 +22,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     let source = track.source_id().unwrap();
     let instrument = track.instrument().unwrap().id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: receiver,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: receiver,
+                source: None,
+            },
+        ))
         .unwrap();
     let effect_state =
         || NativeDeviceState::new(DeviceTypeId::from_static("test.effect"), 1, vec![8]).unwrap();
@@ -41,10 +43,12 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         panic!("source effect");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: receiver,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: receiver,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Device(main) = editor
         .execute(Command::from(
@@ -101,7 +105,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
 
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -443,7 +447,7 @@ fn bound_midi_source_prefix_touch_spans_round_trip_cleanly() {
     let inst = hex_project::test_instrument_state().unwrap();
     let Created::NativeSource(source_id) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "prefix-source".into(),
                 devices: vec![midi_pitch, inst],
                 instrument_index: 1,
@@ -454,10 +458,12 @@ fn bound_midi_source_prefix_touch_spans_round_trip_cleanly() {
         panic!("source");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source_id),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source_id),
+            },
+        ))
         .unwrap();
     let prefix_id = editor
         .project()

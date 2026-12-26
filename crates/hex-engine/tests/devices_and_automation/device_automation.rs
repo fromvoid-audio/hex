@@ -79,7 +79,7 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
             _ => {
                 let Created::NativeSource(source) = editor
                     .execute(Command::from(
-                        hex_project::DeviceCommand::CreateNativeSource {
+                        hex_project::LinkedSourceEdit::CreateNativeSource {
                             name: "source".into(),
                             devices: vec![hex_project::test_instrument_state().unwrap()],
                             instrument_index: 0,
@@ -91,14 +91,16 @@ fn all_canonical_device_owners_refuse_unconsumed_curves_without_changing_source(
                 };
                 if owner == 3 {
                     editor
-                        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                            track,
-                            source: Some(source),
-                        }))
+                        .execute(Command::from(
+                            hex_project::LinkedSourceEdit::BindTrackSource {
+                                track,
+                                source: Some(source),
+                            },
+                        ))
                         .unwrap();
                     editor
                         .execute(Command::from(
-                            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                                 source,
                                 track: Some(track),
                             },

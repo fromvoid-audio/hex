@@ -3,7 +3,7 @@ use crate::{Command, Created, DeviceId, Editor, Invalid, Project, SourceId};
 fn fixture(count: usize, instrument_index: usize) -> (Editor, SourceId, Vec<DeviceId>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "unit".into(),
             devices: vec![crate::test_instrument_state().unwrap(); count],
             instrument_index,
@@ -161,7 +161,7 @@ fn source_reparenting_moves_complete_units_and_recomputes_instrument_position() 
 fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
     let (mut editor, source, ids) = fixture(4, 0);
     let Created::NativeSource(other) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "other".into(),
             devices: vec![crate::test_instrument_state().unwrap()],
             instrument_index: 0,
@@ -183,7 +183,7 @@ fn invalid_source_membership_edits_preserve_registry_identities_and_redo() {
         }))
         .unwrap();
     editor
-        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
             source,
             name: "temporary".into(),
         }))
@@ -275,13 +275,13 @@ fn bound_source_child_edit_commits_only_after_preparation_and_updates_the_bindin
         panic!("track")
     };
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track,
             source: Some(source),
         }))
         .unwrap();
     editor
-        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
             source,
             name: "temporary".into(),
         }))

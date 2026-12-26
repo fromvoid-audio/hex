@@ -38,7 +38,7 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
             .unwrap();
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "full-chain".into(),
                 devices: vec![pitch, wavetable, utility, shaper],
                 instrument_index: 1,
@@ -50,16 +50,20 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
     };
 
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: receiver,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: receiver,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
 
     let project = editor.project();
@@ -306,7 +310,7 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
         };
         let Created::NativeSource(source) = editor
             .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: instrument_id.into(),
                     devices: vec![state],
                     instrument_index: 0,
@@ -317,10 +321,12 @@ fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_
             panic!("instrument source")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let device = editor.project().track(track).unwrap().instrument().unwrap();
         let view =
@@ -1377,7 +1383,7 @@ mod native {
                 .unwrap();
         let Created::NativeSource(source) = model
             .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: "source-auto".into(),
                     devices: vec![pitch, wavetable, utility],
                     instrument_index: 1,
@@ -1388,10 +1394,12 @@ mod native {
             panic!("source")
         };
         model
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: receiver,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: receiver,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let def = model.project().native_source(source).unwrap();
         let prefix_id = def.pre_instrument_devices()[0].id();
