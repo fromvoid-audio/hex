@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn settle_close(cx: &mut TestAppContext) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         cx.run_until_parked();
         let mut pending = false;
@@ -1133,7 +1133,7 @@ fn save_on_quit_waits_for_a_successful_save_and_respects_picker_cancellation(
         assert!(cx.simulate_should_quit());
         settle_close(cx);
         cx.simulate_prompt_answer("save");
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         while cx.pending_save_options().is_none() {
             cx.run_until_parked();
             assert!(Instant::now() < deadline, "no save picker");

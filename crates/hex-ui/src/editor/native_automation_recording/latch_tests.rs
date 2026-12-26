@@ -56,7 +56,7 @@ fn check_delay_latch(cx: &mut gpui::TestAppContext, with_bypass: bool) {
     let mut paused_at = None;
     let mut feedback_frame = None;
     let mut bypass_frame = None;
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture
             .backend
@@ -439,7 +439,7 @@ fn delay_switches_retouch_and_change_lanes_during_latch(cx: &mut gpui::TestAppCo
         view.state.as_ref().unwrap().project.main_devices()[0].id()
     });
     let mut settle = |cx: &mut gpui::TestAppContext, ready: fn(&EditorView) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             fixture
                 .backend

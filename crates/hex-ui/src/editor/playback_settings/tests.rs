@@ -655,7 +655,7 @@ fn stopped_edit_pending_gesture_is_not_replayed_on_the_installed_successor(
         source
     });
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     // No callback can acknowledge the real section edit's requested stopped fence yet.
     while !editor.read_with(cx, |view, _| {
         view.audio_status().unwrap().stopped_edit_pending()
@@ -683,7 +683,7 @@ fn stopped_edit_pending_gesture_is_not_replayed_on_the_installed_successor(
     // until the worker has committed the section and submitted its graph.
     fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     let successor_revision = predecessor.context.editor_revision + 1;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         let committed = editor.update(cx, |view, cx| {
             view.tick(cx);

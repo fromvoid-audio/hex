@@ -317,7 +317,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
         let wait_for_revision = |fixture: &mut worker_ui_fixture::WorkerUiFixture,
                                  visual: &mut VisualTestContext,
                                  revision: u64| {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = crate::test_wait::hang_deadline();
             loop {
                 fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
                 let complete = editor.update(visual, |view, cx| {
@@ -607,7 +607,7 @@ fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppConte
         let wait_for_revision = |fixture: &mut worker_ui_fixture::WorkerUiFixture,
                                  visual: &mut VisualTestContext,
                                  revision: u64| {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = crate::test_wait::hang_deadline();
             loop {
                 fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
                 let complete = editor.update(visual, |view, cx| {

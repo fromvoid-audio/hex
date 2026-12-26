@@ -1078,7 +1078,7 @@ mod tests {
             view.set_mode(EditorMode::Session);
             view.toggle_play();
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let deadline = crate::test_wait::hang_deadline();
         for enabled in [true, false] {
             loop {
                 fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
@@ -1247,7 +1247,7 @@ mod tests {
             assert!(view.is_track_armed(midi_track));
         });
         let mut wait_for_capture = |cx: &mut TestAppContext, running: bool| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+            let deadline = crate::test_wait::hang_deadline();
             loop {
                 fixture
                     .backend
