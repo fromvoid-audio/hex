@@ -8,7 +8,7 @@ const NOTE_OPACITY: f32 = 0.22;
 /// Fractions of a grid step where the hue is purely green, amber and red.
 const HUE_STAGES: [f32; 3] = [0.10, 0.25, 0.45];
 
-pub(super) struct TimingGuide {
+pub(in crate::editor::midi_canvas) struct TimingGuide {
     offset: TimingOffset,
     pub(super) pitch: u8,
 }
