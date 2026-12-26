@@ -392,6 +392,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if let BrowserPlaybackSource::File(path) = &request.source
+            && hex_session::service::LibraryItemKind::from_path(path).is_none()
             && self.audition_tempo(&request).is_none()
         {
             self.start_windowed_browser_sample_playback(request.clone(), path.clone(), cx);

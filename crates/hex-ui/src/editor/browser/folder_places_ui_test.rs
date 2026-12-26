@@ -393,6 +393,11 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
     for (clip, selector_target, bounced) in [
         (clip, "browser-entry-0", samples.join("outer/kit.wav")),
         (named, "browser-place-0", samples.join("bright hit 2.wav")),
+        (
+            clip,
+            "browser-section-devices",
+            editor.read_with(visual, |view, _| view.library_folder().join("kit.wav")),
+        ),
     ] {
         let selector = Box::leak(format!("clip-drag-surface-{}", clip.value()).into_boxed_str());
         let from = visual.debug_bounds(selector).unwrap().center();
@@ -407,8 +412,14 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
         editor.read_with(visual, |view, _| {
             assert!(view.interaction.active_clip_drag.is_some());
         });
-        visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        let option = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        visual.simulate_modifiers_change(option);
+        visual.simulate_mouse_move(target, MouseButton::Left, option);
+        visual.simulate_mouse_up(target, MouseButton::Left, option);
+        visual.simulate_modifiers_change(Modifiers::default());
         settle_catalog(&editor, visual);
         editor.read_with(visual, |view, _| {
             assert!(view.error.is_none(), "bounce failed: {:?}", view.error);
@@ -428,6 +439,101 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
             assert_eq!(state.revision, before.0);
             assert_eq!(state.project, before.1);
         });
+    }
+    let from = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", named.value()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    let devices = visual
+        .debug_bounds("browser-section-devices")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        from + point(px(12.), px(0.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    visual.simulate_mouse_move(devices, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(devices, MouseButton::Left, Modifiers::default());
+    settle_catalog(&editor, visual);
+    let path = editor.read_with(visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        view.library_folder().join("bright hit.hexclip")
+    });
+    let (saved, _) = hex_storage::library_item::load_with_token(&path).unwrap();
+    assert_eq!(saved.tracks()[0].clips().len(), 1);
+    let (_, preview) = hex_storage::library_item::preview(&path).unwrap();
+    assert!((preview[1024][0] - 4000. / 32768. * 10_f32.powf(-6. / 20.)).abs() < 0.001);
+    visual.simulate_click(devices, Modifiers::default());
+    settle_catalog(&editor, visual);
+    assert_eq!(row_for(&editor, visual, &path), 0);
+    assert_eq!(row_for(&editor, visual, &path.with_file_name("kit.wav")), 1);
+    {
+        let _serial = hex_audio::worker_fixture::serial_output();
+        let (mut output, mut backend) =
+            hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+        editor.update(visual, |view, _| {
+            view.audio = Some(crate::editor_backend::EditorAudio {
+                control: output.take_client().unwrap(),
+                sample_rate: 48_000,
+                label: "test output".into(),
+                spectrum_error: None,
+                mode: hex_session::DocumentAudioMode::Resident,
+            });
+            view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        });
+        let item = visual.debug_bounds("browser-entry-0").unwrap().center();
+        visual.simulate_click(item, Modifiers::default());
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            visual.run_until_parked();
+            let mut frames = [[0.; 2]; 64];
+            backend.render(&mut frames).unwrap();
+            if frames.iter().any(|frame| frame[0].abs() > 0.001) {
+                break;
+            }
+            editor.read_with(visual, |view, _| {
+                assert!(view.error.is_none(), "{:?}", view.error);
+                assert_eq!(view.browser.playback_path.as_ref(), Some(&path));
+            });
+            assert!(std::time::Instant::now() < deadline, "silent clip preview");
+            visual
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(5));
+        }
+        editor.update(visual, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().revision, before.0);
+            view.cancel_browser_sample_playback();
+            view.audio.take().unwrap().control.close();
+            view.browser.auto_audition = false;
+        });
+        backend.close();
+    }
+
+    let target = editor.read_with(visual, |view, _| {
+        let lane = view.painted_track_drop_lane(track).unwrap();
+        point(
+            px(lane.left + lane.width * 0.8),
+            px(lane.top + lane.height / 2.),
+        )
+    });
+    drag_row(visual, 0, target);
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        settle(&editor, visual);
+        if editor.read_with(visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.tracks().len(), 1);
+            project.track(track).unwrap().clips().len() == 3
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no added clip");
     }
 }
 
@@ -1774,4 +1880,77 @@ fn browser_preset_drag_to_folder_still_moves_the_file(cx: &mut TestAppContext) {
                 .is_none()
         );
     });
+}
+
+#[gpui::test]
+fn library_header_drop_saves_an_editable_track_and_imports_from_places(cx: &mut TestAppContext) {
+    use hex_project::{Command, TrackCommand};
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1440.0), px(1100.0)));
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+        assert!(
+            view.enqueue(hex_session::service::Request::Edit(Command::from(
+                TrackCommand::AddTrack { name: "pad".into() }
+            )))
+        );
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let track = loop {
+        settle_catalog(&editor, visual);
+        if let Some(id) = editor.read_with(visual, |view, _| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .tracks()
+                .first()
+                .map(|t| t.id())
+        }) {
+            break id;
+        }
+        assert!(std::time::Instant::now() < deadline);
+    };
+    visual.run_until_parked();
+    editor.update(visual, |_, cx| cx.notify());
+    visual.simulate_resize(gpui::size(px(1441.0), px(1100.0)));
+    visual.run_until_parked();
+    let original = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
+    let from = super::super::track_reorder_ui_test::bounds(visual, track).center();
+    let to = visual.debug_bounds("browser-place-0").unwrap().center();
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    settle_catalog(&editor, visual);
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, original);
+        assert!(view.error.is_none(), "{:?}", view.error);
+    });
+    assert!(
+        samples.join("pad.hextrack").exists(),
+        "no editable track saved"
+    );
+    let row = row_for(&editor, visual, &samples.join("pad.hextrack"));
+    let target = editor.read_with(visual, |view, _| {
+        let lane = view.painted_track_drop_lane(track).unwrap();
+        point(
+            px(lane.left + lane.width / 2.),
+            px(lane.top + lane.height + 18.),
+        )
+    });
+    drag_row(visual, row, target);
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        settle(&editor, visual);
+        if editor.read_with(visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.state.as_ref().unwrap().project.tracks().len() == 2
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no imported track");
+    }
 }

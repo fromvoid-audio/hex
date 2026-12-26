@@ -324,6 +324,7 @@ impl EditorView {
         self.reset_browser_results();
         match &self.browser.section {
             BrowserSection::Place(path) => self.request_browser_scan(path.clone(), cx),
+            BrowserSection::Instruments => self.request_browser_scan(self.library_folder(), cx),
             BrowserSection::All | BrowserSection::Projects => {
                 if self.browser.section == BrowserSection::Projects
                     && let Some(path) = self.projects_folder()
