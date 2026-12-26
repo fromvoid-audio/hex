@@ -1,7 +1,7 @@
 //! Interactive pointer-driven group move, edge-resize, and copy gestures.
 
 use super::batch::{GroupLimits, GroupNote, nudge_updates};
-use crate::midi_drag::{self, HitKind, MidiGrid};
+use crate::midi_drag::{self, HitKind, MidiGrid, TimingOffset};
 use hex_project::{BeatTime, ClipId, MidiNoteUpdate, NoteId};
 use std::sync::Arc;
 
@@ -57,6 +57,10 @@ pub struct GroupGesture {
     grid: MidiGrid,
     grid_origin: u64,
     anchor_pos: u64,
+    /// The note under the pointer when a move began.
+    grabbed: Option<NoteId>,
+    /// The last update moved the notes without snapping them.
+    free: bool,
     last_pos_raw: i128,
     snapped_to_grid: bool,
     delta: i128,
@@ -92,6 +96,7 @@ impl GroupGesture {
         } else {
             start.kind
         };
+        let mut grabbed = None;
         let anchor_pos = match kind {
             HitKind::ResizeTrailing => start
                 .originals
@@ -120,7 +125,10 @@ impl GroupGesture {
                         && note.start <= pointer_beat
                         && pointer_beat <= note.start.saturating_add(note.duration)
                 })
-                .map(|note| note.start)
+                .map(|note| {
+                    grabbed = Some(note.id);
+                    note.start
+                })
                 .unwrap_or_else(|| {
                     start
                         .originals
@@ -153,6 +161,8 @@ impl GroupGesture {
             grid: start.grid,
             grid_origin: start.grid_origin,
             anchor_pos,
+            grabbed,
+            free: false,
             last_pos_raw: i128::from(anchor_pos),
             snapped_to_grid,
             delta: 0,
@@ -194,6 +204,7 @@ impl GroupGesture {
             self.grid_origin,
             invert_snap,
         );
+        self.free = grid == MidiGrid::Off;
         let desired_delta = if raw_delta == 0 && !self.snapped_to_grid {
             0
         } else {
@@ -330,6 +341,8 @@ impl GroupGesture {
             grid: note.grid,
             grid_origin: note.grid_origin,
             anchor_pos: note.original.start,
+            grabbed: Some(note.note),
+            free: note.free,
             last_pos_raw: last_start_raw,
             snapped_to_grid,
             delta: i128::from(note.preview.start) - i128::from(note.original.start),
@@ -400,6 +413,20 @@ impl GroupGesture {
 
     pub fn source_length(&self) -> u64 {
         self.clip_length
+    }
+
+    /// The grabbed note and its distance from the grid while the notes move in
+    /// time without snapping.
+    pub fn timing_offset(&self) -> Option<(GroupNote, TimingOffset)> {
+        if !self.free || self.kind != HitKind::Move {
+            return None;
+        }
+        let note = self.preview(self.grabbed?)?;
+        let start = i128::from(note.start) - i128::from(self.source_prefix);
+        if start == i128::from(self.anchor_pos) {
+            return None;
+        }
+        TimingOffset::measure(start, self.grid, self.grid_origin).map(|offset| (note, offset))
     }
 
     pub fn preview(&self, id: NoteId) -> Option<GroupNote> {
@@ -766,6 +793,25 @@ mod tests {
         assert!(drag.update([156.25, 315.0], false));
         assert!(drag.is_noop());
         assert_eq!(drag.preview(first.id).unwrap().start, first.start);
+    }
+
+    #[test]
+    fn timing_offset_follows_only_the_grabbed_note_in_free_moves() {
+        let beat = BeatTime::ONE.raw();
+        let notes = [(beat, beat / 4, 60), (2 * beat + beat / 16, beat / 4, 61)];
+        let fixture = fixture(&notes);
+        let first = fixture.notes[0];
+        let mut drag = gesture(MidiGrid::Sixteenth, fixture, [210.0, 315.0]);
+        // A tenth of a sixteenth early, while the other note is 15 percent late.
+        assert!(drag.update([207.5, 315.0], true));
+        let (note, offset) = drag.timing_offset().unwrap();
+        assert_eq!((note.id, offset.line), (first.id, i128::from(beat)));
+        assert!(offset.start < offset.line && (offset.fraction - 0.1).abs() < 1e-3);
+        drag.update([235.0, 315.0], false);
+        assert!(drag.timing_offset().is_none(), "snapped");
+        drag.update([210.0, 305.0], true);
+        assert_ne!(drag.pitch_delta(), 0);
+        assert!(drag.timing_offset().is_none(), "pitch only");
     }
 
     #[test]

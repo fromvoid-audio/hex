@@ -355,6 +355,7 @@ press `command+shift+m` to create a midi clip on the selected track, then click 
 
 - double-click to add a note, or press `b` for draw mode.
 - drag notes to move them, and drag their edges to change the length.
+- hold `command` while dragging a note to place it off the grid. a coloured bar shows how early or late it starts, from green for slightly off to red for almost halfway.
 - drag the stems in the lane below to change velocity.
 - `q` snaps the selected notes to the grid. with nothing selected, it snaps them all.
 - `shift+up` and `shift+down` move notes by an octave.
