@@ -28,9 +28,9 @@ pub use chrome::{
     track_selection_fill, workspace_gutter_fill, workspace_panel_style,
 };
 pub use device::{
-    DeviceActionRole, DeviceStyleRole, device_analyzer_style, device_enable_colors,
-    device_frame_style, device_header_action_style, device_identity_style, device_segment_style,
-    device_style, oscillator_identity_color,
+    DeviceActionRole, DeviceStyleRole, device_analyzer_style, device_curve_style,
+    device_enable_colors, device_frame_style, device_header_action_style, device_identity_style,
+    device_segment_style, device_style, oscillator_identity_color,
 };
 pub use elements::{
     CLIP_FADE_SHADE, CLIP_FADE_STROKE, ClipHeaderRamp, ClipWaveformBackground, ElementColors,

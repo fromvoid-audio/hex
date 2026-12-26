@@ -18,6 +18,11 @@ pub(super) fn width(kind: DeviceTypeId) -> f32 {
     }
 }
 
+/// Panels that already show the meter's history must not mount it again on hover.
+pub(super) fn shows_history(kind: DeviceTypeId) -> bool {
+    supports(kind) || hex_devices::effect_panel_type(kind) == hex_devices::kiln::KILN_TYPE_ID
+}
+
 pub(super) fn supports(kind: DeviceTypeId) -> bool {
     matches!(
         hex_devices::effect_panel_type(kind).as_str(),
