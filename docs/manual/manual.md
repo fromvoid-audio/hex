@@ -727,7 +727,7 @@ when you listen to selected frequencies in insight, the eq graph highlights thos
 a quick equalizer for the lows, mids and highs, with two shapes.
 
 - **shape**: **gentle** boosts or cuts each area softly. **split** divides the sound into three separate bands that you can turn down or off.
-- **low, mid, high**: the level of each area. the gentle shape goes up or down by up to 15 db. the split shape goes from silence up to 6 db.
+- **low**, **mid** and **high** stay in the same positions in both shapes. in **gentle**, the low and high bands have 15 db of cut or boost and the mid band has 12 db. in **split**, each band goes from silence up to 6 db.
 - **high pass**: removes rumble.
 - **output**: level.
 
@@ -737,8 +737,8 @@ only in the gentle shape:
 
 only in the split shape:
 
-- **kill low, kill mid, kill high**: mute a band.
-- **freq low** and **freq high**: where the bands meet.
+- click **kill** under a band to mute it. click again to bring it back at the same level.
+- **freq low** and **freq high** set where the bands meet.
 - **slope**: 24 or 48 db per octave. a higher slope separates the bands more sharply.
 
 ## compressor
@@ -919,12 +919,11 @@ bands you’ve left on.
 
 ![the crush device.](devices/hex.redux.png){.device}
 
-lowers sample rate and bit depth.
+lower **rate** for longer gaps between samples. raise **jitter** to vary the timing.
 
-- **rate** and **jitter**: the new sample rate, and how unsteady it is.
-- **bits** and **shape**: the new bit depth and how its steps are spread.
-- **pre filter** and **post filter**: soften the result.
-- **dry/wet**.
+- lower **bits** for coarser steps. fractional values work too. raise **shape** to keep more detail in quiet sounds.
+- turn on **pre filter** to reduce aliasing before the rate changes. **post filter** softens the steps afterwards. both filters follow **rate**.
+- **dry/wet** blends the processed signal with the original.
 
 ## fray
 
