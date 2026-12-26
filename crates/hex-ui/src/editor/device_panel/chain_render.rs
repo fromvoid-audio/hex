@@ -96,6 +96,8 @@ pub(in crate::editor) fn view(
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
     let resolution = reconcile_owner_inner(view, hovered_meter, cx);
+    // Re-register only displays mounted by this render, after culling and folding.
+    view.device_panel.frequency_displays.clear();
     reconcile_eq_spectrum(view);
     sampler_overview::reconcile_cursor(view);
     if window
