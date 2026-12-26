@@ -137,6 +137,7 @@ pub(in crate::editor) fn visible_pad_filter(
     identity.pad_filter_target().is_some()
         && drum_panel::voice::visible_filters(view).any(|id| id == identity)
 }
+mod filter_delay_panel;
 mod filter_panel;
 mod fold;
 mod gate_panel;
