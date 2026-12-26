@@ -8,6 +8,7 @@ struct Key {
     revision: u64,
     size: (usize, usize),
     camera: Camera,
+    shaded: bool,
     count: usize,
 }
 
@@ -86,6 +87,7 @@ impl Terrain {
                     revision: pane.revision,
                     size,
                     camera,
+                    shaded: self.prefs.shaded,
                     count,
                 };
                 if size.0 < 2 || size.1 < 2 || pane.picture.as_ref().is_some_and(|p| p.key == key) {
@@ -112,7 +114,8 @@ impl Terrain {
                     jobs.into_iter()
                         .filter_map(|(i, key, surface, start)| {
                             let (w, h) = key.size;
-                            let mut raster = Raster::draw(key.camera, w, h, &surface, key.count);
+                            let mut raster =
+                                Raster::draw(key.camera, w, h, &surface, key.count, key.shaded);
                             let buffer = image::RgbaImage::from_raw(
                                 w as u32,
                                 h as u32,
@@ -604,6 +607,17 @@ impl Terrain {
         let prefs = self.prefs;
         let controls = [
             (
+                "terrain-shading",
+                if prefs.shaded {
+                    "shaded ▾"
+                } else {
+                    "crest ▾"
+                }
+                .into(),
+                "switch both panes between highlighted crests and smooth shading",
+                prefs.shaded,
+            ),
+            (
                 "terrain-follow",
                 "follow".into(),
                 "follow the reference playhead · turn off to hold this excerpt",
@@ -668,6 +682,7 @@ impl Terrain {
                     let step = if e.modifiers().shift { -1. } else { 1. };
                     v.message = None;
                     match id {
+                        "terrain-shading" => v.prefs.shaded = !v.prefs.shaded,
                         "terrain-follow" => {
                             v.follow = !v.follow;
                             v.held = v.excerpt.filter(|range| !v.follow && range.count >= 2);

@@ -10,6 +10,7 @@ use std::path::Path;
 pub struct TerrainPreferences {
     pub enabled: bool,
     pub mono: bool,
+    pub shaded: bool,
     pub history: usize,
     pub detail: f32,
     pub zoom: f32,
@@ -22,10 +23,11 @@ impl Default for TerrainPreferences {
         Self {
             enabled: false,
             mono: false,
+            shaded: false,
             history: 340,
             detail: 1.,
             zoom: 1.,
-            yaw: -0.22,
+            yaw: -0.52,
             pitch: 0.92,
         }
     }
@@ -107,5 +109,23 @@ mod tests {
         std::fs::write(&path, newer).unwrap();
         assert!(TerrainPreferences::default().save(&path).is_err());
         assert_eq!(std::fs::read(path).unwrap(), newer);
+    }
+
+    #[test]
+    fn legacy_style_defaults_to_crest_and_shaded_survives_reopen() {
+        let dir = crate::storage::TestDirectory::new("terrain-style");
+        let path = dir.0.join("terrain.json");
+        std::fs::write(
+            &path,
+            br#"{"version":1,"preferences":{"yaw":-0.22,"mono":true}}"#,
+        )
+        .unwrap();
+        let mut prefs = TerrainPreferences::load(&path).unwrap();
+        assert_eq!(prefs.yaw, -0.22);
+        assert!(prefs.mono);
+        assert!(!prefs.shaded);
+        prefs.shaded = true;
+        prefs.save(&path).unwrap();
+        assert_eq!(TerrainPreferences::load(&path).unwrap(), prefs);
     }
 }
