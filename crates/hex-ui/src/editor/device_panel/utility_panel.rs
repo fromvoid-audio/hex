@@ -190,7 +190,7 @@ pub(super) fn render_body(
                                 .top(px(6.0))
                                 .text_size(px(8.0))
                                 .text_color(rgb(super::control_style(active_theme).muted))
-                                .child("⌄"),
+                                .child(theme::text("⌄")),
                         ),
                 )
         })

@@ -148,6 +148,7 @@ fn begin(
             return None;
         }
     };
+    view.device_panel.select_only(Some(device));
     focus.focus(window);
     view.device_panel.bass_audition = Some(Hold {
         device,
@@ -257,6 +258,11 @@ pub(super) fn button(
     let keyboard = focus.clone();
     button
         .track_focus(&focus)
+        .key_context(if held.is_some() {
+            "hex_mix_headphones hex_mix_audition"
+        } else {
+            "hex_mix_headphones"
+        })
         .focus(move |button| button.border_1().border_color(rgb(style.text)))
         .when(pointer, |button| {
             button.child(

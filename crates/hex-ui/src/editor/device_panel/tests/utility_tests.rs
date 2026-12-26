@@ -170,6 +170,7 @@ fn utility_headphones_only_commit_the_dragged_frequency(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn utility_keyboard_audition_cancels_on_escape_and_mono(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
     let (service, state, track, device, _, _) = actor_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
