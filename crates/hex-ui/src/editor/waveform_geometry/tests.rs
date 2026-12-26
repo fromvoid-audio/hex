@@ -394,7 +394,6 @@ fn overrange_ready_rebuild_profile() {
 #[test]
 fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
     use hex_project::{Command, Created, Editor, Project};
-    use std::time::Duration;
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
