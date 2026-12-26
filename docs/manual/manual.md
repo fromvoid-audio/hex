@@ -306,6 +306,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
+- click **●** in the console toolbar to record a jam. every launch and stop that you hear while playing is written into the arrangement at that time when you click **●** again or stop playback. click **×** to drop the recording instead. if that would replace arrangement clips, hex shows how many and waits for **✓** to write it or **×** to discard it. stopped tracks clear the arrangement while recording, tracks playing the arrangement stay as they are, and one undo takes everything back. mixer and device moves are not recorded.
 - each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
 - right-click a scene and choose **next scene after 4 bars**, or another length, to launch the row below it automatically. the row shows ↓ and the number of bars. launching something else, stopping or turning the rule off cancels it. a new length counts from the scene's next launch.
 - drag a scene's name to move the row, or press `command+option+up` and `command+option+down`.
@@ -989,7 +990,7 @@ sweeping comb and notch effects.
 ![the shifter device.](devices/hex.shifter.png){.device}
 
 changes pitch, shifts frequencies or ring modulates.
-the two lfo traces show the depth on each channel. with **amount** at zero, a faint outline shows the selected wave behind the flat traces.
+the **l** and **r** traces show the lfo depth on each channel. with **amount** at zero, a faint outline shows the selected wave behind the flat traces.
 
 - **mode**: **pitch** transposes, **freq** moves every frequency by the same number of hertz and **ring** multiplies by a tone.
 - **coarse** and **fine**: the amount.
@@ -1014,11 +1015,26 @@ echoes with separate times for left and right.
 - **smoothing**: what you hear when the time changes.
 - **dry/wet**.
 
+## grain echo
+
+![the grain echo device.](devices/hex.grain-echo.png){.device}
+
+turns repeats into overlapping pieces of sound called grains. try it on a short drum loop.
+
+- choose a note length under **grid**, or choose **free** and set **time** in milliseconds. **t** means triplet and **d** means dotted. the base delay goes up to three seconds.
+- **size** sets the grain length. **pitch** transposes the grains in semitones. at very short delays, a grain pitched up may need to start later to have enough sound to play.
+- **scatter** moves grains later by up to the displayed time. **drift** varies their pitch above and below your setting. **spread** moves individual grains left and right.
+- **anchor** blends in a clean repeat at the base delay. turn it up to keep the beat clear as you increase **scatter**.
+- **feedback** sends the blend through again. set **pitch** to +7 and lower **anchor** to hear the repeats climb.
+- **mix** balances the original sound with the echoes. use 100% on a return.
+
 ## filter delay
 
 ![the filter delay device.](devices/hex.filter_delay.png){.device}
 
 each column is a separate delay. click **left**, **l+r** or **right** to switch that tap on or off. the middle tap takes the average of both input channels.
+
+read the three coloured rows together to see when the echoes line up. the marks show the first second, up to 64 repeats per tap. their height estimates the level of each repeat. the matching curves below show which frequencies each tap lets through, even while playback is stopped.
 
 - **time** sets the delay in milliseconds. **feedback** controls how much of each repeat comes back.
 - **freq** sets the centre of the band-pass filter. raise **filter q** to narrow the band.

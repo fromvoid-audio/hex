@@ -12,6 +12,7 @@ pub use crate::compressor::{
     transfer_curve as native_compressor_transfer_curve,
 };
 pub use crate::filter::response as native_filter_response;
+pub use crate::filter_delay::{FilterDelayTap, preview as native_filter_delay_preview};
 pub use crate::operator_state::algorithms::CATALOG as native_operator_algorithms;
 pub use crate::operator_state::{
     DEFAULT_FM_DEPTH_TURNS as NATIVE_OPERATOR_DEFAULT_FM_DEPTH_TURNS,

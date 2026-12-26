@@ -40,7 +40,7 @@ fn motion(
         return div().flex_1().child(theme::text("preview unavailable"));
     };
     let floor = (p.delay_ms - 7.).max(0.);
-    let mut style = theme::device_style(active, theme::DeviceStyleRole::Display);
+    let style = theme::device_style(active, theme::DeviceStyleRole::Display);
     let [low, high] = p.range_ms;
     let mut display = div()
         .flex()
@@ -58,45 +58,20 @@ fn motion(
                 .child(theme::text(format!("{low:.1} – {high:.1} ms")))
                 .child(theme::text("1 s")),
         );
-    for (index, label, color) in [
-        (0, "l", style.accent),
-        (2, "r", active.color(theme::PaletteRole::WarmAccent)),
-    ] {
-        style.accent = color;
-        let Some(plot) = hex_widgets::curve_plot(
-            voice(&p, index, floor),
-            style,
-            hex_widgets::CurvePlotGrid::Centered,
-        ) else {
-            continue;
-        };
-        let mut lane = div()
-            .relative()
-            .flex_1()
-            .h_full()
-            .child(plot)
-            .child(live_shape::reference(
-                voice(&p, index + 1, floor),
-                style.muted,
-            ));
-        for n in index..index + 2 {
-            lane = lane.children(live_shape::overlay(view, cx, subject, move |state| {
+    for index in [0, 2] {
+        let live = (index..index + 2).filter_map(|n| {
+            live_shape::overlay(view, cx, subject, move |state| {
                 Some(Shape::curve(voice(&preview(state).ok()?, n, floor)))
-            }));
-        }
-        display = display.child(
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .child(
-                    div()
-                        .w(px(12.))
-                        .text_color(rgb(color))
-                        .child(theme::text(label)),
-                )
-                .child(lane),
-        );
+            })
+        });
+        display = display.children(live_shape::channel_plot(
+            active,
+            index == 2,
+            hex_widgets::CurvePlotGrid::Centered,
+            voice(&p, index, floor),
+            Some(voice(&p, index + 1, floor)),
+            live,
+        ));
     }
     crate::device_composition::plot(active, display)
 }

@@ -136,18 +136,55 @@ pub(in crate::editor::device_panel) fn paint_diamonds(
     }
 }
 
-/// A second, fixed curve sharing the normalized axes of a bordered plot.
-pub(in crate::editor::device_panel) fn reference(
-    points: impl Into<Vec<[f32; 2]>>,
-    color: u32,
-) -> Div {
-    let curve = Shape::curve(points);
-    div().absolute().inset(px(1.)).child(
-        gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| curve.paint(&curve, bounds, color, window),
+/// One labeled channel in a stacked stereo plot. The second voice or
+/// reference and live modulation share the plot's inset and axes.
+pub(in crate::editor::device_panel) fn channel_plot(
+    active: theme::ActiveTheme,
+    right: bool,
+    grid: hex_widgets::CurvePlotGrid,
+    points: [[f32; 2]; 129],
+    reference: Option<[[f32; 2]; 129]>,
+    live: impl IntoIterator<Item = Div>,
+) -> Option<Div> {
+    let mut style = theme::device_style(active, theme::DeviceStyleRole::Display);
+    if right {
+        style.accent = active.color(theme::PaletteRole::WarmAccent);
+    }
+    let plot = hex_widgets::curve_plot(points, style, grid)?;
+    let guide = reference.map(|points| {
+        let curve = Shape::curve(points);
+        div().absolute().inset(px(1.)).opacity(0.65).child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| curve.paint(&curve, bounds, style.accent, window),
+            )
+            .size_full(),
         )
-        .size_full(),
+    });
+    let lane = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .child(plot)
+        .children(guide)
+        .children(live);
+    Some(
+        div()
+            .flex()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .items_center()
+            .child(
+                div()
+                    .w(px(12.))
+                    .flex_shrink_0()
+                    .text_size(px(10.))
+                    .text_color(rgb(style.accent))
+                    .child(theme::text(if right { "r" } else { "l" })),
+            )
+            .child(lane),
     )
 }
 

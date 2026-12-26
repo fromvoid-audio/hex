@@ -468,28 +468,20 @@ pub(super) fn render_body(
         .flex_col();
     match curve {
         Ok(curve) => {
+            if reference.is_some() {
+                graph = graph.child(caption(active_theme, "lfo shape · depth 0%"));
+            }
             for (i, (points, live)) in [curve.left, curve.right].into_iter().zip(live).enumerate() {
-                if let Some(plot) = hex_widgets::curve_plot(
-                    points,
-                    theme::device_style(active_theme, theme::DeviceStyleRole::Display),
+                graph = graph.children(live_shape::channel_plot(
+                    active_theme,
+                    i == 1,
                     hex_widgets::CurvePlotGrid::Horizontal,
-                ) {
-                    graph = graph.child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .child(plot)
-                            .children(reference.as_ref().map(|r| {
-                                live_shape::reference(
-                                    if i == 0 { r.left } else { r.right },
-                                    active_theme.color(theme::PaletteRole::Muted),
-                                )
-                            }))
-                            .children(live),
-                    );
-                }
+                    points,
+                    reference
+                        .as_ref()
+                        .map(|r| if i == 0 { r.left } else { r.right }),
+                    live,
+                ));
             }
         }
         Err(_) => graph = graph.child(theme::text("preview unavailable")),
