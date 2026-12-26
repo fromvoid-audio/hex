@@ -842,3 +842,31 @@ fn latest_wins_publication_never_drops_newer_frame_behind_unread_older_frame() {
     assert!(latest.main_insight.column_cursor >= 10);
     assert!((0.0..1.0).contains(&latest.main_insight.sub_column_phase));
 }
+
+#[test]
+fn terrain_receives_only_contiguous_master_frames_while_subscribed() {
+    let (mut capture, reader, mut worker) = channel(48_000).unwrap();
+    let selection = selected(&[1]);
+    let tap = reader.terrain_tap(selection.generation);
+    let now = Instant::now();
+    let mut frames = Vec::new();
+    for index in 0..4 {
+        capture.begin(Some(selection), 128, true);
+        let master = [[0.25, -0.5]; 128];
+        capture.observe(ProjectSignal::Master, 0, &master);
+        capture.observe(ProjectSignal::Track(1), 0, &[[1.0; 2]; 128]);
+        capture.observe_reference(0, &[[0.75; 2]; 128]);
+        capture.finish(now, 11, index != 2);
+        worker.poll(now);
+        if index != 2 {
+            assert_eq!(tap.drain(&mut frames), index != 1);
+            assert_eq!(frames, master);
+        }
+    }
+    drop(tap);
+    let fresh = reader.terrain_tap(selection.generation + 1);
+    observe(&mut capture, selection, 10, now);
+    worker.poll(now);
+    fresh.drain(&mut frames);
+    assert!(frames.is_empty());
+}

@@ -1170,24 +1170,37 @@ impl Project {
                 "merge tracks from one group at a time · the selected tracks are in different groups",
             ));
         }
+        // A send from inside a group taps the signal before the group mix.
+        // Moving it to the merged output would also send the other tracks.
+        if self.tracks().iter().any(|track| {
+            (!track.sends.is_empty() || !track.send_lanes.is_empty())
+                && has_selected_ancestor(self, &selected, track.parent_group())
+        }) {
+            return Err(Invalid(
+                "cannot merge a group with a return send inside it · keep the group separate",
+            ));
+        }
         Ok(roots)
     }
 
     /// Whether the track that replaces `ids` can keep their sends. It has one
     /// set, so the merged tracks must all send the same.
     pub fn merged_tracks_share_sends(&self, ids: &[TrackId]) -> Result<bool, Invalid> {
-        let roots = self.merged_track_roots(ids)?;
-        Ok(roots
+        Ok(Self::share_sends(&self.merged_track_roots(ids)?))
+    }
+
+    fn share_sends(roots: &[&crate::Track]) -> bool {
+        roots
             .windows(2)
-            .all(|pair| pair[0].sends == pair[1].sends && pair[0].send_lanes == pair[1].send_lanes))
+            .all(|pair| pair[0].sends == pair[1].sends && pair[0].send_lanes == pair[1].send_lanes)
     }
 
     /// This project with `ids` in one new unity-gain group, and that group.
     /// Its number is the same each time for one project state, so the plan, the
     /// render and the commit agree on it.
     pub fn with_merged_tracks(&self, ids: &[TrackId]) -> Result<(Project, TrackId), Invalid> {
-        let share_sends = self.merged_tracks_share_sends(ids)?;
         let roots = self.merged_track_roots(ids)?;
+        let share_sends = Self::share_sends(&roots);
         let selection: Vec<_> = roots.iter().map(|track| track.id()).collect();
         let sends = roots
             .first()
@@ -1217,8 +1230,13 @@ impl Project {
     ) -> Result<Vec<TrackId>, Invalid> {
         let ids: BTreeSet<TrackId> = match target {
             BounceTarget::Track(id) => [*id].into(),
-            BounceTarget::Tracks(ids) | BounceTarget::MergedTracks(ids) => {
-                ids.iter().copied().collect()
+            BounceTarget::Tracks(ids) => ids.iter().copied().collect(),
+            BounceTarget::MergedTracks(ids) => {
+                return Ok(self
+                    .merged_track_roots(ids)?
+                    .into_iter()
+                    .map(crate::Track::id)
+                    .collect());
             }
             BounceTarget::Clips(_) | BounceTarget::Range(_) => self
                 .plan_arrangement_bounce(target, in_place)?

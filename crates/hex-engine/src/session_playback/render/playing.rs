@@ -121,10 +121,7 @@ impl SessionPlayback {
         // Pending route frames only change when apply_due_routes consumes them.
         // Keep the next deadline for this render transaction so compensated
         // graphs do not rescan every track several times for every sample.
-        let mut next_route = next_pending_frame(&self.scratch.routes)
-            .into_iter()
-            .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
-            .min();
+        let mut next_route = self.next_route_change(performance_frame, self.clocks.anchor);
         // A one-frame loop revisits the same resident mix on every sample.
         // Reuse only the dry pre-Main frame within this render transaction.
         // Main DSP, clocks, loop passes and the block commit still advance.
@@ -190,6 +187,7 @@ impl SessionPlayback {
             let (captured_release, applied_route) =
                 if next_route.is_some_and(|next| next <= performance_frame) {
                     self.stage_due_scene_follow(performance_frame);
+                    self.stage_due_clip_follows(performance_frame, self.clocks.anchor);
                     let result = self.apply_due_routes(
                         performance_frame,
                         arrangement_frame,
@@ -198,10 +196,7 @@ impl SessionPlayback {
                             .then_some(self.clocks.interactive_onset_floor)
                             .flatten(),
                     )?;
-                    next_route = next_pending_frame(&self.scratch.routes)
-                        .into_iter()
-                        .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
-                        .min();
+                    next_route = self.next_route_change(performance_frame, self.clocks.anchor);
                     result
                 } else {
                     (false, false)

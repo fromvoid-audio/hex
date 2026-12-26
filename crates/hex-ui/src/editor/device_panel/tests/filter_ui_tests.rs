@@ -164,7 +164,16 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
         let mut occupied = vec![scope];
         if kind == hex_devices::drum_bus::TYPE_ID {
             editor.read_with(cx, |view, app| {
-                for (id, expected) in [(6, "20 khz"), (10, "55 hz"), (12, "300 ms"), (15, "100%")] {
+                for (id, expected) in [
+                    (3, "0%"),
+                    (5, "0%"),
+                    (6, "20 khz"),
+                    (7, "0%"),
+                    (8, "0%"),
+                    (10, "55 hz"),
+                    (12, "300 ms"),
+                    (15, "100%"),
+                ] {
                     let key = ParameterKey {
                         device: device_id,
                         parameter: hex_lattice_contract::ParameterId::from_static(id),
@@ -174,13 +183,41 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                         panic!("expected numeric control {id}")
                     };
                     assert_eq!(entity.read(app).display_text(), expected);
+                    if matches!(id, 3 | 5 | 7 | 8) {
+                        assert_eq!(
+                            entity.read(app).device_dial().map(|(_, layout)| layout),
+                            Some(DialLayout::BottomGap)
+                        );
+                    }
                 }
             });
             let preview = bounds(format!("drum-bus-resonance-{device}"));
-            assert!(contained(preview) && preview.top() >= scope.bottom());
+            assert!(contained(preview) && preview.bottom() <= scope.top());
+            assert!(preview.size.height >= px(50.) && scope.size.height >= px(60.));
+            assert_eq!(preview.left(), scope.left());
+            assert_eq!(preview.right(), scope.right());
+            let [bass, tune, snap, decay] =
+                [9, 10, 11, 12].map(|id| bounds(format!("device-{device}-parameter-{id}")));
+            for field in [bass, tune, snap, decay] {
+                assert!(field.top() >= preview.bottom() && field.bottom() <= scope.top());
+            }
+            assert_eq!(bass.left(), snap.left());
+            assert_eq!(tune.left(), decay.left());
+            assert!(bass.right() < tune.left() && bass.bottom() < snap.top());
+            for ids in [[1, 2, 4, 6], [13, 14, 15, 16]] {
+                let edges = ids.map(|id| bounds(format!("device-{device}-parameter-{id}")).right());
+                assert!(
+                    edges.iter().all(|edge| *edge == edges[0]),
+                    "{ids:?}: {edges:?}"
+                );
+            }
+            for id in [2, 4, 6, 9, 11, 13, 14, 15] {
+                let bar = bounds(format!("device-{device}-parameter-{id}-slider"));
+                assert!(bar.size.width >= px(60.) && bar.size.height >= px(14.));
+            }
             assert!(
-                body.size.width < px(560.),
-                "use less rack space than the generic grid"
+                body.size.width < px(534.),
+                "use less rack space than the twelve-dial panel"
             );
             occupied.push(preview);
         }
@@ -207,10 +244,14 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
             );
             if kind == hex_devices::drum_bus::TYPE_ID {
                 let min_height = match p.descriptor.id.value() {
-                    4 | 6 | 13 | 14 => 18.,
-                    _ => hex_widgets::COMPACT_DIAL_HEIGHT,
+                    3 | 5 | 7 | 8 => hex_widgets::COMPACT_DIAL_HEIGHT,
+                    1 | 10 | 12 | 16 => hex_widgets::INLINE_VALUE_HEIGHT,
+                    _ => 18.,
                 };
-                assert!(b.size.height >= px(min_height));
+                assert!(
+                    b.size.width >= px(64.) && b.size.height >= px(min_height),
+                    "{b:?}"
+                );
                 assert!(
                     occupied.iter().all(|other| !b.intersects(other)),
                     "overlap at {b:?}"
@@ -219,6 +260,41 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
             }
         }
     }
+}
+
+#[gpui::test]
+fn drum_bus_tune_field_commits_exact_hz_and_undo_restores_the_project(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device) =
+        actor_native_effect_fixture(hex_devices::drum_bus::TYPE_ID);
+    let original = state.project.clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.), px(800.)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let tune = hex_lattice_contract::ParameterId::from_static(10);
+    enter_typed_value(&mut visual, device, tune, "54.25 hz");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let idle = |view: &EditorView| {
+        view.worker_requests_pending == 0
+            && view.pending_requests.is_empty()
+            && view.device_panel.gesture_barriers.is_empty()
+    };
+    pump_until(&editor, cx, idle);
+    editor.update(cx, |view, _| {
+        assert_eq!(
+            parameter_value(view.state.as_ref().unwrap(), track, device, tune),
+            ParameterValue::Float(54.25)
+        );
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump_until(&editor, cx, idle);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project, original)
+    });
 }
 
 #[gpui::test]

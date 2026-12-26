@@ -70,7 +70,7 @@ impl WorkerLoop {
                 .doc
                 .document
                 .as_ref()
-                .is_some_and(|handle| handle.token.requires_format_upgrade()),
+                .is_some_and(|handle| handle.requires_save_confirmation()),
             save_confirmation_required: false,
             open_complete: false,
             project_replaced: false,

@@ -90,17 +90,20 @@ impl gpui::Render for Scope {
         let clip = theme::meter_colors(theme).clipping;
         let peaks = self.peaks;
         let id = self.id;
-        let label = if !self.available {
-            "no signal source"
+        let drum_bus = self.kind == Some(hex_devices::drum_bus::TYPE_ID);
+        let idle = if !self.available {
+            Some("no signal source")
         } else if self.start.is_none() {
-            "stopped"
+            Some("stopped")
         } else {
-            "2 s · peak dbfs"
+            None
         };
-        let input_label = if self.kind == Some(hex_devices::drum_bus::TYPE_ID) {
-            "bass"
+        let input_label = if drum_bus { "bass" } else { "in" };
+        let scale = "2 s · peak dbfs";
+        let label = if drum_bus {
+            scale
         } else {
-            "in"
+            idle.unwrap_or(scale)
         };
         let maximum = peaks
             .iter()
@@ -117,7 +120,7 @@ impl gpui::Render for Scope {
         div()
             .debug_selector(move || format!("device-{id}-peak-history"))
             .w(px(236.))
-            .h(px(78.))
+            .h(px(if drum_bus { 62. } else { 78. }))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -140,6 +143,27 @@ impl gpui::Render for Scope {
                     .w_full()
                     .bg(rgb(style.background))
                     .overflow_hidden()
+                    .when(drum_bus, |plot| {
+                        // Keep the labels outside the data area, including over a hot hit.
+                        plot.relative().flex().child(
+                            div()
+                                .relative()
+                                .w(px(20.))
+                                .h_full()
+                                .text_size(px(8.))
+                                .line_height(px(10.))
+                                .children([(0.1, "0"), (0.4, "−18"), (0.7, "−36")].map(
+                                    |(top, label)| {
+                                        div()
+                                            .absolute()
+                                            .right(px(3.))
+                                            .top(gpui::relative(top))
+                                            .mt(px(-5.))
+                                            .child(theme::text(label))
+                                    },
+                                )),
+                        )
+                    })
                     .child(
                         canvas(
                             |_, _, _| (),
@@ -192,8 +216,20 @@ impl gpui::Render for Scope {
                                 }
                             },
                         )
-                        .size_full(),
-                    ),
+                        .size_full()
+                        .when(drum_bus, |canvas| canvas.flex_1().min_w_0()),
+                    )
+                    .when_some(idle.filter(|_| drum_bus), |plot, status| {
+                        plot.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .child(theme::text(status)),
+                        )
+                    }),
             )
     }
 }

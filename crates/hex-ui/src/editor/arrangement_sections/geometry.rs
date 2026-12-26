@@ -383,6 +383,7 @@ pub(super) fn section_preview_span(
         | Mode::Start(_)
         | Mode::End(_)
         | Mode::Move(_)
+        | Mode::SceneTime { .. }
         | Mode::Shared {
             marker_only: true, ..
         } => default,
@@ -669,6 +670,7 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (a, as_, ae, ac) == (b, bs, be, bc),
         (SectionCommand::UnlinkSectionScene(a), SectionCommand::UnlinkSectionScene(b)) => a == b,
+        (SectionCommand::EditSceneTime(a), SectionCommand::EditSceneTime(b)) => a == b,
         (
             SectionCommand::MergeArrangementSections(a),
             SectionCommand::MergeArrangementSections(b),

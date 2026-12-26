@@ -1,7 +1,7 @@
 //! Spectrum plot badges, layer legend chips, crosshair guides, and floating HUD readout.
 use super::SpectrumPlotConfig;
 use super::axes::{hairline_px, snap_px, with_layer};
-use crate::ControlStyle;
+use crate::{ControlStyle, spectrum_painter};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, ShapedLine, SharedString,
     TextRun, Window, fill, point, px, quad, rgb, size,
@@ -73,34 +73,13 @@ pub(super) fn paint_response(
         return;
     };
     let span = config.max_dbfs - config.min_dbfs;
-    if !span.is_finite() || span <= 0.0 {
+    if !span.is_finite() || span <= 0.0 || !spectrum_painter::valid_passbands(&response.passbands) {
         return;
     }
     let x = |fraction: f32| plot.left() + plot.size.width * fraction;
     let accent = Hsla::from(rgb(style.accent));
-    let shade = Hsla::from(rgb(0x000000)).opacity(0.52);
+    spectrum_painter::paint_passbands(plot, &response.passbands, [low, high], accent, window);
     window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
-        let mut paint = |start, end, color: Hsla| {
-            if end > start {
-                window.paint_quad(fill(
-                    Bounds::new(
-                        point(x(start), plot.top()),
-                        size(x(end) - x(start), plot.size.height),
-                    ),
-                    color,
-                ));
-            }
-        };
-        let mut previous = 0.;
-        for &[start, end] in response.passbands.iter() {
-            if !(previous..=1.).contains(&start) || !(start..=1.).contains(&end) {
-                return;
-            }
-            paint(previous, start, shade);
-            paint(start, end, accent.opacity(0.075));
-            previous = end;
-        }
-        paint(previous, 1., shade);
         for edge in [low, high] {
             let grip = px(12.0).min(plot.size.height);
             window.paint_quad(fill(
@@ -110,15 +89,6 @@ pub(super) fn paint_response(
                 ),
                 accent,
             ));
-            if edge > 0.0 && edge < 1.0 {
-                window.paint_quad(fill(
-                    Bounds::new(
-                        point(x(edge) - px(0.5), plot.top()),
-                        size(px(1.0), plot.size.height),
-                    ),
-                    accent.opacity(0.56),
-                ));
-            }
         }
         let mut path = gpui::PathBuilder::stroke(px(1.6));
         for (index, &[position, db]) in response.curve_db.iter().take(super::MAX_POINTS).enumerate()

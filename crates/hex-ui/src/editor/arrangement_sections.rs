@@ -124,6 +124,10 @@ enum Mode {
     Start(SectionId),
     End(SectionId),
     Move(SectionId),
+    SceneTime {
+        start: BeatTime,
+        end: BeatTime,
+    },
     Reorder(SectionId),
     Shared {
         left: SectionId,
@@ -140,6 +144,7 @@ impl Mode {
             Self::Start(_)
                 | Self::End(_)
                 | Self::Move(_)
+                | Self::SceneTime { .. }
                 | Self::Shared {
                     marker_only: true,
                     ..
@@ -149,7 +154,7 @@ impl Mode {
 
     fn held(self) -> [Option<SectionId>; 2] {
         match self {
-            Mode::Paint => [None; 2],
+            Mode::Paint | Mode::SceneTime { .. } => [None; 2],
             Mode::Shared { left, right, .. } => [Some(left), Some(right)],
             Mode::Start(id)
             | Mode::End(id)
@@ -218,6 +223,8 @@ pub(super) struct Sections {
     anchor: Option<SectionId>,
     cursor: Option<SectionCursor>,
     clipboard: Option<clipboard::Captured>,
+    // Scenes copied without their contents. The latest copy of either kind wins.
+    copied_scenes: Option<scene_time::CopiedScenes>,
     gesture: Option<Gesture>,
     scene_drag: Option<ActiveSceneDrag>,
     pending: Option<Pending>,
@@ -309,6 +316,7 @@ mod geometry;
 mod gestures;
 mod render;
 mod scene_drop;
+mod scene_time;
 mod time_commands;
 use geometry::{copied_section_source, same_command, section_preview_span};
 use scene_drop::ActiveSceneDrag;

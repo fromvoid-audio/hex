@@ -12,6 +12,9 @@ pub(super) struct Captured {
 impl EditorView {
     /// Consumes section-context Copy, including visible refusals.
     pub(in crate::editor) fn copy_section(&mut self, window: &Window) -> bool {
+        if self.copy_scene_time(false, window) {
+            return true;
+        }
         if !self.section_has_focus(window) {
             return false;
         }
@@ -31,6 +34,7 @@ impl EditorView {
         };
         match state.project.capture_arrangement_section(section) {
             Ok(captured) => {
+                self.timeline_nav.sections.copied_scenes = None;
                 self.timeline_nav.sections.clipboard = Some(Captured {
                     generation: self.project_generation,
                     clipboard: Arc::new(captured),
@@ -49,6 +53,9 @@ impl EditorView {
     /// section through the ordinary fenced edit path, and commits the clipboard
     /// only on exact acknowledgement.
     pub(in crate::editor) fn cut_section(&mut self, window: &Window) -> bool {
+        if self.copy_scene_time(true, window) {
+            return true;
+        }
         if !self.section_has_focus(window) {
             return false;
         }
@@ -103,6 +110,9 @@ impl EditorView {
     /// later music right (splitting an enclosing section or marking a gap past
     /// the final section). Cursor snapping stays owned by the original click.
     pub(in crate::editor) fn paste_section(&mut self, window: &Window) -> bool {
+        if self.paste_scene_time(window) {
+            return true;
+        }
         if !self.section_has_focus(window) {
             return false;
         }

@@ -96,7 +96,7 @@ pub(super) fn adopt(
     let BounceSource::Console { clip, loop_range } = item.source else {
         return Err(Invalid("console bounce source is missing"));
     };
-    let (active, flavor, name) = project
+    let (active, flavor, name, follow) = project
         .session
         .cells
         .iter()
@@ -106,10 +106,10 @@ pub(super) fn adopt(
             }
             match &cell.content {
                 SessionCellContent::Midi(c) if c.id() == clip => {
-                    Some((c.active(), c.flavor(), c.name.clone()))
+                    Some((c.active(), c.flavor(), c.name.clone(), c.follow))
                 }
                 SessionCellContent::Audio(c) if c.id() == clip => {
-                    Some((c.active(), c.flavor(), c.name.clone()))
+                    Some((c.active(), c.flavor(), c.name.clone(), c.follow))
                 }
                 _ => None,
             }
@@ -146,6 +146,7 @@ pub(super) fn adopt(
         source_end: file.frames,
         loop_range,
         gain: crate::ClipGain::UNITY,
+        follow,
     });
     Ok(clip)
 }

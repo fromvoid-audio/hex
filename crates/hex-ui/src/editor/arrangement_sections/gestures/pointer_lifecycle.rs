@@ -176,16 +176,22 @@ impl EditorView {
         if !double && id.is_none() && self.main_time_range_grab(x, y).is_some() {
             return false;
         }
+        // The visible handle of a scene range wins over the headers under it.
+        let scene_span = (!double && !extend && edge.is_none())
+            .then(|| self.scene_time_grab(x, y))
+            .flatten();
         let Some(state) = self.state.as_ref() else {
             return false;
         };
 
-        self.timeline_nav.sections.cursor = Some(SectionCursor {
-            beat: anchor,
-            generation: self.project_generation,
-            revision: state.revision,
-        });
-        if id.is_none() && !double {
+        if scene_span.is_none() {
+            self.timeline_nav.sections.cursor = Some(SectionCursor {
+                beat: anchor,
+                generation: self.project_generation,
+                revision: state.revision,
+            });
+        }
+        if id.is_none() && !double && scene_span.is_none() {
             if !extend
                 || !(self.interaction.time_selection_project_scope
                     || self.scene_time_range().is_some())
@@ -203,7 +209,9 @@ impl EditorView {
         let mut original = id
             .and_then(|id| state.project.arrangement_section(id))
             .map(Marker::from);
-        let mode = if let Some(SectionEdge::Shared(left, right)) = edge {
+        let mode = if let Some((start, end)) = scene_span {
+            Mode::SceneTime { start, end }
+        } else if let Some(SectionEdge::Shared(left, right)) = edge {
             if marker_only {
                 Mode::End(left)
             } else {
@@ -282,8 +290,18 @@ impl EditorView {
             command: None,
             gap_appearance: None,
         });
-        self.select_section_metadata(id);
-        self.status = if matches!(mode, Mode::Reorder(_)) {
+        if scene_span.is_none() {
+            self.select_section_metadata(id);
+        }
+        self.status = if scene_span.is_some() {
+            shortcut!(
+                "scene range drag · clips stay in place · ",
+                option,
+                " copies · ",
+                command,
+                " toggles snap"
+            )
+        } else if matches!(mode, Mode::Reorder(_)) {
             shortcut!(
                 "scene drag · insert or replace song content · ",
                 option,
@@ -412,6 +430,28 @@ impl EditorView {
                                     tempo: state.project.shared_tempo_map(),
                                 });
                             g.command = Some(preview.command);
+                        }
+                        Ok(None) => {}
+                        Err(error) => self.error = Some(error.to_string().into()),
+                    }
+                }
+            }
+            Mode::SceneTime { start, end } => {
+                if g.capture.displaced(4.0) {
+                    match self
+                        .scene_time_drag_command((start, end), g.anchor, beat, modifiers.alt)
+                        .and_then(|command| {
+                            let Some(command) = command else {
+                                return Ok(None);
+                            };
+                            let preview =
+                                state.project.preview_arrangement_section_edit(&command)?;
+                            Ok(Some((command, preview)))
+                        }) {
+                        Ok(Some((command, preview))) => {
+                            g.display.markers =
+                                preview.sections().iter().map(Marker::from).collect();
+                            g.command = Some(command);
                         }
                         Ok(None) => {}
                         Err(error) => self.error = Some(error.to_string().into()),
@@ -623,11 +663,27 @@ impl EditorView {
                 } else {
                     self.submit_section(command, g.display, g.generation, g.revision);
                 }
-            } else if g.launch_eligible
-                && !g.capture.displaced(4.0)
-                && let Mode::Reorder(id) = g.mode
-            {
-                self.launch_arrangement_section(id);
+            } else if !g.capture.displaced(4.0) {
+                let scene = match g.mode {
+                    Mode::Reorder(id) => Some(id),
+                    Mode::SceneTime { .. } => {
+                        // A plain click still selects the header under the range.
+                        let (_, id) = g.capture.key;
+                        self.timeline_nav.sections.cursor = Some(SectionCursor {
+                            beat: g.anchor,
+                            generation: g.generation,
+                            revision: g.revision,
+                        });
+                        self.select_section_metadata(id);
+                        id
+                    }
+                    _ => None,
+                };
+                if g.launch_eligible
+                    && let Some(id) = scene
+                {
+                    self.launch_arrangement_section(id);
+                }
             }
         }
         true

@@ -71,6 +71,20 @@ pub(super) fn is_eq_panel(kind: hex_lattice_contract::DeviceTypeId) -> bool {
     hex_devices::effect_panel_type(kind) == eq::EQ_TYPE_ID
 }
 
+fn listening_ranges(
+    selection: Option<hex_audio::reference_player::MonitorSelection>,
+    sample_rate: u32,
+) -> Vec<[f32; 2]> {
+    // Keep a range clipped to the right edge so a band above the EQ axis
+    // dims the whole plot. Only bypass or unavailable monitoring clears it.
+    let x = |hz: u16| axes::x(f32::from(hz), sample_rate);
+    selection
+        .unwrap_or_default()
+        .ranges()
+        .map(|(low, high)| [low.map_or(0.0, x), high.map_or(1.0, x)])
+        .collect()
+}
+
 pub(in crate::editor) fn supports_eq_audition(kind: hex_lattice_contract::DeviceTypeId) -> bool {
     is_eq_panel(kind)
         && hex_devices::native_registry()
@@ -175,5 +189,25 @@ impl Creation {
             .node(self.id)
             .map_err(|_| "eq creation node is missing")?;
         EqNodeCreationSnapshot::new(node, self.expected_variant, self.next_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_audio::reference_player::MonitorBand;
+
+    #[test]
+    fn listening_ranges_clip_to_the_eq_axis_without_turning_into_bypass() {
+        let rate = 8_000;
+        let ranges = |band: MonitorBand| listening_ranges(Some(band.into()), rate);
+        assert!(listening_ranges(None, rate).is_empty());
+        assert!(ranges(MonitorBand::Full).is_empty());
+        assert_eq!(ranges(MonitorBand::Sub), [[0.0, axes::x(60.0, rate)]]);
+        assert_eq!(
+            ranges(MonitorBand::Presence),
+            [[axes::x(2_000.0, rate), 1.0]]
+        );
+        assert_eq!(ranges(MonitorBand::High), [[1.0, 1.0]]);
     }
 }

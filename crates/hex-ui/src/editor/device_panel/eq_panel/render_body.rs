@@ -238,6 +238,7 @@ pub(in crate::editor::device_panel) fn render_body(
         .collect();
     let highlight = super::super::modulators::affected_color(active_theme);
     if let Some(model) = model {
+        let passbands = listening_ranges(view.spectrum_monitor_band(), sample_rate);
         let policies = node_policies(&model.nodes, nodes_editable);
         entity.update(cx, |graph, cx| {
             graph.set_highlighted_nodes(highlighted, highlight, cx);
@@ -253,6 +254,7 @@ pub(in crate::editor::device_panel) fn render_body(
                 cx,
             );
             let _ = graph.set_axes(Some(axes::frequency_axes(sample_rate)), cx);
+            let _ = graph.set_listening_ranges(passbands, cx);
             let _ = graph.set_analyzer_style(theme::device_analyzer_style(active_theme), cx);
             let _ = graph.set_scroll_nodes(scroll_nodes, slope_nodes, cx);
             let _ = graph.set_relative_command_y_nodes(relative_command_y_nodes, cx);

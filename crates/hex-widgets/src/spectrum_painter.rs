@@ -9,8 +9,8 @@
 //! with rounded stroke joins so live 60+ fps updates render smooth curves without
 //! per-frame Lyon tessellation.
 use gpui::{
-    Bounds, ContentMask, Hsla, Path, Pixels, Point, Window, linear_color_stop, linear_gradient,
-    point, px, rgb,
+    Bounds, ContentMask, Hsla, Path, Pixels, Point, Window, fill, linear_color_stop,
+    linear_gradient, point, px, rgb, size,
 };
 use std::cell::RefCell;
 
@@ -617,6 +617,52 @@ impl<'a> PreparedSpectrum<'a> {
             });
         }
     }
+}
+
+pub(super) fn valid_passbands(bands: &[[f32; 2]]) -> bool {
+    bands.len() <= MAX_POINTS
+        && bands
+            .iter()
+            .all(|&[start, end]| (0.0..=1.0).contains(&start) && (start..=1.0).contains(&end))
+        && bands.windows(2).all(|pair| pair[0][1] <= pair[1][0])
+}
+
+/// Paint the same listening tint on both plots. The interactive spectrum marks
+/// its draggable outside edges, while a passive graph can mark each cutoff.
+pub(super) fn paint_passbands(
+    plot: Bounds<Pixels>,
+    bands: &[[f32; 2]],
+    edges: impl IntoIterator<Item = f32>,
+    accent: Hsla,
+    window: &mut Window,
+) {
+    let x = |fraction: f32| plot.left() + plot.size.width * fraction;
+    let shade = Hsla::from(rgb(0x000000)).opacity(0.52);
+    window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
+        let mut paint = |left, right, color: Hsla| {
+            if right > left {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(left, plot.top()),
+                        size(right - left, plot.size.height),
+                    ),
+                    color,
+                ));
+            }
+        };
+        let mut previous = plot.left();
+        for &[start, end] in bands {
+            paint(previous, x(start), shade);
+            paint(x(start), x(end), accent.opacity(0.075));
+            previous = x(end);
+        }
+        paint(previous, plot.right(), shade);
+        for edge in edges {
+            if edge > 0.0 && edge < 1.0 {
+                paint(x(edge) - px(0.5), x(edge) + px(0.5), accent.opacity(0.56));
+            }
+        }
+    });
 }
 
 fn fill_alpha(layers: usize) -> f32 {

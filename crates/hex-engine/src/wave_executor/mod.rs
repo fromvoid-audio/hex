@@ -29,6 +29,10 @@ pub use serial::SerialWaveExecutor;
 pub use slot::{WaveSlotSpec, WaveStageArrival, WaveTaskSlot};
 pub use uniform_clock::WaveUniformClock;
 
+/// Static diagnostic propagated through a failed render until the callback
+/// can rejoin the in-flight task, or request a restart if recovery fails.
+pub const PROCESSING_STALLED: &str = "audio processing stalled · restart audio";
+
 /// Maximum stereo frame count processed in a single wave dispatch on the real-time path.
 pub const WAVE_MAX_FRAMES: usize = 256;
 

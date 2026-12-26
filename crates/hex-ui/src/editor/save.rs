@@ -235,9 +235,9 @@ impl EditorView {
             cx.notify();
             return;
         }
-        let title = theme::text("save for newer hex versions?");
+        let title = theme::text("preserve the original project?");
         let detail = theme::text(
-            "older hex versions may not support this saved format or document size. overwriting will prevent those versions from opening this file. save as a new or versioned name to preserve the original.",
+            "overwriting discards any devices removed on open. older hex versions may no longer open the saved file. save as a new or versioned name to preserve the original.",
         );
         let answer = window.prompt(
             PromptLevel::Warning,

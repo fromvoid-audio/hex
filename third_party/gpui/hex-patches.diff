@@ -2578,8 +2578,163 @@ index 0000000..cc321d8
 +        assert!(!bridge.revoke());
 +    }
 +}
+diff --git a/src/platform/blade/blade_atlas.rs b/src/platform/blade/blade_atlas.rs
+index 9b9299d..78a255b 100644
+--- a/src/platform/blade/blade_atlas.rs
++++ b/src/platform/blade/blade_atlas.rs
+@@ -3 +3 @@ use crate::{
+-    Point, Size, platform::AtlasTextureList,
++    Point, Scene, Size, platform::AtlasTextureList,
+@@ -27,0 +28,3 @@ struct BladeAtlasState {
++    // Empty pages stay addressable for queued uploads and replayed scenes.
++    retired: Vec<AtlasTextureId>,
++    reclaimable: Vec<AtlasTextureId>,
+@@ -56,0 +60,2 @@ impl BladeAtlas {
++            retired: Vec::new(),
++            reclaimable: Vec::new(),
+@@ -64 +69 @@ impl BladeAtlas {
+-    pub fn before_frame(&self, gpu_encoder: &mut gpu::CommandEncoder) {
++    pub fn before_frame(&self, gpu_encoder: &mut gpu::CommandEncoder, scene: &Scene) {
+@@ -65,0 +71 @@ impl BladeAtlas {
++        lock.prepare_retirement(scene);
+@@ -68,0 +75,2 @@ impl BladeAtlas {
++    /// The previous submission must have finished. The new submission may
++    /// still be reading any page that was used by this scene or its uploads.
+@@ -71,0 +80 @@ impl BladeAtlas {
++        lock.reclaim_pages();
+@@ -111 +120 @@ impl PlatformAtlas for BladeAtlas {
+-        let Some(texture_slot) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
++        let Some(Some(texture)) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
+@@ -114,11 +123,3 @@ impl PlatformAtlas for BladeAtlas {
+-
+-        if let Some(mut texture) = texture_slot.take() {
+-            texture.decrement_ref_count();
+-            if texture.is_unreferenced() {
+-                lock.storage[id.kind]
+-                    .free_list
+-                    .push(texture.id.index as usize);
+-                texture.destroy(&lock.gpu);
+-            } else {
+-                *texture_slot = Some(texture);
+-            }
++        texture.decrement_ref_count();
++        if texture.is_unreferenced() {
++            lock.retired.push(id);
+@@ -129,0 +131,31 @@ impl BladeAtlasState {
++    fn prepare_retirement(&mut self, scene: &Scene) {
++        self.retired.retain(|&id| {
++            let drawn = match id.kind {
++                AtlasTextureKind::Polychrome => scene
++                    .polychrome_sprites
++                    .iter()
++                    .any(|s| s.tile.texture_id == id),
++                AtlasTextureKind::Monochrome => scene
++                    .monochrome_sprites
++                    .iter()
++                    .any(|s| s.tile.texture_id == id),
++            };
++            if drawn || self.uploads.iter().any(|upload| upload.id == id) {
++                return true;
++            }
++            self.reclaimable.push(id);
++            false
++        });
++    }
++
++    fn reclaim_pages(&mut self) {
++        for id in self.reclaimable.drain(..) {
++            let textures = &mut self.storage[id.kind];
++            let index = id.index as usize;
++            if let Some(mut texture) = textures.textures[index].take() {
++                texture.destroy(&self.gpu);
++                textures.free_list.push(index);
++            }
++        }
++    }
++
+@@ -136,0 +169 @@ impl BladeAtlasState {
++                .filter(|texture| !texture.is_unreferenced())
+@@ -348 +381 @@ impl BladeAtlasTexture {
+-    fn is_unreferenced(&mut self) -> bool {
++    fn is_unreferenced(&self) -> bool {
+@@ -384,0 +418,75 @@ impl From<etagere::Rectangle> for Bounds<DevicePixels> {
++
++#[cfg(all(feature = "test-support", target_os = "macos"))]
++impl crate::TestAppContext {
++    /// Exercise a real image allocation without opening a window.
++    pub fn verify_image_retirement() -> Result<()> {
++        let context = super::BladeContext::new()?;
++        let atlas = BladeAtlas::new(&context.gpu);
++        let key = AtlasKey::Image(crate::RenderImageParams {
++            image_id: crate::ImageId(1),
++            frame_index: 0,
++        });
++        let add = || {
++            atlas
++                .get_or_insert_with(&key, &mut || {
++                    let size = crate::size(DevicePixels(4), DevicePixels(4));
++                    Ok(Some((size, Cow::Owned(vec![0; 64]))))
++                })?
++                .ok_or_else(|| anyhow::anyhow!("missing image tile"))
++        };
++        let tile = add()?;
++        let id = tile.texture_id;
++        let live = || atlas.0.lock().storage[id.kind][id.index as usize].is_some();
++        atlas.remove(&key);
++        anyhow::ensure!(
++            live(),
++            "last image removal destroyed a texture before its queued upload"
++        );
++        let replacement = add()?;
++        anyhow::ensure!(
++            replacement.texture_id != id,
++            "reused a retired page before completion"
++        );
++
++        let gpu = &context.gpu;
++        let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc {
++            name: "atlas lifetime",
++            buffer_count: 2,
++        });
++        let mut scene = Scene::default();
++        for frame in 0..3 {
++            if frame == 1 {
++                // A retained scene can still draw the removed tile.
++                scene.polychrome_sprites.push(crate::PolychromeSprite {
++                    order: 0,
++                    pad: 0,
++                    grayscale: false,
++                    opacity: 1.0,
++                    bounds: Default::default(),
++                    content_mask: Default::default(),
++                    corner_radii: Default::default(),
++                    tile: tile.clone(),
++                });
++            } else {
++                scene.polychrome_sprites.clear();
++            }
++            encoder.start();
++            atlas.before_frame(&mut encoder, &scene);
++            let fence = gpu.submit(&mut encoder);
++            anyhow::ensure!(live(), "released a texture before the frame boundary");
++            atlas.after_frame(&fence);
++            anyhow::ensure!(
++                gpu.wait_for(&fence, 500),
++                "offscreen submission did not finish"
++            );
++            anyhow::ensure!(
++                live() == (frame < 2),
++                "unexpected atlas lifetime on frame {frame}"
++            );
++        }
++        anyhow::ensure!(add()? == replacement, "removed the replacement image");
++        gpu.destroy_command_encoder(&mut encoder);
++        atlas.destroy();
++        Ok(())
++    }
++}
 diff --git a/src/platform/blade/blade_renderer.rs b/src/platform/blade/blade_renderer.rs
-index d00fbdc..0e5df4b 100644
+index d00fbdc..5630d71 100644
 --- a/src/platform/blade/blade_renderer.rs
 +++ b/src/platform/blade/blade_renderer.rs
 @@ -3,17 +3,22 @@
@@ -2850,7 +3005,7 @@ index d00fbdc..0e5df4b 100644
                  }));
              }
              let vertex_buf = unsafe { self.instance_belt.alloc_typed(&vertices, &self.gpu) };
-@@ -623,23 +627,27 @@ impl BladeRenderer {
+@@ -623,33 +627,318 @@ impl BladeRenderer {
  
      pub fn destroy(&mut self) {
          self.wait_for_gpu();
@@ -2885,8 +3040,11 @@ index d00fbdc..0e5df4b 100644
 +
      pub fn draw(&mut self, scene: &Scene) {
          self.command_encoder.start();
-         self.atlas.before_frame(&mut self.command_encoder);
-@@ -649,7 +657,288 @@ impl BladeRenderer {
+-        self.atlas.before_frame(&mut self.command_encoder);
++        self.atlas.before_frame(&mut self.command_encoder, scene);
+
+         let frame = {
+             profiling::scope!("acquire frame");
              self.surface.acquire_frame()
          };
          self.command_encoder.init_texture(frame.texture());
@@ -2897,9 +3055,9 @@ index d00fbdc..0e5df4b 100644
 +
 +        profiling::scope!("finish");
 +        self.instance_belt.flush(&sync_point);
-+        self.atlas.after_frame(&sync_point);
- 
++
 +        self.wait_for_gpu();
++        self.atlas.after_frame(&sync_point);
 +        self.last_sync_point = Some(sync_point);
 +    }
 +
@@ -2965,7 +3123,7 @@ index d00fbdc..0e5df4b 100644
 +        });
 +
 +        self.command_encoder.start();
-+        self.atlas.before_frame(&mut self.command_encoder);
++        self.atlas.before_frame(&mut self.command_encoder, scene);
 +        self.command_encoder.init_texture(target_texture);
 +        self.encode_scene(scene, target_view);
 +        {
@@ -3158,7 +3316,7 @@ index d00fbdc..0e5df4b 100644
 +        }
 +        None
 +    }
-+
+
 +    /// Prepares `target_view` as `background` says, and draws the primitives of
 +    /// `scene` whose draw orders are in `orders`.
 +    fn encode_batches(

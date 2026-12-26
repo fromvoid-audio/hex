@@ -4,7 +4,7 @@ use super::super::{
     MAX_CAPTURE_FRAMES, SpectrumBallistics, SpectrumFrame, SpectrumKernel, SpectrumWindow,
     SpectrumWorkerError,
 };
-use super::capture::{LatestProjectSlot, ProjectPacket};
+use super::capture::{LatestProjectSlot, ProjectDisplay, ProjectPacket};
 use super::insight::{MainInsight, MainInsightAnalyzer};
 use super::{
     MAX_PROJECT_CONTRIBUTION_FRAMES, MAX_PROJECT_LAYERS, MAX_PROJECT_PAYLOAD_BYTES,
@@ -14,7 +14,7 @@ use super::{
 use crate::spectrum::FFT_SIZE;
 use hex_engine::Frame;
 use rtrb::{Consumer, Producer, RingBuffer};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(crate) struct ProjectWorker {
@@ -45,6 +45,14 @@ impl ProjectWorker {
                     break;
                 };
                 self.core.ingest(&packet);
+                if self.core.captured_at.is_some() {
+                    // Only accepted layer zero, before any audition routing.
+                    self.results.terrain.push(
+                        packet.selection.generation,
+                        packet.sequence,
+                        &packet.samples[..packet.frames],
+                    );
+                }
                 if let Err(rtrb::PushError::Full(packet)) = self.returned.push(packet) {
                     self.pending_return = Some(packet);
                     self.core.clear_all();
@@ -56,7 +64,11 @@ impl ProjectWorker {
         let pending = self.core.pending.is_some();
         let mut analyzed = false;
         if let Some(result) = self.core.analyze_if_due(now) {
-            *self.results.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            *self
+                .results
+                .latest
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(result);
             analyzed = true;
         }
         // Report real analysis work so the shared loop does not sleep between
@@ -99,7 +111,7 @@ impl ProjectWorker {
                 data_bytes: std::mem::size_of_val(self)
                     .checked_add(*pool_bytes)?
                     .checked_add(core.heap_bytes()?)?
-                    .checked_add(std::mem::size_of::<Mutex<Option<PublishedProjectSpectrum>>>())?
+                    .checked_add(std::mem::size_of::<ProjectDisplay>())?
                     // One queued publication and one retained reader result. The
                     // latter used to be included inline in the client owner.
                     .checked_add(2 * std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?
@@ -498,7 +510,7 @@ pub(super) fn channel_with_return_capacity(
                 .map_err(|_| SpectrumWorkerError::PoolCapacity)?;
         }
     }
-    let results = Arc::new(Mutex::new(None));
+    let results = Arc::new(ProjectDisplay::default());
     let receiver = Arc::clone(&results);
     let core = ProjectCore {
         rate,
@@ -610,7 +622,7 @@ pub(in crate::spectrum_worker) fn constructor_storage_quote() -> Option<usize> {
         .checked_add(std::mem::size_of::<ProjectWorker>())?
         .checked_add(PROJECT_PACKET_OWNERS.checked_mul(packet)?)?
         .checked_add(core)?
-        .checked_add(std::mem::size_of::<Mutex<Option<PublishedProjectSpectrum>>>())?
+        .checked_add(std::mem::size_of::<ProjectDisplay>())?
         .checked_add(
             2usize.checked_mul(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?,
         )?

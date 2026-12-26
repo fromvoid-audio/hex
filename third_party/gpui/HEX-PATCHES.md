@@ -19,8 +19,8 @@ This is an excluded external dependency, not a Hex workspace crate. Hex crates
 retain unsafe_code=forbid. Do not edit the machine's registry cache, add app FFI,
 or grow this patch beyond the documented input, cursor, titlebar, test-support,
 explicit grid-literal, bounded accessibility, text decoration storage,
-view-cache epoch, scene replay, retained path placement and macOS Blade layer
-ownership decisions.
+view-cache epoch, scene replay, retained path placement, Blade atlas lifetime
+and macOS Blade layer ownership decisions.
 See scripts/check-gpui-patch.py and run python3 scripts/check-gpui-patch.py from the Hex
 workspace.
 
@@ -773,3 +773,19 @@ for the rest of the process. In Hex such a view can hold the one audio output, s
 every later test waited for it and failed as well. `TestAppContext` now shuts its
 app down when the last context is dropped by a panic. Tests that pass are
 unchanged. Confined to `src/app/test_context.rs`.
+
+26 December image retirement (alignment bucket 1, renderer correctness).
+After the final key of an atlas page was removed, Blade immediately destroyed
+the texture and view. A submitted frame could still sample them, and queued
+uploads could still target their slot. The macOS backend submits commands
+with unretained references. A failed submission can leave the window waiting
+for completion indefinitely.
+
+An empty page now keeps its slot until a frame neither uploads to it nor
+draws it, including replayed sprites. Only after the preceding submission has
+finished does the renderer destroy the page and recycle its slot. Capture
+already waits before encoding. The existing wait in the presentation path
+still overlaps submission of the next frame. The offscreen test-support probe
+checks replacement, queued upload, replay and reclamation on macOS.
+Confined to `src/platform/blade/blade_atlas.rs` and
+`src/platform/blade/blade_renderer.rs`.

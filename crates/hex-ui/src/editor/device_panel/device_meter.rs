@@ -576,6 +576,7 @@ fn sample_levels(
 pub(super) fn band_view(
     view: &EditorView,
     id: DeviceId,
+    states: [multiband_panel::BandState; 3],
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::AnyView> {
     let scope = view
@@ -585,13 +586,18 @@ pub(super) fn band_view(
         .read(cx)
         .scope
         .clone();
-    Some(scope.update(cx, |scope, cx| {
+    let display = scope.update(cx, |scope, cx| {
         scope
             .bands
             .get_or_insert_with(|| cx.new(|_| multiband_panel::meters::Meters::default()))
             .clone()
-            .into()
-    }))
+    });
+    display.update(cx, |display, cx| {
+        if display.set_states(states) {
+            cx.notify();
+        }
+    });
+    Some(display.into())
 }
 
 pub(super) fn scope_view(view: &EditorView, id: DeviceId, cx: &App) -> Option<gpui::AnyView> {

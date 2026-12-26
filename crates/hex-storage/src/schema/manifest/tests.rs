@@ -3080,6 +3080,11 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
         serde_json::json!({ "scene": 1, "after_bars": 4 }),
         hex_project::MAX_SCENES,
     );
+    check_bounded(
+        "clip_follow_actions",
+        serde_json::json!({ "clip": 1, "passes": 4 }),
+        hex_project::MAX_SESSION_CELLS,
+    );
     let mut midi_proc_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(midi_track) = midi_proc_editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -4699,5 +4704,54 @@ fn schema180_group_device_automation_round_trips_and_refuses_a_downgrade() {
         .as_array_mut()
         .unwrap()
         .retain(|capability| capability != "group_device_automation");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema182_clip_follow_actions_round_trip_and_refuse_a_downgrade() {
+    use hex_project::{ClipCommand, ClipFollowAction, ClipFollowTarget};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let add_track = hex_project::MidiCommand::AddMidiTrack {
+        name: "keys".into(),
+    };
+    let Created::Track(track) = editor.execute(Command::from(add_track)).unwrap() else {
+        panic!("track")
+    };
+    let clips = ["intro", "verse"].map(|name| {
+        let add_scene = ClipCommand::AddScene { name: name.into() };
+        let Created::Scene(scene) = editor.execute(Command::from(add_scene)).unwrap() else {
+            panic!("scene")
+        };
+        let create = ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: name.into(),
+            source_length: BeatTime::from_quarters(4).unwrap(),
+        };
+        let Created::SessionClip(clip) = editor.execute(Command::from(create)).unwrap() else {
+            panic!("clip")
+        };
+        clip
+    });
+    assert!(crate::schema_version_for(editor.project()) < crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION);
+    for (clip, passes, target) in [
+        (clips[0], 2, ClipFollowTarget::Next),
+        (clips[1], 4, ClipFollowTarget::Clip(clips[0])),
+    ] {
+        let action = Some(ClipFollowAction::new(passes, target).unwrap());
+        let set = ClipCommand::SetClipFollowAction { clip, action };
+        editor.execute(Command::from(set)).unwrap();
+    }
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    json["version"] = (crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION - 1).into();
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|capability| capability != "clip_follow_action");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }

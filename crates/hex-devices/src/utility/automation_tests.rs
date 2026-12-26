@@ -34,6 +34,72 @@ fn static_render(state: &NativeDeviceState, input: &[StereoFrame]) -> Vec<Stereo
     }
     output
 }
+
+#[test]
+fn full_mono_suspends_bass_filter_and_audition_without_losing_balance_or_settings() {
+    let patch = |state: &NativeDeviceState, id, value| {
+        UTILITY_DEFINITION
+            .patch_parameter(state, id, value)
+            .unwrap()
+    };
+    let mono = (parameter::MONO, ParameterValue::Bool(true));
+    let base = patch(
+        &UTILITY_DEFINITION.default_state().unwrap(),
+        parameter::BALANCE,
+        ParameterValue::Float(0.5),
+    );
+    let input = signal();
+    let expected = static_render(&patch(&base, mono.0, mono.1), &input);
+    assert!(expected.iter().any(|frame| frame[0] != frame[1]));
+    for audition in [false, true] {
+        let bass = patch(
+            &patch(&base, parameter::BASS_MONO, ParameterValue::Bool(true)),
+            parameter::BASS_MONO_AUDITION,
+            ParameterValue::Bool(audition),
+        );
+        let folded = patch(&bass, mono.0, mono.1);
+        for (frame, reference) in static_render(&folded, &input).iter().zip(&expected) {
+            assert_eq!(frame, reference, "full mono, audition={audition}");
+        }
+        assert_eq!(patch(&folded, mono.0, ParameterValue::Bool(false)), bass);
+        let mut runtime = UtilityDefinition::prepare_owned_automated_filter_for_parameters(
+            &bass,
+            48_000,
+            &[parameter::MONO],
+        )
+        .unwrap()
+        .create_runtime();
+        let mut reference = UtilityDefinition::prepare_owned_filter(&bass, 48_000)
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        for enabled in [false, true, false] {
+            let mut block = input.clone();
+            let values = Values::new(vec![(mono.0, ParameterValue::Bool(enabled))]);
+            for frames in block.chunks_mut(31) {
+                runtime
+                    .process_block_with_automation(
+                        frames,
+                        None,
+                        &values,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .unwrap();
+            }
+            // The crossover continues tracking the input while suspended so that
+            // restoring stereo has the same history as an uninterrupted filter.
+            let mut filtered = input.clone();
+            let state = if enabled { &folded } else { &bass };
+            UTILITY_DEFINITION
+                .prepare_effect_matrix(state)
+                .unwrap()
+                .apply_block(&mut filtered);
+            reference.process_block(&mut filtered, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            assert_eq!(&block, if enabled { &expected } else { &filtered });
+        }
+    }
+}
+
 #[test]
 fn every_control_and_combined_configuration_match_the_original_static_law() {
     let base = UTILITY_DEFINITION.default_state().unwrap();

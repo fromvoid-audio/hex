@@ -3,6 +3,39 @@
 use super::*;
 
 impl SessionPlayback {
+    /// Restore the chain loaned to a worker by this same, still-current graph.
+    /// Wave owner indices are tracks, then returns, then Main. The failed
+    /// block rolled back every chain except the one still owned by the worker.
+    pub(crate) fn restore_late_wave_task(
+        &mut self,
+        task: &mut crate::wave_executor::WaveTaskSlot,
+    ) -> bool {
+        let index = task.owner_index;
+        let tracks = self.device_chains.len();
+        let returns = self.return_chains.len();
+        let destination = if index < tracks {
+            &mut self.device_chains[index]
+        } else if index - tracks < returns {
+            &mut self.return_chains[index - tracks]
+        } else if index - tracks == returns {
+            &mut self.main_chain
+        } else {
+            return false;
+        };
+        if !destination.is_empty() || task.error.is_some() {
+            return false;
+        }
+        if self.clocks.playing {
+            task.chain.rollback_block();
+        } else {
+            // A priority Stop may have reset this chain's empty placeholder.
+            task.chain.reset();
+        }
+        std::mem::swap(destination, &mut task.chain);
+        task.frames = 0;
+        true
+    }
+
     pub fn render(&mut self, output: &mut [Frame]) -> Result<(), SessionPlaybackError> {
         self.render_with_post_node_observer(output, None)
     }

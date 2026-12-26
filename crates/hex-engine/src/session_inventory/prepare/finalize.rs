@@ -102,6 +102,7 @@ impl PreparedSessionInventory {
             .try_reserve_exact(audio_count)
             .map_err(|_| crate::Invalid("could not reserve Session audio inventory"))?;
 
+        let clip_follows = clip_follow::prepare(project);
         let mut contains_streamed_sources = false;
         for cell in project.session_cells() {
             let content = match cell.content() {
@@ -204,6 +205,10 @@ impl PreparedSessionInventory {
                 track: cell.track(),
                 scene: cell.scene(),
                 content,
+                follow: cell
+                    .content()
+                    .clip_id()
+                    .and_then(|clip| clip_follows.get(&clip).copied()),
             });
         }
         let mut routed_midi_clips = Vec::new();
@@ -405,6 +410,7 @@ impl PreparedSessionInventory {
             source_admission_max_micro_bpm,
             sine_table,
             scenes,
+            has_clip_follows: !clip_follows.is_empty(),
             cells,
             scene_cell_indices,
             scene_cell_ranges,

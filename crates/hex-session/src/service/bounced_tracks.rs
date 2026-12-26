@@ -212,7 +212,13 @@ fn read(folder: &Path) -> Result<Vec<Original>, String> {
     paths
         .into_iter()
         .map(|path| {
-            let project = hex_storage::load(&path).map_err(project_save::display)?;
+            let project = hex_storage::load(&path).map_err(|error| {
+                format!(
+                    "could not read {} · {}",
+                    hex_storage::text::verbatim(path.display()),
+                    project_save::display(error),
+                )
+            })?;
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             Ok(Original {
                 name: name.into_owned(),

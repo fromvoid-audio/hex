@@ -584,7 +584,7 @@ impl WorkerLoop {
         }
         let document_format_upgrade_required = document
             .as_ref()
-            .is_some_and(|handle| handle.token.requires_format_upgrade());
+            .is_some_and(|handle| handle.requires_save_confirmation());
         let recovery_failure = recovery_tracker.failure();
         let active_device_gesture = device_gesture.snapshot();
         let active_tuning_gesture = tuning_gesture.snapshot();

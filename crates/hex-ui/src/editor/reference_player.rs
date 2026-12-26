@@ -151,6 +151,19 @@ impl Drop for ReferencePlayerState {
 }
 
 impl ReferencePlayerState {
+    /// Unity-gain source for pinned analysis, independent of audition and match.
+    pub(super) fn terrain_audio(&self) -> Option<&Arc<hex_engine::Audio>> {
+        self.audio.as_ref()
+    }
+
+    pub(super) fn terrain_anchor(&self) -> u64 {
+        if self.loop_enabled {
+            self.loop_start
+        } else {
+            self.current_position()
+        }
+    }
+
     pub(super) fn current_position(&self) -> u64 {
         self.snapshot
             .map_or(0, |snap| snap.position)

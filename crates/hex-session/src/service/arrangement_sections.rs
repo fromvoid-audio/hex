@@ -36,6 +36,7 @@ pub(super) fn is_command(command: &Command) -> bool {
                 | SectionCommand::ReplaceArrangementSection { .. }
                 | SectionCommand::PasteArrangementSection { .. }
                 | SectionCommand::SplitArrangementSection { .. }
+                | SectionCommand::EditSceneTime(_)
                 | SectionCommand::MergeArrangementSections(_)
         )
     )

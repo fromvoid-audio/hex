@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 pub(super) fn restore_session(
     session: SessionSnapshot,
     scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
+    clip_follow_actions: Vec<crate::ClipFollowActionSnapshot>,
     tracks: &[Track],
     ctx: &mut RestoreCtx<'_>,
 ) -> Result<crate::SessionGrid, Invalid> {
@@ -233,6 +234,7 @@ pub(super) fn restore_session(
                         loop_end,
                         looping: clip.source.looping,
                     }),
+                    follow: None,
                 })
             }
             SessionCellContentSnapshot::Audio(clip) => {
@@ -264,6 +266,7 @@ pub(super) fn restore_session(
                     source_end: clip.source_end,
                     loop_range: clip.loop_range,
                     gain: clip.gain,
+                    follow: None,
                 })
             }
         };
@@ -274,7 +277,9 @@ pub(super) fn restore_session(
         });
     }
 
-    Ok(crate::SessionGrid { scenes, cells })
+    let mut grid = crate::SessionGrid { scenes, cells };
+    crate::session::clip_follow::restore(&mut grid, &clip_follow_actions)?;
+    Ok(grid)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ pub(super) struct TailAlignmentInput<'a> {
     pub(super) old_loop: Option<hex_project::LoopRegion>,
     pub(super) new_loop: Option<hex_project::LoopRegion>,
     pub(super) arrangement_cut: u64,
+    pub(super) candidate_anchor: Option<SessionClockAnchor>,
     pub(super) arrangement_cut_pass: u64,
     pub(super) visible_state_changed: bool,
     pub(super) active_tail_groups: &'a [bool; SESSION_TAIL_GROUP_CAPACITY],
@@ -43,6 +44,7 @@ impl SessionPlayback {
             old_loop,
             new_loop,
             arrangement_cut,
+            candidate_anchor,
             arrangement_cut_pass,
             visible_state_changed,
             active_tail_groups,
@@ -293,6 +295,7 @@ impl SessionPlayback {
                         routes: &self.scratch.routes,
                         pending_scene_follow: self
                             .retained_scene_follow(previous.route_state.pending_scene_follow),
+                        anchor: candidate_anchor,
                         performance_frame: previous.clocks.performance_frame,
                         arrangement_frame: arrangement_cut,
                         route_generation: generation,

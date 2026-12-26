@@ -101,6 +101,8 @@ pub enum NumericControlKind {
 pub enum NumericControlPresentation {
     Knob,
     CompactDial,
+    /// A narrow, centered dial in a horizontal group.
+    GroupedDial,
     /// Outer rail and rim pointer with a single label and value row below.
     GraphicDial,
     MicroDial,
@@ -128,6 +130,7 @@ impl NumericControlPresentation {
         match self {
             Self::Knob
             | Self::CompactDial
+            | Self::GroupedDial
             | Self::GraphicDial
             | Self::MicroDial
             | Self::WideMicroDial
@@ -149,6 +152,7 @@ impl NumericControlPresentation {
             Self::Knob | Self::HorizontalSlider | Self::VerticalSlider => {
                 NumericControlAppearance::Standard
             }
+            Self::GroupedDial => NumericControlAppearance::GroupedDial,
             Self::CompactDial => NumericControlAppearance::CompactDial,
             Self::GraphicDial => NumericControlAppearance::GraphicDial,
             Self::MicroDial => NumericControlAppearance::MicroDial,
@@ -182,6 +186,7 @@ enum NumericControlAppearance {
     #[default]
     Standard,
     CompactDial,
+    GroupedDial,
     GraphicDial,
     MicroDial,
     WideMicroDial,

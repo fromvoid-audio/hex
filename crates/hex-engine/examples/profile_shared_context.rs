@@ -326,6 +326,7 @@ fn fixture(instrument_type: DeviceTypeId) -> Result<ProfileFixture, Box<dyn Erro
         frozen_tracks: Vec::new(),
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),
+        clip_follow_actions: Vec::new(),
         track_midi_processors: Vec::new(),
         device_chain_out_sections: Vec::new(),
         group_track_limits: Vec::new(),

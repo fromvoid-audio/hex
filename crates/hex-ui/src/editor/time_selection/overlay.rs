@@ -73,6 +73,9 @@ impl EditorView {
         if let Some((pending, end)) = self.keyboard_time_copy_preview() {
             selection.anchor_frame = end - pending.source.duration();
             selection.end_frame = end;
+        } else if let Some((start, end)) = self.scene_time_preview() {
+            selection.anchor_frame = start;
+            selection.end_frame = end;
         }
         Some(selection)
     }

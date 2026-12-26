@@ -9,12 +9,83 @@ const ROW: f32 = 60.;
 const LANE: f32 = 410.;
 const GRAPH_TOP: f32 = 23.;
 const BASELINE: f32 = 40.;
-const LEFT: f32 = 104.;
+const LEFT: f32 = 72.;
 const NAME: f32 = 66.;
-const DIALS: f32 = 208.;
-const RIGHT: f32 = 86.;
-pub(super) const FRAME_WIDTH: f32 =
-    LEFT + NAME + LANE + DIALS + RIGHT + 2. * hex_widgets::DEVICE_BODY_INSET + 2.;
+const DIALS: f32 = 3. * hex_widgets::COMPACT_DIAL_WIDTH;
+const RIGHT: f32 = 66.;
+const GAP: f32 = hex_widgets::DEVICE_ROW_GUTTER;
+pub(super) const FRAME_WIDTH: f32 = LEFT
+    + NAME
+    + LANE
+    + DIALS
+    + RIGHT
+    + 2. * (hex_widgets::DEVICE_BODY_INSET + GAP + hex_widgets::DEVICE_FRAME_BORDER_WIDTH);
+
+// The processor and meter use low-to-high order. Only the screen is reversed.
+const SWITCHES: [[ParameterId; 3]; 3] = [
+    [LOW_ENABLED, LOW_SOLO, LOW_MUTE],
+    [MID_ENABLED, MID_SOLO, MID_MUTE],
+    [HIGH_ENABLED, HIGH_SOLO, HIGH_MUTE],
+];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum BandState {
+    #[default]
+    Active,
+    Bypassed,
+    Muted,
+    Excluded,
+}
+
+impl BandState {
+    fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Active => None,
+            Self::Bypassed => Some("bypass"),
+            Self::Muted => Some("muted"),
+            Self::Excluded => Some("other solo"),
+        }
+    }
+
+    fn opacity(self) -> f32 {
+        match self {
+            Self::Active => 1.,
+            Self::Bypassed => 0.5,
+            Self::Muted | Self::Excluded => 0.31,
+        }
+    }
+}
+
+fn band_states(
+    view: &mut EditorView,
+    device: DeviceId,
+    metadata: &NativeDeviceView,
+) -> [BandState; 3] {
+    let switches = SWITCHES.map(|ids| {
+        ids.map(|parameter| {
+            metadata
+                .parameters
+                .iter()
+                .find(|p| p.descriptor.id == parameter)
+                .is_some_and(|p| {
+                    effective_parameter_value(view, ParameterKey { device, parameter }, p.value)
+                        == ParameterValue::Bool(true)
+                })
+        })
+    });
+    let soloing = switches.iter().any(|flags| flags[1]);
+    switches.map(|[enabled, solo, mute]| {
+        if mute {
+            BandState::Muted
+        } else if soloing && !solo {
+            BandState::Excluded
+        } else if !enabled {
+            BandState::Bypassed
+        } else {
+            BandState::Active
+        }
+    })
+}
 
 fn position(db: f32) -> f32 {
     (1. + db / 80.).clamp(0., 1.)
@@ -63,9 +134,29 @@ pub(super) fn render_body(
     device: DeviceId,
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
-    use ControlPresentation::{CompactDial, CompactSelector, GraphValue, InlineValue};
+    use ControlPresentation::{
+        CenteredCompactDial as Dial, CompactButton, CompactSelector, GraphValue, InlineValue,
+    };
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Display);
+    let group = theme::device_style(active, theme::DeviceStyleRole::ControlGroup);
+    let group_cell = |width| {
+        hex_widgets::device_dense_section(group, hex_widgets::DeviceSectionSurface::Rail)
+            .w(px(width))
+            .h(px(ROW - GAP))
+            .my(px(GAP * 0.5))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+    };
+    let side = |width, controls: Div| {
+        crate::device_composition::dense_rail(active, controls)
+            .w(px(width))
+            .h(px(3. * ROW + 2.))
+            .flex_shrink_0()
+    };
+    let states = band_states(view, device, metadata);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: metadata.type_id,
@@ -141,23 +232,40 @@ pub(super) fn render_body(
                 .child(theme::text(caption))
                 .child(split_control),
         );
+        let buttons = SWITCHES[band]
+            .into_iter()
+            .zip([("on", "dynamics and gain"), ("s", "solo"), ("m", "mute")])
+            .map(|(parameter, (label, action))| {
+                control(parameter, label, CompactButton, None)
+                    .id(("multiband-switch", u64::from(parameter.value())))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| crate::editor::transport::MiniTooltip {
+                            kind: crate::tooltips::Kind::Identification,
+                            description: theme::text(format!("{name} band {action}")),
+                        })
+                        .into()
+                    })
+            });
         names = names.child(
-            cell()
+            group_cell(NAME)
+                .flex_col()
+                .gap(px(4.))
                 .text_size(px(12.))
-                .text_color(rgb(style.text))
-                .child(theme::text(name)),
+                .line_height(px(14.))
+                .text_color(rgb(group.text))
+                .child(theme::text(name))
+                .child(div().flex().gap(px(GAP)).children(buttons)),
         );
         dials = dials.child(
-            cell()
-                .gap(px(2.))
-                .child(control(id(4), "attack", CompactDial, None))
-                .child(control(id(5), "release", CompactDial, None))
-                .child(control(id(6), "gain", CompactDial, None)),
+            group_cell(DIALS)
+                .child(control(id(4), "attack", Dial, None))
+                .child(control(id(5), "release", Dial, None))
+                .child(control(id(6), "gain", Dial, None)),
         );
         right = right.child(cell().child(control(
             global,
             title,
-            CompactDial,
+            Dial,
             (global == AMOUNT).then_some(Codec::Percent),
         )));
         let pair = |a: Div, b: Div| div().flex().gap(px(2.)).child(a).child(b);
@@ -210,8 +318,25 @@ pub(super) fn render_body(
             .h(px(ROW))
             .overflow_hidden()
             .debug_selector(move || format!("multiband-lane-{}-{band}", device.value()))
-            .child(plot(style, edges, ratios, band != 0))
+            .child(plot(style, edges, ratios, states[band].opacity()))
             .children(live);
+        if let Some(label) = states[band].label() {
+            lane = lane.child(
+                div()
+                    .debug_selector(move || {
+                        format!("multiband-state-{}-{band}-{label}", device.value())
+                    })
+                    .absolute()
+                    .top(px(5.))
+                    .left(px(LANE * 0.5 - 40.))
+                    .w(px(80.))
+                    .text_center()
+                    .text_size(px(10.))
+                    .line_height(px(14.))
+                    .text_color(rgb(style.muted))
+                    .child(theme::text(label)),
+            );
+        }
         let [(a, b), (c, d)] = handles(edges);
         for (start, end, parameter, hint, hint_x, threshold) in [
             (0., a, id(3), "↕ lift", 102., false),
@@ -271,16 +396,14 @@ pub(super) fn render_body(
         .debug_selector(move || format!("device-body-{}", device.value()))
         .items_center()
         .gap_0()
-        .child(left)
-        .child(hex_widgets::device_divider(style).h(px(3. * ROW)))
+        .child(side(LEFT, left).mr(px(GAP)))
         .child(names)
-        .child(lanes.children(device_meter::band_view(view, device, cx)))
+        .child(lanes.children(device_meter::band_view(view, device, states, cx)))
         .child(dials)
-        .child(hex_widgets::device_divider(style).h(px(3. * ROW)))
-        .child(right)
+        .child(side(RIGHT, right).ml(px(GAP)))
 }
 
-fn plot(style: ControlStyle, edges: [f32; 2], ratios: [f32; 2], divider: bool) -> impl IntoElement {
+fn plot(style: ControlStyle, edges: [f32; 2], ratios: [f32; 2], strength: f32) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -291,7 +414,12 @@ fn plot(style: ControlStyle, edges: [f32; 2], ratios: [f32; 2], divider: bool) -
                 );
                 window.paint_quad(gpui::fill(rect, color));
             };
-            fill(0., 0., LANE, ROW, rgb(style.background));
+            fill(0., GAP * 0.5, LANE, ROW - GAP, rgb(style.background));
+            let accent = |opacity| {
+                gpui::Hsla::from(rgb(style.accent))
+                    .opacity(opacity * strength)
+                    .into()
+            };
             for (i, (start, width)) in [(0., edges[0]), (edges[1], LANE - edges[1])]
                 .into_iter()
                 .enumerate()
@@ -301,24 +429,15 @@ fn plot(style: ControlStyle, edges: [f32; 2], ratios: [f32; 2], divider: bool) -
                     start,
                     GRAPH_TOP,
                     width,
-                    ROW - GRAPH_TOP,
-                    gpui::Hsla::from(rgb(style.accent)).opacity(opacity).into(),
+                    ROW - GRAPH_TOP - GAP * 0.5,
+                    accent(opacity),
                 );
                 let edge = (edges[i] - 0.5).clamp(0., LANE - 1.);
                 let foot = if i == 0 { edge - 6. } else { edge };
-                fill(edge, GRAPH_TOP, 1., ROW - GRAPH_TOP - 4., rgb(style.accent));
-                fill(
-                    foot.clamp(0., LANE - 7.),
-                    ROW - 6.,
-                    7.,
-                    2.,
-                    rgb(style.accent),
-                );
+                fill(edge, GRAPH_TOP, 1., ROW - GRAPH_TOP - 4., accent(1.));
+                fill(foot.clamp(0., LANE - 7.), ROW - 6., 7., 2., accent(1.));
             }
             fill(0., BASELINE, LANE, 1., rgb(style.rail));
-            if divider {
-                fill(0., ROW - 1., LANE, 1., rgb(style.rail));
-            }
         },
     )
     .absolute()

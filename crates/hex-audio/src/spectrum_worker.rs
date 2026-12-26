@@ -41,7 +41,7 @@ pub use project::{
     MAIN_STEREO_SCOPE_POINTS, MAIN_WAVEFORM_COLUMNS, MAIN_WAVEFORM_COLUMNS_PER_SEC,
     MAX_PROJECT_CONTRIBUTION_FRAMES, MAX_PROJECT_LAYERS, MAX_PROJECT_PAYLOAD_BYTES,
     MAX_PROJECT_TRACKS, MainInsight, MainWaveformColumn, PROJECT_DISPLAY_STALE_AFTER,
-    PROJECT_FAST_ANALYSIS_INTERVAL, ProjectSelection, PublishedProjectSpectrum,
+    PROJECT_FAST_ANALYSIS_INTERVAL, ProjectSelection, PublishedProjectSpectrum, TerrainTap,
 };
 pub use reader::SpectrumReader;
 pub use reaper::SpectrumReaper;

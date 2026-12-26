@@ -392,6 +392,48 @@ fn a_bounce_that_cannot_keep_the_original_or_is_cancelled_changes_nothing() {
 }
 
 #[test]
+fn failed_archive_transfer_keeps_the_source_bound_for_a_corrected_save_as() {
+    let dir = TestDir::new();
+    let service = service(&dir);
+    let (keys, _) = add_keys(&service, "Keys");
+    let source = save_as(&service, dir.0.join("Song.hex"));
+    let root = source.parent().unwrap();
+    let before = run(&service, Request::SaveCurrent);
+    run(
+        &service,
+        bounce(&before, BounceTarget::Track(keys), ExportControl::default()),
+    );
+    let folder = root.join(FOLDER);
+    let original = fs::read(folder.join("Keys.hex")).unwrap();
+    let damaged = folder.join("Truncated.hex");
+    fs::write(&damaged, b"truncated").unwrap();
+
+    service
+        .submit(Request::SaveProjectAs {
+            path: dir.0.join("Partial.hex"),
+            extension_added: false,
+            include_bpm: false,
+        })
+        .unwrap();
+    let failed = finish(&service);
+    let message = failed.error.as_deref().unwrap();
+    assert!(
+        message.contains("bounced tracks") && message.contains("Truncated.hex"),
+        "{message}"
+    );
+    assert!(failed.save_complete && failed.state.unsaved);
+    assert_eq!(failed.state.document_path.as_ref(), Some(&source));
+    assert_ne!(failed.status.as_deref(), Some("project saved"));
+    assert_eq!(fs::read(folder.join("Keys.hex")).unwrap(), original);
+
+    fs::rename(damaged, folder.join("Truncated.bad")).unwrap();
+    let saved = save_as(&service, dir.0.join("Retry.hex"));
+    let copied = saved.parent().unwrap().join(FOLDER).join("Keys.hex");
+    assert_eq!(fs::read(&copied).unwrap(), original);
+    assert_eq!(saved_project_tracks(copied).unwrap().len(), 1);
+}
+
+#[test]
 fn an_unsaved_project_brings_its_originals_and_their_samples_to_its_folder() {
     let dir = TestDir::new();
     let service = service(&dir);

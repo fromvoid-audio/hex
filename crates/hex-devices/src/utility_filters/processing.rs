@@ -42,7 +42,7 @@ impl UtilityFilterProcessor {
         let dc_valid = may_dc || self.prepared.dc_enabled;
         let bass_valid = may_bass || self.prepared.bass_enabled;
         let dc_enabled = self.prepared.dc_enabled;
-        let bass_enabled = self.prepared.bass_enabled;
+        let bass_enabled = self.prepared.bass_active();
         let audition = self.prepared.audition;
         let muted = self.prepared.output_muted;
         let dc_pole = self.prepared.dc_pole;
@@ -453,7 +453,7 @@ impl UtilityFilterProcessor {
                 low_mid = self.prepared.low.process_tdf2(low_mid, state);
             }
         }
-        let output = if !self.prepared.bass_enabled {
+        let output = if !self.prepared.bass_active() {
             if !self.prepared.dc_enabled {
                 input
             } else {
@@ -521,7 +521,7 @@ impl UtilityFilterProcessor {
             .map(|automation| automation.matrix)
             .filter(|m| !m.is_identity());
         let dc_enabled = self.prepared.dc_enabled;
-        let bass_enabled = self.prepared.bass_enabled;
+        let bass_enabled = self.prepared.bass_active();
         let audition = self.prepared.audition;
         let dc_pole = self.prepared.dc_pole;
 
@@ -630,7 +630,7 @@ impl UtilityFilterProcessor {
         let dc_silent = !self.prepared.dc_enabled
             || (self.dc_input.iter().all(|sample| *sample == 0.0)
                 && self.dc_output.iter().all(|sample| *sample == 0.0));
-        let bass_silent = !self.prepared.bass_enabled
+        let bass_silent = !self.prepared.bass_active()
             || (self.side_high_state == [[0.0; 2]; 2] && self.mid_low_state == [[0.0; 2]; 2]);
         dc_silent && bass_silent
     }
@@ -648,7 +648,8 @@ impl NativeProcessorRuntime for UtilityFilterProcessor {
             .is_some_and(|previous| {
                 self.automation.is_none()
                     && previous.automation.is_none()
-                    && self.prepared == previous.prepared
+                    && self.prepared.with_full_mono(false)
+                        == previous.prepared.with_full_mono(false)
             })
     }
 

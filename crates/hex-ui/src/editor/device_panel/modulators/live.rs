@@ -268,7 +268,12 @@ impl TargetDisplay {
         if let Some((bounds, layout)) = self.dial {
             let size = f32::from(bounds.size.width);
             let pan = layout == DialLayout::Pan;
-            let center = gpui::point(px(size / 2.0), px(size / 2.0 + if pan { 1.5 } else { 0.0 }));
+            let offset = match layout {
+                DialLayout::Pan => 1.5,
+                DialLayout::StereoWidth => size * 0.225,
+                _ => 0.0,
+            };
+            let center = gpui::point(px(size / 2.0), px(size / 2.0 + offset));
             let radius = size / 2.0 - if pan { 1.0 } else { 3.8 };
             let polar = move |value: f32| {
                 let angle = layout.angle(value);

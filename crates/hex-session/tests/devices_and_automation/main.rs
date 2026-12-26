@@ -12,4 +12,5 @@ mod device_comparison;
 mod gain_lane;
 mod gain_recording;
 mod host_gain;
+mod multiband;
 mod rattle;

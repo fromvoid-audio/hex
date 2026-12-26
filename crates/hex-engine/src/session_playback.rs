@@ -637,6 +637,9 @@ mod meter_capture;
 mod release_location;
 use release_location::ReleaseLocation;
 mod analytic_import;
+mod clip_follow;
+#[cfg(test)]
+mod clip_follow_tests;
 mod clip_gain;
 mod commands;
 mod current_sampler_routes;

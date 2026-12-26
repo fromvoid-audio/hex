@@ -186,6 +186,7 @@ pub struct PreparedSessionCell {
     pub track: TrackId,
     pub scene: SceneId,
     pub content: PreparedSessionCellContent,
+    pub(crate) follow: Option<PreparedClipFollow>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +415,7 @@ pub struct PreparedSessionInventory {
     sine_table: Arc<SineTable>,
     scenes: Vec<PreparedSessionScene>,
     cells: Vec<PreparedSessionCell>,
+    has_clip_follows: bool,
     scene_cell_indices: Vec<usize>,
     scene_cell_ranges: Vec<PreparedSessionSceneCellRange>,
     tracks: Vec<PreparedSessionTrack>,
@@ -433,6 +435,8 @@ pub struct PreparedSessionInventory {
     shared_contexts:
         crate::owned_shared::OwnedShared<crate::shared_analytic::SharedAnalyticContextTable>,
 }
+pub(crate) mod clip_follow;
+use clip_follow::PreparedClipFollow;
 mod readmission;
 pub(crate) use readmission::{EffectiveSessionMidi, PreparedSessionMidiAdmission};
 

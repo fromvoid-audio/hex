@@ -231,6 +231,7 @@ impl SessionPlayback {
                 old_loop,
                 new_loop,
                 arrangement_cut,
+                candidate_anchor: scratch.timing.candidate_anchor,
                 arrangement_cut_pass,
                 visible_state_changed,
                 active_tail_groups: &scratch.tails.active_tail_groups,

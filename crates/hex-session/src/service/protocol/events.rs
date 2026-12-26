@@ -111,9 +111,9 @@ pub struct Event {
     pub save_complete: bool,
     /// Exact identity of a correlated save terminal, including refusal.
     pub save_correlation: Option<SaveCorrelation>,
-    /// Replacing the current file changes its reader compatibility. Opening never writes.
+    /// Overwriting may change reader compatibility or discard devices omitted on open.
     pub document_format_upgrade_required: bool,
-    /// This save was refused pending reader-compatibility consent. The UI may
+    /// This save was refused pending overwrite consent. The UI may
     /// present its existing Save As/cancel/overwrite flow for this document.
     pub save_confirmation_required: bool,
     pub open_complete: bool,

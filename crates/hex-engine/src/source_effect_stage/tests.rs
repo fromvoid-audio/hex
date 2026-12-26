@@ -3632,7 +3632,15 @@ fn live_source_utility_mono_switch_preserves_asymmetric_filter_history_and_local
                     from + (1.0 - from) * (i - PREFIX - SEGMENT + 1) as f32 / RAMP
                 };
                 let mixed = (1.0 - left) * 0.5;
-                let filtered = oracle.process_frame([input[1] * mixed, input[1] * (1.0 - mixed)]);
+                let signal = [input[1] * mixed, input[1] * (1.0 - mixed)];
+                // The filter stays warm throughout the matrix ramp, but the
+                // mono revision passes the balanced signal directly.
+                let filtered = oracle.process_frame(signal);
+                let filtered = if bass && (PREFIX..PREFIX + SEGMENT).contains(&i) {
+                    signal
+                } else {
+                    filtered
+                };
                 let local = if i < WIDTH { CLIP } else { [0.0; 2] };
                 for channel in 0..2 {
                     let expected = filtered[channel] + local[channel];

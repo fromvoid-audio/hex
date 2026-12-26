@@ -50,6 +50,32 @@ fn response_graph_accepts_bounded_curves_and_rejects_invalid_models() {
     assert!(invalid.validate().is_err());
 }
 
+#[gpui::test]
+fn listening_ranges_are_passive_and_reject_invalid_updates(cx: &mut gpui::TestAppContext) {
+    let graph = cx.new(|cx| ResponseGraph::new(cx, "listening", crate::tests::STYLE));
+    graph.update(cx, |graph, cx| {
+        graph.set_model(model(), crate::tests::STYLE, cx).unwrap();
+        let epoch = graph.curve_epoch;
+        let bands = [[0.0, 0.2], [0.6, 1.0]];
+        graph.set_listening_ranges(bands.to_vec(), cx).unwrap();
+        for invalid in [
+            vec![[0.0, f32::NAN]],
+            vec![[0.0, 1.1]],
+            vec![[0.7, 0.2]],
+            vec![[0.0, 0.5], [0.4, 1.0]],
+            vec![[0.0, 0.0]; spectrum_painter::MAX_POINTS + 1],
+        ] {
+            assert!(graph.set_listening_ranges(invalid, cx).is_err());
+            assert_eq!(graph.listening_ranges, bands);
+        }
+        graph.set_listening_ranges(vec![[1.0, 1.0]], cx).unwrap();
+        graph.set_listening_ranges(Vec::new(), cx).unwrap();
+        assert!(graph.listening_ranges.is_empty());
+        assert_eq!(graph.curve_epoch, epoch);
+        assert_eq!(graph.model.nodes, model().nodes);
+    });
+}
+
 #[test]
 fn graph_drag_threshold_uses_pointer_origin_and_fine_mode_preserves_origin() {
     assert!(!drag_threshold_crossed(2.0, 1.0));

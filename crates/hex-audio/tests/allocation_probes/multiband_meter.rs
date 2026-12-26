@@ -9,6 +9,48 @@ use hex_lattice_contract::NativeDeviceMetadata;
 use std::sync::Arc;
 
 #[test]
+fn multiband_switch_automation_and_history_transfer_do_not_allocate() {
+    use hex_lattice::{EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, PreparedNativeProcessor};
+    use hex_lattice_contract::{ParameterId, ParameterValue};
+    const SWITCHES: [ParameterId; 3] = [
+        ParameterId::from_static(28),
+        ParameterId::from_static(32),
+        ParameterId::from_static(36),
+    ];
+    struct Switches;
+    impl NativeParameterAutomation for Switches {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &SWITCHES
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Bool(offset > id.value() as usize))
+        }
+    }
+    let state = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();
+    let prep = MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &SWITCHES).unwrap();
+    let mut first = prep.create_runtime();
+    let mut next = prep.create_runtime();
+    let mut block = [[0.3, -0.5]; 257];
+    let counts = allocation_counter::measure(|| {
+        first
+            .process_block_with_automation(&mut block, None, &Switches, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        next.copy_history_from(first.as_ref());
+        next.process_block_with_automation(&mut block, None, &Switches, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}
+
+#[test]
 fn multiband_meter_publishes_only_committed_audible_blocks_without_allocating() {
     for bypassed in [false, true] {
         let state = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();

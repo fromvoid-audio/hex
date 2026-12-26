@@ -32,7 +32,7 @@ per_version_dir = true
 # 3. Strictly verifies manual structure, lowercase rules, HEAD sync provenance, in-app changelog parity,
 #    and that every native device and modulator is described.
 # 4. Photographs every device from this source, then renders the PDF and the online manual into
-#    target/ship-manual. fromvoid.dev/hex/manual picks up the online manual from the GitHub release.
+#    target/ship-manual. The publication hooks deploy the latest stable manual to fromvoid.dev.
 update_commands = [
   ["python3", "scripts/sync-manual.py", "update", "--provider", "codex", "--version", "{version}", "--previous-version", "{previous_version}", "--tag", "{tag}", "--head", "{git_sha}"],
   ["python3", "scripts/sync-changelog.py", "update", "--version", "{version}", "--head", "{git_sha}"],
@@ -58,7 +58,7 @@ commit_paths = ["docs/manual", "docs/release-notes.md", "docs/screenshots", "cha
 #   ["python3", "scripts/local-ci.py"]
 commands = [
   ["python3", "scripts/check-architecture.py"],
-  ["python3", "-m", "unittest", "scripts/tests/test_manual.py", "scripts/tests/test_sync_manual.py", "scripts/tests/test_sync_changelog.py", "scripts/tests/test_capture_screenshots.py"],
+  ["python3", "-m", "unittest", "scripts/tests/test_manual.py", "scripts/tests/test_sync_manual.py", "scripts/tests/test_sync_changelog.py", "scripts/tests/test_capture_screenshots.py", "scripts/tests/test_deploy_manual.py"],
   ["python3", "scripts/sync-changelog.py", "verify"],
   ["python3", "scripts/changelog.py", "validate", "--if-present"],
   ["python3", "scripts/capture-screenshots.py", "--verify", "--output", "docs/screenshots"],
@@ -144,3 +144,8 @@ repo = "fromvoid-audio/hex"
 title = "hex {tag}"
 draft = false
 generate_notes = true
+
+[hooks]
+# Direct release creation and promotion of an existing draft are separate paths.
+post_release = [["python3", "scripts/deploy-manual.py", "{tag}"]]
+post_publish = [["python3", "scripts/deploy-manual.py", "{tag}"]]

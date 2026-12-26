@@ -6,11 +6,18 @@ impl EditorView {
         &self,
     ) -> Option<gpui::CursorStyle> {
         let g = self.timeline_nav.sections.gesture.as_ref()?;
-        if !self.section_current(g) || !matches!(g.mode, Mode::Reorder(_) | Mode::Move(_)) {
+        if !self.section_current(g)
+            || !matches!(
+                g.mode,
+                Mode::Reorder(_) | Mode::Move(_) | Mode::SceneTime { .. }
+            )
+        {
             return None;
         }
         Some(
-            if g.command.as_ref().and_then(copied_section_source).is_some() {
+            if g.command.as_ref().is_some_and(|command| {
+                copied_section_source(command).is_some() || scene_time::is_copy(command)
+            }) {
                 crate::editor::drag::copy_cursor(true)
             } else if g.capture.displaced(4.0) {
                 gpui::CursorStyle::ClosedHand

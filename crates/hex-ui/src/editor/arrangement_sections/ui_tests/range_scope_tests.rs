@@ -4,7 +4,12 @@ use crate::editor::viewport::Viewport;
 use gpui::{Bounds, Pixels, Point};
 use hex_project::{ClipCommand, TimeRange, TrackCommand};
 
-fn drag(visual: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>, free: bool) {
+pub(super) fn drag(
+    visual: &mut VisualTestContext,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    free: bool,
+) {
     let modifiers = if free {
         Modifiers::secondary_key()
     } else {
@@ -17,12 +22,12 @@ fn drag(visual: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>, 
 }
 
 /// A point on the lower body of Main, below the scene headers.
-fn main_body(view: &EditorView, quarters: u64) -> Point<Pixels> {
+pub(super) fn main_body(view: &EditorView, quarters: u64) -> Point<Pixels> {
     let [_, top, _, height] = view.section_layout().unwrap();
     point(position(view, quarters).x, px(top + height * 0.75))
 }
 
-fn frames(view: &EditorView, start: u64, end: u64) -> (u64, u64) {
+pub(super) fn frames(view: &EditorView, start: u64, end: u64) -> (u64, u64) {
     let state = view.state.as_ref().unwrap();
     let frame = |quarters| {
         state
@@ -79,21 +84,6 @@ fn main_drag_selects_scene_time_without_any_track_and_g_merges_the_scenes(cx: &m
     assert!(visual.debug_bounds("main-project-time-selection").is_some());
     let overlay = Box::leak(format!("edit-time-selection-{}", track.value()).into_boxed_str());
     assert!(visual.debug_bounds(overlay).is_none());
-
-    // No track command reaches content through the range.
-    for keys in ["cmd-c", "cmd-x", "backspace", "cmd-d", "e"] {
-        visual.simulate_keystrokes(keys);
-        editor.update(&mut visual, |view, _| {
-            assert_eq!(
-                view.error.take().as_deref(),
-                Some("this range selects scenes · drag a beat ruler to select time on every track"),
-                "{keys}"
-            );
-            assert!(!view.edit_pending(), "{keys}");
-            assert_eq!(view.test_probes.last_time_request, None, "{keys}");
-            assert_eq!(view.state.as_ref().unwrap().project, before, "{keys}");
-        });
-    }
 
     visual.simulate_keystrokes("g");
     settle(&editor, &mut visual);

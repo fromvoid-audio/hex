@@ -28,7 +28,7 @@ REVIEWED_MODULES = frozenset({
     # mocked native tools; app Rust edits do not affect them. Tooling/docs/config
     # edits remain full checks.
     "test_hex_release", "test_manual", "test_sync_manual", "test_product_language",
-    "test_sync_changelog", "test_capture_screenshots",
+    "test_sync_changelog", "test_capture_screenshots", "test_deploy_manual",
     "test_stream_build_inputs", "test_terminal_progress", "test_ui_build_identity",
     # Viewer style fixtures exercise the standalone guard with temporary source;
     # changes to the guard itself still retain comprehensive discovery.

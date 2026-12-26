@@ -221,6 +221,11 @@ fn compatible_history_transfer_preserves_candidate_configuration() {
         old.process_frame([0.5, -0.25]);
     }
     let changed = PreparedUtilityFilters::new(48_000, true, true, 350.0, true).unwrap();
+    let mono = UtilityFilterProcessor::new(old.prepared.with_full_mono(true));
+    assert!(mono.can_retarget_source_host_matrix_from(&old));
+    assert!(old.can_retarget_source_host_matrix_from(&mono));
+    let bass_off = UtilityFilterProcessor::new(prepared(true, false, false));
+    assert!(!mono.can_retarget_source_host_matrix_from(&bass_off));
     let muted = UtilityFilterProcessor::new(old.prepared.with_output_mute(true));
     assert!(muted.can_retarget_parameters_from(&old));
     assert!(old.can_retarget_source_host_matrix_from(&old));

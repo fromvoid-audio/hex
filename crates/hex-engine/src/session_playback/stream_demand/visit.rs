@@ -12,6 +12,7 @@ impl SessionPlayback {
         let StreamChunkQuery {
             routes,
             pending_scene_follow,
+            anchor,
             performance_frame,
             arrangement_frame,
             route_generation,
@@ -52,6 +53,7 @@ impl SessionPlayback {
                     .filter(|follow| follow.trigger_frame > performance_frame)
                     .map(|follow| follow.trigger_frame),
             )
+            .chain(self.clip_follow_window_end(routes, performance_frame, anchor))
             .min()
         {
             window.frames = window
@@ -89,13 +91,18 @@ impl SessionPlayback {
                 .filter(|pending| pending.frame <= performance_frame)
             {
                 Some((pending.target, pending.beat, pending.note_chase))
-            } else if let Some(follow) =
-                pending_scene_follow.filter(|follow| follow.trigger_frame <= performance_frame)
-            {
-                self.scene_follow_target_for_track(follow, route.id)
-                    .map(|target| (target, follow.trigger_beat, follow.note_chase))
             } else {
-                None
+                pending_scene_follow
+                    .filter(|follow| follow.trigger_frame <= performance_frame)
+                    .and_then(|follow| {
+                        let target = self.scene_follow_target_for_track(follow, route.id)?;
+                        Some((target, follow.trigger_beat, follow.note_chase))
+                    })
+                    .or_else(|| {
+                        self.track_clip_follow(route, performance_frame, anchor)
+                            .filter(|start| start.frame == performance_frame)
+                            .map(clip_follow::ClipFollowStart::route)
+                    })
             };
             let owner = if let Some((target, beat, note_chase)) = due_transition {
                 let next = self
@@ -457,6 +464,12 @@ impl SessionPlayback {
             }) = route.pending
             {
                 prefetch_session(clip, frame);
+            }
+            if let Some(start) = self
+                .track_clip_follow(route, now, self.clocks.anchor)
+                .filter(|start| start.frame < prefetch_end)
+            {
+                prefetch_session(start.target, start.frame);
             }
         }
         if let Some(follow) = self

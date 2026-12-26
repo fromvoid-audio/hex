@@ -279,6 +279,8 @@ impl SessionPlayback {
             super::stream_demand::StreamChunkQuery {
                 routes: &self.route_state.routes,
                 pending_scene_follow: None,
+                // Only the arrangement plays here, so no clip follows on.
+                anchor: None,
                 performance_frame: anchor.performance_frame,
                 arrangement_frame: anchor.mapped_cut.0,
                 route_generation: previous.route_state.generation.wrapping_add(1),

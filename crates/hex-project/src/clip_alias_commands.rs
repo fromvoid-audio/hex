@@ -437,6 +437,7 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                     {
                         *target = crate::SessionMidiClip {
                             id: target.id,
+                            follow: target.follow,
                             ..source.clone()
                         };
                     }
@@ -445,6 +446,7 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                     {
                         *target = crate::SessionAudioClip {
                             id: target.id,
+                            follow: target.follow,
                             ..source.clone()
                         };
                     }

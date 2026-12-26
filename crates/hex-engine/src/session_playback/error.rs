@@ -74,7 +74,7 @@ impl SessionPlaybackError {
     pub(crate) fn from_wave_task(error: hex_lattice_contract::DeviceContractError) -> Self {
         Self::Arrangement(match error {
             hex_lattice_contract::DeviceContractError::ProcessingStalled => {
-                "audio processing stalled · restart audio"
+                crate::wave_executor::PROCESSING_STALLED
             }
             _ => "native effect processing failed",
         })

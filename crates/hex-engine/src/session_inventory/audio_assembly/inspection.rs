@@ -296,6 +296,7 @@ impl SessionAssembly {
                 sine_table: _,
                 scenes,
                 cells,
+                has_clip_follows: _,
                 scene_cell_indices,
                 scene_cell_ranges,
                 tracks,

@@ -159,6 +159,110 @@ fn eq_axis_labels_are_logarithmic_nonoverlapping_and_keep_the_plot_hit_map(
 }
 
 #[gpui::test]
+fn eq_graph_shows_master_listening_ranges_with_its_analyzer_off(cx: &mut TestAppContext) {
+    let insert = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
+        name: "eq source".into(),
+        before_track: None,
+        slot: hex_project::TrackDeviceSlot::Effect,
+        state: EqState::default().encode().unwrap(),
+    });
+    let fixture = worker_ui_fixture::open(cx, vec![insert]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1500.0), px(850.0)));
+    let device = fixture.editor.update(&mut visual, |view, cx| {
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        view.selected_track = Some(track.id());
+        view.device_panel.owner = Some(DevicePanelOwner::Track(track.id()));
+        view.device_panel.active = true;
+        view.audio_detail.clip_view_open = true;
+        cx.notify();
+        track.devices()[0].id()
+    });
+    visual.run_until_parked();
+    let toggle = visual
+        .debug_bounds(selector("eq-spectrum", device))
+        .unwrap();
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    visual.run_until_parked();
+    let plot_id: &'static str =
+        Box::leak(format!("eq-response-{}-plot", device.value()).into_boxed_str());
+    let plot = visual.debug_bounds(plot_id).unwrap();
+    let scale = visual.update(|window, _| window.scale_factor());
+    // Measure the painted regions, excluding the full-width background and hairlines.
+    let check = |visual: &mut VisualTestContext, edges: &[f32]| {
+        let mut spans: Vec<_> = visual
+            .rendered_filled_quads(plot_id)
+            .into_iter()
+            .filter(|(bounds, _)| {
+                bounds.size.height == plot.size.height.scale(scale)
+                    && bounds.size.width > px(2.).scale(scale)
+                    && bounds.size.width < (plot.size.width - px(1.)).scale(scale)
+            })
+            .collect();
+        spans.sort_by_key(|(bounds, _)| bounds.left());
+        assert_eq!(
+            spans.len(),
+            edges.len().saturating_sub(1),
+            "EQ listening shading at {edges:?} Hz"
+        );
+        for ((bounds, _), pair) in spans.iter().zip(edges.windows(2)) {
+            for (edge, hz) in [bounds.left(), bounds.right()].into_iter().zip(pair) {
+                let expected = plot.left() + plot.size.width * (hz / 20.).log10() / 3.;
+                assert!((edge / gpui::ScaledPixels::from(scale) - f32::from(expected)).abs() < 1.);
+            }
+        }
+        for pair in spans.windows(2) {
+            assert_ne!(
+                pair[0].1, pair[1].1,
+                "listened and filtered regions must differ"
+            );
+        }
+    };
+    check(&mut visual, &[]);
+    let listen = |visual: &mut VisualTestContext, button, combine| {
+        let button = visual.debug_bounds(button).unwrap();
+        visual.simulate_click(
+            button.center(),
+            Modifiers {
+                platform: combine,
+                ..Default::default()
+            },
+        );
+        visual.run_until_parked();
+    };
+    listen(&mut visual, "project-spectrum-listen-low", false);
+    check(&mut visual, &[20., 60., 250., 20_000.]);
+    listen(&mut visual, "project-spectrum-listen-mid", true);
+    check(&mut visual, &[20., 60., 2000., 20_000.]);
+    listen(&mut visual, "project-spectrum-listen-high", true);
+    check(&mut visual, &[20., 60., 2000., 6000., 20_000.]);
+
+    let master = hex_widgets::spectrum_plot_bounds(
+        visual.debug_bounds("project-spectrum-plot").unwrap(),
+        true,
+    );
+    let at = |hz: f32| {
+        point(
+            master.left() + master.size.width * (hz / 20.).log10() / 3.,
+            master.center().y,
+        )
+    };
+    visual.simulate_mouse_down(at(60.), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(at(120.), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(at(120.), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    check(&mut visual, &[20., 120., 2000., 6000., 20_000.]);
+    listen(&mut visual, "project-spectrum-listen-full", false);
+    check(&mut visual, &[]);
+    fixture.editor.read_with(&visual, |view, _| {
+        assert!(!eq_panel::spectrum_intent_for_test(view, device).0);
+        assert_eq!(read(view, device), EqState::default());
+    });
+    drop(visual);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn eq_default_spectrum_intent_and_explicit_toggle_do_not_edit_or_fake_audio(
     cx: &mut TestAppContext,
 ) {

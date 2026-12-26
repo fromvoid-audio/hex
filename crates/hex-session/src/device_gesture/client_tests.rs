@@ -46,6 +46,40 @@ fn ack(request: GestureRequest, accepted: bool) -> GestureAck {
 }
 
 #[test]
+fn audition_snapshot_can_only_end_in_cancel_even_on_save() {
+    let mut client = GestureClient::default();
+    let snapshot = |on| {
+        DeviceParameterSnapshot::new(&[(
+            hex_devices::utility::parameter::BASS_MONO_AUDITION,
+            ParameterValue::Bool(on),
+        )])
+        .unwrap()
+    };
+    let id = device();
+    client
+        .begin_preview_snapshot(1, id, snapshot(false))
+        .unwrap();
+    let begin = client.next_request().unwrap();
+    client.mark_submitted();
+    assert!(client.acknowledge(&ack(begin, true)));
+    client.change_snapshot(snapshot(true)).unwrap();
+    client.finish_current().unwrap();
+    let end = client.next_request().unwrap();
+    assert!(matches!(end, GestureRequest::Cancel { .. }));
+    client.mark_submitted();
+    assert!(client.acknowledge(&ack(end, true)));
+    client.begin_snapshot(1, id, snapshot(false)).unwrap();
+    let begin = client.next_request().unwrap();
+    client.mark_submitted();
+    assert!(client.acknowledge(&ack(begin, true)));
+    client.finish_snapshot(snapshot(true)).unwrap();
+    assert!(matches!(
+        client.next_request(),
+        Some(GestureRequest::CommitSnapshot { .. })
+    ));
+}
+
+#[test]
 fn retained_terminal_uses_worker_snapshot_and_next_begin_only_requests_cancel() {
     let device = device();
     let parameter = ParameterId::from_static(1);

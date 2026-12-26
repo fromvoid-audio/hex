@@ -67,15 +67,12 @@ const SPIN_CLOCK_CHECK_MASK: u32 = 0xff;
 /// scheduling, avoiding per-wave `thread_policy_set` syscalls on hot wakeups.
 const DEADLINE_HOLD_WINDOW: Duration = Duration::from_millis(500);
 
-/// Upper bound the audio callback will spin waiting on a dispatched worker before
-/// entering stall recovery (aborting unstarted work, safely reclaiming any
-/// live in-flight chains, or degrading an unresponsive worker to inline fallback).
+/// Synchronous callers without a device deadline can wait for their result.
+/// Prepared callbacks share one host deadline across all waves and chunks.
 const DEFAULT_STALL_BUDGET: Duration = Duration::from_millis(50);
 
-/// How much longer the callback waits for a worker that is still processing a
-/// track. The system can pause a worker for a few hundred milliseconds, and
-/// giving up loses the track's devices and stops playback, so only a worker
-/// that is stuck for good may reach this limit.
+/// On a prepared callback this is a watchdog across buffers, never a spin
+/// budget. Standalone synchronous executors wait for the chain in place.
 const DEFAULT_LIVE_WORKER_RECOVERY_BUDGET: Duration = Duration::from_secs(2);
 
 /// Per-worker SPSC wave-framing capacity (1 `BeginWave` / `WaveDone` per wave).
@@ -142,6 +139,9 @@ pub struct AudioWorkerPool {
     slot_owners: [usize; MAX_WAVE_TASKS],
     staged: usize,
     sample_rate: u32,
+    callback_join_budget: Duration,
+    callback_start: Option<Instant>,
+    late_wave: Option<LateWave>,
     stall_budget: Duration,
     live_worker_recovery_budget: Duration,
     last_wave_epoch: u64,
@@ -183,6 +183,12 @@ pub(crate) fn worker_period(
     }
 }
 
+struct LateWave {
+    started: Instant,
+    missing: usize,
+    failed: bool,
+}
+
 impl AudioWorkerPool {
     /// Spawn a bounded worker pool on control with `worker_count` background threads
     /// (clamped to `0..=MAX_WORKERS`). `worker_count == 0` runs serially inline.
@@ -215,6 +221,10 @@ impl AudioWorkerPool {
             longest_pause_ns: AtomicU64::new(0),
             #[cfg(test)]
             worker_tasks_executed: AtomicU64::new(0),
+            #[cfg(test)]
+            hold_one_task: AtomicBool::new(false),
+            #[cfg(test)]
+            task_held: AtomicBool::new(false),
         });
         let mut workers: Vec<WorkerEndpoint> = Vec::with_capacity(clamped_workers);
         for index in 0..clamped_workers {
@@ -289,6 +299,11 @@ impl AudioWorkerPool {
             slot_owners: [0; MAX_WAVE_TASKS],
             staged: 0,
             sample_rate,
+            // Leave time for the graph to roll back and the adapter to
+            // silence the output after abandoning a late wave.
+            callback_join_budget: period - period / 8,
+            callback_start: None,
+            late_wave: None,
             stall_budget: DEFAULT_STALL_BUDGET,
             live_worker_recovery_budget: DEFAULT_LIVE_WORKER_RECOVERY_BUDGET,
             last_wave_epoch: 0,

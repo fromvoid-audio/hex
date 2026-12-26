@@ -359,7 +359,8 @@ fn modulation_panel_drags_signed_depth_and_keeps_released_preview_until_ack(
     let negative_depth = selector("-30%");
     let positive_depth = selector("+30%");
     let bounds = visual.debug_bounds(target).unwrap();
-    let start = bounds.center();
+    // Drag from near the lower edge, so that the pointer leaves the dial.
+    let start = point(bounds.center().x, bounds.bottom() - px(10.0));
     let down = point(start.x, start.y + px(30.0));
     assert!(!bounds.contains(&down));
     let modifiers = Modifiers::default();

@@ -292,6 +292,7 @@ impl Project {
                 entries.sort_by_key(|entry| entry.track);
                 entries
             },
+            clip_follow_actions: crate::session::clip_follow::capture(grid),
             scene_follow_actions: {
                 let mut entries: Vec<_> = grid
                     .scenes

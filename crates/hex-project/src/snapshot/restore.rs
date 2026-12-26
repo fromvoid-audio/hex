@@ -525,6 +525,7 @@ impl Project {
         let session = restore_session(
             snapshot.session,
             snapshot.scene_follow_actions,
+            snapshot.clip_follow_actions,
             &tracks,
             &mut ctx,
         )?;

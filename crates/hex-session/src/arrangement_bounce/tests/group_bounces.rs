@@ -1347,6 +1347,72 @@ fn merged_tracks_become_one_track_that_sounds_the_same_with_one_undo() {
 }
 
 #[test]
+fn merging_a_group_refuses_nested_return_routes_before_archiving_or_rendering() {
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, MixerAutomationPoint, MixerLaneTarget,
+        TrackCommand,
+    };
+    for automated in [false, true] {
+        let folder = Folder::new();
+        let mut session = Session::new(8_000, 32, 1_000_000).unwrap();
+        let track = audio_track(&mut session, &folder, "keys", [0.2, 0.2]);
+        let loose = audio_track(&mut session, &folder, "bass", [0.1, 0.1]);
+        let inner = group(&mut session, &[track], "keys bus");
+        let outer = group(&mut session, &[inner], "band");
+        let Created::ReturnTrack(ret) = session
+            .command(
+                TrackCommand::AddReturnTrackWithGain {
+                    name: "room".into(),
+                    gain: 0.5,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("return")
+        };
+        let route = if automated {
+            Command::from(AutomationCommand::SetTrackMixerAutomation {
+                track,
+                target: MixerLaneTarget::Send(ret),
+                points: vec![MixerAutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: 0.5,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            })
+        } else {
+            Command::from(TrackCommand::SetReturnSend {
+                track,
+                return_track: ret,
+                gain: 0.5,
+            })
+        };
+        session.command(route).unwrap();
+        let before = session.project().snapshot();
+        let target = BounceTarget::MergedTracks(vec![outer, loose]);
+        let error = session
+            .project()
+            .plan_arrangement_bounce(&target, true)
+            .unwrap_err();
+        assert!(error.0.contains("return send"), "{error}");
+        assert!(session.project().bounce_originals(&target, true).is_err());
+        assert!(
+            session
+                .bounce_arrangement(
+                    target,
+                    true,
+                    &folder.0,
+                    &hex_export::ExportControl::default(),
+                    None
+                )
+                .is_err()
+        );
+        assert_eq!(session.project().snapshot(), before);
+    }
+}
+
+#[test]
 fn merging_tracks_refuses_what_would_change_the_sound() {
     let folder = Folder::new();
     let (mut session, midi, _) = fixture_at_rate(8_000);

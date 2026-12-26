@@ -249,6 +249,17 @@ impl Playback {
         self.render_with_signal_observers_and_wave(output, observer, project, None)
     }
 
+    /// Return a late task from the failed wave before any further render or
+    /// graph change. The caller must retain the original graph until recovery.
+    pub fn restore_late_wave_task(
+        &mut self,
+        task: &mut crate::wave_executor::WaveTaskSlot,
+    ) -> bool {
+        self.runtime
+            .session_mut()
+            .is_some_and(|runtime| runtime.restore_late_wave_task(task))
+    }
+
     /// Signal-observer render entry that also executes eligible independent
     /// native waves through `wave`.
     pub fn render_with_signal_observers_and_wave(

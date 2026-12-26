@@ -166,7 +166,7 @@ pub(in crate::service) fn open_source_with_file_backing(
     relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
     options: OpenSourceOptions<'_>,
 ) -> Result<OpenCandidate, String> {
-    let (mut project, project_dir, document) = read_source(source)?;
+    let (mut project, project_dir, mut document) = read_source(source)?;
     let (converted, shared_sources) = project.with_shared_sources_on_groups();
     project = converted;
     let eq8 = match hex_engine::eq8_conversion::project_with_eq(&project)
@@ -187,6 +187,9 @@ pub(in crate::service) fn open_source_with_file_backing(
         }
         None => Default::default(),
     };
+    if let Some(handle) = &mut document {
+        handle.opened_without_devices = !removed.names.is_empty();
+    }
     let dirty = (!matches!(source, ProjectSource::Template(_)) && document.is_none())
         || !relinks.is_empty();
     if !relinks.is_empty() {

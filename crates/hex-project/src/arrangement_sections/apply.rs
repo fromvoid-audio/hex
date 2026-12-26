@@ -230,6 +230,7 @@ pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Cr
                 project.preview_section_merge(&selected)?.sections.into();
             Ok(Created::None)
         }
+        SectionCommand::EditSceneTime(edit) => scene_time::apply(project, &edit),
         SectionCommand::RemoveArrangementSection(id) => {
             let index = project
                 .arrangement_sections

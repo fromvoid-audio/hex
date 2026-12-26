@@ -62,6 +62,14 @@ turn off **include bpm in project names** in **settings → editing** to leave t
 
 set a **projects folder** in the same place to see your songs under **library → projects** in the browser. right-click a project folder there to give it a stage, such as **idea**, **mixing** or **complete**.
 
+### older projects
+
+if a song uses multisample, subtractive, fm4, sine or channel eq, hex opens it without those devices and lists the affected tracks. those parts can sound different or fall silent. presets containing a removed device cannot be loaded.
+
+to keep the original sound, bounce those parts to audio in the version of hex that created the project. opening a project leaves the file untouched. if hex asks before overwriting, choose **save as** (`command+shift+s`) and give the copy a new name.
+
+eq8 opens as [eq](#eq) with its bands, automation and modulation. listen back to moving shelves and modulated filter types, which can sound different.
+
 ## templates
 
 choose **file → save as default template** to start new projects from the current one. **reset default template** goes back to a blank start.
@@ -266,6 +274,7 @@ a scene is a named section of the song, such as a verse. scenes sit in the lane 
 
 - click in the scene lane and press `e` to split a scene. `command+r` renames it.
 - select time below the scene headers on **main** and press `g` to create a scene in a gap or merge two or more scenes. the clips stay in place.
+- the clip shortcuts work on that selection too: `command+x`, `command+c`, `command+v`, `command+d`, `delete` and `e` to split at its edges. drag its top edge to move the scenes, with `option` to copy them. only the scenes change. the clips, automation and tempo stay in place.
 - drag a scene's header to move the section with its clips, automation and tempo.
 - hold `option` while dragging to copy it. drop it on another scene to replace that one.
 - hold `command+option` while dragging to move only the marker. `command+option+backspace` removes the marker and keeps the music.
@@ -294,6 +303,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
+- right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
 - a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
 - click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
 - click **●** in the console toolbar to record a jam. every launch and stop that you hear while playing is written into the arrangement at that time when you click **●** again or stop playback. if that would replace arrangement clips, hex shows how many and waits for **✓** to write it or **×** to discard it. stopped tracks clear the arrangement while recording, tracks playing the arrangement stay as they are, and one undo takes everything back. mixer and device moves are not recorded.
@@ -510,6 +520,17 @@ the button that starts at **1/24** sets how smooth the curve is. click **spectru
 
 click the chart to freeze it.
 
+### terrain
+
+click **terrain** beside the spectrum to compare how a sound changes over time. **a** shows your reference and **b** shows the mix. choose **reference…** to load a file or select a loop.
+
+- turn **follow** off to hold a reference passage while the mix keeps moving. **freeze** holds both displays while you listen.
+- choose **sub**, **body**, **mids** or **highs** to look closer at one range. **all** brings the whole spectrum back.
+- hover over either surface to read time, frequency and level. drag to rotate, `shift`-drag to pan and scroll to zoom. **reset** restores the view and frequency range.
+- switch between **crest** and **shaded** to highlight peaks or see the shape between them.
+- **match rms** lines up the display levels after each side has at least one second of signal. **trim a** adjusts the reference display. neither changes the audio.
+- choose **pop out** to keep terrain beside the spectrum and **dock** to bring it back. click **spectrum** to leave terrain.
+
 ## listening to part of the range
 
 click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands, or drag the edges on the spectrum to change them. **full** returns to everything. recordings and exports are not affected.
@@ -532,7 +553,7 @@ bouncing renders clips to audio, including their devices.
 - `b` bounces the selection to a new track and switches the originals off.
 - `command+b` does the same and leaves the originals on.
 - `shift+b` mixes a time selection across several tracks into one clip. add `command` to keep the originals on.
-- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place.
+- `shift+b` with track headers selected mixes those tracks into one new track that replaces them. with one header selected, it bounces that track in place. if a track inside a selected group has a return send or send automation, hex refuses the merge to keep that route intact.
 - hold `b` while you drop a clip to bounce it where it lands.
 - hold `shift+b` while you drop to merge it into that track's audio.
 - **bounce in place** in the track header menu replaces the whole track.
@@ -678,17 +699,20 @@ audio effects process the sound of a track, a group, a return or the main output
 
 level and stereo tools.
 
-- **gain** and **balance**.
-- **width**: from mono to extra wide. right-click it for **mid/side**, the balance between the center and the sides.
-- **channel**: use both channels, only one, or swap them. **ø l** and **ø r** flip the polarity.
-- **mono** and **bass mono**: make everything mono, or only what is below the cutoff.
-- **dc**: removes offset. **mute** silences the output.
+- use **gain** for level and **balance** for left and right.
+- drag **width** from mono to extra wide. the two marks show 100%. click the label or right-click the dial to switch to **mid/side**.
+- **channel** selects both channels, just one, or swaps them. **ø l** and **ø r** flip polarity.
+- **mono** folds the full signal to mono. width and the bass controls dim until you turn mono off. gain, balance and mid/side still work.
+- **bass mono** folds only the frequencies below the cutoff. hold the headphones to hear that band. drag up or down to adjust the cutoff, or hold space or enter and use the arrow keys. hold shift for finer steps. release to keep the frequency and hear the full signal again. escape cancels the adjustment.
+- **dc** removes offset. **mute** silences the output and disables the other mix controls. unmute to continue with the same settings.
 
 ## eq
 
 ![the eq device.](devices/hex.eq.png){.device}
 
 a parametric equalizer with up to 64 bands.
+
+when you listen to selected frequencies in insight, the eq graph highlights those ranges and dims the rest. you can still edit every band. choose **full** in insight to hear the whole mix again.
 
 - double-click the graph to add a band. double-click a band to remove it.
 - drag a band for frequency and gain. scroll over it to change its width, or `shift`-scroll over a cut to change its slope.
@@ -737,13 +761,13 @@ drag the dot on the curve to set **threshold**. the shaded area shows how much t
 
 ![the multiband dynamics device.](devices/hex.multiband_dynamics.png){.device}
 
-compresses and expands three frequency bands separately.
+control the high, mid and low bands independently. **hi split** and **lo split** set where the bands meet. **detector** chooses between following peaks and the average level.
 
-- **freq low** and **freq high**: where the bands meet.
-- **above** threshold and ratio: turn loud parts down.
-- **below** threshold and ratio: bring quiet parts up.
-- **attack**, **release** and **gain** for each band.
-- **amount** and **time** scale the whole effect.
+- drag either bracket sideways to set its threshold. drag up or down in the shaded area on the left to lift quiet sounds or on the right to reduce loud sounds. click a value to type it.
+- the thin marker follows the detected level. the fading bars show where it has been recently. the blue line and signed number show the change in gain before the band's **gain** control.
+- **s** solos a band. solo several to hear them together. **m** silences a band even when soloed. **other solo** means another band is soloed.
+- click the lit **on** button to bypass the band's dynamics and gain. you still hear that frequency range. click again to restore your settings.
+- **attack** and **release** set how quickly each band responds and recovers. **amount** scales the dynamics, **time ×** scales all attack and release times, and **out** sets the final level.
 
 ## gate
 
@@ -793,15 +817,20 @@ changes the front and the tail of a hit, whatever its level.
 
 ![the drum bus device.](devices/hex.drum-bus.png){.device}
 
-drive, compression and low end for drums, in one device.
+set the input level with **trim** and compress the drums with **comp**.
+raise **drive** for saturation. **shape** moves from soft to hard clipping.
+**crunch** adds high harmonics and **damp** softens the top. use **transient**
+and **attack** to shape the hit.
 
-- **trim**, **output** and **mix**: levels.
-- **comp**: compression before the drive.
-- **drive**, **shape** and **crunch**: from warm to clipped, with extra high harmonics.
-- **damp**: tames the top.
-- **transient** and **attack**: shape the hit.
-- **bass**, **tune** and **decay**: a tuned low resonance. **snap** pulls it to the nearest note and **solo** lets you hear it alone.
-- **delta**: hear only what the device adds.
+raise **bass** to add a low resonance. set **tune** and **decay**, then use
+**note snap** to pull the pitch toward the nearest note. the preview shows
+the resulting pitch and the first 150 ms of the decay, even with bass at zero.
+the lower graph shows the last two seconds of bass and output peaks in dbfs.
+
+**mix** blends the dry and processed drums. **output** sets the level of
+that blend. turn up **delta** to hear how it differs from the dry input.
+**bass solo** fades toward the resonance alone. at 100% it takes priority
+over delta.
 
 ## saturator
 
@@ -1483,6 +1512,8 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | split a scene on main | `e` |
 | create or merge scenes from a main selection | `g` |
+| cut, copy, paste, duplicate, delete or split a main selection | the clip shortcuts |
+| move / copy a main selection | drag / `option`-drag its top edge |
 | rename a scene | `command+r` |
 | copy / cut / paste arrangement scenes | `command+c` / `command+x` / `command+v` |
 | duplicate selected arrangement scenes | `command+d` |
@@ -1552,6 +1583,9 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | switch selected eq bands off or on | `/` |
 | remove a selected eq band | `x` or `backspace` |
 | change an eq cut slope | `shift`-scroll |
+| audition the mix bass cutoff with the headphones focused | hold `space` or `return` |
+| adjust the cutoff while auditioning | arrow keys, with `shift` for fine steps |
+| cancel the cutoff adjustment | `escape` |
 
 ## midi editor
 
@@ -1565,6 +1599,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | move up / down an octave | `shift+up` / `shift+down` |
 | quantize | `q` |
 | duplicate notes or a time selection | `d` |
+| move a note off the grid and see its timing | `command`-drag |
 | copy notes while dragging | `option`-drag |
 | mute or unmute notes | `c` or `/` |
 | delete | `x`, `backspace` or `delete` |
@@ -1637,65 +1672,45 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 
 # what's new in hex
 
-## what's new in 0.1.12
+## what's new in 0.1.13
 
 ### highlights
 
-- hold `e` and click to cut arrangement clips under the pointer. release `e` to finish.
-- press `shift+space` to lock the play start and play from it, even during playback. press `u` to unlock it.
-- click **replace** on sampler and use `up` and `down` in the browser to hear samples with your pattern. `return` keeps the choice and `escape` restores the original.
-- select a modulator to highlight its targets. device controls, curves, envelopes and mixer controls show live modulation.
-- record from the computer keyboard or a midi keyboard connected while hex is open.
+- put an instrument on a group and play it from the midi tracks inside. keep a bass line and its fills on separate tracks while you shape their sound together.
+- click **terrain** beside the spectrum to compare a reference passage with your live mix. hover over a peak to read its time, frequency and level.
+- click **+▶** in the console to save the playing clips as a new, independent scene.
+- select track headers and press `shift+b` to replace the tracks with one audio track. find the originals in **bounced tracks** in the project folder.
 
-### instruments and effects
+### changes to older projects
 
-- new samplers start in **one-shot** with **trigger**, immediate attack and full sustain. short notes play the full sample.
-- hear sampler changes, including pitch adjustments, while dragging controls during playback.
-- duplicate scenes and undo edits without interrupting sampler notes or retriggering finished hits.
-- keep console midi loops playing through long vector releases.
-- vector uses less processing when voices are idle or only one operator is audible.
-- build longer native effect chains with less memory.
-- duplicate tracks containing several vst3 plug-ins more quickly.
+- projects open without multisample, subtractive, fm4, sine and channel eq. hex lists affected tracks and asks before overwriting. choose **save as** to keep the original file.
+- eq8 opens as eq. check moving shelves and modulated filter types, which can sound different.
+- tracks that shared an instrument now open together in a group with that instrument.
 
-### arrangement and editing
+### console and arrangement
 
-- drag below scene headers on **main** to select scene time alone. press `g` to create a scene in a gap or merge selected scenes.
-- drag either beat ruler to select time across every track, including hidden tracks.
-- see bars, beats and subdivisions more clearly. the adaptive grid follows bar boundaries when zoomed out in 3/4, 6/8 and 7/8.
-- split close to a clip edge. hex removes pieces shorter than a 1/128 note and keeps the original if every piece would be too short.
-- keep the remaining shape of a fade when a split or overlap cuts through it.
-- see the waveform while resizing an audio clip and preview the contents while moving a time selection.
-- drag clips from the full visible header at any track height.
-- tap `v` to place a sample at the audible playhead before input quantization. repeated pastes also work with streamed project samples.
-- keep short audio edges and the last hit when grouping a time selection.
-- keep the longer tail when pitching down unwarped audio.
-- see waveforms for audio streamed from disk.
-- edit pitch on **beats** clips with many transients.
-- keep trimmed midi notes playable when duplicating arrangement scenes.
-- edit midi velocities and clip loops without interrupting arrangement playback.
-- press `i` to add a locator in automation view.
+- right-click a clip to toggle **loop**. see its position, repeats and launch countdown.
+- choose **follow with…** to play another clip on the same track after a set number of passes.
+- right-click a console scene to launch the next row after a set number of bars.
+- select time below scene headers on **main** to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place.
+- `command`-drag a piano roll note off the grid to see how early or late it starts.
 
-### recording, automation and mixing
+### devices and mixing
 
-- record successive midi takes without losing monitored input between passes.
-- adjust device controls while recording midi.
-- save the **touch** or **latch** automation recording mode with each project.
-- draw straight device automation ramps and bend them into smooth curves that match playback.
-- use more device automation lanes and staggered vst3 curves in large projects.
-- preview vst3 automation drags without repeatedly restarting playback.
-- hear less crackle while dragging native effect automation.
-- keep automated plug-ins running while moving a loop range, whether looping is on or off.
-- distinguish groups from individual tracks more easily in the console.
-- use track clipboard shortcuts and `tab` from console track headers.
+- draw automation for a group device on individual tracks inside the group. the group lane shows how the offsets add up.
+- open terrain beside the spectrum with **pop out**. switch between **crest** and **shaded**.
+- see the frequencies selected for listening in insight highlighted on the eq graph.
+- switch **three band eq** between gentle tone adjustments and split bands with kill switches.
+- set multiband dynamics thresholds against recent levels and read the gain change for each band. solo, mute or bypass bands independently.
+- drag a track header onto **sidechain** in compressor to make it respond to that track.
+- hold the headphones in mix to hear the bass while you adjust the cutoff. full mono suspends bass mono and its preview.
+- preview the bass tuning in drum bus and follow recent peaks on its display.
+- find the bitcrusher under **crush** and the modulated delay under **fray**.
 
 ### fixes and stability
 
-- restore saved vst3 instances when reopening projects with automation.
-- reopen projects containing long texture warps.
-- recover pending edits after a plug-in tail blocks an audio update.
-- restore paused sampler notes after a latency change in the console.
-- keep clip edits responsive in arrangements with tempo-following loops.
-- reduce interruptions when audio starts on macos, including the first playback buffer with latency compensation.
-- see audio device overload counts, their timing and details about late audio callbacks in copied performance reports.
-- use ctrl shortcuts and alt gestures again on windows.
-- read the revised manual online with each release.
+- change the pitch of long warped clips more reliably.
+- keep recorded automation while the audio engine applies the previous edit.
+- recover playback when a render worker stalls or a group effect tail holds up an edit.
+- keep bounced originals recoverable if **save as** cannot finish transferring them.
+- prevent a merged bounce from silently losing return sends on tracks inside a group.

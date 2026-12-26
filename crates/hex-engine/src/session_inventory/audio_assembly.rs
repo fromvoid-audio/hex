@@ -644,6 +644,7 @@ impl SessionAssembly {
                 source_admission_max_micro_bpm: tempo.source_admission_max_micro_bpm,
                 sine_table,
                 scenes: mem::take(&mut self.scenes),
+                has_clip_follows: self.cells.iter().any(|cell| cell.follow.is_some()),
                 cells: mem::take(&mut self.cells),
                 scene_cell_indices: mem::take(&mut self.indices),
                 scene_cell_ranges: mem::take(&mut self.ranges),

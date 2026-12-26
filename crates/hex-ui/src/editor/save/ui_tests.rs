@@ -180,6 +180,7 @@ fn save(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
     visual.run_until_parked();
     assert!(visual.has_pending_prompt());
     let (_, detail) = visual.pending_prompt().unwrap();
+    assert!(detail.contains("devices removed on open"));
     assert!(detail.contains("older hex versions"));
     assert!(detail.contains("new or versioned name"));
 }
