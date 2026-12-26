@@ -10,8 +10,8 @@ use super::devices::{
 use super::dto::{
     AutoFirstSectionDto, AutomationModeEntryDto, AutomationWriteStyleDto, ClipFollowActionDto,
     DeviceChainOutSectionDto, DocumentDe, DocumentSer, FocalRangeDto, GroupTrackLimitDto,
-    MarkTypeDto, ProjectSer, ReferenceTrackDto, SceneFollowActionDto, TrackFocalRangesDto,
-    TrackMidiProcessorSer,
+    MarkTypeDto, ProjectSer, ReferenceTrackDto, SceneFollowActionDto, SceneLeadInDto,
+    TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
@@ -135,6 +135,14 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .clip_follow_actions()
             .into_iter()
             .map(ClipFollowActionDto::new)
+            .collect(),
+        scene_lead_ins: project
+            .scene_lead_ins()
+            .into_iter()
+            .map(|entry| SceneLeadInDto {
+                scene: entry.scene,
+                clip: entry.clip,
+            })
             .collect(),
         scene_follow_actions: {
             let mut entries: Vec<_> = project
@@ -475,6 +483,14 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .into_iter()
             .map(ClipFollowActionDto::into_snapshot)
             .collect::<Result<_, _>>()?,
+        scene_lead_ins: body
+            .scene_lead_ins
+            .into_iter()
+            .map(|entry| hex_project::SceneLeadInSnapshot {
+                scene: entry.scene,
+                clip: entry.clip,
+            })
+            .collect(),
         track_midi_processors: body
             .track_midi_processors
             .into_iter()

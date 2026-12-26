@@ -331,6 +331,7 @@ impl SessionPlayback {
                 target,
                 scene,
                 current_reservation,
+                leads_into: None,
             });
         }
         Ok(())

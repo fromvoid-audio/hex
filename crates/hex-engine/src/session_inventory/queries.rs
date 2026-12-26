@@ -310,6 +310,10 @@ impl PreparedSessionInventory {
             .map(|item| item.follow_action)
     }
 
+    pub(crate) fn scene_lead_in(&self, scene: SceneId) -> Option<scene_lead_in::PreparedLeadIn> {
+        self.scenes.iter().find(|item| item.id == scene)?.lead_in
+    }
+
     pub(crate) fn has_clip_follows(&self) -> bool {
         self.has_clip_follows
     }

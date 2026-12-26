@@ -610,6 +610,7 @@ impl EditorView {
                         cx.notify();
                     })),
             );
+        let scene_column = scene_column.children(self.scene_lead_in_badge(scene, active_theme));
         let scene_column = match scene.follow_action() {
             hex_project::SceneFollowAction::None => scene_column,
             hex_project::SceneFollowAction::NextScene { after_bars } => scene_column.child(

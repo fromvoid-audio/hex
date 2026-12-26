@@ -923,6 +923,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "scene_lead_in",
+        crate::SCENE_LEAD_IN_SCHEMA_VERSION,
+        "older schema cannot save scene lead-in clips",
+        |project| !project.scene_lead_ins().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 184 cannot carry scene lead-in clips",
+            present: |project| !project.scene_lead_ins.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "scene_timeline",
         crate::SCENE_TIMELINE_SCHEMA_VERSION,
         "older schema cannot save timed console scenes",

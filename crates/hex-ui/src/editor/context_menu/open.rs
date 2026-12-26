@@ -87,6 +87,7 @@ impl EditorView {
         }];
         if let Some(scene) = scene.flatten() {
             items.extend(scene_follow_items(self.project_generation, revision, scene));
+            items.extend(self.scene_lead_in_item(scene, position));
         }
         let previous_focus = self
             .interaction

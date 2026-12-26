@@ -3,7 +3,9 @@ mod adaptive_grid_menu;
 mod clip_color;
 use clip_color::ClipColorChoice;
 mod clip_follow;
+mod scene_lead_in;
 pub(super) use clip_follow::ClipFollowMenuAction;
+pub(super) use scene_lead_in::SceneLeadInMenuAction;
 mod dispatch;
 mod move_to_group;
 mod open;
@@ -196,6 +198,7 @@ pub(super) enum EditorContextAction {
         clip: ClipId,
     },
     ClipFollow(ClipFollowMenuAction),
+    SceneLeadIn(SceneLeadInMenuAction),
     UtilityMode(UtilityModeAction),
     AddModulator(device_panel::AddModulatorAction),
     DeviceComparison(super::device_comparison::Intent),

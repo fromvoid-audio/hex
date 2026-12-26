@@ -167,6 +167,7 @@ impl SessionPlayback {
                 target,
                 scene: self.revision.session().clip_scene(start.target),
                 current_reservation: None,
+                leads_into: None,
             });
         }
     }

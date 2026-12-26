@@ -171,6 +171,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_chain_out_sections: Vec<DeviceChainOutSectionDto>,
@@ -562,6 +564,20 @@ where
     bounded(deserializer, hex_project::MAX_SESSION_CELLS)
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SceneLeadInDto {
+    pub(super) scene: u64,
+    pub(super) clip: u64,
+}
+
+fn read_scene_lead_ins<'de, D>(deserializer: D) -> Result<Vec<SceneLeadInDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SCENES)
+}
+
 fn read_scene_follow_actions<'de, D>(deserializer: D) -> Result<Vec<SceneFollowActionDto>, D::Error>
 where
     D: Deserializer<'de>,
@@ -637,6 +653,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(default, deserialize_with = "read_clip_follow_actions")]
     pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
+    #[serde(default, deserialize_with = "read_scene_lead_ins")]
+    pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
     #[serde(default, borrow, deserialize_with = "read_track_midi_processors")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
     #[serde(default, deserialize_with = "read_device_chain_out_sections")]
