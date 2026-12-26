@@ -522,6 +522,17 @@ fn overdrive_track_return_handoff_and_render_allocate_nothing() {
 
 #[cfg(feature = "allocation-probe")]
 #[test]
+fn grain_echo_track_return_handoff_and_render_allocate_nothing() {
+    use hex_devices::grain_echo::{DEFINITION as d, parameter};
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+    check_effect_handoff(d.default_state().unwrap(), |original| {
+        d.patch_parameter(original, parameter::PITCH, ParameterValue::Float(7.))
+            .unwrap()
+    });
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
 fn drum_bus_track_return_handoff_and_render_allocate_nothing() {
     use hex_devices::drum_bus::DEFINITION as d;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};

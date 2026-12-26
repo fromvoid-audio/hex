@@ -1531,3 +1531,65 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
         other => panic!("expected single transposed NoteOn, got {other:?}"),
     }
 }
+
+#[test]
+fn grain_echo_macro_changes_the_wet_balance_in_both_playback_graphs() {
+    use hex_devices::grain_echo::{DEFINITION, TYPE_ID, parameter::MIX};
+    let mut editor = Editor::new(crate::audio_preparation::candidate_test_project(), 4).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let asset = editor.project().assets().next().unwrap().id();
+    let Created::Device(device) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: DEFINITION.default_state().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("grain echo")
+    };
+    let next = editor.project().next_identity();
+    let source = ModulationSourceId::new(next).unwrap();
+    let modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: source,
+            color: Default::default(),
+            enabled: true,
+            state: Settings { value: 0.5 }.encode().unwrap(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source,
+            output: ModulationOutputId::MAIN,
+            enabled: true,
+            destination: ModulationDestination::Device {
+                device_type: TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(MIX),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.5).unwrap(),
+            range: ModulationRange::default(),
+        }],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
+        .unwrap();
+    let audio = Audio::new(48_000, vec![[0.25, -0.5]; 8]).unwrap();
+    let media = BTreeMap::from([(asset, audio.clone())]);
+    let graph = crate::compile::project(editor.project(), &media).unwrap();
+    let mut renderer = crate::Renderer::new(&graph);
+    renderer.play();
+    let mut out = [[0.; 2]; 8];
+    renderer.render(&mut out).unwrap();
+    // Mix is 35% + 50% * 50%. The first echo is still in the delay line.
+    for [l, r] in out {
+        assert!((l - 0.1).abs() < 1e-6 && (r + 0.2).abs() < 1e-6, "{l} {r}");
+    }
+    let mut sealed = [[0.; 2]; 8];
+    if render_sealed(editor.project(), asset, &audio, &mut sealed) {
+        assert_eq!(sealed, out);
+    }
+}

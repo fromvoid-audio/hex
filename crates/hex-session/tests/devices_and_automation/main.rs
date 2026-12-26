@@ -11,6 +11,7 @@ mod device_automation_reverb_outputs;
 mod device_comparison;
 mod gain_lane;
 mod gain_recording;
+mod grain_echo;
 mod host_gain;
 mod multiband;
 mod rattle;

@@ -1330,13 +1330,14 @@ fn registered_source_effect_factory_bounds_cover_each_supported_factory() {
             .unwrap();
     }
     let registry = hex_devices::native_registry().unwrap();
-    let definitions: [&dyn NativeDeviceMetadata; 7] = [
+    let definitions: [&dyn NativeDeviceMetadata; 8] = [
         &hex_devices::auto_pan::AUTO_PAN_DEFINITION,
         &hex_devices::compressor::COMPRESSOR_DEFINITION,
         &hex_devices::delay::DEFINITION,
         &hex_devices::eq::EQ_DEFINITION,
         &hex_devices::eq::EQ_DEFINITION,
         &hex_devices::gate::GATE_DEFINITION,
+        &hex_devices::grain_echo::DEFINITION,
         &hex_devices::reverb::REVERB_DEFINITION,
     ];
     for definition in definitions {

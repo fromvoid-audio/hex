@@ -100,6 +100,7 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
     let split = Some(hex_devices::eq_three::SPLIT);
     for (name, shape) in [
         ("hex.drum-bus", None),
+        ("hex.grain-echo", None),
         ("hex.transient-shaper", None),
         ("hex.clipper", None),
         ("hex.declick", None),
@@ -242,7 +243,7 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
                 contained(b) && !b.intersects(&scope),
                 "{name} control {b:?} vs {scope:?} in {body:?}"
             );
-            if matches!(name, "hex.eq_three" | "hex.redux") {
+            if matches!(name, "hex.eq_three" | "hex.redux" | "hex.grain-echo") {
                 if matches!(p.value, ParameterValue::Bool(_)) {
                     let label = p.descriptor.label.as_str();
                     assert!(
@@ -589,4 +590,50 @@ fn filter_curve_drags_preview_cancel_and_undo_both_parameters(cx: &mut TestAppCo
         });
         visual.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn grain_echo_free_time_pitch_and_blend_edit_in_musical_units(cx: &mut TestAppContext) {
+    use hex_devices::grain_echo::{TYPE_ID, parameter::*};
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device) = actor_native_effect_fixture(TYPE_ID);
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.), px(700.)));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    let selector = |id: hex_lattice_contract::ParameterId, suffix: &str| -> &'static str {
+        Box::leak(
+            format!("device-{}-parameter-{}{suffix}", device.value(), id.value()).into_boxed_str(),
+        )
+    };
+    let time = visual.debug_bounds(selector(TIME, "")).unwrap();
+    let grid = visual.debug_bounds(selector(GRID, "")).unwrap();
+    visual.simulate_click(grid.center(), Modifiers::default());
+    visual.run_until_parked();
+    let free = visual.debug_bounds(selector(GRID, "-option-0")).unwrap();
+    visual.simulate_click(free.center(), Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, GRID)
+            == ParameterValue::Choice(0)
+    });
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(selector(TIME, "")), Some(time));
+    for (id, text, value) in [
+        (TIME, "312.5 ms", 312.5),
+        (PITCH, "-7 st", -7.),
+        (ANCHOR, "60%", 0.6),
+    ] {
+        enter_typed_value(&mut visual, device, id, text);
+        visual.simulate_keystrokes("enter");
+        pump_until(&editor, cx, |view| {
+            parameter_value(view.state.as_ref().unwrap(), track, device, id)
+                == ParameterValue::Float(value)
+        });
+    }
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        parameter_value(view.state.as_ref().unwrap(), track, device, ANCHOR)
+            == ParameterValue::Float(0.35)
+    });
 }

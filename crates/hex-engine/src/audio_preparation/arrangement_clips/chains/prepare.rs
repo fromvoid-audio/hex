@@ -175,6 +175,7 @@ impl ChainCustody {
             let phaser_flanger =
                 device.state().type_id() == hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID;
             let delay = device.state().type_id() == hex_devices::delay::TYPE_ID;
+            let grain_echo = device.state().type_id() == hex_devices::grain_echo::TYPE_ID;
             let filter_delay =
                 device.state().type_id() == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID;
             let chorus = device.state().type_id() == hex_devices::chorus::CHORUS_TYPE_ID;
@@ -275,6 +276,11 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if chorus {
                 hex_devices::chorus::CHORUS_DEFINITION
+                    .migrate_state(device.state())
+                    .and_then(|state| state.with_host_metadata_from(device.state()))
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if grain_echo {
+                hex_devices::grain_echo::DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -424,6 +430,7 @@ impl ChainCustody {
                 || multiband_dynamics
                 || phaser_flanger
                 || delay
+                || grain_echo
                 || filter_delay
                 || chorus
                 || shifter
