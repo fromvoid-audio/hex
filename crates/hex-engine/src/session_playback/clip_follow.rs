@@ -18,8 +18,18 @@ impl ClipFollowStart {
     }
 }
 
+/// Spreads neighboring numbers over the whole range.
+fn mix(value: u64) -> u64 {
+    let value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
 impl SessionPlayback {
-    /// When and what `owner` starts next, at or after `from`.
+    /// When and what `owner` starts next, at or after `from`. A random choice
+    /// depends only on the clip, its launch and the playback run, so looking
+    /// ahead for streaming finds the clip that will start.
     pub(super) fn clip_follow_start(
         &self,
         owner: RouteOwner,
@@ -30,6 +40,10 @@ impl SessionPlayback {
         if !session.has_clip_follows() {
             return None;
         }
+        let random = |clip: ClipId, launch: u64| {
+            let state = clip.value() ^ self.clocks.run.rotate_left(32);
+            mix(mix(state) ^ launch)
+        };
         let timing = timing_view_for(session, self.periodic_tempo(), anchor);
         match owner {
             RouteOwner::Session { clip, origin, .. } => {
@@ -37,6 +51,9 @@ impl SessionPlayback {
                 let now = timing.frame_to_beat(from).ok()?;
                 let floor = origin.elapsed_at_anchor.raw();
                 let elapsed = origin.elapsed_at(now).map_or(floor, BeatTime::raw);
+                // Moving the anchor along the same playback keeps this launch.
+                let launch = origin.performance_anchor.raw().wrapping_sub(floor);
+                let target = follow.target(random(clip, launch))?;
                 follow.candidates(elapsed).find_map(|elapsed| {
                     let since_anchor = elapsed.checked_sub(floor)?;
                     let beat = origin.performance_anchor.raw().checked_add(since_anchor)?;
@@ -45,12 +62,13 @@ impl SessionPlayback {
                     (frame >= from).then_some(ClipFollowStart {
                         frame,
                         beat,
-                        target: follow.target,
+                        target,
                     })
                 })
             }
             RouteOwner::SessionAudio { clip, launch_frame } => {
                 let follow = session.clip_follow(clip)?;
+                let target = follow.target(random(clip, launch_frame))?;
                 let elapsed = from.saturating_sub(launch_frame);
                 let frame = follow
                     .candidates(elapsed)
@@ -59,7 +77,7 @@ impl SessionPlayback {
                 Some(ClipFollowStart {
                     frame,
                     beat: timing.frame_to_beat(frame).ok()?,
-                    target: follow.target,
+                    target,
                 })
             }
             RouteOwner::Arrangement | RouteOwner::Silence => None,
@@ -149,6 +167,7 @@ impl SessionPlayback {
                 target,
                 scene: self.revision.session().clip_scene(start.target),
                 current_reservation: None,
+                leads_into: None,
             });
         }
     }

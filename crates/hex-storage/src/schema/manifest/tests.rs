@@ -3085,6 +3085,19 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
         serde_json::json!({ "clip": 1, "passes": 4 }),
         hex_project::MAX_SESSION_CELLS,
     );
+    check_bounded(
+        "console_pads",
+        serde_json::json!({
+            "port": 1, "port_name": "", "channel": 0,
+            "control": { "note": 1 }, "action": "stop_all"
+        }),
+        hex_project::MAX_CONSOLE_PADS,
+    );
+    check_bounded(
+        "scene_lead_ins",
+        serde_json::json!({ "scene": 1, "clip": 2 }),
+        hex_project::MAX_SCENES,
+    );
     let mut midi_proc_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(midi_track) = midi_proc_editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -4753,5 +4766,148 @@ fn schema182_clip_follow_actions_round_trip_and_refuse_a_downgrade() {
         .as_array_mut()
         .unwrap()
         .retain(|capability| capability != "clip_follow_action");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema183_random_pools_round_trip_and_refuse_a_downgrade() {
+    use hex_project::{ClipCommand, ClipFollowAction, ClipFollowTarget};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let add_track = hex_project::MidiCommand::AddMidiTrack {
+        name: "drums".into(),
+    };
+    let Created::Track(track) = editor.execute(Command::from(add_track)).unwrap() else {
+        panic!("track")
+    };
+    for repeat in [true, false] {
+        let add_scene = ClipCommand::AddScene { name: "one".into() };
+        let Created::Scene(scene) = editor.execute(Command::from(add_scene)).unwrap() else {
+            panic!("scene")
+        };
+        let create = ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "beat".into(),
+            source_length: BeatTime::from_quarters(4).unwrap(),
+        };
+        let Created::SessionClip(clip) = editor.execute(Command::from(create)).unwrap() else {
+            panic!("clip")
+        };
+        let action = Some(ClipFollowAction::new(2, ClipFollowTarget::Pool { repeat }).unwrap());
+        let set = ClipCommand::SetClipFollowAction { clip, action };
+        editor.execute(Command::from(set)).unwrap();
+    }
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::CLIP_FOLLOW_POOL_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    let mut both = json.clone();
+    both["project"]["clip_follow_actions"][0]["target"] = 1.into();
+    let error = crate::decode(&serde_json::to_vec(&both).unwrap()).unwrap_err();
+    assert!(
+        error.to_string().contains("both a clip and a pool"),
+        "{error}"
+    );
+
+    let mut older = json;
+    older["version"] = (crate::CLIP_FOLLOW_POOL_SCHEMA_VERSION - 1).into();
+    let capabilities = older["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "clip_follow_pool");
+    assert!(crate::decode(&serde_json::to_vec(&older).unwrap()).is_err());
+}
+
+#[test]
+fn schema184_scene_lead_ins_round_trip_and_refuse_a_downgrade() {
+    use hex_project::ClipCommand;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut run = |command: Command| editor.execute(command).unwrap();
+    let add_track = hex_project::TrackCommand::AddTrack { name: "fx".into() };
+    let Created::Track(track) = run(Command::from(add_track)) else {
+        panic!("track")
+    };
+    let add_asset = ClipCommand::AddAsset {
+        path: "riser.wav".into(),
+        sample_rate: 48_000,
+        frames: 480,
+    };
+    let Created::Asset(asset) = run(Command::from(add_asset)) else {
+        panic!("asset")
+    };
+    let [first, second] = ["intro", "drop"].map(|name| {
+        let add_scene = ClipCommand::AddScene { name: name.into() };
+        let Created::Scene(scene) = run(Command::from(add_scene)) else {
+            panic!("scene")
+        };
+        scene
+    });
+    let create = ClipCommand::CreateSessionAudioClip {
+        track,
+        scene: first,
+        name: "riser".into(),
+        asset,
+        source_start: 0,
+        source_end: 480,
+    };
+    let Created::SessionClip(clip) = run(Command::from(create)) else {
+        panic!("clip")
+    };
+    run(Command::from(ClipCommand::SetSessionAudioClipLoop {
+        clip,
+        loop_range: None,
+    }));
+    run(Command::from(ClipCommand::SetSceneLeadIn {
+        scene: second,
+        clip: Some(clip),
+    }));
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::SCENE_LEAD_IN_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    json["version"] = (crate::SCENE_LEAD_IN_SCHEMA_VERSION - 1).into();
+    let capabilities = json["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "scene_lead_in");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema185_console_pads_round_trip_and_refuse_a_downgrade() {
+    use hex_project::{ClipCommand, ConsolePad, ConsolePadAction as Action, ConsolePadControl};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let add_scene = ClipCommand::AddScene {
+        name: "drop".into(),
+    };
+    let Created::Scene(scene) = editor.execute(Command::from(add_scene)).unwrap() else {
+        panic!("scene")
+    };
+    let pads = [
+        (ConsolePadControl::Note(36), Action::LaunchScene(scene)),
+        (ConsolePadControl::Note(37), Action::LaunchSelected),
+        (ConsolePadControl::Controller(20), Action::StopAll),
+        (ConsolePadControl::Controller(21), Action::CancelQueued),
+    ];
+    for (control, action) in pads {
+        let pad = ConsolePad {
+            port: 7,
+            port_name: "pads".into(),
+            channel: 9,
+            control,
+            action,
+        };
+        let set = ClipCommand::SetConsolePad(pad);
+        editor.execute(Command::from(set)).unwrap();
+    }
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::CONSOLE_PADS_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    json["version"] = (crate::CONSOLE_PADS_SCHEMA_VERSION - 1).into();
+    let capabilities = json["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "console_pads");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }

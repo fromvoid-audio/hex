@@ -4,7 +4,7 @@ use super::capture::{SessionPerformanceCapture, SessionPerformanceError};
 use hex_engine::AppliedSessionRouteTarget as Target;
 use hex_project::{
     BeatTime, ClipCommand, ClipId, Command, ConsoleElapsed, ConsoleTake, ConsoleTakeClip, Project,
-    TempoMap, TrackId, grid_beat_at_frame,
+    TempoMap, TrackCommand, TrackId, grid_beat_at_frame,
 };
 
 /// A take placed on the timeline, ready to write as one edit.
@@ -28,6 +28,20 @@ impl SessionPerformanceTake {
 
     pub fn command(self) -> Command {
         Command::from(ClipCommand::PlaceConsolePerformance(self.takes.into()))
+    }
+
+    /// The clips and `automation` in one undo step.
+    pub fn command_with(self, mut automation: Vec<Command>) -> Command {
+        if automation.is_empty() {
+            return self.command();
+        }
+        if !self.is_empty() {
+            automation.insert(0, self.command());
+        }
+        Command::from(TrackCommand::RetrospectiveCapture {
+            commands: automation,
+            session_notes: None,
+        })
     }
 }
 

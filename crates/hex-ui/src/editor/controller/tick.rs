@@ -76,6 +76,7 @@ impl EditorView {
         visible_change |= self.tick_tuning_midi_activity();
         visible_change |= self.tick_controller_input(cx);
         visible_change |= self.tick_midi_activity();
+        visible_change |= self.tick_console_pads();
         self.tick_auto_mapping(cx);
         visible_change |= self.tick_midi_pitch_feedback();
         visible_change |= self.tick_drum_activity();

@@ -100,6 +100,15 @@ pub enum SessionPlaybackCommand {
         quantization: LaunchQuantization,
         note_chase: crate::NoteChase,
     },
+    /// Launch only the scene's cells on tracks inside `group`, at any depth.
+    /// Like a whole scene, tracks without a cell keep playing what they play.
+    /// The scene's own next-scene rule does not start.
+    LaunchGroupScene {
+        scene: SceneId,
+        group: TrackId,
+        quantization: LaunchQuantization,
+        note_chase: crate::NoteChase,
+    },
     StopTrack {
         track: TrackId,
         quantization: LaunchQuantization,
@@ -214,6 +223,8 @@ struct PendingRoute {
     beat: BeatTime,
     target: RouteTarget,
     scene: Option<hex_project::SceneId>,
+    /// The queued scene this clip leads into. Without that launch it is dropped.
+    leads_into: Option<hex_project::SceneId>,
     current_reservation: Option<CurrentRouteReservation>,
 }
 
@@ -644,7 +655,12 @@ mod clip_gain;
 mod commands;
 mod current_sampler_routes;
 mod device_removal;
+mod scene_lead_in;
+#[cfg(test)]
+mod scene_lead_in_tests;
 pub use device_removal::NativeRemovalProgress;
+#[cfg(test)]
+mod group_scene_tests;
 mod handoff;
 pub(crate) use handoff::ClaimedTempoPair;
 pub use handoff::PreparedTempoAnchor;

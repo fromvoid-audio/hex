@@ -132,17 +132,20 @@ fn resolve(
     }
 }
 
-/// Return the normalized value to restore outside a recorded interval.
-/// Switches and choices require exact held values, never interpolated ramps.
-pub(crate) fn continuous_base(
+/// The normalized value a native or host control is set to, and whether it is
+/// discrete.
+pub(crate) fn set_value(
     project: &Project,
     device: DeviceId,
     target: DeviceAutomationTarget,
-) -> Result<Option<hex_project::AutomationValue>, &'static str> {
+) -> Result<(f32, bool), &'static str> {
     let mut view = None;
     let law = resolve(project, device, target, &mut view).ok_or("missing recording target")?;
-    let value = match law {
-        Law::HostBypass => return Ok(None),
+    Ok(match law {
+        Law::HostBypass => {
+            let device = project.device(device).ok_or("missing recording device")?;
+            (if device.bypassed() { 1.0 } else { 0.0 }, true)
+        }
         Law::HostGain => {
             let state = project
                 .device(device)
@@ -153,24 +156,31 @@ pub(crate) fn continuous_base(
             } else {
                 state.output_gain_millidb()
             };
-            HostGain::from_millidb(gain)
-                .map_err(|_| "invalid recorded host gain")?
-                .normalized()
+            let gain = HostGain::from_millidb(gain).map_err(|_| "invalid recorded host gain")?;
+            (gain.normalized(), false)
         }
         Law::Parameter(index) => {
             let parameter = view
                 .as_ref()
                 .and_then(|view| view.parameters.get(index))
                 .ok_or("missing recording parameter")?;
-            let (value, discrete) = law
-                .normalize(view.as_ref(), parameter.value)
-                .ok_or("invalid recording parameter value")?;
-            if discrete {
-                return Ok(None);
-            }
-            value
+            law.normalize(view.as_ref(), parameter.value)
+                .ok_or("invalid recording parameter value")?
         }
-    };
+    })
+}
+
+/// Return the normalized value to restore outside a recorded interval.
+/// Switches and choices require exact held values, never interpolated ramps.
+pub(crate) fn continuous_base(
+    project: &Project,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+) -> Result<Option<hex_project::AutomationValue>, &'static str> {
+    let (value, discrete) = set_value(project, device, target)?;
+    if discrete {
+        return Ok(None);
+    }
     hex_project::AutomationValue::new(value)
         .map(Some)
         .map_err(|error| error.0)

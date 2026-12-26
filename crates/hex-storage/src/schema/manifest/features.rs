@@ -352,6 +352,19 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "clip_follow_pool",
+        crate::CLIP_FOLLOW_POOL_SCHEMA_VERSION,
+        "older schema cannot save random clip follow pools",
+        Project::has_clip_follow_pools,
+        ManifestGate::Dto {
+            refusal: "schemas before 183 cannot carry random clip follow pools",
+            present: |project| {
+                let mut actions = project.clip_follow_actions.iter();
+                actions.any(|action| action.pool.is_some())
+            },
+        },
+    ),
+    SchemaFeature::manifest(
         "clip_rgb",
         crate::CLIP_RGB_SCHEMA_VERSION,
         "older schema cannot save custom clip colors",
@@ -365,6 +378,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::COINCIDENT_AUTOMATION_SCHEMA_VERSION,
         "older schema cannot save coincident device automation points",
         crate::schema::coincident_automation::contains,
+    ),
+    SchemaFeature::manifest(
+        "console_pads",
+        crate::CONSOLE_PADS_SCHEMA_VERSION,
+        "older schema cannot save console midi pads",
+        |project| !project.console_pads().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 185 cannot carry console midi pads",
+            present: |project| !project.console_pads.is_empty(),
+        },
     ),
     SchemaFeature::legacy(
         "content_view_resampler",
@@ -907,6 +930,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::decode::validation::contains_sampler_v6,
         ManifestGate::DecodedProject {
             refusal: "schemas before 172 cannot carry sampler v6",
+        },
+    ),
+    SchemaFeature::manifest(
+        "scene_lead_in",
+        crate::SCENE_LEAD_IN_SCHEMA_VERSION,
+        "older schema cannot save scene lead-in clips",
+        |project| !project.scene_lead_ins().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 184 cannot carry scene lead-in clips",
+            present: |project| !project.scene_lead_ins.is_empty(),
         },
     ),
     SchemaFeature::manifest(

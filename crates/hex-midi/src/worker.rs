@@ -150,6 +150,27 @@ impl Handle {
         self.activity.take()
     }
 
+    /// Replace the pads that trigger actions. Their messages no longer reach the
+    /// instrument. At most [`crate::MAX_PADS`] are used.
+    pub fn configure_pads(&self, pads: &[crate::Pad]) {
+        self.activity.pads.configure(pads);
+    }
+
+    /// Mapped pads pressed since the last call, oldest first.
+    pub fn take_pressed_pads(&self) -> Vec<crate::Pad> {
+        self.activity.pads.take_pressed()
+    }
+
+    /// Wait for the next pressed pad, or stop waiting.
+    pub fn learn_pad(&self, on: bool) {
+        self.activity.pads.learn(on);
+    }
+
+    /// The pad pressed since [`Self::learn_pad`], once.
+    pub fn take_learned_pad(&self) -> Option<crate::Pad> {
+        self.activity.pads.take_learned()
+    }
+
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
         match self.commands.try_send(Request::Command(command)) {
             Ok(()) => Ok(()),

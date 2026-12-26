@@ -1,6 +1,6 @@
 //! The menu that chooses which console clip plays after this one, and when.
 use super::super::EditorView;
-use super::{EditorContextAction, MenuItem, PopupMenu};
+use super::{EditorContextAction, MenuItem};
 use gpui::{Context, Pixels, Point, SharedString, Window, div, prelude::*, rgb};
 use hex_project::{ClipCommand, ClipFollowAction, ClipFollowTarget, ClipId, Command, Project};
 use hex_session::service::Request;
@@ -48,7 +48,7 @@ pub(super) fn current(project: &Project, clip: ClipId) -> Option<Option<ClipFoll
     Some(cell.content().follow_action())
 }
 
-/// The choices for `clip`: off, the clips on its track, then the passes.
+/// The choices for `clip`: off, next, random, the clips on its track, then the passes.
 fn choices(project: &Project, clip: ClipId) -> Vec<(&'static str, bool, ClipFollowChoice)> {
     let cells = project.session_cells();
     let Some(cell) = cells
@@ -72,6 +72,14 @@ fn choices(project: &Project, clip: ClipId) -> Vec<(&'static str, bool, ClipFoll
         target == Some(next),
         ClipFollowChoice::Set(action(passes, next)),
     ));
+    for (label, repeat) in [
+        ("random clip from the pool", true),
+        ("another random clip from the pool", false),
+    ] {
+        let pool = ClipFollowTarget::Pool { repeat };
+        let choice = ClipFollowChoice::Set(action(passes, pool));
+        items.push((label, target == Some(pool), choice));
+    }
     for scene in project.scenes() {
         let Some(content) = project.session_cell(cell.track(), scene.id()) else {
             continue;
@@ -108,12 +116,17 @@ impl EditorView {
         theme: crate::theme::ActiveTheme,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let project = &self.state.as_ref()?.project;
-        let passes = current(project, clip)??.passes();
+        let follow = current(project, clip)??;
+        let passes = follow.passes();
+        let random = match follow.target() {
+            ClipFollowTarget::Pool { .. } => "?",
+            ClipFollowTarget::Next | ClipFollowTarget::Clip(_) => "",
+        };
         let loops = super::super::session_grid::console_clip_loops(project, clip) == Some(true);
         let label = if loops {
-            format!("↓{passes}")
+            format!("↓{passes}{random}")
         } else {
-            "↓".into()
+            format!("↓{random}")
         };
         Some(
             div()
@@ -192,23 +205,7 @@ impl EditorView {
                         }),
                     })
                     .collect();
-                let previous_focus = self
-                    .interaction
-                    .context_menu
-                    .take()
-                    .and_then(|menu| menu.previous_focus)
-                    .or_else(|| window.focused(cx));
-                let focus = cx.focus_handle();
-                window.focus(&focus);
-                self.interaction.context_menu = Some(PopupMenu {
-                    scroll: gpui::ScrollHandle::new(),
-                    icon_grid: None,
-                    position,
-                    selected: 0,
-                    focus,
-                    previous_focus,
-                    items,
-                });
+                self.replace_context_menu(position, items, window, cx);
                 cx.notify();
                 return;
             }

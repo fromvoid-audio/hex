@@ -526,6 +526,8 @@ impl Project {
             snapshot.session,
             snapshot.scene_follow_actions,
             snapshot.clip_follow_actions,
+            snapshot.scene_lead_ins,
+            snapshot.console_pads,
             &tracks,
             &mut ctx,
         )?;

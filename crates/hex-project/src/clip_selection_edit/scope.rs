@@ -205,6 +205,9 @@ impl Command {
                 | ClipCommand::MoveScene { .. }
                 | ClipCommand::RenameScene { .. }
                 | ClipCommand::SetSceneFollowAction { .. }
+                | ClipCommand::SetSceneLeadIn { .. }
+                | ClipCommand::SetConsolePad(..)
+                | ClipCommand::RemoveConsolePad(..)
                 | ClipCommand::SetClipFollowAction { .. }
                 | ClipCommand::RemoveScene(..)
                 | ClipCommand::CreateSessionMidiClip { .. }
