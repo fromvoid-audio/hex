@@ -14,6 +14,7 @@ struct Key {
 struct Picture {
     key: Key,
     raster: Raster,
+    balance: Option<f32>,
     image: Arc<RenderImage>,
     surface: Surface,
     start: f64,
@@ -123,6 +124,7 @@ impl Terrain {
                                 Picture {
                                     key,
                                     raster,
+                                    balance: surface.balance(key.count),
                                     image,
                                     surface,
                                     start,
@@ -234,6 +236,22 @@ impl Terrain {
                     label = format!("{name}    {seconds:.3} s   {hz:.2} hz   {db:.2} dbfs raw");
                 }
             }
+            let difference = if i == 1 {
+                self.balance_difference()
+            } else {
+                None
+            };
+            if let Some(delta) = difference {
+                area = area.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .bottom(px(4.))
+                        .bg(rgb(style.background))
+                        .text_color(rgb(style.text))
+                        .child(theme::text(format!("b − a  {delta:+.1} db · rms matched"))),
+                );
+            }
             if h >= 108. {
                 let mut occupied: Vec<(f32, f32)> = Vec::new();
                 let mut tick = |x: f32, y: f32, dx: f32, dy: f32, text: String| {
@@ -242,6 +260,7 @@ impl Terrain {
                     if left < 0.
                         || top < 18.
                         || top > h - 11.
+                        || (difference.is_some() && left < 200. && top > h - 28.)
                         || left > w - 38.
                         || occupied
                             .iter()
@@ -259,7 +278,7 @@ impl Terrain {
                             .child(theme::text(text)),
                     )
                 };
-                for (hz, caption) in [
+                let ticks = [
                     (25., "25 hz"),
                     (80., "80"),
                     (300., "300"),
@@ -267,9 +286,22 @@ impl Terrain {
                     (3000., "3k"),
                     (16000., "16k"),
                     (8000., "8k"),
-                ] {
-                    if hz <= pic.surface.mapping.upper {
-                        let y = geometry::depth(hz) / geometry::depth(pic.surface.mapping.upper);
+                ];
+                let detail_ticks = [
+                    (40., "40"),
+                    (60., "60"),
+                    (120., "120"),
+                    (200., "200"),
+                    (500., "500"),
+                    (2000., "2k"),
+                    (5000., "5k"),
+                    (12000., "12k"),
+                ];
+                let extra = detail_ticks
+                    .into_iter()
+                    .filter(|_| pic.surface.mapping.focus != Focus::All);
+                for (hz, caption) in ticks.into_iter().chain(extra) {
+                    if let Some(y) = pic.surface.mapping.position(hz) {
                         area = area.children(tick(1., y, 12., -6., caption.into()));
                     }
                 }
@@ -312,15 +344,62 @@ impl Terrain {
                 .text_color(rgb(style.text))
                 .child(theme::text(label)),
         )
+        .on_scroll_wheel(cx.listener(move |view, event: &ScrollWheelEvent, _, cx| {
+            cx.stop_propagation();
+            let Some(bounds) = view.panes[i].bounds.get() else {
+                return;
+            };
+            let lines = match event.delta {
+                ScrollDelta::Lines(d) => d.y,
+                ScrollDelta::Pixels(d) => f32::from(d.y) / 16.,
+            };
+            if !lines.is_finite() || lines == 0. || view.drag.is_some() {
+                return;
+            }
+            let anchor = [
+                f32::from(event.position.x - bounds.left()) / f32::from(bounds.size.width),
+                f32::from(event.position.y - bounds.top()) / f32::from(bounds.size.height),
+            ];
+            let prev = view.prefs.zoom;
+            view.zoom_at(anchor, prev * 1.1_f32.powf(lines.clamp(-12., 12.)));
+            if view.prefs.zoom != prev {
+                // Precise trackpads can report many deltas in one gesture.
+                // Coalesce preference writes without delaying the camera.
+                view.wheel_save = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let _ = this.update(cx, |v, cx| v.save(cx));
+                }));
+                cx.notify();
+            }
+        }))
         .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
-            if let Some((origin, camera)) = view.drag
+            if let Some(Drag {
+                origin,
+                camera,
+                pan,
+            }) = view.drag
                 && event.pressed_button == Some(MouseButton::Left)
             {
-                view.prefs.yaw = camera.yaw + f32::from(event.position.x - origin.x) * 0.009;
-                view.prefs.pitch = (camera.pitch + f32::from(event.position.y - origin.y) * 0.006)
-                    .clamp(0.16, 1.4);
+                let dx = f32::from(event.position.x - origin.x);
+                let dy = f32::from(event.position.y - origin.y);
+                if pan {
+                    if let Some(bounds) = view.panes[i].bounds.get() {
+                        view.pan = camera
+                            .translated([
+                                dx / f32::from(bounds.size.width).max(1.),
+                                dy / f32::from(bounds.size.height).max(1.),
+                            ])
+                            .pan;
+                    }
+                } else {
+                    view.prefs.yaw = camera.yaw + dx * 0.009;
+                    view.prefs.pitch = (camera.pitch + dy * 0.006).clamp(0.16, 1.4);
+                }
                 view.hover = None;
             } else {
+                view.drag = None;
                 view.hover = Some((i, event.position));
             }
             cx.notify();
@@ -334,10 +413,27 @@ impl Terrain {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                view.drag = Some((event.position, view.camera()));
+                view.drag = Some(Drag {
+                    origin: event.position,
+                    camera: view.camera(),
+                    pan: event.modifiers.shift,
+                });
                 cx.stop_propagation();
             }),
         )
+    }
+
+    fn balance_difference(&self) -> Option<f32> {
+        let [a, b] = self.panes.each_ref().map(|pane| pane.picture.as_ref());
+        let (a, b) = (a?, b?);
+        if [a, b].iter().any(|pic| {
+            pic.surface.mapping.focus != self.focus
+                || pic.surface.mapping.mono != self.prefs.mono
+                || pic.key.count != self.prefs.history
+        }) {
+            return None;
+        }
+        Some(b.balance? - a.balance?)
     }
 
     fn controls(&self, style: ControlStyle, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -365,6 +461,7 @@ impl Terrain {
                 .child(theme::text(label))
         };
         let editor = self.editor.clone();
+        let placement = self.editor.clone();
         let reference = self.editor.clone();
         let play = self.editor.clone();
         let mut bar = div()
@@ -377,17 +474,40 @@ impl Terrain {
             .flex()
             .items_center()
             .overflow_x_scroll()
-            .child(
+            .when(self.floating.is_none(), |bar| {
+                bar.child(
+                    button(
+                        "show-spectrum",
+                        "spectrum".into(),
+                        "return to the spectrum display",
+                        false,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = editor.update(cx, |v, cx| v.show_terrain(false, cx));
+                    }),
+                )
+            })
+            .child(if self.floating.is_some() {
                 button(
-                    "show-spectrum",
-                    "spectrum".into(),
-                    "return to the spectrum display",
+                    "terrain-dock",
+                    "dock".into(),
+                    "return terrain to the editor",
                     false,
                 )
-                .on_click(move |_, _, cx| {
-                    let _ = editor.update(cx, |v, cx| v.show_terrain(false, cx));
-                }),
-            )
+                .on_click(move |_, window, cx| {
+                    let _ = placement.update(cx, |editor, cx| editor.dock_terrain(window, cx));
+                })
+            } else {
+                button(
+                    "terrain-pop-out",
+                    "pop out".into(),
+                    "open terrain alongside spectrum",
+                    false,
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = placement.update(cx, |editor, cx| editor.pop_out_terrain(window, cx));
+                })
+            })
             .child(
                 div()
                     .px_1()
@@ -398,12 +518,30 @@ impl Terrain {
                 button(
                     "terrain-editor",
                     "reference…".into(),
-                    "load audio, seek or select a loop, then return to terrain",
+                    "load audio, seek or select a loop in the editor",
                     false,
                 )
                 .on_click(move |_, _, cx| {
                     let _ = reference.update(cx, |v, cx| v.select_terrain_excerpt(cx));
                 }),
+            )
+            .when(
+                self.floating.is_some() && self.reference.is_some() && !self.frozen,
+                |bar| {
+                    bar.child(
+                        button(
+                            "terrain-hold-here",
+                            "hold here".into(),
+                            "hold the reference at its current position or loop start",
+                            false,
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.held = None;
+                            v.follow = false;
+                            cx.notify();
+                        })),
+                    )
+                },
             )
             .when(self.reference.is_some(), |bar| {
                 bar.child(
@@ -423,6 +561,46 @@ impl Terrain {
                     }),
                 )
             });
+        for (focus, id, label, tip) in [
+            (
+                Focus::All,
+                "terrain-all",
+                "all",
+                "show the full spectrum on both surfaces",
+            ),
+            (
+                Focus::Sub,
+                "terrain-sub",
+                "sub",
+                "25–80 hz · compare relative sub energy across visible histories",
+            ),
+            (
+                Focus::Body,
+                "terrain-body",
+                "body",
+                "80–300 hz · compare relative body energy across visible histories",
+            ),
+            (
+                Focus::Mids,
+                "terrain-mids",
+                "mids",
+                "300 hz–3 khz · compare relative midrange energy across visible histories",
+            ),
+            (
+                Focus::Highs,
+                "terrain-highs",
+                "highs",
+                "above 3 khz · compare relative high frequency energy across visible histories",
+            ),
+        ] {
+            bar = bar.child(button(id, label.into(), tip, self.focus == focus).on_click(
+                cx.listener(move |v, _, _, cx| {
+                    v.focus = focus;
+                    v.map();
+                    cx.notify();
+                }),
+            ));
+        }
         let prefs = self.prefs;
         let controls = [
             (
@@ -456,13 +634,13 @@ impl Terrain {
             (
                 "terrain-reset",
                 "reset".into(),
-                "reset orbit and zoom · drag either surface to orbit",
+                "reset frequency range, orbit, pan and zoom",
                 false,
             ),
             (
                 "terrain-zoom",
                 format!("zoom {:.0}%", prefs.zoom * 100.),
-                "increase zoom · shift-click to decrease",
+                "wheel to zoom · drag to orbit · shift-drag to pan · shift-click to zoom out",
                 false,
             ),
             (
@@ -527,10 +705,10 @@ impl Terrain {
                             v.prefs.yaw = c.yaw;
                             v.prefs.pitch = c.pitch;
                             v.prefs.zoom = c.zoom;
+                            v.pan = c.pan;
+                            v.focus = Focus::All;
                         }
-                        "terrain-zoom" => {
-                            v.prefs.zoom = (v.prefs.zoom + step * 0.1).clamp(0.6, 1.6)
-                        }
+                        "terrain-zoom" => v.zoom_at([0.5, 0.5], v.prefs.zoom + step * 0.1),
                         "terrain-detail" => {
                             v.prefs.detail = (v.prefs.detail + step * 0.1).clamp(0., 2.)
                         }
