@@ -1,11 +1,12 @@
-//! Draw only the moving detector and signed gain spans on playback ticks.
-use super::{ROW, position};
+//! Only the live layer repaints on playback ticks.
+use super::{BASELINE, LANE, ROW, position};
 use gpui::{div, prelude::*, px, rgb};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(in crate::editor::device_panel) struct Meters {
     bands: [Option<Sample>; 3],
+    trails: [Trail; 3],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -13,6 +14,53 @@ struct Sample {
     input: f32,
     output: f32,
     at: Instant,
+    displayed_gain: f32,
+    displayed_at: Instant,
+}
+
+// One bin per dB. Use elapsed time so a different UI refresh rate doesn't
+// change the distribution. A second drain without audio only ages the bins.
+const BINS: usize = 80;
+struct Trail {
+    bins: [f32; BINS],
+    updated: Option<Instant>,
+}
+
+impl Default for Trail {
+    fn default() -> Self {
+        Self {
+            bins: [0.; BINS],
+            updated: None,
+        }
+    }
+}
+
+impl Trail {
+    fn record(&mut self, now: Instant, input: Option<f32>) -> bool {
+        if self.updated == Some(now) || (self.updated.is_none() && input.is_none()) {
+            return false;
+        }
+        let seconds = self.updated.map_or(1. / 60., |last| {
+            now.saturating_duration_since(last).as_secs_f32()
+        });
+        let remaining = (-seconds / 0.32).exp();
+        let mut active = false;
+        for weight in &mut self.bins {
+            *weight *= remaining;
+            if *weight < 0.002 {
+                *weight = 0.;
+            } else {
+                active = true;
+            }
+        }
+        if let Some(position) = input {
+            let bin = ((position * BINS as f32) as usize).min(BINS - 1);
+            self.bins[bin] += (1. - remaining).min(0.15);
+            active = true;
+        }
+        self.updated = active.then_some(now);
+        true
+    }
 }
 
 impl Meters {
@@ -22,16 +70,38 @@ impl Meters {
         playing: bool,
         readings: [(f32, f32); 3],
     ) -> bool {
-        let before = self.bands;
-        for (band, (level, gain)) in self.bands.iter_mut().zip(readings) {
-            if !playing {
-                *band = None;
-            } else if level > 0.0001 {
+        if !playing {
+            let changed = self.bands.iter().any(Option::is_some)
+                || self.trails.iter().any(|trail| trail.updated.is_some());
+            if changed {
+                *self = Self::default();
+            }
+            return changed;
+        }
+        let mut changed = false;
+        for ((band, trail), (level, gain)) in
+            self.bands.iter_mut().zip(&mut self.trails).zip(readings)
+        {
+            let before = *band;
+            let mut input = None;
+            if level.is_finite() && level > 0.0001 && gain.is_finite() {
                 let db = 20. * level.log10();
+                let x = position(db);
+                input = Some(x);
+                // Keep the number readable while the meter follows each hit.
+                // Never retain an old sign or infer gain from clipped endpoints.
+                let rounded = (gain * 10.).round() / 10.;
+                let held = before.filter(|old| {
+                    old.displayed_gain.partial_cmp(&0.) == rounded.partial_cmp(&0.)
+                        && now.saturating_duration_since(old.displayed_at)
+                            < Duration::from_millis(100)
+                });
                 *band = Some(Sample {
-                    input: position(db),
+                    input: x,
                     output: position(db + gain),
                     at: now,
+                    displayed_gain: held.map_or(rounded, |old| old.displayed_gain),
+                    displayed_at: held.map_or(now, |old| old.displayed_at),
                 });
             } else if band.is_some_and(|old| {
                 now.saturating_duration_since(old.at) >= Duration::from_millis(45)
@@ -40,8 +110,9 @@ impl Meters {
                 // but never leave a stationary needle when the signal disappears.
                 *band = None;
             }
+            changed |= trail.record(now, input) || *band != before;
         }
-        self.bands != before
+        changed
     }
 }
 
@@ -52,11 +123,46 @@ impl gpui::Render for Meters {
             crate::theme::DeviceStyleRole::Display,
         );
         let mut layer = div().absolute().inset_0();
-        for (row, band) in self.bands.iter().rev().enumerate() {
+        for (row, (band, trail)) in self.bands.iter().zip(&self.trails).rev().enumerate() {
+            let top = ROW * row as f32;
+            let y = top + BASELINE;
+            if trail.updated.is_some() {
+                let bins = trail.bins;
+                layer = layer.child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let width = LANE / BINS as f32;
+                            let tint = gpui::Hsla::from(rgb(style.accent)).opacity(0.37);
+                            for (i, weight) in bins.iter().enumerate() {
+                                let left = if i == 0 { 0. } else { bins[i - 1] };
+                                let right = bins.get(i + 1).copied().unwrap_or_default();
+                                let height = ((left + 2. * weight + right).sqrt() * 12.).min(14.);
+                                if height > 0. {
+                                    let origin = bounds.origin
+                                        + gpui::point(px(i as f32 * width), px(y - height));
+                                    let size = gpui::size(px(width), px(height));
+                                    window.paint_quad(gpui::fill(
+                                        gpui::Bounds::new(origin, size),
+                                        tint,
+                                    ));
+                                }
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
             let Some(sample) = band else { continue };
-            let y = ROW * row as f32 + ROW * 0.5 + 9.;
-            let x = sample.input * super::LANE;
-            let end = sample.output * super::LANE;
+            let x = sample.input * LANE;
+            let end = sample.output * LANE;
+            let gain = sample.displayed_gain;
+            let (label, color) = if gain == 0. {
+                (crate::theme::text("0.0 db"), style.muted)
+            } else {
+                (crate::theme::text(format!("{gain:+.1} db")), style.accent)
+            };
             let bar = |left, width, height, color| {
                 div()
                     .absolute()
@@ -67,14 +173,20 @@ impl gpui::Render for Meters {
                     .bg(rgb(color))
             };
             layer = layer
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(top + 5.))
+                        .w_full()
+                        .text_center()
+                        .text_size(px(10.))
+                        .line_height(px(14.))
+                        .text_color(rgb(color))
+                        .child(label),
+                )
                 .child(bar(0., x, 1.5, style.muted))
                 .child(bar(x.min(end), (end - x).abs(), 4., style.accent))
-                .child(bar(
-                    (x - 1.).clamp(0., super::LANE - 2.),
-                    2.,
-                    12.,
-                    style.text,
-                ));
+                .child(bar((x - 1.).clamp(0., LANE - 2.), 2., 12., style.text));
         }
         layer
     }
@@ -83,6 +195,42 @@ impl gpui::Render for Meters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trail_and_readout_use_real_hits_even_when_the_output_is_off_scale() {
+        let mut meters = Meters::default();
+        let start = Instant::now();
+        let frame = |gain| [(0.1, gain), (0., 0.), (0., 0.)];
+        meters.record(start, true, frame(23.25));
+        let first = meters.bands[0].unwrap();
+        assert_eq!(first.output, 1.);
+        assert_eq!(first.displayed_gain, 23.3);
+        assert!(meters.trails[0].bins[60] > 0.);
+        assert!(meters.trails[1].updated.is_none());
+        meters.record(start + Duration::from_millis(20), true, frame(17.));
+        assert_eq!(meters.bands[0].unwrap().displayed_gain, 23.3);
+        meters.record(start + Duration::from_millis(120), true, frame(16.));
+        assert_eq!(meters.bands[0].unwrap().displayed_gain, 16.);
+        meters.record(start + Duration::from_millis(140), true, frame(-1.));
+        assert_eq!(meters.bands[0].unwrap().displayed_gain, -1.);
+        assert!(meters.record(start + Duration::from_millis(150), false, frame(0.)));
+        assert!(meters.trails.iter().all(|trail| trail.updated.is_none()));
+        assert!(!meters.record(start + Duration::from_millis(200), false, frame(0.)));
+    }
+
+    #[test]
+    fn recent_levels_fade_after_the_needle_clears_and_then_stop_repainting() {
+        let mut meters = Meters::default();
+        let start = Instant::now();
+        meters.record(start, true, [(0.1, -8.); 3]);
+        let mut silence =
+            |ms| meters.record(start + Duration::from_millis(ms), true, Default::default());
+        assert!(silence(50));
+        assert!(silence(250), "the trail should still be fading");
+        silence(2000);
+        assert!(!silence(2100));
+    }
+
     #[test]
     fn detector_marks_signed_gain_on_the_same_db_scale_and_clears_on_stop() {
         let mut meters = Meters::default();

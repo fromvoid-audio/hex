@@ -7,6 +7,8 @@ use hex_lattice_contract::ParameterId;
 
 const ROW: f32 = 60.;
 const LANE: f32 = 410.;
+const GRAPH_TOP: f32 = 23.;
+const BASELINE: f32 = 40.;
 const LEFT: f32 = 104.;
 const NAME: f32 = 66.;
 const DIALS: f32 = 208.;
@@ -16,6 +18,25 @@ pub(super) const FRAME_WIDTH: f32 =
 
 fn position(db: f32) -> f32 {
     (1. + db / 80.).clamp(0., 1.)
+}
+
+// Share the gap at the midpoint. Even two coincident thresholds have
+// separate targets on the sides into which they can be pulled apart.
+fn handles([lower, upper]: [f32; 2]) -> [(f32, f32); 2] {
+    let mid = (lower + upper) * 0.5;
+    [
+        ((lower - 8.).max(0.), (lower + 8.).min(mid)),
+        ((upper - 8.).max(mid), (upper + 8.).min(LANE)),
+    ]
+}
+
+#[test]
+fn either_threshold_can_be_grabbed_when_the_edges_touch() {
+    for edge in [LANE * 0.25, LANE * 0.5, LANE * 0.925] {
+        let [(left, lower_end), (upper_start, right)] = handles([edge, edge]);
+        assert!(lower_end <= upper_start, "overlap at {edge}");
+        assert!(left <= edge - 5. && right >= edge + 5.);
+    }
 }
 
 fn column(width: f32) -> Div {
@@ -165,7 +186,7 @@ pub(super) fn render_body(
             view,
             cx,
             live_shape::Subject::effect(device, &metadata.parameters),
-            div().absolute().inset_0(),
+            div().absolute().inset_0().top(px(GRAPH_TOP)),
             move |state| {
                 let read = |offset: u32| {
                     live_shape::float(
@@ -181,6 +202,7 @@ pub(super) fn render_body(
                 ]))
             },
         );
+        let edges = [position(lower) * LANE, position(upper) * LANE];
         let mut lane = div()
             .relative()
             .flex_shrink_0()
@@ -188,23 +210,18 @@ pub(super) fn render_body(
             .h(px(ROW))
             .overflow_hidden()
             .debug_selector(move || format!("multiband-lane-{}-{band}", device.value()))
-            .child(plot(
-                style,
-                [position(lower) * LANE, position(upper) * LANE],
-                ratios,
-                band != 0,
-            ));
-        let below_edge = position(lower) * LANE;
-        let above_edge = position(upper) * LANE;
-        for (start, width, parameter) in [
-            (0., below_edge, id(3)),
-            (above_edge, LANE - above_edge, id(1)),
+            .child(plot(style, edges, ratios, band != 0))
+            .children(live);
+        let [(a, b), (c, d)] = handles(edges);
+        for (start, end, parameter, hint, hint_x, threshold) in [
+            (0., a, id(3), "↕ lift", 102., false),
+            (a, b, id(2), "↔ below", 102., true),
+            (c, d, id(0), "above ↔", LANE - 164., true),
+            (d, LANE, id(1), "cut ↕", LANE - 164., false),
         ] {
-            let area = div().absolute().left(px(start)).w(px(width)).h_full();
-            lane = lane.child(drag(view, device, parameter, area, None));
-        }
-        lane = lane.children(live);
-        for (edge, parameter) in [(below_edge, id(2)), (above_edge, id(0))] {
+            if end <= start {
+                continue;
+            }
             let Some(ParameterKind::Float { min, max, .. }) = metadata
                 .parameters
                 .iter()
@@ -213,17 +230,33 @@ pub(super) fn render_body(
             else {
                 continue;
             };
-            let handle = div()
+            let area = div()
                 .absolute()
-                .left(px(edge.clamp(0.5, LANE - 0.5) - 5.))
-                .w(px(10.))
-                .h_full();
+                .top(px(GRAPH_TOP))
+                .left(px(start))
+                .w(px(end - start))
+                .bottom_0()
+                .group("multiband-gesture")
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(5. - GRAPH_TOP))
+                        .left(px(hint_x - start))
+                        .w(px(62.))
+                        .text_center()
+                        .text_size(px(10.))
+                        .line_height(px(14.))
+                        .text_color(rgb(style.accent))
+                        .opacity(0.)
+                        .group_hover("multiband-gesture", |s| s.opacity(1.))
+                        .child(theme::text(hint)),
+                );
             lane = lane.child(drag(
                 view,
                 device,
                 parameter,
-                handle,
-                Some(LANE * (max - min) / 80.),
+                area,
+                threshold.then_some(LANE * (max - min) / 80.),
             ));
         }
         lane = lane
@@ -266,20 +299,23 @@ fn plot(style: ControlStyle, edges: [f32; 2], ratios: [f32; 2], divider: bool) -
                 let opacity = if ratios[i] > 1. { 0.17 } else { 0.075 };
                 fill(
                     start,
-                    0.,
+                    GRAPH_TOP,
                     width,
-                    ROW,
+                    ROW - GRAPH_TOP,
                     gpui::Hsla::from(rgb(style.accent)).opacity(opacity).into(),
                 );
+                let edge = (edges[i] - 0.5).clamp(0., LANE - 1.);
+                let foot = if i == 0 { edge - 6. } else { edge };
+                fill(edge, GRAPH_TOP, 1., ROW - GRAPH_TOP - 4., rgb(style.accent));
                 fill(
-                    (edges[i] - 0.5).clamp(0., LANE - 1.),
-                    0.,
-                    1.,
-                    ROW,
+                    foot.clamp(0., LANE - 7.),
+                    ROW - 6.,
+                    7.,
+                    2.,
                     rgb(style.accent),
                 );
             }
-            fill(0., ROW * 0.5 + 9., LANE, 1., rgb(style.rail));
+            fill(0., BASELINE, LANE, 1., rgb(style.rail));
             if divider {
                 fill(0., ROW - 1., LANE, 1., rgb(style.rail));
             }
