@@ -819,12 +819,17 @@ adds harmonics, from soft warmth to hard folding.
 
 ![the overdrive device.](devices/hex.overdrive.png){.device}
 
-distortion in the style of a guitar pedal.
+pedal-style distortion. the curve shows the filter before distortion. read its
+level in db on the left.
 
-- **freq** and **bw**: the range that gets distorted.
-- **drive** and **tone**.
-- **dyn**: how much of the original movement in level is kept.
-- **mix**: dry against wet.
+drag the diamond sideways to set **freq** or up to widen the band. the guides
+point to the center frequency below and **width** in octaves on the right.
+with modulation, the moving dot shows the live setting. the diamond stays at
+your setting.
+
+- **drive** sets the amount of distortion. raise **tone** for a brighter sound.
+- **dynamics** brings back the original changes in level.
+- **mix** blends the dry and distorted signals.
 
 ## rattle
 

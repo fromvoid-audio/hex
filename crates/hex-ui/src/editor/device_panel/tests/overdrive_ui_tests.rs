@@ -72,7 +72,17 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
             + device_meter::WIDTH)
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
-    assert!(graph.size.height >= px(30.0));
+    assert!(body.size.width <= px(220.0), "compact body: {body:?}");
+    assert!(graph.size.width >= body.size.width - px(16.0));
+    assert!(graph.size.height >= px(110.0));
+    for axis in ["x", "y", "right"] {
+        let tick = visual
+            .debug_bounds(Box::leak(
+                format!("overdrive-xy-graph-{}-axis-{axis}-0", device.value()).into_boxed_str(),
+            ))
+            .expect("visible frequency, response and bandwidth scales");
+        assert!(graph.contains(&tick.center()));
+    }
     let scale = visual.update(|window, _| window.scale_factor());
     assert_eq!(
         visual
@@ -83,12 +93,25 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         px(hex_widgets::DEVICE_SECTION_RADIUS).scale(scale)
     );
     for parameter in 1..=6 {
-        let control = visual
-            .debug_bounds(Box::leak(
-                format!("device-{}-parameter-{parameter}", device.value()).into_boxed_str(),
-            ))
-            .expect("shared control");
-        assert!(control.origin.y >= body.origin.y);
+        let mut bounds = |suffix: &str| {
+            visual
+                .debug_bounds(Box::leak(
+                    format!("device-{}-parameter-{parameter}{suffix}", device.value())
+                        .into_boxed_str(),
+                ))
+                .expect("shared control")
+        };
+        let control = bounds("");
+        assert!(control.top() >= graph.bottom());
+        assert!(control.left() >= body.left());
+        if parameter >= 3 {
+            assert!(control.size.width >= px(60.0) && control.size.height >= px(18.0));
+            let slider = bounds("-slider");
+            let fill = bounds("-bar-fill");
+            assert_eq!(fill.left(), slider.left());
+            assert_eq!(fill.size.width, slider.size.width * 0.5);
+            assert_eq!(fill.size.height, slider.size.height);
+        }
         assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
         assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
     }
@@ -108,16 +131,17 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         ))
         .expect("return transfer plot");
     assert_eq!(return_card.size, card.size);
-    assert!(return_graph.size.height >= px(30.0));
+    assert_eq!(return_graph.size, graph.size);
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = None;
         cx.notify();
     });
     visual.run_until_parked();
-    let drive_selector =
+    let frequency_selector =
         Box::leak(format!("device-{}-parameter-1", device.value()).into_boxed_str());
-    let drive = visual.debug_bounds(drive_selector).expect("drive knob");
-    let start = drive.center();
+    let frequency = visual.debug_bounds(frequency_selector).expect("frequency");
+    assert!(frequency.size.width >= px(58.0), "room for 19.99 khz");
+    let start = frequency.center();
     let moved = point(start.x, start.y - px(25.0));
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
@@ -133,7 +157,7 @@ fn overdrive_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
             hex_lattice_contract::ParameterId::from_static(1),
             gesture.value,
         )
-        .expect("drive draft");
+        .expect("frequency draft");
         assert_eq!(
             overdrive_panel::cached_curve(view, device),
             Some(
@@ -216,7 +240,7 @@ fn overdrive_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
     let expected = hex_engine::patch_native_device_parameter(
         &original,
         hex_lattice_contract::ParameterId::from_static(1),
-        ParameterValue::Float(2_400.0),
+        ParameterValue::Float(19_990.0),
     )
     .expect("draft");
     editor.update(cx, |view, cx| {
@@ -227,12 +251,22 @@ fn overdrive_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
                 device,
                 parameter: hex_lattice_contract::ParameterId::from_static(1),
             },
-            ParameterValue::Float(2_400.0),
+            ParameterValue::Float(19_990.0),
         );
         cx.notify();
     });
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| {
+    editor.read_with(cx, |view, cx| {
+        for (parameter, expected) in [(1, "19.99 khz"), (2, "6.50 oct")] {
+            let key = ParameterKey {
+                device,
+                parameter: hex_lattice_contract::ParameterId::from_static(parameter),
+            };
+            let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&key] else {
+                panic!("expected numeric filter readout");
+            };
+            assert_eq!(entity.read(cx).presented_text(), expected);
+        }
         assert_eq!(
             view.state
                 .as_ref()
@@ -297,11 +331,19 @@ fn overdrive_xy_filter_graph_drag_updates_freq_and_bandwidth_atomically(cx: &mut
     visual.run_until_parked();
 
     let graph = editor.read_with(cx, |v, _| overdrive_panel::graph_for_test(v, device));
+    let guides = |graph: &hex_widgets::ResponseGraph| {
+        let [x, y] = graph.node_position(1).expect("xy node");
+        assert!(
+            graph
+                .references()
+                .iter()
+                .any(|line| line.points.as_ref() == [[x, 0.0], [x, y], [1.0, y]]),
+            "guides join the handle to the frequency and width scales"
+        );
+        [x, y]
+    };
     let (plot, node_pos) = graph.read_with(cx, |g, _| {
-        (
-            g.plot_bounds().expect("plot bounds"),
-            g.node_position(1).expect("xy node"),
-        )
+        (g.plot_bounds().expect("plot bounds"), guides(g))
     });
     let point_at = |p: [f32; 2]| {
         point(
@@ -311,9 +353,17 @@ fn overdrive_xy_filter_graph_drag_updates_freq_and_bandwidth_atomically(cx: &mut
     };
     let start = point_at(node_pos);
     let dest = point_at([0.35, 0.25]);
+    let active: &'static str =
+        Box::leak(format!("overdrive-grab-{}", device.value()).into_boxed_str());
+    assert!(visual.debug_bounds(active).is_none());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
+    assert!(visual.debug_bounds(active).is_some());
+    graph.read_with(cx, |g, _| {
+        let [x, y] = guides(g);
+        assert!((x - 0.35).abs() < 0.001 && (y - 0.25).abs() < 0.001);
+    });
     editor.read_with(cx, |v, _| {
         assert!(
             v.device_panel.gesture.snapshot().is_some(),
@@ -331,6 +381,8 @@ fn overdrive_xy_filter_graph_drag_updates_freq_and_bandwidth_atomically(cx: &mut
 
     let freq_id = hex_lattice_contract::ParameterId::from_static(1);
     let bw_id = hex_lattice_contract::ParameterId::from_static(2);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(active).is_none());
     editor.read_with(cx, |view, _| {
         let updated = view
             .state
