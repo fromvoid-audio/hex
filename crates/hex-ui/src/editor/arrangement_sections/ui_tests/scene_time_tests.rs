@@ -57,6 +57,13 @@ fn check(
         );
         let project = &view.state.as_ref().unwrap().project;
         assert!(project.differs_only_in_arrangement_sections(before));
+        // Saving and opening keeps the edited scenes.
+        let saved = hex_storage::encode(project).unwrap();
+        let reopened = hex_storage::decode(&saved).unwrap();
+        assert_eq!(
+            reopened.arrangement_sections(),
+            project.arrangement_sections()
+        );
     });
 }
 
