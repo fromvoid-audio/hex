@@ -4,6 +4,45 @@
 use super::*;
 
 impl AudioWorkerPool {
+    pub(crate) fn begin_render(&mut self, start: Instant) {
+        self.callback_start = Some(start);
+    }
+
+    pub(crate) fn awaiting_tasks(&self) -> bool {
+        self.late_wave.is_some()
+    }
+
+    pub(crate) fn recovery_status(&self) -> Result<(), Invalid> {
+        if let Some(late) = &self.late_wave
+            && (late.failed || late.started.elapsed() >= self.live_worker_recovery_budget)
+        {
+            return Err(Invalid(hex_engine::wave_executor::PROCESSING_STALLED));
+        }
+        Ok(())
+    }
+
+    /// No new wave may reuse a slot until every worker has returned its
+    /// chain. Keep failed slots in the pool for control-thread destruction.
+    pub(crate) fn recover_late_tasks(
+        &mut self,
+        mut restore: impl FnMut(&mut WaveTaskSlot) -> bool,
+    ) {
+        let Some(late) = &mut self.late_wave else {
+            return;
+        };
+        for worker in &mut self.workers {
+            while let Ok((index, mut task, _)) = worker.done_rx.pop() {
+                late.failed |= self.slot_owners[index] != task.owner_index || !restore(&mut task);
+                self.slots[index] = Some(task);
+                late.missing -= 1;
+            }
+        }
+        if late.missing == 0 && !late.failed {
+            self.late_wave = None;
+            self.drain_late_replies();
+        }
+    }
+
     pub(super) fn drain_late_replies(&mut self) {
         for worker in &mut self.workers {
             while let Ok(WorkerReply::WaveDone { clock }) = worker.rx.pop() {
@@ -286,7 +325,7 @@ impl WaveExecutor for AudioWorkerPool {
     }
 
     fn prepare_clock(&mut self) -> Option<&mut WaveClockWindow> {
-        if self.staged != 0 {
+        if self.staged != 0 || self.awaiting_tasks() {
             return None;
         }
         // Reclaim any late WaveDone replies from a transiently stalled worker so
@@ -569,8 +608,11 @@ impl WaveExecutor for AudioWorkerPool {
                 std::hint::spin_loop();
                 continue;
             }
-            let elapsed = wait_start.map_or(Duration::ZERO, |t| t.elapsed());
-            if elapsed < self.stall_budget {
+            let expired = match self.callback_start {
+                Some(start) => start.elapsed() >= self.callback_join_budget,
+                None => wait_start.is_some_and(|start| start.elapsed() >= self.stall_budget),
+            };
+            if !expired {
                 std::hint::spin_loop();
                 continue;
             }
@@ -589,12 +631,23 @@ impl WaveExecutor for AudioWorkerPool {
             );
 
             if completed_tasks < pushed_tasks {
+                if self.callback_start.is_some() {
+                    // The worker still owns the slot. The engine reclaims an
+                    // empty placeholder and rolls the block back. Rejoin only
+                    // at a later block boundary, discarding the missed PCM.
+                    self.late_wave = Some(LateWave {
+                        started: Instant::now(),
+                        missing: pushed_tasks - completed_tasks,
+                        failed: false,
+                    });
+                    break;
+                }
                 // At least one live worker is currently mid-DSP holding a track's
                 // `Box<WaveTaskSlot>`. Spin with batched clock checks (no RT
                 // `sched_yield` syscalls) up to `live_worker_recovery_budget` so
                 // a transiently OS-preempted worker completes its single in-flight
                 // slot and returns its live `NativeRuntimeChain`, while preventing
-                // a genuinely hung worker from wedging the audio callback forever.
+                // a genuinely hung worker from wedging a synchronous caller forever.
                 let recovery_start = Instant::now();
                 let mut recovery_spins = 0_u32;
                 let mut recovery_timed_out = false;

@@ -551,8 +551,8 @@ impl SessionPlayback {
         self.device_chains[owner_index] = chain;
         let _ = advance_release_range(&self.scratch.releases, release_cursor, index);
         if wave_err.is_none() {
-            if err.is_some() {
-                *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+            if let Some(err) = err {
+                *wave_err = Some(SessionPlaybackError::from_wave_task(err));
             } else if let Err(err) = finish_res {
                 *wave_err = Some(err);
             }
