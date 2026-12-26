@@ -90,6 +90,29 @@ pub fn device_style(theme: impl ThemeSource, role: DeviceStyleRole) -> ControlSt
     style
 }
 
+/// A curve and its labels share one editable identity. Keep its hue when
+/// possible and move toward the text color on low-contrast surfaces.
+pub fn device_curve_style(
+    theme: impl ThemeSource,
+    identity: hex_project::ElementColor,
+) -> ControlStyle {
+    let theme = theme.active_theme();
+    let mut style = device_style(theme, DeviceStyleRole::Display);
+    let rail = theme.color(PaletteRole::Background);
+    let text = readable_text(rail, theme.color(PaletteRole::Text));
+    let accent = super::element_colors(theme, identity).accent;
+    style.accent = [0., 0.25, 0.5, 0.75]
+        .into_iter()
+        .map(|amount| super::mix(accent, text, amount))
+        .find(|ink| {
+            super::contrast_ratio(rail, *ink) >= 4.5
+                && super::contrast_ratio(style.background, *ink) >= 3.
+        })
+        .unwrap_or(text);
+    style.accent_text = readable_text(style.accent, text);
+    style
+}
+
 /// One border-only selection policy for every instrument, effect and return shell.
 /// The header and body keep their neutral surfaces and readable foregrounds.
 pub fn device_frame_style(theme: impl ThemeSource, selected: bool) -> DeviceFrameStyle {

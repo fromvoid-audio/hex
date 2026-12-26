@@ -75,11 +75,34 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
     visual.simulate_resize(size(px(1500.), px(850.)));
     visual.run_until_parked();
     assert_eq!(hex_devices::effect_panel_type(package), builtin);
+    if name == "kiln" {
+        let metadata = hex_engine::native_device_view(&original).unwrap();
+        let has_mutes = metadata
+            .parameters
+            .iter()
+            .any(|row| row.descriptor.id.value() == 43);
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("kiln-solo-a-{}", device.value()).into_boxed_str()
+                ))
+                .is_some()
+        );
+        assert_eq!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("device-{}-parameter-43", device.value()).into_boxed_str()
+                ))
+                .is_some(),
+            has_mutes
+        );
+    }
     editor.read_with(cx, |view, _| {
         let width =
             |id| drop_targets::native_frame_width(view, NativeDeviceClass::Effect, device, id);
         assert_eq!(width(package), width(builtin), "{name}");
         match name {
+            "kiln" => {}
             "auto-pan" => assert!(
                 auto_pan_panel::cached_preview(view, device)
                     .unwrap()
