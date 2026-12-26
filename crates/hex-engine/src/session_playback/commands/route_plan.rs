@@ -3,7 +3,10 @@ use super::*;
 use crate::MidiTiming;
 
 impl SessionPlayback {
-    pub(in crate::session_playback) fn route_index(&self, track: TrackId) -> Result<usize, SessionPlaybackError> {
+    pub(in crate::session_playback) fn route_index(
+        &self,
+        track: TrackId,
+    ) -> Result<usize, SessionPlaybackError> {
         self.route_state
             .routes
             .iter()

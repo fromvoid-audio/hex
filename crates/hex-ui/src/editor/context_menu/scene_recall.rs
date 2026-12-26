@@ -82,7 +82,9 @@ fn value_label(project: &Project, target: SceneRecallTarget, value: f32) -> Stri
             let view = project
                 .device(id)
                 .and_then(|device| hex_engine::native_device_view(device.state()).ok());
-            let device = view.as_ref().map_or("removed device", |view| view.name);
+            let device = view
+                .as_ref()
+                .map_or("removed device", |view| view.name.as_str());
             let (control, value) = match target {
                 DeviceAutomationTarget::HostBypass => ("bypass".to_owned(), on.into()),
                 DeviceAutomationTarget::HostInputGain => ("input gain".into(), percent(value)),
@@ -119,7 +121,7 @@ fn changed(
     project: &Project,
     scene: &Scene,
     choice: &Choice,
-) -> Result<Vec<SceneRecallValue>, hex_project::Invalid> {
+) -> Result<Vec<SceneRecallValue>, hex_engine::Invalid> {
     let mut values = scene.recall().to_vec();
     match *choice {
         Choice::Toggle(target) if held(scene, target).is_some() => {

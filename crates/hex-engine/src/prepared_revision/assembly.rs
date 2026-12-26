@@ -147,7 +147,11 @@ impl RevisionAssembly {
             return Err(Error::Capacity);
         }
         // The general preparation resolves scene values.
-        if project.scenes().iter().any(|scene| !scene.recall().is_empty()) {
+        if project
+            .scenes()
+            .iter()
+            .any(|scene| !scene.recall().is_empty())
+        {
             return Err(Error::UnsupportedGraph);
         }
         if scope.is_some() {
