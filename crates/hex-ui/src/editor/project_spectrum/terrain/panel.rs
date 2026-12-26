@@ -418,7 +418,7 @@ impl Terrain {
                 strip = strip.child(
                     div()
                         .id(("terrain-track", index))
-                        .debug_selector(move || format!("terrain-track-{id}").into())
+                        .debug_selector(move || format!("terrain-track-{id}"))
                         .px(px(5.))
                         .h(px(17.))
                         .line_height(px(17.))
