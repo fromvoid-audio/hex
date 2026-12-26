@@ -108,7 +108,8 @@ impl Wait {
                 ..
             } => (submission.output_identity, None, publication_in_flight),
         };
-        if !busy {
+        let waited = request.publication_waited && dispatches_after_failed_wait(&request);
+        if !busy || waited {
             return Step::Ready(request);
         }
         request.publication_waited = true;
@@ -186,9 +187,20 @@ impl Wait {
                 _ => Some("edit cancelled · audio output changed"),
             }
         };
-        self.request.publication_wait_failure = failure;
+        self.request.publication_wait_failure =
+            failure.filter(|_| !dispatches_after_failed_wait(&self.request));
         Step::Ready(self.request)
     }
+}
+
+/// Recorded automation cannot be played again, so it still runs when its wait
+/// fails. Its handler checks the source, and for a take answers the editor and
+/// names the file that holds it.
+fn dispatches_after_failed_wait(request: &QueuedRequest) -> bool {
+    matches!(
+        request.request,
+        super::Request::CommitAutomationPass { .. } | super::Request::DeviceAutomationTake { .. }
+    )
 }
 
 #[cfg(test)]
@@ -311,6 +323,47 @@ mod tests {
                 .unwrap()
                 .contains("timed out")
         );
+    }
+
+    #[test]
+    fn recorded_automation_waits_and_still_runs_when_the_wait_fails() {
+        use crate::service::DeviceAutomationTakeAction as Action;
+        let (_files, _session, scope, _) =
+            crate::service::native_automation_recording::tests::fixture();
+        let take = |action| Request::DeviceAutomationTake {
+            request_id: 1,
+            scope,
+            action,
+        };
+        for records in [Action::PollDeferred, Action::Interrupt] {
+            assert!(!crate::service::worker::defers_behind_resident_publication(
+                &take(records)
+            ));
+        }
+        let pass = Request::CommitAutomationPass {
+            project_generation: 0,
+            revision: 0,
+            pass: crate::automation_pass::AutomationPassCommit {
+                automation_commands: Vec::new(),
+                mode_downgrade: None,
+            },
+        };
+        for commits in [take(Action::Poll), take(Action::CommitDeferred), pass] {
+            assert!(crate::service::worker::defers_behind_resident_publication(
+                &commits
+            ));
+            let queued = QueuedRequest::continuation(commits, &AtomicU64::new(9));
+            let Step::Waiting(mut wait) = Wait::begin(queued, pending()) else {
+                panic!("busy")
+            };
+            wait.started = Instant::now() - DEADLINE;
+            let Step::Ready(request) = wait.poll(pending(), 9) else {
+                panic!("deadline")
+            };
+            assert_eq!(request.publication_wait_failure, None);
+            // It waits once, so a stalled callback cannot hold up later requests.
+            assert!(matches!(Wait::begin(request, pending()), Step::Ready(_)));
+        }
     }
 
     struct NotifiedPublicationSink {

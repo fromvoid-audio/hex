@@ -83,6 +83,13 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
         | Request::RestorePlayback { .. }
         | Request::RepublishPausedPlayback
         | Request::SetDeviceParameter { .. } => true,
+        // Recorded automation arrives right behind another graph: the cancelled
+        // drag preview, or the take of the gesture's other parameter.
+        Request::CommitAutomationPass { .. } => true,
+        Request::DeviceAutomationTake { action, .. } => matches!(
+            action,
+            DeviceAutomationTakeAction::Poll | DeviceAutomationTakeAction::CommitDeferred
+        ),
         Request::DeviceGesture(gesture) => matches!(
             **gesture,
             GestureRequest::Change { .. }
