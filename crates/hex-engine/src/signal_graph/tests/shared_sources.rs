@@ -622,7 +622,7 @@ fn mixed_arrangement_and_console_share_one_combined_voice_budget() {
         f.editor
             .execute(Command::from(
                 hex_project::ClipCommand::SetSessionMidiClipSource {
-                    clip: clip,
+                    clip,
                     source_length: BeatTime::ONE,
                     source_start: BeatTime::ZERO,
                     loop_start: BeatTime::ZERO,

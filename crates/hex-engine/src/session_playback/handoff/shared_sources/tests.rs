@@ -1580,7 +1580,7 @@ fn shared_source_peak_increase_with_held_live_keys_is_safe() {
         f.editor
             .execute(Command::from(
                 hex_project::ClipCommand::SetSessionMidiClipSource {
-                    clip: clip,
+                    clip,
                     source_length: BeatTime::ONE,
                     source_start: BeatTime::ZERO,
                     loop_start: BeatTime::ZERO,
@@ -1676,7 +1676,7 @@ fn shared_source_session_launch_with_live_keys_respects_reserved_capacity() {
         f.editor
             .execute(Command::from(
                 hex_project::ClipCommand::SetSessionMidiClipSource {
-                    clip: clip,
+                    clip,
                     source_length: BeatTime::ONE,
                     source_start: BeatTime::ZERO,
                     loop_start: BeatTime::ZERO,
