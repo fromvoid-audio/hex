@@ -13,6 +13,7 @@ pub(super) fn render(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     metadata: &NativeDeviceView,
+    spectrum: Div,
 ) -> Div {
     let active = theme::ActiveTheme::get(cx);
     let subject = Subject::effect(device, &metadata.parameters);
@@ -46,7 +47,7 @@ pub(super) fn render(
                 .child(div().w(px(LABEL_WIDTH)).child(theme::text("echoes")))
                 .child(scale(["0", "250", "500", "750", "1 s"]).flex_1()),
         );
-    let mut bands = div().flex_1().relative().mx(px(3.));
+    let mut bands = div().flex_1().relative().mx(px(3.)).child(spectrum);
     for (i, tap) in taps.into_iter().enumerate() {
         let color = colors[i];
         let lane = div()
@@ -97,6 +98,7 @@ pub(super) fn render(
         .pt(px(3.))
         .gap(px(3.))
         .debug_selector(move || format!("filter-delay-bands-{}", device.value()))
+        .child(effect_spectrum::legend(active))
         .child(bands)
         .child(scale(["20 hz", "200", "2k", "20 khz"]).mx(px(3.)));
     div()

@@ -211,6 +211,46 @@ pub fn format_hz_and_note(hz: f32) -> Option<(String, String)> {
     Some((freq_text, note_text))
 }
 
+fn prepare_layers(
+    plot: Bounds<Pixels>,
+    layers: &SpectrumPlotLayers,
+) -> Option<spectrum_painter::PreparedSpectrum<'_>> {
+    let top = layers.len().saturating_sub(1);
+    let spectra = layers
+        .iter()
+        .enumerate()
+        .map(|(index, layer)| SpectrumLayer {
+            points: &layer.points,
+            peak: layer.peak.as_deref(),
+            color: layer.color,
+            stroke_width: if index == top {
+                spectrum_painter::PRIMARY_TRACE_WIDTH
+            } else {
+                spectrum_painter::SECONDARY_TRACE_WIDTH
+            },
+        });
+    spectrum_painter::PreparedSpectrum::new(plot, spectra)
+}
+
+/// Transparent, edge-to-edge spectra for a host that supplies its own axes
+/// and response graphics. Use the same fills and traces as the standalone plot.
+pub fn spectrum_overlay(layers: SpectrumPlotLayers) -> gpui::Div {
+    div().size_full().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                if let Some(mut prepared) = prepare_layers(bounds, &layers) {
+                    prepared.paint_pass(SpectrumPass::Fill, window);
+                    prepared.paint_pass(SpectrumPass::Peak, window);
+                    prepared
+                        .paint_traces(layers.iter().map(|layer| layer.trace.as_deref()), window);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 /// Paint every supplied independent layer in order, with the final layer above
 /// the others, using calibrated studio axes, optional peak ribbon,
 /// and optional interactive crosshair readout.
@@ -232,21 +272,7 @@ pub fn layered_spectrum_plot_with_config(
                     if plot.size.width <= px(0.0) || plot.size.height <= px(0.0) {
                         return;
                     }
-                    let top = layers.len().saturating_sub(1);
-                    let spectra = layers
-                        .iter()
-                        .enumerate()
-                        .map(|(index, layer)| SpectrumLayer {
-                            points: &layer.points,
-                            peak: layer.peak.as_deref(),
-                            color: layer.color,
-                            stroke_width: if index == top {
-                                spectrum_painter::PRIMARY_TRACE_WIDTH
-                            } else {
-                                spectrum_painter::SECONDARY_TRACE_WIDTH
-                            },
-                        });
-                    let mut prepared = spectrum_painter::PreparedSpectrum::new(plot, spectra);
+                    let mut prepared = prepare_layers(plot, &layers);
                     // 1. Gradient fills under every curve.
                     if let Some(prepared) = prepared.as_ref() {
                         prepared.paint_pass(SpectrumPass::Fill, window);

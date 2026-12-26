@@ -30,6 +30,8 @@ mod compressor_ui_tests;
 
 mod delay_ui_tests;
 
+mod effect_spectrum_tests;
+
 mod device_add_ui_tests;
 
 mod device_comparison_tests;

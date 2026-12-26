@@ -11,6 +11,8 @@ mod random_rank;
 mod audition;
 mod content;
 mod file_move;
+mod library_items;
+pub(super) use library_items::LibraryDrag;
 mod file_name;
 mod folder_places;
 mod history;
@@ -364,6 +366,7 @@ pub(super) struct BrowserState {
     tree: tree::Tree,
     project_folder_scan: Option<gpui::Task<()>>,
     expansion: Option<project_tracks::Expansion>,
+    library_targets: Vec<(gpui::Bounds<gpui::Pixels>, PathBuf)>,
     pub(super) saved_line: std::rc::Weak<Cell<Option<f32>>>,
     listing: Option<DirectoryListing>,
     loading: bool,
@@ -497,6 +500,7 @@ impl BrowserState {
             project_folder_scan: None,
             expansion: None,
             saved_line: Default::default(),
+            library_targets: Vec::new(),
             listing: None,
             loading: false,
             pending_selection: None,
@@ -604,6 +608,7 @@ fn drag_source_caption(kind: EntryKind, name: &str) -> String {
         EntryKind::WaveAudio
         | EntryKind::Project
         | EntryKind::DevicePreset
+        | EntryKind::LibraryItem
         | EntryKind::DevicePackage => name,
     }
 }

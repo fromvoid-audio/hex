@@ -658,6 +658,21 @@ impl EditorView {
                     view.drop_arrangement_device(payload, window, cx);
                 },
             ))
+            .on_drag_move::<super::browser::LibraryDrag>(cx.listener(
+                |view, event: &gpui::DragMoveEvent<super::browser::LibraryDrag>, _, cx| {
+                    if let Some(drag) = event
+                        .dragged_item()
+                        .downcast_ref::<super::browser::LibraryDrag>()
+                    {
+                        view.hover_library_item(drag, event.event.position, cx);
+                    }
+                },
+            ))
+            .on_drop(
+                cx.listener(|view, drag: &super::browser::LibraryDrag, window, cx| {
+                    view.drop_library_item(drag, window, cx)
+                }),
+            )
             .on_drag_move::<super::browser::SavedTrackDrag>(cx.listener(
                 |view, event: &gpui::DragMoveEvent<super::browser::SavedTrackDrag>, _, cx| {
                     if let Some(drag) = event
