@@ -927,7 +927,9 @@ bands you’ve left on.
 
 ![the crush device.](devices/hex.redux.png){.device}
 
-lower **rate** for longer gaps between samples. raise **jitter** to vary the timing.
+compare the smooth **reference** with **crush** above the live meter. the top plot sends a short test wave through the current settings without playing it. the lower plot shows the actual input and output peaks during playback.
+
+lower **rate** for longer holds. the time window expands at slow rates so the steps stay visible. raise **jitter** to vary the timing.
 
 - lower **bits** for coarser steps. fractional values work too. raise **shape** to keep more detail in quiet sounds.
 - turn on **pre filter** to reduce aliasing before the rate changes. **post filter** softens the steps afterwards. both filters follow **rate**.

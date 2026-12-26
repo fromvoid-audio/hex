@@ -97,6 +97,15 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
             has_mutes
         );
     }
+    if name == "redux" {
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("crush-preview-{}", device.value()).into_boxed_str()
+                ))
+                .is_some()
+        );
+    }
     editor.read_with(cx, |view, _| {
         let width =
             |id| drop_targets::native_frame_width(view, NativeDeviceClass::Effect, device, id);

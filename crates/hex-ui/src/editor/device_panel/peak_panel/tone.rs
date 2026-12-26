@@ -15,6 +15,8 @@ pub(super) fn render(
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Layout);
     let scope = device_meter::scope_view(view, device, cx);
+    let wave = (panel == hex_devices::redux::REDUX_TYPE_ID)
+        .then(|| crush::display(view, cx, device, metadata));
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: metadata.type_id,
@@ -100,18 +102,21 @@ pub(super) fn render(
         body.justify_around().child(main).child(side)
     } else {
         use hex_devices::redux::parameter::*;
-        let top = row()
-            .children(scope)
-            .child(control(DRY_WET, Dial, None, Some(Codec::Percent)));
+        let graphs = column()
+            .w(px(236.))
+            .h_full()
+            .gap(px(5.))
+            .children(wave)
+            .children(scope);
         let groups = [
             (RATE, Codec::Hertz, JITTER, PRE_FILTER),
             (BITS, Codec::Unscaled(" bit"), SHAPE, POST_FILTER),
         ]
         .map(|(id, codec, amount, filter)| {
             section()
-                .w(px(154.))
-                .py(px(5.))
-                .gap(px(6.))
+                .w_full()
+                .h(px(81.))
+                .py(px(2.))
                 .child(
                     row()
                         .child(control(id, Dial, None, Some(codec)))
@@ -119,11 +124,26 @@ pub(super) fn render(
                 )
                 .child(control(filter, Standard, None, None))
         });
-        body.flex_col()
-            .justify_around()
-            .px(px(8.))
-            .child(top)
-            .child(row().children(groups))
+        let mix = row()
+            .text_color(rgb(style.muted))
+            .text_size(px(10.))
+            .child(theme::text("dry/wet"))
+            .child(
+                control(
+                    DRY_WET,
+                    ControlPresentation::FilledSlider,
+                    None,
+                    Some(Codec::Percent),
+                )
+                .w(px(96.)),
+            );
+        let side = column()
+            .w(px(154.))
+            .h_full()
+            .py(px(2.))
+            .children(groups)
+            .child(mix);
+        body.justify_around().child(graphs).child(side)
     };
     body.id(ElementId::Name(
         format!("device-body-{}", device.value()).into(),
