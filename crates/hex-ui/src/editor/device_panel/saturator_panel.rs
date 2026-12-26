@@ -18,6 +18,7 @@ use hex_project::DeviceId;
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::SATURATOR_FRAME_WIDTH;
 const WAVESHAPER: ParameterValue = ParameterValue::Choice(7);
+const WAVESHAPER_WIDTH: f32 = 110.0;
 const PARAMETERS: [ParameterId; 11] = [
     DRIVE,
     OUTPUT,
@@ -227,7 +228,12 @@ pub(super) fn render_body(
 
     // Keep the six amounts editable in every mode so settings can be prepared
     // without changing the sound or moving the controls under the pointer.
-    let caption = div()
+    let shaper_row = || {
+        div().flex().items_center().justify_between().w(px(
+            WAVESHAPER_WIDTH - 2.0 * hex_widgets::DEVICE_SECTION_INSET
+        ))
+    };
+    let caption = shaper_row()
         .id(("saturator-waveshaper", device.value()))
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
@@ -238,9 +244,6 @@ pub(super) fn render_body(
             })
             .into()
         })
-        .flex()
-        .items_center()
-        .justify_between()
         .h(px(14.0))
         .child(theme::text("waveshaper"))
         .child(if waveshaper_selected {
@@ -264,10 +267,7 @@ pub(super) fn render_body(
         (WS_PERIOD, "period"),
     ]
     .map(|(id, label)| {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
+        shaper_row()
             .text_color(rgb(muted))
             .child(theme::text(label))
             .child(control(id, ControlPresentation::FilledSlider, Some(label)))
@@ -275,16 +275,16 @@ pub(super) fn render_body(
     let waveshaper = crate::device_composition::compact_rail(
         active_theme,
         crate::device_composition::rail_column()
-            .w_full()
+            .w(px(WAVESHAPER_WIDTH))
             .h_full()
-            .px(px(4.0))
+            .items_center()
             .justify_between()
             .text_size(px(8.0))
             .line_height(px(12.0))
             .child(caption)
             .children(amounts),
     )
-    .w(px(110.0))
+    .w(px(WAVESHAPER_WIDTH))
     .flex_shrink_0();
     let top = div()
         .flex()
