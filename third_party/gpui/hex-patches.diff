@@ -273,10 +273,39 @@ index 0000000..8a02144
 +    pub action: AccessibilityAction,
 +}
 diff --git a/src/app/test_context.rs b/src/app/test_context.rs
-index d974823..b90e034 100644
+index d974823..90085db 100644
 --- a/src/app/test_context.rs
 +++ b/src/app/test_context.rs
-@@ -120,6 +120,24 @@ impl AppContext for TestAppContext {
+@@ -28,6 +28,28 @@ pub struct TestAppContext {
+     text_system: Arc<TextSystem>,
+     fn_name: Option<&'static str>,
+     on_quit: Rc<RefCell<Vec<Box<dyn FnOnce() + 'static>>>>,
++    _failure_teardown: Rc<FailureTeardown>,
++}
++
++/// Hex patch: `#[gpui::test]` only calls [`TestAppContext::quit`] after a test
++/// returns. A failed test would keep its windows, and every view in them, alive
++/// for the rest of the process. Shut the app down while the failure unwinds.
++struct FailureTeardown(Rc<AppCell>);
++
++impl Drop for FailureTeardown {
++    fn drop(&mut self) {
++        if !std::thread::panicking() {
++            return;
++        }
++        // The original failure must stay observable: a second panic, or an app
++        // that is still borrowed, only leaves the cleanup incomplete.
++        let app = std::panic::AssertUnwindSafe(&self.0);
++        let _ = std::panic::catch_unwind(move || {
++            if let Ok(mut app) = app.try_borrow_mut() {
++                app.shutdown();
++            }
++        });
++    }
+ }
+ 
+ impl AppContext for TestAppContext {
+@@ -120,6 +142,24 @@ impl AppContext for TestAppContext {
  }
  
  impl TestAppContext {
@@ -301,7 +330,20 @@ index d974823..b90e034 100644
      /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
      pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
          let arc_dispatcher = Arc::new(dispatcher.clone());
-@@ -142,6 +160,24 @@ impl TestAppContext {
+@@ -130,8 +170,11 @@ impl TestAppContext {
+         let http_client = http_client::FakeHttpClient::with_404_response();
+         let text_system = Arc::new(TextSystem::new(platform.text_system()));
+ 
++        let app = App::new_app(platform.clone(), asset_source, http_client);
++
+         Self {
+-            app: App::new_app(platform.clone(), asset_source, http_client),
++            _failure_teardown: Rc::new(FailureTeardown(app.clone())),
++            app,
+             background_executor,
+             foreground_executor,
+             dispatcher,
+@@ -142,6 +185,24 @@ impl TestAppContext {
          }
      }
  
@@ -326,7 +368,7 @@ index d974823..b90e034 100644
      /// Create a single TestAppContext, for non-multi-client tests
      pub fn single() -> Self {
          let dispatcher = TestDispatcher::new(StdRng::seed_from_u64(0));
-@@ -305,6 +341,56 @@ impl TestAppContext {
+@@ -305,6 +366,56 @@ impl TestAppContext {
          self.test_platform.simulate_new_path_selection(select_path);
      }
  
@@ -383,7 +425,7 @@ index d974823..b90e034 100644
      /// Simulates clicking a button in an platform-level alert dialog.
      #[track_caller]
      pub fn simulate_prompt_answer(&self, button: &str) {
-@@ -663,6 +749,17 @@ impl<V> Entity<V> {
+@@ -663,6 +774,17 @@ impl<V> Entity<V> {
  use derive_more::{Deref, DerefMut};
  
  use super::{Context, Entity};
@@ -401,7 +443,7 @@ index d974823..b90e034 100644
  #[derive(Deref, DerefMut, Clone)]
  /// A VisualTestContext is the test-equivalent of a `Window` and `App`. It allows you to
  /// run window-specific test code. It can be dereferenced to a `TextAppContext`.
-@@ -675,6 +772,209 @@ pub struct VisualTestContext {
+@@ -675,6 +797,209 @@ pub struct VisualTestContext {
  }
  
  impl VisualTestContext {
