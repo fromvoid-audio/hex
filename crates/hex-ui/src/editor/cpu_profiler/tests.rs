@@ -410,7 +410,7 @@ fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close
                         service,
                         Err("profiler modal isolation test".into()),
                     );
-                    while view.service.try_event().is_ok() {}
+                    crate::test_wait::discard_initial_event(&view.service);
                     view.viewport = Some(crate::editor::viewport::Viewport::fit(384_000));
                     view.audio_detail.clip_view_open = false;
                     view.state = Some(Arc::new(crate::editor::ViewState {

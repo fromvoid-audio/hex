@@ -195,7 +195,7 @@
     "tests/action_macros.rs": "47b69024f403feb6cb63c9990a6993b8582856146f5a6ae16984714321956a84"
   },
   "patched_files": {
-    "src/app/test_context.rs": "8b51ad6f65df259d04e81665f2ce8012e439b7934d338651bc15bac34deebd64",
+    "src/app/test_context.rs": "e7ac58c249a1aef4cbc2894cac8a21ab06bd59a7c789624b61eeef45616c372b",
     "src/bounds_tree.rs": "0eb7da5333fc9160fd79d380f542a6ca163d35217e2091438e32979df0ff84af",
     "src/elements/div.rs": "79921d728eedf622e81e4554eafef254e352ad2fa5d9f31af0410f3417e54b68",
     "src/gpui.rs": "b26a450e27b580824e68b48cbceb200e39fa03ea8f8c39599d30e41784adc2f8",

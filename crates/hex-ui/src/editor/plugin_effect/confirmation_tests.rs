@@ -202,7 +202,7 @@ impl WorkerAudioSink for SinkHandle {
 }
 
 fn next_event(service: &Service) -> hex_session::service::Event {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         if let Ok(event) = service.try_event() {
             return event;
@@ -633,7 +633,7 @@ fn confirmation_modal_keyboard_precedence_expiry_and_project_replace(cx: &mut Te
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("device-insert-confirmation").is_some());
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = crate::test_wait::hang_deadline();
     while offer_exp.is_pending() {
         assert!(Instant::now() < deadline, "short offer did not expire");
         std::thread::sleep(Duration::from_millis(5));
@@ -688,7 +688,7 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
         .debug_bounds("live mode settings")
         .expect("live mode toggle must render in Hex Settings");
     visual.simulate_click(toggle_bounds.center(), Modifiers::default());
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     while editor.read_with(&visual, |view, _| view.settings.playback.saving) {
         assert!(Instant::now() < deadline, "live mode save did not settle");
         visual.run_until_parked();
@@ -740,7 +740,7 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
     crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-playback");
     let toggle_bounds = visual.debug_bounds("live mode settings").unwrap();
     visual.simulate_click(toggle_bounds.center(), Modifiers::default());
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     while editor.read_with(&visual, |view, _| view.settings.playback.saving) {
         assert!(
             Instant::now() < deadline,

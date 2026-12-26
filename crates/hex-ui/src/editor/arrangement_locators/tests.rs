@@ -81,7 +81,7 @@ fn next_seek_event(view: &EditorView) -> Event {
 #[gpui::test]
 fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     use hex_engine::{LaunchQuantization, PlaybackCommand};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     cx.update(super::super::bind_editor_keys);
     let environment = super::super::test_environment::Environment::new().unwrap();
@@ -113,7 +113,7 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.timeline_nav.locators.adds.len(), 1)
     });
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     let mut entered = false;
     let mut observation = None;
     while !entered || observation.is_none() {
@@ -342,7 +342,7 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
 #[gpui::test]
 fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     use hex_engine::PlaybackCommand;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     cx.update(super::super::bind_editor_keys);
     let environment = super::super::test_environment::Environment::new().unwrap();
@@ -374,7 +374,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let mut gate = hex_session::service::hold_next_checkpoint(recovery.clone()).unwrap();
     visual.simulate_keystrokes("i");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     let mut entered = false;
     let mut observation = None;
     while !entered || observation.is_none() {
@@ -548,7 +548,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     let seek_terminal = editor.read_with(&visual, |view, _| next_seek_event(view));
     // Hold editor polling while the real callback installs the worker's
     // candidate. Its scalar result has not yet been consumed by the UI.
-    let seek_deadline = Instant::now() + Duration::from_secs(5);
+    let seek_deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let applied = editor.read_with(&visual, |view, _| {
@@ -609,7 +609,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
         view.receive(seek_terminal);
         cx.notify();
     });
-    let retirement_deadline = Instant::now() + Duration::from_secs(5);
+    let retirement_deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if editor.update(&mut visual, |view, cx| {
@@ -637,7 +637,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     cx: &mut TestAppContext,
 ) {
     use hex_engine::LaunchQuantization;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     cx.update(super::super::bind_editor_keys);
     let environment = super::super::test_environment::Environment::new().unwrap();
@@ -671,7 +671,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     visual.run_until_parked();
     let mut gate = hex_session::service::hold_next_checkpoint(recovery.clone()).unwrap();
     visual.simulate_keystrokes("i");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = crate::test_wait::hang_deadline();
     let mut entered = false;
     let mut observation = None;
     while !entered || observation.is_none() {
@@ -1639,7 +1639,7 @@ fn locator_shortcuts_navigate_stopped_and_running_without_stealing_text_focus(
         );
         ticket
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let consumed = fixture.editor.read_with(&visual, |view, _| {
@@ -1674,7 +1674,7 @@ fn locator_shortcuts_navigate_stopped_and_running_without_stealing_text_focus(
         assert_ne!(previous, ticket);
         previous
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if fixture.editor.read_with(&visual, |view, _| {

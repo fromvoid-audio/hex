@@ -1,6 +1,6 @@
 use super::*;
 use hex_devices::delay::{DRY_WET, FEEDBACK};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[gpui::test]
 fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {
@@ -56,7 +56,7 @@ fn check_delay_latch(cx: &mut gpui::TestAppContext, with_bypass: bool) {
     let mut paused_at = None;
     let mut feedback_frame = None;
     let mut bypass_frame = None;
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture
             .backend
@@ -282,7 +282,7 @@ fn exercise_device_edits(cx: &mut gpui::TestAppContext, cancel: bool) {
         view.state.as_ref().unwrap().project.main_devices()[0].id()
     });
     let mut step: usize = 0;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture
             .backend
@@ -439,7 +439,7 @@ fn delay_switches_retouch_and_change_lanes_during_latch(cx: &mut gpui::TestAppCo
         view.state.as_ref().unwrap().project.main_devices()[0].id()
     });
     let mut settle = |cx: &mut gpui::TestAppContext, ready: fn(&EditorView) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             fixture
                 .backend

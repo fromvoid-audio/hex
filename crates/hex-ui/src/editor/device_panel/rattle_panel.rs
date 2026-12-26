@@ -1,40 +1,56 @@
-//! Compact one-knob drive feedback using shared host bindings. The eleven
-//! diamonds are an original visual target display, not a measured DSP response.
+//! Rattle’s Drive dial. A fixed outer diamond fills inward with ten more
+//! outlines as Drive increases. There is no free-running animation.
 //! Gesture/recording/pending overrides win over the selected authored envelope
 //! at the display playhead, then the ordinary base value. Public project queries
 //! own interpolation; this panel neither schedules audio nor reads processor state.
-use super::modulators::live_shape;
+use super::modulators::live_shape::{self, Diamond};
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     automation_tint, effective_parameter_value, numeric_display::NumericDisplayCodec,
     parameter_control_with_presentation,
 };
 use crate::theme;
-use gpui::{
-    Context, Div, ElementId, PathBuilder, Stateful, canvas, div, point, prelude::*, px, rgb,
-};
+use gpui::{Context, Div, ElementId, Stateful, canvas, div, prelude::*, px};
 use hex_engine::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{ParameterId, ParameterValue};
 use hex_project::{BeatTime, Device};
+use hex_widgets::{GRAPHIC_DIAL_DIAMETER, GRAPHIC_DIAL_WIDTH};
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::RATTLE_FRAME_WIDTH;
 const DRIVE: ParameterId = ParameterId::from_static(1);
 const DIAMONDS: usize = 11;
+const OUTER_RADIUS: f32 = 0.95;
 
 #[derive(Clone, Copy)]
 pub(super) struct PreviewCache {
     drive: f32,
-    radii: [f32; DIAMONDS],
+    diamonds: [Diamond; DIAMONDS],
 }
 
 fn radii(drive: f32) -> Option<[f32; DIAMONDS]> {
     if !drive.is_finite() || !(0.0..=1.0).contains(&drive) {
         return None;
     }
-    // Fixed positive inner radius; increasing drive packs the outer rings
-    // inward, tightening every adjacent spacing without reversing their order.
+    // Close the gaps slightly as the spiral fills, keeping its rim fixed.
     Some(std::array::from_fn(|index| {
-        0.06 + (index + 1) as f32 / DIAMONDS as f32 * (0.90 - 0.60 * drive)
+        let depth = (DIAMONDS - 1 - index) as f32 / (DIAMONDS - 1) as f32;
+        OUTER_RADIUS - depth * (0.87 - 0.12 * drive)
+    }))
+}
+
+/// A logarithmic spiral keeps successive corners inside the previous outline.
+/// Fade in one outline per tenth of the range, including fractional changes.
+fn diamonds(drive: f32) -> Option<[Diamond; DIAMONDS]> {
+    let radii = radii(drive)?;
+    let visible = 1.0 + drive * (DIAMONDS - 1) as f32;
+    Some(std::array::from_fn(|index| {
+        let radius = radii[index];
+        let angle = 0.8 * (OUTER_RADIUS / radius).ln();
+        let (sin, cos) = angle.sin_cos();
+        Diamond {
+            corner: [radius * sin, -radius * cos],
+            visibility: (visible - (DIAMONDS - 1 - index) as f32).clamp(0.0, 1.0),
+        }
     }))
 }
 
@@ -81,7 +97,7 @@ fn preview(view: &mut EditorView, device: &Device, base: ParameterValue) -> Opti
     }
     let preview = PreviewCache {
         drive,
-        radii: radii(drive)?,
+        diamonds: diamonds(drive)?,
     };
     view.device_panel
         .rattle_previews
@@ -104,7 +120,6 @@ pub(super) fn render_body(
     let preview = parameter.and_then(|p| preview(view, device, p.value));
     let mut body = crate::device_composition::body(active_theme)
         .flex_col()
-        .gap(px(3.0))
         .p(px(4.0));
     if let (Some(parameter), Some(preview)) = (parameter, preview) {
         let color = automation_tint::graph_accent(
@@ -114,44 +129,30 @@ pub(super) fn render_body(
             [DRIVE],
         )
         .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::WarmAccent));
-        let live = live_shape::overlay(
+        let live = live_shape::placed(
             view,
             cx,
             live_shape::Subject::effect(id, &device_view.parameters),
+            div().absolute().inset_0(),
             |state| {
                 let drive = live_shape::float(state, NativeDeviceClass::Effect, DRIVE)?;
-                Some(live_shape::Shape::Diamonds(radii(drive)?.to_vec()))
+                Some(live_shape::Shape::Diamonds(diamonds(drive)?.to_vec()))
             },
         );
+        // The artwork sits behind the shared numeric control. Its face keeps
+        // the native drag, reset, mapping, automation and accessibility target.
+        let inset = px((GRAPHIC_DIAL_WIDTH - GRAPHIC_DIAL_DIAMETER) * 0.5);
         let display = div()
             .debug_selector(move || format!("rattle-diamonds-{}", id.value()))
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .relative()
+            .absolute()
+            .left(inset)
+            .top(inset)
+            .size(px(GRAPHIC_DIAL_DIAMETER))
             .child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
-                        let width = f32::from(bounds.size.width);
-                        let height = f32::from(bounds.size.height);
-                        let extent = width.min(height) * 0.5 - 3.0;
-                        if !extent.is_finite() || extent <= 0.0 {
-                            return;
-                        }
-                        let center = bounds.center();
-                        let mut path = PathBuilder::stroke(px(1.0));
-                        for radius in preview.radii {
-                            let radius = px(radius * extent);
-                            path.move_to(point(center.x, center.y - radius));
-                            path.line_to(point(center.x + radius, center.y));
-                            path.line_to(point(center.x, center.y + radius));
-                            path.line_to(point(center.x - radius, center.y));
-                            path.close();
-                        }
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, rgb(color));
-                        }
+                        live_shape::paint_diamonds(&preview.diamonds, bounds, color, window);
                     },
                 )
                 .absolute()
@@ -167,15 +168,18 @@ pub(super) fn render_body(
                 type_id: device_view.type_id,
             },
             parameter,
-            ControlPresentation::CompactDial,
+            ControlPresentation::GraphicDial,
             ControlText {
                 label: Some("drive"),
                 codec: Some(NumericDisplayCodec::Percent),
             },
         );
-        body = body
-            .child(crate::device_composition::plot(active_theme, display))
-            .child(div().flex().justify_center().flex_shrink_0().child(drive));
+        let dial = div().relative().child(display).child(drive);
+        body = body.child(
+            crate::device_composition::plot(active_theme, dial)
+                .items_center()
+                .justify_center(),
+        );
     } else {
         view.device_panel.rattle_previews.remove(&id);
         body = body.child(theme::text("rattle drive unavailable"));
@@ -190,14 +194,59 @@ pub(super) fn render_body(
 pub(super) fn displayed(
     view: &EditorView,
     device: hex_project::DeviceId,
-) -> Option<(f32, [f32; DIAMONDS])> {
+) -> Option<(f32, [Diamond; DIAMONDS])> {
     let preview = view.device_panel.rattle_previews.get(&device)?;
-    Some((preview.drive, preview.radii))
+    Some((preview.drive, preview.diamonds))
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outside_diamond_stays_fixed_as_the_spiral_fills_in() {
+        let outer = diamonds(0.).unwrap()[DIAMONDS - 1];
+        for step in 1..=100 {
+            let points = diamonds(step as f32 / 100.).unwrap();
+            assert_eq!(points[DIAMONDS - 1], outer, "rim moves at {step}%");
+        }
+    }
+
+    #[test]
+    fn drive_reveals_one_more_inner_outline_per_tenth_without_reversing() {
+        let mut previous = [0.; DIAMONDS];
+        for step in 0..=100 {
+            let points = diamonds(step as f32 / 100.).unwrap();
+            let visibility = points.map(|d| d.visibility);
+            assert!(visibility.windows(2).all(|p| p[0] <= p[1]));
+            for (old, new) in previous.iter().zip(visibility) {
+                assert!(new >= *old);
+            }
+            let solid = visibility.iter().filter(|&&v| v == 1.).count();
+            assert_eq!(solid, 1 + step / 10);
+            let total: f32 = visibility.iter().sum();
+            assert!((total - (1. + step as f32 / 10.)).abs() < 1e-5);
+            previous = visibility;
+        }
+    }
+
+    #[test]
+    fn diamonds_wind_without_crossing_throughout_the_sweep() {
+        for step in 0..=100 {
+            let drive = step as f32 / 100.;
+            let points = diamonds(drive).unwrap().map(|d| d.corner);
+            for pair in points.windows(2) {
+                let [[x, y], [u, v]] = [pair[0], pair[1]];
+                // In the outer diamond's axes, every inner corner must be
+                // strictly inside the edge between two consecutive vertices.
+                let along = x * u + y * v;
+                let across = x * v - y * u;
+                assert!(along.abs() + across.abs() < u * u + v * v);
+                assert!(across < 0., "inner corners lead the outside");
+            }
+        }
+    }
+
     #[test]
     fn diamond_radii_stay_finite_ordered_and_tighten_at_full_drive() {
         let low = radii(0.0).unwrap();
@@ -206,6 +255,10 @@ mod tests {
             assert_eq!(values.len(), 11);
             assert!(values.iter().all(|v| v.is_finite() && *v > 0.0 && *v < 1.0));
             assert!(values.windows(2).all(|p| p[0] < p[1]));
+            assert!(
+                values[DIAMONDS - 1] > 0.9,
+                "the outer diamond should still reach the dial at full Drive"
+            );
         }
         assert!(
             low.windows(2)
