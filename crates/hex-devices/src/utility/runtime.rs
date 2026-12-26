@@ -20,15 +20,6 @@ pub(super) fn runtime_parameter_automation_supported(parameter: ParameterId) -> 
         && binding.semantics.smoothing == hex_lattice_contract::ParameterSmoothing::None
 }
 
-impl UtilitySettings {
-    // The full fold precedes balance. Filtering the rebalanced output would
-    // change its pan or leave only the audition band. Keep the authored flag
-    // for runtime ownership and warm history when stereo returns.
-    fn bass_filter_enabled(self) -> bool {
-        self.bass_mono && !self.mono
-    }
-}
-
 impl NativeDeviceDefinition for UtilityDefinition {
     fn source_effect_factory_bytes(&self) -> Option<usize> {
         // The prepared factory contains only inline settings and coefficients.
@@ -221,11 +212,12 @@ impl UtilityDefinition {
         let prepared = crate::utility_filters::PreparedUtilityFilters::new(
             sample_rate,
             settings.dc_remove,
-            settings.bass_filter_enabled(),
+            settings.bass_mono,
             f64::from(settings.bass_mono_cutoff_hz),
             settings.bass_mono_audition,
         )
         .map_err(|_| DeviceContractError::MalformedState)?
+        .with_full_mono(settings.mono)
         .with_output_mute(settings.mute);
         let value = PreparedUtilityFilterRuntime(prepared, None);
         value.check_inline_ownership();
@@ -554,7 +546,8 @@ impl UtilityAutomation {
         }
         let filters = if previous.is_some()
             && settings.dc_remove == self.effective.dc_remove
-            && settings.bass_filter_enabled() == self.effective.bass_filter_enabled()
+            && settings.bass_mono == self.effective.bass_mono
+            && (!settings.bass_mono || settings.mono == self.effective.mono)
             && settings.bass_mono_cutoff_hz == self.effective.bass_mono_cutoff_hz
             && settings.bass_mono_audition == self.effective.bass_mono_audition
             && settings.mute == self.effective.mute
@@ -565,11 +558,12 @@ impl UtilityAutomation {
                 crate::utility_filters::PreparedUtilityFilters::new(
                     rate,
                     settings.dc_remove,
-                    settings.bass_filter_enabled(),
+                    settings.bass_mono,
                     f64::from(settings.bass_mono_cutoff_hz),
                     settings.bass_mono_audition,
                 )
                 .map_err(|_| DeviceContractError::InvalidParameterValue)?
+                .with_full_mono(settings.mono)
                 .with_output_mute(settings.mute),
             )
         };
