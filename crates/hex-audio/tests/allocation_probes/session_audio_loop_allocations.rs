@@ -293,8 +293,16 @@ fn a_scene_that_recalls_and_morphs_values_allocates_nothing_on_callback() {
         scene
     });
     let revision = Arc::new(
-        PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
-            .unwrap(),
+        // As in the app, where every control accepts live input.
+        PreparedRevision::prepare_with_armed_automation_tracks(
+            editor.project(),
+            &media,
+            Arc::new(SineTable::new()),
+            None,
+            &Default::default(),
+            &[track],
+        )
+        .unwrap(),
     );
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     control
