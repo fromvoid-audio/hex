@@ -482,12 +482,14 @@ mod mixer_and_mutes;
 mod move_beyond_end;
 mod reorder;
 mod replace;
+mod scene_time;
 #[cfg(test)]
 mod test_support;
 pub use auto_first::{AutoFirstSection, AutoFirstSectionSnapshot};
 pub use clipboard::SectionClipboard;
 pub(crate) use reorder::base_value as gain_base_value;
 use reorder::{reorder, reorder_after};
+pub use scene_time::{SceneTimeClipboard, SceneTimeEdit};
 
 mod marker_move;
 mod shared_boundary;
@@ -595,6 +597,10 @@ impl Project {
             SectionCommand::MergeArrangementSections(selected) => {
                 self.preview_section_merge(selected)
             }
+            SectionCommand::EditSceneTime(edit) => Ok(SectionSplicePreview {
+                sections: scene_time::preview(self, edit)?,
+                tempo_map: self.shared_tempo_map(),
+            }),
             _ => Err(Invalid("command has no section splice preview")),
         }
     }
