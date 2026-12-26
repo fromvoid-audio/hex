@@ -548,7 +548,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     let seek_terminal = editor.read_with(&visual, |view, _| next_seek_event(view));
     // Hold editor polling while the real callback installs the worker's
     // candidate. Its scalar result has not yet been consumed by the UI.
-    let seek_deadline = Instant::now() + Duration::from_secs(5);
+    let seek_deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let applied = editor.read_with(&visual, |view, _| {
@@ -609,7 +609,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
         view.receive(seek_terminal);
         cx.notify();
     });
-    let retirement_deadline = Instant::now() + Duration::from_secs(5);
+    let retirement_deadline = crate::test_wait::hang_deadline();
     loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if editor.update(&mut visual, |view, cx| {
@@ -671,7 +671,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     visual.run_until_parked();
     let mut gate = hex_session::service::hold_next_checkpoint(recovery.clone()).unwrap();
     visual.simulate_keystrokes("i");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = crate::test_wait::hang_deadline();
     let mut entered = false;
     let mut observation = None;
     while !entered || observation.is_none() {

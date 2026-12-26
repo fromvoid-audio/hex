@@ -49,7 +49,7 @@ fn next_service_event(service: &Service) -> Event {
         match service.try_event() {
             Ok(event) => return event,
             Err(std::sync::mpsc::TryRecvError::Empty)
-                if start.elapsed() < Duration::from_secs(2) =>
+                if start.elapsed() < crate::test_wait::HANG_GUARD =>
             {
                 std::thread::yield_now();
             }
@@ -64,7 +64,7 @@ fn next_editor_service_event(editor: &Entity<EditorView>, cx: &mut TestAppContex
         match editor.read_with(cx, |view, _| view.service.try_event()) {
             Ok(event) => return event,
             Err(std::sync::mpsc::TryRecvError::Empty)
-                if start.elapsed() < Duration::from_secs(3) =>
+                if start.elapsed() < crate::test_wait::HANG_GUARD =>
             {
                 std::thread::yield_now();
             }

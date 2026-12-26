@@ -282,7 +282,7 @@ fn exercise_device_edits(cx: &mut gpui::TestAppContext, cancel: bool) {
         view.state.as_ref().unwrap().project.main_devices()[0].id()
     });
     let mut step: usize = 0;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         fixture
             .backend
