@@ -92,6 +92,18 @@ fn fixture_with_session_note_duration(
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: session_clip,
+                source_length: beat(4),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beat(4),
+                looping: false,
+            },
+        ))
+        .expect("play the Session clip once");
     let empty_scene = match editor
         .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "empty".into(),
