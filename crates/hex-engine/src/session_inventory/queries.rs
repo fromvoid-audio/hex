@@ -325,12 +325,12 @@ impl PreparedSessionInventory {
     }
 
     /// The follow rule of a playing clip.
-    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<clip_follow::PreparedClipFollow> {
+    pub(crate) fn clip_follow(&self, clip: ClipId) -> Option<&clip_follow::PreparedClipFollow> {
         let (track, scene) = self.clip_place(clip)?;
         let (start, end) = self.scene_cell_range(scene)?;
         let indices = self.scene_cell_indices.get(start..end)?;
         let mut cells = indices.iter().filter_map(|&index| self.cells.get(index));
-        cells.find(|cell| cell.track == track)?.follow
+        cells.find(|cell| cell.track == track)?.follow.as_ref()
     }
 
     /// Next scene in canonical grid order immediately following `scene`, or
