@@ -1501,6 +1501,8 @@ mod playback_and_loop_tests;
 mod range_scope_tests;
 #[path = "ui_tests/scene_drop_ui_tests.rs"]
 mod scene_drop_ui_tests;
+#[path = "ui_tests/scene_time_tests.rs"]
+mod scene_time_tests;
 
 #[gpui::test]
 fn section_alternatives_preserve_separate_edits_through_menu_and_reopen(cx: &mut TestAppContext) {

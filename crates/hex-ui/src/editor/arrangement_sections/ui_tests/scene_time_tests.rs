@@ -1,0 +1,155 @@
+//! Clip shortcuts and dragging on a range drawn in Main change scenes alone.
+use super::range_scope_tests::{drag, frames, main_body};
+use super::*;
+
+fn scenes(view: &EditorView) -> Vec<(u64, u64)> {
+    let quarter = BeatTime::ONE.raw();
+    let project = &view.state.as_ref().unwrap().project;
+    let sections = project.arrangement_sections().iter();
+    sections
+        .map(|section| {
+            (
+                section.start().raw() / quarter,
+                section.end().raw() / quarter,
+            )
+        })
+        .collect()
+}
+
+/// Scenes on beats 0..4 and 4..8, with the range drawn over `start..end`.
+fn selected(
+    cx: &mut TestAppContext,
+    (start, end): (u64, u64),
+) -> (
+    VisualTestContext,
+    Entity<EditorView>,
+    Arc<hex_project::Project>,
+) {
+    let (handle, editor, _) = touching_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (from, to, before) = editor.read_with(&visual, |view, _| {
+        (
+            main_body(view, start),
+            main_body(view, end),
+            view.state.as_ref().unwrap().project.clone(),
+        )
+    });
+    drag(&mut visual, from, to, false);
+    (visual, editor, before)
+}
+
+#[track_caller]
+fn check(
+    visual: &mut VisualTestContext,
+    editor: &Entity<EditorView>,
+    before: &hex_project::Project,
+    expected: &[(u64, u64)],
+    range: (u64, u64),
+) {
+    settle(editor, visual);
+    editor.read_with(visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(scenes(view), expected);
+        assert_eq!(
+            view.scene_time_range(),
+            Some(frames(view, range.0, range.1))
+        );
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.differs_only_in_arrangement_sections(before));
+        // Saving and opening keeps the edited scenes.
+        let saved = hex_storage::encode(project).unwrap();
+        let reopened = hex_storage::decode(&saved).unwrap();
+        assert_eq!(
+            reopened.arrangement_sections(),
+            project.arrangement_sections()
+        );
+    });
+}
+
+#[gpui::test]
+fn a_scene_range_cuts_pastes_splits_and_deletes(cx: &mut TestAppContext) {
+    let (mut visual, editor, before) = selected(cx, (2, 8));
+    visual.simulate_keystrokes("cmd-x");
+    check(&mut visual, &editor, &before, &[(0, 2)], (2, 8));
+
+    // One Undo step brings the exact scenes back.
+    visual.simulate_keystrokes("cmd-z");
+    settle(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().project.arrangement_sections(),
+            before.arrangement_sections()
+        );
+    });
+
+    // The cut scenes land at the cursor in the lane, and the range follows.
+    let click = editor.read_with(&visual, |view, _| main_body(view, 10));
+    visual.simulate_click(click, Modifiers::default());
+    visual.simulate_keystrokes("cmd-v");
+    let pasted = [(0, 4), (4, 8), (10, 12), (12, 16)];
+    check(&mut visual, &editor, &before, &pasted, (10, 16));
+
+    let (from, to) = editor.read_with(&visual, |view, _| (main_body(view, 1), main_body(view, 6)));
+    drag(&mut visual, from, to, false);
+    visual.simulate_keystrokes("e");
+    let split = [(0, 1), (1, 4), (4, 6), (6, 8), (10, 12), (12, 16)];
+    check(&mut visual, &editor, &before, &split, (1, 6));
+
+    visual.simulate_keystrokes("backspace");
+    let deleted = [(0, 1), (6, 8), (10, 12), (12, 16)];
+    check(&mut visual, &editor, &before, &deleted, (1, 6));
+}
+
+#[gpui::test]
+fn repeated_duplicates_of_a_scene_range_follow_each_other(cx: &mut TestAppContext) {
+    let (mut visual, editor, before) = selected(cx, (4, 6));
+    // The second press arrives while the first copy is still being applied.
+    visual.simulate_keystrokes("cmd-d");
+    visual.simulate_keystrokes("cmd-d");
+    let expected = [(0, 4), (4, 6), (6, 8), (8, 10)];
+    check(&mut visual, &editor, &before, &expected, (8, 10));
+}
+
+#[gpui::test]
+fn dragging_the_handle_moves_a_scene_range_and_option_copies_it(cx: &mut TestAppContext) {
+    let (mut visual, editor, before) = selected(cx, (2, 6));
+    let (from, to) = editor.read_with(&visual, |view, _| (position(view, 3), position(view, 9)));
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.scene_time_preview(), Some(frames(view, 8, 12)));
+        assert_eq!(scenes(view), [(0, 4), (4, 8)]);
+    });
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    let moved = [(0, 2), (6, 8), (8, 10), (10, 12)];
+    check(&mut visual, &editor, &before, &moved, (8, 12));
+
+    let option = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let (from, to) = editor.read_with(&visual, |view, _| (position(view, 9), position(view, 3)));
+    visual.simulate_mouse_down(from, MouseButton::Left, option);
+    visual.simulate_mouse_move(to, MouseButton::Left, option);
+    visual.simulate_mouse_up(to, MouseButton::Left, option);
+    let copied = [(0, 2), (2, 4), (4, 6), (6, 8), (8, 10), (10, 12)];
+    check(&mut visual, &editor, &before, &copied, (2, 6));
+}
+
+#[gpui::test]
+fn clicking_a_header_under_a_scene_range_selects_that_scene(cx: &mut TestAppContext) {
+    let (mut visual, editor, before) = selected(cx, (1, 7));
+    let header = editor.read_with(&visual, |view, _| position(view, 2));
+    visual.simulate_click(header, Modifiers::default());
+    settle(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(view.scene_time_range(), None);
+        assert_eq!(
+            view.timeline_nav.sections.selected,
+            Some(project.arrangement_sections()[0].id())
+        );
+        assert_eq!(*project, before);
+    });
+}
