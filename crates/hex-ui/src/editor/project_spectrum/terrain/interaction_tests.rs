@@ -165,3 +165,117 @@ fn terrain_pop_out_reuses_one_view_and_closes_with_its_editor(cx: &mut TestAppCo
     cx.run_until_parked();
     assert!(cx.windows().is_empty());
 }
+
+#[gpui::test]
+fn terrain_surface_previews_relative_gains_and_releases_one_undo(cx: &mut TestAppContext) {
+    use crate::editor::track_gain::tests::{actor_fixture, pump};
+    use hex_session::service::Request;
+
+    let (_directory, mut visual, editor, [track, other]) = actor_fixture(cx);
+    editor.update(cx, |e, cx| {
+        e.tracks.selection.replace(&[track, other]);
+        e.selected_track = Some(track);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click(&mut visual, "show-terrain");
+    let terrain = editor.read_with(cx, |e, _| {
+        e.device_panel.project_spectrum.terrain.clone().unwrap()
+    });
+    terrain.update(cx, |view, cx| {
+        let mut history = highlights::History::default();
+        history.prepare(&[track.value()], true);
+        let mut frame = SpectrumFrame::silent(48_000);
+        frame.bins_dbfs.fill(-16.);
+        let mix = &mut view.panes[1];
+        for i in 0..view.prefs.history {
+            history.measure(track.value(), i as u64 * 960, &frame, 16_000., 960);
+            mix.surface.push_mix(
+                analysis::Column {
+                    bands: [[-23.; 2]; analysis::BANDS],
+                    power: [0.005; 2],
+                },
+                history.advance(),
+            );
+        }
+        mix.changed();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let camera = terrain.read_with(cx, |v, _| v.camera());
+    let start = visual.debug_bounds("terrain-mix").unwrap().center();
+    let end = point(start.x, start.y - px(12.));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    assert!(terrain.read_with(cx, |v, _| v.gain_drag.is_some()));
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    let held = editor.read_with(cx, |e, _| {
+        let a = e.live_track_gain_display(track, 0.5);
+        let b = e.live_track_gain_display(other, 1.5);
+        assert!(a > 0.5 && (b - (3. * a).min(2.)).abs() < 1e-6);
+        [a, b]
+    });
+    assert!(terrain.read_with(cx, |v, _| v.camera() == camera));
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    let settled = |e: &EditorView| {
+        e.device_panel.gesture.snapshot().is_none() && e.worker_requests_pending == 0
+    };
+    pump(&editor, cx, settled);
+    let gains = |cx: &TestAppContext| {
+        editor.read_with(cx, |e, _| {
+            let project = &e.state.as_ref().unwrap().project;
+            [track, other].map(|id| project.track(id).unwrap().gain())
+        })
+    };
+    assert_eq!(gains(cx), held);
+    for (request, expected) in [(Request::Undo, [0.5, 1.5]), (Request::Redo, held)] {
+        editor.update(cx, |e, _| assert!(e.enqueue(request)));
+        pump(&editor, cx, settled);
+        assert_eq!(gains(cx), expected);
+    }
+}
+
+#[gpui::test]
+fn detached_terrain_gain_cancels_on_escape_and_selection_change(cx: &mut TestAppContext) {
+    use crate::editor::track_gain::tests::{actor_fixture, pump};
+    let (_directory, mut main, editor, [track, other]) = actor_fixture(cx);
+    editor.update(cx, |e, cx| {
+        e.tracks.selection.replace(&[track]);
+        e.selected_track = Some(track);
+        cx.notify();
+    });
+    main.run_until_parked();
+    click(&mut main, "show-terrain");
+    let owner = cx.windows()[0];
+    click(&mut main, "terrain-pop-out");
+    let window = cx.windows().into_iter().find(|h| *h != owner).unwrap();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let selector: &'static str =
+        Box::leak(format!("terrain-track-{}", track.value()).into_boxed_str());
+    for reselect in [false, true] {
+        visual.run_until_parked();
+        let start = visual.debug_bounds(selector).unwrap().center();
+        let end = point(start.x, start.y + px(18.));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        assert!(editor.read_with(cx, |e, _| e.live_track_gain_display(track, 0.5) < 0.5));
+        if reselect {
+            editor.update(cx, |e, cx| {
+                e.tracks.selection.replace(&[other]);
+                e.selected_track = Some(other);
+                e.tick_project_spectrum(cx);
+                cx.notify();
+            });
+        } else {
+            visual.simulate_keystrokes("escape");
+        }
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        pump(&editor, cx, |e| {
+            e.device_panel.gesture.snapshot().is_none() && e.worker_requests_pending == 0
+        });
+        editor.read_with(cx, |e, _| {
+            let project = &e.state.as_ref().unwrap().project;
+            assert_eq!(project.track(track).unwrap().gain(), 0.5);
+            assert_eq!(project.track(other).unwrap().gain(), 1.5);
+        });
+    }
+}

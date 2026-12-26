@@ -96,6 +96,7 @@ impl EditorView {
                 cx.on_release(move |root, cx| {
                     root.terrain.update(cx, |v, cx| {
                         if v.floating.is_some_and(|place| place.window == handle) {
+                            v.cancel_gain(cx);
                             v.floating = None;
                             v.drag = None;
                             v.hover = None;
