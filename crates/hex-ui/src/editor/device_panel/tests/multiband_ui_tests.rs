@@ -96,7 +96,7 @@ fn multiband_edges_and_zones_edit_only_their_own_band(cx: &mut TestAppContext) {
         }
         pump_until(&editor, cx, |view| match value(view, parameter) {
             ParameterValue::Float(v) if parameter == HIGH_BELOW_THRESH => {
-                (v - expected).abs() < 0.1
+                (f64::from(v) - expected).abs() < 0.1
             }
             ParameterValue::Float(v) => v > 1.,
             _ => false,
