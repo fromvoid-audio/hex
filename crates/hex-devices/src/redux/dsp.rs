@@ -1,4 +1,4 @@
-//! Redux tracking filter, companding bit-depth quantizer, and per-channel downsampler state.
+//! Crush tracking filter, companding bit-depth quantizer, and per-channel downsampler state.
 
 use hex_dsp::{BiquadCoefficients, flush_quiet};
 

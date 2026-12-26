@@ -507,6 +507,21 @@ fn overdrive_filter_follows(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn overdrive_width_moves_vertically_and_highlights_the_mapped_point(cx: &mut gpui::TestAppContext) {
+    use hex_devices::overdrive::{OVERDRIVE_TYPE_ID, parameter::BANDWIDTH};
+    let (live, own) = live_nodes(
+        cx,
+        true,
+        default_state(NativeDeviceClass::Effect, OVERDRIVE_TYPE_ID),
+        BANDWIDTH,
+        1,
+        overdrive_panel::graph_for_test,
+    );
+    assert_ne!(live[0][1], live[1][1]);
+    assert_eq!([live[0][0], live[1][0]], [own[0]; 2]);
+}
+
 fn operator_page(page: operator_panel::OperatorPage) -> impl FnOnce(&mut EditorView, DeviceId) {
     move |view, device| {
         let panel = view.device_panel.operator_pages.entry(device).or_default();
