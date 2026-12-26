@@ -40,7 +40,7 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     editor
         .execute(Command::from(
             hex_project::ClipCommand::SetSessionMidiClipSource {
-                clip: clip,
+                clip,
                 source_length: beat(4),
                 source_start: BeatTime::ZERO,
                 loop_start: BeatTime::ZERO,
