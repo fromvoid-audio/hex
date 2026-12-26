@@ -5,7 +5,9 @@ use hex_lattice_contract::ParameterId;
 use numeric_display::NumericDisplayCodec;
 
 const SIDE: f32 = 2. * hex_widgets::COMPACT_DIAL_WIDTH + 4.;
-const CENTER: f32 = 4. * hex_widgets::COMPACT_DIAL_WIDTH;
+const PLOT: f32 = 236.;
+const CENTER: f32 = PLOT + 8.;
+const FIELD: f32 = 64.;
 pub(super) const WIDTH: f32 = 2. * SIDE
     + CENTER
     + 2. * (hex_widgets::DEVICE_LAYOUT_GUTTER
@@ -15,6 +17,8 @@ pub(super) const WIDTH: f32 = 2. * SIDE
 const TUNE: ParameterId = ParameterId::from_static(10);
 const SNAP: ParameterId = ParameterId::from_static(11);
 const DECAY: ParameterId = ParameterId::from_static(12);
+const SOLO: ParameterId = ParameterId::from_static(13);
+const DELTA: ParameterId = ParameterId::from_static(14);
 const PREVIEW_MS: f64 = 150.;
 
 #[derive(Debug, PartialEq)]
@@ -45,7 +49,44 @@ fn resonance(tune: f32, snap: f32, decay: f32) -> Resonance {
         let wave = (std::f64::consts::TAU * hz * ms / 1000.).cos();
         [x as f32, (0.5 + 0.46 * level * wave) as f32]
     });
-    Resonance { pitch, points }
+    Resonance {
+        pitch: format!("{pitch} · {hz:.2} hz"),
+        points,
+    }
+}
+
+// Solo is the last crossfade in the signal path. At full solo even a
+// nonzero Delta setting contributes nothing to the monitored output.
+fn monitor_label(solo: f32, delta: f32) -> &'static str {
+    if solo >= 100. {
+        "bass only"
+    } else if solo > 0. && delta > 0. {
+        "bass + delta"
+    } else if solo > 0. {
+        "+ bass"
+    } else if delta >= 100. {
+        "delta only"
+    } else if delta > 0. {
+        "+ delta"
+    } else {
+        "output"
+    }
+}
+
+fn displayed_value(
+    view: &mut EditorView,
+    device: DeviceId,
+    metadata: &NativeDeviceView,
+    parameter: ParameterId,
+) -> Option<f32> {
+    let row = metadata
+        .parameters
+        .iter()
+        .find(|p| p.descriptor.id == parameter)?;
+    match effective_parameter_value(view, ParameterKey { device, parameter }, row.value) {
+        ParameterValue::Float(v) => Some(v),
+        _ => None,
+    }
 }
 
 fn displayed_resonance(
@@ -53,16 +94,7 @@ fn displayed_resonance(
     device: DeviceId,
     metadata: &NativeDeviceView,
 ) -> Option<Resonance> {
-    let mut value = |parameter| {
-        let row = metadata
-            .parameters
-            .iter()
-            .find(|p| p.descriptor.id == parameter)?;
-        match effective_parameter_value(view, ParameterKey { device, parameter }, row.value) {
-            ParameterValue::Float(v) => Some(v),
-            _ => None,
-        }
-    };
+    let mut value = |parameter| displayed_value(view, device, metadata, parameter);
     Some(resonance(value(TUNE)?, value(SNAP)?, value(DECAY)?))
 }
 
@@ -91,15 +123,22 @@ fn bass_preview(
     div()
         .flex()
         .flex_col()
-        .w(px(236.))
+        .w(px(PLOT))
+        .gap(px(2.))
         .text_size(px(9.))
         .child(
             div()
                 .flex()
                 .justify_between()
-                .text_color(rgb(style.accent))
-                .child(theme::text("bass preview"))
-                .child(div().text_color(rgb(style.text)).child(theme::text(pitch)))
+                .items_center()
+                .h(px(15.))
+                .text_color(rgb(style.text))
+                .child(div().text_size(px(10.)).child(theme::text("bass preview")))
+                .child(
+                    div()
+                        .text_color(rgb(style.accent))
+                        .child(theme::text(pitch)),
+                )
                 .child(
                     div()
                         .text_color(rgb(style.muted))
@@ -110,7 +149,7 @@ fn bass_preview(
             div()
                 .debug_selector(move || format!("drum-bus-resonance-{}", device.value()))
                 .w_full()
-                .h(px(40.))
+                .h(px(54.))
                 .children(plot),
         )
 }
@@ -126,6 +165,19 @@ pub(super) fn render(
     let style = theme::device_style(active, theme::DeviceStyleRole::Layout);
     let scope = device_meter::scope_view(view, device, cx);
     let preview = bass_preview(view, active, device, metadata);
+    let solo = displayed_value(view, device, metadata, SOLO);
+    let delta = displayed_value(view, device, metadata, DELTA);
+    let monitor = solo.zip(delta).map(|(solo, delta)| {
+        let color = if solo > 0. || delta > 0. {
+            active.color(theme::PaletteRole::WarmAccent)
+        } else {
+            style.muted
+        };
+        div()
+            .text_size(px(9.))
+            .text_color(rgb(color))
+            .child(theme::text(monitor_label(solo, delta)))
+    });
     let row = || div().flex().items_center().justify_between().w_full();
     let mut control = |id: u32| {
         let Some(p) = metadata
@@ -141,7 +193,11 @@ pub(super) fn render(
             12 => NumericDisplayCodec::Unscaled(" ms"),
             _ => NumericDisplayCodec::Unscaled("%"),
         };
-        let slider = matches!(id, 4 | 6 | 13 | 14);
+        let presentation = match id {
+            3 | 5 | 7 | 8 => ControlPresentation::CompactDial,
+            1 | 10 | 12 | 16 => ControlPresentation::InlineValue,
+            _ => ControlPresentation::FilledSlider,
+        };
         let label = match id {
             11 => Some("note snap"),
             13 => Some("bass solo"),
@@ -153,87 +209,108 @@ pub(super) fn render(
             device,
             identity,
             p,
-            if slider {
-                ControlPresentation::FilledSlider
-            } else {
-                ControlPresentation::CompactDial
-            },
+            presentation,
             ControlText {
                 label,
                 codec: Some(codec),
             },
         );
-        if slider {
-            row()
-                .px(px(5.))
-                .text_size(px(9.))
-                .text_color(rgb(style.text))
-                .child(
-                    label
-                        .map(theme::text)
-                        .unwrap_or_else(|| theme::text(p.descriptor.label)),
-                )
-                .child(bound)
-        } else {
-            bound
+        if presentation == ControlPresentation::CompactDial {
+            return bound;
         }
+        if presentation == ControlPresentation::InlineValue
+            && let Some(ParameterControl::Float { entity, .. }) =
+                view.device_panel.controls.get(&ParameterKey {
+                    device,
+                    parameter: p.descriptor.id,
+                })
+        {
+            entity.update(cx, |control, cx| {
+                let _ = control.set_inline_value_width(FIELD, cx);
+            });
+        }
+        row()
+            .h(px(18.))
+            .text_size(px(9.))
+            .text_color(rgb(style.text))
+            .child(theme::text(label.unwrap_or(p.descriptor.label.as_str())))
+            .child(bound.w(px(FIELD)).flex_shrink_0())
     };
-    let section = |title: &'static str| {
-        div().flex().flex_col().justify_between().w_full().child(
-            row()
-                .px(px(5.))
-                .gap(px(5.))
-                .h(px(14.))
-                .text_size(px(10.))
-                .text_color(rgb(style.text))
-                .child(theme::text(title))
-                .child(div().flex_1().h(px(1.)).bg(rgb(style.surface))),
-        )
+    let section = |title: &'static str, height: f32, cue: Option<Div>| {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .h(px(height))
+            .px(px(5.))
+            .child(
+                row()
+                    .gap(px(5.))
+                    .h(px(14.))
+                    .text_size(px(10.))
+                    .text_color(rgb(style.text))
+                    .child(theme::text(title))
+                    .child(div().flex_1().h(px(1.)).bg(rgb(style.surface)))
+                    .children(cue),
+            )
     };
-    let side = |top: Div, bottom: Div| {
-        dense_rail(
-            active,
+    let column = || div().flex().flex_col().justify_between().h_full();
+    let dials = |first, second| {
+        row()
+            .w(px(2. * hex_widgets::COMPACT_DIAL_WIDTH))
+            .child(first)
+            .child(second)
+    };
+    let side = |content| dense_rail(active, content).w(px(SIDE)).flex_shrink_0();
+    let left = side(
+        column()
+            .child(
+                section("input", 62., None)
+                    .child(control(1))
+                    .child(control(2)),
+            )
+            .child(
+                section("saturation", 120., None)
+                    .child(dials(control(3), control(5)))
+                    .child(control(4))
+                    .child(control(6)),
+            ),
+    );
+    let bass_row = |amount: Div, value: Div| {
+        row()
+            .w(px(PLOT))
+            .child(amount.w(px(120.)))
+            .child(value.w(px(106.)))
+    };
+    let center = column()
+        .items_center()
+        .w(px(CENTER))
+        .flex_shrink_0()
+        .child(preview)
+        .child(
             div()
                 .flex()
                 .flex_col()
-                .justify_between()
-                .h_full()
-                .child(top.h(px(68.)))
-                .child(bottom.h(px(118.))),
+                .gap(px(4.))
+                .child(bass_row(control(9), control(10)))
+                .child(bass_row(control(11), control(12))),
         )
-        .w(px(SIDE))
-        .flex_shrink_0()
-    };
-    let left = side(
-        section("input").child(row().child(control(1)).child(control(2))),
-        section("saturation")
-            .child(row().child(control(3)).child(control(5)))
-            .child(control(4))
-            .child(control(6)),
-    );
-    let center = div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_between()
-        .w(px(CENTER))
-        .h_full()
-        .flex_shrink_0()
-        .children(scope)
-        .child(preview)
-        .child(
-            row()
-                .child(control(9))
-                .child(control(10))
-                .child(control(11))
-                .child(control(12)),
-        );
+        .children(scope);
     let right = side(
-        section("punch").child(row().child(control(7)).child(control(8))),
-        section("monitor")
-            .child(control(13))
-            .child(control(14))
-            .child(row().child(control(15)).child(control(16))),
+        column()
+            .child(section("punch", 68., None).child(dials(control(7), control(8))))
+            .child(
+                section("level", 54., None)
+                    .child(control(15))
+                    .child(control(16)),
+            )
+            .child(
+                section("monitor", 54., monitor)
+                    .child(control(13))
+                    .child(control(14)),
+            ),
     );
     body(active)
         .py(px(3.))
@@ -251,12 +328,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn monitor_cue_follows_the_two_continuous_listen_blends() {
+        assert_eq!(monitor_label(0., 0.), "output");
+        assert_eq!(monitor_label(40., 0.), "+ bass");
+        assert_eq!(monitor_label(0., 40.), "+ delta");
+        assert_eq!(monitor_label(40., 30.), "bass + delta");
+        assert_eq!(monitor_label(0., 100.), "delta only");
+        assert_eq!(monitor_label(100., 100.), "bass only");
+    }
+
+    #[test]
     fn preview_shows_pitch_snap_and_the_resonator_decay_time() {
         // 54 Hz is nearest to A at 55 Hz, so half snap should show 54.5 Hz.
-        assert_eq!(resonance(54., 0., 300.).pitch, "a0 -32c");
-        assert_eq!(resonance(54., 50., 300.).pitch, "a0 -16c");
-        assert_eq!(resonance(54., 100., 300.).pitch, "a0");
-        assert_eq!(resonance(55.5, 0., 300.).pitch, "a0 +16c");
+        assert_eq!(resonance(54., 0., 300.).pitch, "a0 -32c · 54.00 hz");
+        assert_eq!(resonance(54., 50., 300.).pitch, "a0 -16c · 54.50 hz");
+        assert_eq!(resonance(54., 100., 300.).pitch, "a0 · 55.00 hz");
+        assert_eq!(resonance(55.5, 0., 300.).pitch, "a0 +16c · 55.50 hz");
         assert_eq!(resonance(54., 50., 300.), resonance(54.5, 0., 300.));
         assert_eq!(resonance(54., 100., 300.), resonance(55., 0., 300.));
         let trace = resonance(40., 0., 150.).points;
