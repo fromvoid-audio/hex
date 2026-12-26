@@ -47,6 +47,17 @@ pub(crate) fn pair_bytes(
             scratch,
         )));
     }
+    if let Some(grain_echo) = entry.owned_runtime::<hex_devices::grain_echo::GrainEchoRuntime>() {
+        let (inline, [committed, scratch]) = grain_echo
+            .control_storage()
+            .ok_or(AudioStorageError::Overflow)?;
+        return Ok(Some((
+            inline
+                .checked_add(committed)
+                .ok_or(AudioStorageError::Overflow)?,
+            scratch,
+        )));
+    }
     if let Some(filter_delay) =
         entry.owned_runtime::<hex_devices::filter_delay::FilterDelayRuntime>()
     {
@@ -183,6 +194,7 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::drum_bus::TYPE_ID
         || id == hex_devices::transient_shaper::TYPE_ID
         || id == hex_devices::delay::TYPE_ID
+        || id == hex_devices::grain_echo::TYPE_ID
         || id == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID
         || id == hex_devices::chorus::CHORUS_TYPE_ID
         || id == hex_devices::shifter::SHIFTER_TYPE_ID

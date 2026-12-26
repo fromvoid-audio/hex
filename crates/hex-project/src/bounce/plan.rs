@@ -1140,24 +1140,31 @@ impl Project {
         }
     }
 
-    /// Selected tracks a merge mixes together, in project order. A group stands
-    /// for everything in it.
+    /// Selected tracks in project order. A group stands for everything in it.
+    fn selected_track_roots(
+        &self,
+        selected: &BTreeSet<TrackId>,
+    ) -> Result<Vec<&crate::Track>, Invalid> {
+        if selected.iter().any(|id| self.track(*id).is_none()) {
+            return Err(Invalid("bounce track no longer exists"));
+        }
+        Ok(self
+            .tracks()
+            .iter()
+            .filter(|track| {
+                selected.contains(&track.id())
+                    && !has_selected_ancestor(self, selected, track.parent_group())
+            })
+            .collect())
+    }
+
+    /// The two or more tracks a merge mixes together.
     fn merged_track_roots(&self, ids: &[TrackId]) -> Result<Vec<&crate::Track>, Invalid> {
         let selected: BTreeSet<_> = ids.iter().copied().collect();
         if selected.len() != ids.len() {
             return Err(Invalid("bounce contains duplicate tracks"));
         }
-        if ids.iter().any(|id| self.track(*id).is_none()) {
-            return Err(Invalid("bounce track no longer exists"));
-        }
-        let roots: Vec<_> = self
-            .tracks()
-            .iter()
-            .filter(|track| {
-                selected.contains(&track.id())
-                    && !has_selected_ancestor(self, &selected, track.parent_group())
-            })
-            .collect();
+        let roots = self.selected_track_roots(&selected)?;
         if roots.len() < 2 {
             return Err(Invalid("select two or more tracks to merge"));
         }
@@ -1232,11 +1239,13 @@ impl Project {
             BounceTarget::Track(id) => [*id].into(),
             BounceTarget::Tracks(ids) => ids.iter().copied().collect(),
             BounceTarget::MergedTracks(ids) => {
-                return Ok(self
-                    .merged_track_roots(ids)?
-                    .into_iter()
-                    .map(crate::Track::id)
-                    .collect());
+                // One track is not a merge. The caller bounces it in place.
+                let roots = self.selected_track_roots(&ids.iter().copied().collect())?;
+                let roots = match roots.as_slice() {
+                    [] | [_] => roots,
+                    _ => self.merged_track_roots(ids)?,
+                };
+                return Ok(roots.into_iter().map(crate::Track::id).collect());
             }
             BounceTarget::Clips(_) | BounceTarget::Range(_) => self
                 .plan_arrangement_bounce(target, in_place)?
