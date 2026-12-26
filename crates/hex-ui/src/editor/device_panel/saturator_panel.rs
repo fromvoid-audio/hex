@@ -275,6 +275,7 @@ pub(super) fn render_body(
     let waveshaper = crate::device_composition::compact_rail(
         active_theme,
         crate::device_composition::rail_column()
+            .w_full()
             .h_full()
             .px(px(4.0))
             .justify_between()

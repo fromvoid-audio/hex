@@ -374,6 +374,15 @@ fn waveshaper_sliders_stay_in_place_and_edit_the_selected_curve(cx: &mut TestApp
             .collect::<Vec<_>>()
     };
     let before = sliders(&mut visual);
+    let body = visual
+        .debug_bounds(Box::leak(
+            format!("device-body-{}", device.value()).into_boxed_str(),
+        ))
+        .expect("Saturator body");
+    assert!(
+        body.right() - before[0].right() <= px(12.0),
+        "leave space for the label instead of an empty gutter after the slider"
+    );
     assert!(before.windows(2).all(|pair| {
         pair[0].left() == pair[1].left()
             && pair[0].right() == pair[1].right()
