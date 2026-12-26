@@ -192,6 +192,7 @@ pub(super) fn render_body(
     device: DeviceId,
     canonical: &NativeDeviceState,
     metadata: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let generation = view.project_generation;
@@ -298,6 +299,13 @@ pub(super) fn render_body(
     }
     let graph = panel.graph.clone();
     let expanded = panel.expanded;
+    effect_spectrum::response(
+        view,
+        cx,
+        hex_engine::PostNodeIdentity::new(owner, device.value(), metadata.type_id),
+        20_000_f32.min(rate as f32 * 0.45),
+        &graph,
+    );
     let left = channel(view, cx, device, metadata, false);
     let right = channel(view, cx, device, metadata, true);
     let link = control(
@@ -461,7 +469,18 @@ pub(super) fn render_body(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(plot(active_theme, graph).min_h(px(60.0)))
+        .child(
+            plot(
+                active_theme,
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(effect_spectrum::legend(active_theme))
+                    .child(div().flex_1().min_h_0().child(graph)),
+            )
+            .min_h(px(71.0)),
+        )
         .child(filter_row)
         .child(modulation);
     if expanded {

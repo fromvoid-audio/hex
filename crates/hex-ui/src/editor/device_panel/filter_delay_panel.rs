@@ -12,12 +12,19 @@ pub(super) fn render_body(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     metadata: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     use ControlPresentation::{BipolarSlider, CompactButton, FilledSlider};
     const TAP_WIDTH: f32 = 70.;
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Layout);
-    let display = display::render(view, cx, device, metadata);
+    let spectrum = effect_spectrum::overlay(
+        view,
+        cx,
+        hex_engine::PostNodeIdentity::new(owner, device.value(), metadata.type_id),
+        effect_spectrum::Signals::Both,
+    );
+    let display = display::render(view, cx, device, metadata, spectrum);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: metadata.type_id,

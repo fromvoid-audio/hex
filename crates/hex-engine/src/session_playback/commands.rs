@@ -20,6 +20,7 @@ impl SessionPlayback {
                     | SessionPlaybackCommand::CueMidiClip { .. }
                     | SessionPlaybackCommand::LaunchScene { .. }
                     | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
+                    | SessionPlaybackCommand::LaunchGroupScene { .. }
                     | SessionPlaybackCommand::StopTrack { .. }
                     | SessionPlaybackCommand::StopAllClips { .. }
                     | SessionPlaybackCommand::BackToArrangement { .. }
