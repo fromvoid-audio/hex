@@ -819,8 +819,8 @@ adds harmonics, from soft warmth to hard folding.
 
 ![the overdrive device.](devices/hex.overdrive.png){.device}
 
-pedal-style distortion. the curve shows the filter before distortion. read its
-level in db on the left.
+choose which frequencies to distort. the curve shows the filter before
+distortion. read its level in db on the left.
 
 drag the diamond sideways to set **freq** or up to widen the band. the guides
 point to the center frequency below and **width** in octaves on the right.

@@ -2,7 +2,7 @@
 //!
 //! Exposes Vector's internal modulation sources (audio-rate oscillators a–d,
 //! per-voice pitch and filter envelopes, expressions including per-note random
-//! with Operator's exact splitmix64 distribution, and slot "lfo 1") alongside
+//! with Vector's exact splitmix64 distribution, and slot "lfo 1") alongside
 //! explicit per-voice and audio-rate target eligibility rules.
 //!
 //! Migration from v1..v25 records every legacy fixed assignment as typed routes
@@ -119,10 +119,10 @@ pub enum VectorModSource {
     Aftertouch = 8,
     PitchBend = 9,
     ModWheel = 10,
-    /// Per-note random source using Operator's exact splitmix64 uniform `[-1, 1]`
+    /// Per-note random source using Vector's exact splitmix64 uniform `[-1, 1]`
     /// distribution (`global::Settings::gains`), ensuring lossless `pan<rnd` parity.
     NoteRandom = 11,
-    /// Migrated Operator LFO ("lfo 1" slot modulator).
+    /// Migrated Vector LFO ("lfo 1" slot modulator).
     SlotLfo1 = 12,
 }
 

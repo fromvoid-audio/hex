@@ -1,4 +1,4 @@
-//! Ableton Live-style global vertical waveform zoom control and state.
+//! Global vertical waveform zoom control and state.
 //! Display-only vertical scaling (`0..+48 dB`) synced across Arrangement,
 //! Audio Clip Detail, and loading import clips; never mutates audio or project state.
 use super::{EditorView, waveform::WaveformVerticalZoom};
@@ -83,7 +83,7 @@ impl EditorView {
     }
 
     /// Toggle vertical zoom on/off, remembering the last non-unity zoom level
-    /// (defaulting to `+12 dB` on first activation, matching Ableton Live).
+    /// (defaulting to `+12 dB` on first activation).
     pub(super) fn toggle_global_waveform_zoom(&mut self) {
         if self.timeline_nav.waveform_zoom.current.is_zoomed() {
             self.timeline_nav.waveform_zoom.remembered = self.timeline_nav.waveform_zoom.current;
@@ -152,7 +152,7 @@ impl EditorView {
         }
     }
 
-    /// Compact Ableton Live-style vertical waveform zoom toggle + scrub control
+    /// Compact vertical waveform zoom toggle + scrub control
     /// mounted in the Arrangement ruler header corner above the track headers.
     pub(super) fn waveform_zoom_control(&self, cx: &mut Context<Self>) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);

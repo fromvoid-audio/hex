@@ -1,9 +1,9 @@
 {
-  "id": "hex-yield-editorial",
-  "name": "hex / yield editorial terminal",
-  "summary": "Yield typography and surfaces adapted to a dense musical workspace.",
+  "id": "hex-editorial",
+  "name": "hex / editorial",
+  "summary": "Typography and surfaces for a compact musical workspace.",
   "document": "charcoal surfaces #1b1e1e; hairline borders #3a3d3d; warm text #d8d7d3; muted text #999b9a; sparse coral #e95843. All Hex interface text is lowercase and uses bundled Ioskeley Mono. Browser, timeline, mixer and devices share flat contiguous geometry. Track tint is subdued; selection uses a coral edge. Waveforms and note marks carry information, not decoration.",
-  "prompt": "Design a dense native Rust DAW using Yield editorial terminal styling. Keep all app text lowercase in Ioskeley Mono, flat charcoal panels, precise warm text, fine grid dividers, subdued clips and rare coral transport or selection accents. Preserve arrangement and session workflows, visible mixer context and a bottom device dock.",
+  "prompt": "Design a dense native Rust DAW with a flat charcoal interface. Keep all app text lowercase in Ioskeley Mono, flat charcoal panels, precise warm text, fine grid dividers, subdued clips and rare coral transport or selection accents. Preserve arrangement and session workflows, visible mixer context and a bottom device dock.",
   "rules": [
     "all app text is lowercase",
     "all app text uses Ioskeley Mono",

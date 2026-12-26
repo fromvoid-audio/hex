@@ -1,6 +1,6 @@
 //! Finite, asset-free throughput probe; run with `cargo run --release --locked
 //! -p hex-devices --example profile_rattle`. This does not measure physical
-//! device deadlines or establish sound/performance parity with any reference.
+//! device deadlines.
 use hex_devices::rattle::{RATTLE_DEFINITION as d, RattleDefinition, parameter};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition,

@@ -448,7 +448,7 @@ impl<'a> NativeDeviceRegistry<'a> {
         // Validate the complete state-owned descriptor set once at this
         // boundary. Parameter values are checked when read, patched, or
         // presented; eagerly reading every value here would repeatedly decode
-        // large device states (for example, once per Operator control).
+        // large device states (for example, once per Vector control).
         if let Some(static_descriptors) = definition.static_descriptors_for_state(&state)? {
             if !static_descriptors.is_empty()
                 && !std::ptr::eq(static_descriptors, definition.descriptors())

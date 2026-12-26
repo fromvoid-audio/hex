@@ -341,7 +341,7 @@ Keep occurrence IDs intact across overlapping notes. Preflight must leave
 history unchanged. Bound event counts and work, support twin history copies,
 and flush held notes when requested. Use the query callback only within the call.
 
-## Package Operator and Wavetable
+## Package Vector and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
 and `--verify` arguments as the effects builder. These comparison packages keep separate
@@ -376,10 +376,10 @@ build. Keep that build installed for projects using it. The new build needs
 a host supporting resource-dependent release timing. Hex refuses a setup
 if playback at any mapped pitch exceeds the declared 23,040,000-frame bound.
 
-Operator starts from the actual default patch, including the three
+Vector starts from the actual default patch, including the three
 nonzero FM routes. It exposes 518 values, with 33 live controls. Its
 comparison module applies differences from the default in descriptor
-order when preparing a voice bank. Use this for new patches. The shared editor uses the Operator control
+order when preparing a voice bank. Use this for new patches. The shared editor uses the Vector control
 model and the LFO receives transport timing. Existing built-in patches keep
 their original provider.
 
