@@ -431,6 +431,7 @@ impl SessionPlayback {
                     target,
                     scene: Some(follow.next_scene),
                     current_reservation: None,
+                    leads_into: None,
                 });
             }
         }

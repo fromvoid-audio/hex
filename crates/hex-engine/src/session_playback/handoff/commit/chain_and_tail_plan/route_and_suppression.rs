@@ -466,6 +466,7 @@ impl SessionPlayback {
                 }
             }
         }
+        scene_lead_in::drop_orphans(&mut self.scratch.routes);
         if continuous_insert && report.cancelled_pending_len != 0 {
             return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
         }

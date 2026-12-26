@@ -572,6 +572,11 @@ pub enum ClipCommand {
         scene: crate::SceneId,
         action: crate::SceneFollowAction,
     },
+    /// Set or clear the clip that plays right before a console scene starts.
+    SetSceneLeadIn {
+        scene: crate::SceneId,
+        clip: Option<ClipId>,
+    },
     /// Set or clear what a console clip starts after a number of passes.
     SetClipFollowAction {
         clip: ClipId,
@@ -629,6 +634,8 @@ pub enum ClipCommand {
         track: TrackId,
         start: crate::BeatTime,
     },
+    /// Write a recorded Console performance over the ranges it played.
+    PlaceConsolePerformance(std::sync::Arc<[crate::ConsoleTake]>),
     /// Create one normal track and optional scene, then copy through the same
     /// Session law. Editor prepares the whole candidate and commits one history edge.
     CopyArrangementAudioClipToNewSessionTrack {

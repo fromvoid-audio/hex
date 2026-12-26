@@ -10,6 +10,7 @@ pub(super) fn restore_session(
     session: SessionSnapshot,
     scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
     clip_follow_actions: Vec<crate::ClipFollowActionSnapshot>,
+    scene_lead_ins: Vec<crate::SceneLeadInSnapshot>,
     tracks: &[Track],
     ctx: &mut RestoreCtx<'_>,
 ) -> Result<crate::SessionGrid, Invalid> {
@@ -70,6 +71,7 @@ pub(super) fn restore_session(
             id: crate::SceneId(scene.id),
             name: scene.name,
             follow_action: crate::SceneFollowAction::None,
+            lead_in: None,
         });
     }
     if scene_follow_actions.len() > crate::MAX_SCENES {
@@ -279,6 +281,7 @@ pub(super) fn restore_session(
 
     let mut grid = crate::SessionGrid { scenes, cells };
     crate::session::clip_follow::restore(&mut grid, &clip_follow_actions)?;
+    crate::session::scene_lead_in::restore(&mut grid, &scene_lead_ins)?;
     Ok(grid)
 }
 

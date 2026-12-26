@@ -450,6 +450,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::DuplicateScene(value0) => {
             describe!("duplicate_scene"; ["value0" => value0.value()]; omitted="")
         }
+        ClipCommand::PlaceConsolePerformance(takes) => {
+            describe!("place_console_performance"; ["takes_count" => takes.len()]; omitted="takes")
+        }
         ClipCommand::SceneFromClips {
             name,
             clips,
@@ -470,10 +473,15 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             };
             describe!("set_scene_follow_action"; ["scene" => scene.value(), "after_bars" => after_bars]; omitted="")
         }
+        ClipCommand::SetSceneLeadIn { scene, clip } => {
+            let clip = clip.map(|clip| clip.value());
+            describe!("set_scene_lead_in"; ["scene" => scene.value(), "clip" => clip]; omitted="")
+        }
         ClipCommand::SetClipFollowAction { clip, action } => {
             let passes = action.map_or(0, |action| action.passes());
             let target = action.and_then(|action| match action.target() {
-                hex_project::ClipFollowTarget::Next => None,
+                hex_project::ClipFollowTarget::Next
+                | hex_project::ClipFollowTarget::Pool { .. } => None,
                 hex_project::ClipFollowTarget::Clip(target) => Some(target.value()),
             });
             describe!("set_clip_follow_action"; ["clip" => clip.value(), "passes" => passes, "target" => target]; omitted="")

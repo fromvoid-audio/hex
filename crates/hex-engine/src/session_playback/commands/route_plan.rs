@@ -25,6 +25,7 @@ impl SessionPlayback {
             } => self.plan_scene_follow(scene, target_beat, note_chase),
             SessionPlaybackCommand::LaunchClip { .. }
             | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
+            | SessionPlaybackCommand::LaunchGroupScene { .. }
             | SessionPlaybackCommand::StopAllClips { .. }
             | SessionPlaybackCommand::BackToArrangement { .. } => None,
             _ => self.route_state.pending_scene_follow,
@@ -150,6 +151,7 @@ impl SessionPlayback {
     fn plan_launch_scene(
         &mut self,
         scene: hex_project::SceneId,
+        group: Option<TrackId>,
         moment: TransitionMoment,
         note_chase: crate::NoteChase,
     ) -> Result<(), SessionPlaybackError> {
@@ -158,6 +160,9 @@ impl SessionPlayback {
             .session()
             .scene_cell_range(scene)
             .ok_or(SessionPlaybackError::UnknownScene)?;
+        if group.is_some_and(|group| self.revision.session().tracks_inside(group).is_none()) {
+            return Err(SessionPlaybackError::UnknownTrack);
+        }
         for scene_position in start..end {
             let cell_index = self
                 .revision
@@ -167,6 +172,12 @@ impl SessionPlayback {
             let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
                 return Err(SessionPlaybackError::UnknownScene);
             };
+            if group
+                .and_then(|group| self.revision.session().tracks_inside(group))
+                .is_some_and(|inside| inside.iter().all(|track| track.id != cell.track))
+            {
+                continue;
+            }
             let target = match cell.content {
                 crate::PreparedSessionCellContent::Stop => RouteTarget::Silence,
                 crate::PreparedSessionCellContent::Midi(clip) => {
@@ -219,7 +230,8 @@ impl SessionPlayback {
     ) -> Result<TransitionMoment, SessionPlaybackError> {
         let note_chase = match command {
             SessionPlaybackCommand::LaunchClipWithNoteChase { note_chase, .. }
-            | SessionPlaybackCommand::LaunchSceneWithNoteChase { note_chase, .. } => note_chase,
+            | SessionPlaybackCommand::LaunchSceneWithNoteChase { note_chase, .. }
+            | SessionPlaybackCommand::LaunchGroupScene { note_chase, .. } => note_chase,
             _ => crate::NoteChase::On,
         };
         self.begin_route_plan_scratch();
@@ -228,6 +240,7 @@ impl SessionPlayback {
             | SessionPlaybackCommand::LaunchClipWithNoteChase { quantization, .. }
             | SessionPlaybackCommand::LaunchScene { quantization, .. }
             | SessionPlaybackCommand::LaunchSceneWithNoteChase { quantization, .. }
+            | SessionPlaybackCommand::LaunchGroupScene { quantization, .. }
             | SessionPlaybackCommand::StopTrack { quantization, .. }
             | SessionPlaybackCommand::StopAllClips { quantization }
             | SessionPlaybackCommand::BackToArrangement { quantization } => {
@@ -238,6 +251,23 @@ impl SessionPlayback {
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
         };
+        let lead_in = match command {
+            SessionPlaybackCommand::LaunchScene {
+                scene,
+                quantization,
+            }
+            | SessionPlaybackCommand::LaunchSceneWithNoteChase {
+                scene,
+                quantization,
+                ..
+            } => {
+                scene_lead_in::drop_all(&mut self.scratch.routes);
+                self.plan_lead_in(scene, quantization)?
+            }
+            _ => None,
+        };
+        let (target_frame, target_beat) =
+            lead_in.map_or((target_frame, target_beat), |plan| plan.boundary);
         let immediate = !self.clocks.playing || target_frame == self.clocks.performance_frame;
         let moment = TransitionMoment {
             midi_fanout: self.build_midi_fanout_mask()?,
@@ -290,7 +320,13 @@ impl SessionPlayback {
             }
             SessionPlaybackCommand::LaunchScene { scene, .. }
             | SessionPlaybackCommand::LaunchSceneWithNoteChase { scene, .. } => {
-                self.plan_launch_scene(scene, moment, note_chase)?;
+                self.plan_launch_scene(scene, None, moment, note_chase)?;
+                if let Some(plan) = lead_in {
+                    self.queue_lead_in(scene, plan.start, moment, note_chase)?;
+                }
+            }
+            SessionPlaybackCommand::LaunchGroupScene { scene, group, .. } => {
+                self.plan_launch_scene(scene, Some(group), moment, note_chase)?;
             }
             SessionPlaybackCommand::StopTrack { track, .. } => {
                 let index = self.route_index(track)?;
@@ -315,6 +351,7 @@ impl SessionPlayback {
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
         }
+        scene_lead_in::drop_orphans(&mut self.scratch.routes);
         self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
         self.scratch.releases.sort_unstable_by_key(|entry| {
             (
@@ -372,11 +409,20 @@ impl SessionPlayback {
         &self,
         quantization: LaunchQuantization,
     ) -> Result<(u64, BeatTime), SessionPlaybackError> {
+        self.scheduled_from(quantization, self.clocks.performance_frame)
+    }
+
+    /// The first launch boundary at or after `frame`.
+    pub(in crate::session_playback) fn scheduled_from(
+        &self,
+        quantization: LaunchQuantization,
+        frame: u64,
+    ) -> Result<(u64, BeatTime), SessionPlaybackError> {
         quantization
             .scheduled_at(
                 &self.timing_view(),
                 self.revision.session().meter_map(),
-                self.clocks.performance_frame,
+                frame,
                 self.clocks.playing,
                 self.clocks.anchor.map(|anchor| anchor.old_beat),
             )

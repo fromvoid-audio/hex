@@ -657,6 +657,7 @@ impl SessionPlayback {
                 historical_floor: None,
                 route_historical_floors: [None; MAX_TRACKS],
                 performance_frame: 0,
+                run: 0,
                 arrangement_frame: 0,
                 arrangement_loop_pass: 0,
                 playing: false,
