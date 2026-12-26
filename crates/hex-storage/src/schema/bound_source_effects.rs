@@ -72,10 +72,12 @@ mod tests {
             NativeDeviceState::new(DeviceTypeId::from_static("test.effect"), 1, vec![8]).unwrap()
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: receiver,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: receiver,
+                    source: None,
+                },
+            ))
             .unwrap();
         editor
             .execute(Command::from(
@@ -86,10 +88,12 @@ mod tests {
             ))
             .unwrap();
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: receiver,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: receiver,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let (state, target, vst3_class) = if foreign {
             let class = [9; 16];

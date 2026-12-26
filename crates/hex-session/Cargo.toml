@@ -32,6 +32,7 @@ hex-preferences = { path = "../hex-preferences" }
 hex-tuning = { path = "../hex-tuning" }
 
 [dev-dependencies]
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
 hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
 hex-tuning = { path = "../hex-tuning" }
 serde_json = "=1.0.151"

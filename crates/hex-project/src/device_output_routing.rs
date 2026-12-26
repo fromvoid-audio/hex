@@ -263,7 +263,7 @@ mod tests {
         let device = row.instrument().unwrap().id();
         let source = row.source_id().unwrap();
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track: second,
                 source: Some(source),
             }))
@@ -275,7 +275,7 @@ mod tests {
                 destination: Some(DeviceOutputDestination::Track(second)),
             }))
             .unwrap();
-        let move_receiver = Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
+        let move_receiver = Command::from(crate::LinkedSourceEdit::SetNativeSourceReceiver {
             source,
             track: Some(second),
         });

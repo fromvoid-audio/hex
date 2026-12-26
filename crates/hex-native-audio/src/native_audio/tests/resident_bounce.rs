@@ -609,7 +609,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::from(hex_project::DeviceCommand::RenameNativeSource {
+        Command::from(hex_project::LinkedSourceEdit::RenameNativeSource {
             source: synth_source,
             name: "retained sine lead".into(),
         }),
@@ -697,7 +697,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::from(hex_project::DeviceCommand::RenameNativeSource {
+        Command::from(hex_project::LinkedSourceEdit::RenameNativeSource {
             source: sampler_source,
             name: "retained constant sampler".into(),
         }),
@@ -734,7 +734,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
+        Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
             track: contributor_track,
             source: Some(synth_source),
         }),
@@ -967,7 +967,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::from(hex_project::DeviceCommand::BindTrackSource {
+            Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(synth_source),
             }),
@@ -1012,7 +1012,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         edit(
             &mut h,
             &mut applied,
-            Command::from(hex_project::DeviceCommand::BindTrackSource {
+            Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(sampler_source),
             }),
@@ -1071,7 +1071,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     // unlinking then deleting removes the source, and Undo restores exact identity/state.
     h.service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(sampler_source),
+            hex_project::LinkedSourceEdit::RemoveNativeSource(sampler_source),
         )))
         .unwrap();
     let refused_delete = h.next();
@@ -1086,7 +1086,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     edit(
         &mut h,
         &mut applied,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
+        Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
             track: fresh_sampler_track,
             source: None,
         }),
@@ -1094,7 +1094,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     let deleted = edit(
         &mut h,
         &mut applied,
-        Command::from(hex_project::DeviceCommand::RemoveNativeSource(
+        Command::from(hex_project::LinkedSourceEdit::RemoveNativeSource(
             sampler_source,
         )),
     );

@@ -404,7 +404,7 @@ fn a_shared_instrument_sounds_the_same_after_it_moves_onto_a_group() {
         song.operator(b);
         let source = song.editor.project().track(b).unwrap().source_id();
         for track in [a, c] {
-            song.run(DeviceCommand::BindTrackSource { track, source });
+            song.run(hex_project::LinkedSourceEdit::BindTrackSource { track, source });
         }
         song.run(DeviceCommand::InsertDevice {
             track: b,

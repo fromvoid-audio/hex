@@ -3,20 +3,13 @@ use super::{InstrumentAssetOwner, InstrumentLoadDestination};
 use crate::{AssetId, DeviceId, ReturnId, TrackId};
 use std::path::PathBuf;
 
+/// Builds the shape of older projects whose tracks share an instrument without
+/// a group. Opening such a project moves the instrument to a group where that
+/// keeps the sound, so tests still need the shape. The app cannot create it:
+/// without the `linked-source-fixtures` feature this type has no values.
+#[cfg(any(test, feature = "linked-source-fixtures"))]
 #[derive(Debug, Clone)]
-pub enum DeviceCommand {
-    RecallTrackSound {
-        track: TrackId,
-        slot: crate::DeviceVariant,
-        only: Option<DeviceId>,
-    },
-    CaptureTrackSound {
-        track: TrackId,
-        slot: crate::DeviceVariant,
-        overwrite: bool,
-    },
-    /// Initialize active and A/B state as one edit through existing constructors.
-    InitializeDevice(Box<crate::DeviceInitialization>),
+pub enum LinkedSourceEdit {
     /// Register an independent, currently unassigned native source chain.
     /// Exactly one device is designated as the instrument; other devices are
     /// source-owned processing, never copied from a track implicitly.
@@ -43,6 +36,35 @@ pub enum DeviceCommand {
     },
     /// Explicit authored-state deletion. The source must be unlinked from every track.
     RemoveNativeSource(crate::SourceId),
+}
+
+#[cfg(not(any(test, feature = "linked-source-fixtures")))]
+#[derive(Debug, Clone)]
+pub enum LinkedSourceEdit {}
+
+#[cfg(any(test, feature = "linked-source-fixtures"))]
+impl From<LinkedSourceEdit> for super::Command {
+    fn from(edit: LinkedSourceEdit) -> Self {
+        DeviceCommand::LinkedSource(edit).into()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum DeviceCommand {
+    RecallTrackSound {
+        track: TrackId,
+        slot: crate::DeviceVariant,
+        only: Option<DeviceId>,
+    },
+    CaptureTrackSound {
+        track: TrackId,
+        slot: crate::DeviceVariant,
+        overwrite: bool,
+    },
+    /// Initialize active and A/B state as one edit through existing constructors.
+    InitializeDevice(Box<crate::DeviceInitialization>),
+    /// Test fixture only. The payload has no values in the app.
+    LinkedSource(LinkedSourceEdit),
     /// Insert an opaque effect state on the singleton Main bus. Preparation
     /// validates provider class before a Session history transaction commits.
     InsertMainDevice {

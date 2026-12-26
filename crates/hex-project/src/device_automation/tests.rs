@@ -830,7 +830,7 @@ fn shared_source_snapshots_keep_only_one_canonical_envelope_copy() {
         else {
             panic!("track")
         };
-        e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        e.execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: shared,
             source: Some(source),
         }))
@@ -1551,7 +1551,7 @@ fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
     let source = receiver.source_id().unwrap();
     let instrument = receiver.instrument().unwrap().id();
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track,
             source: None,
         }))
@@ -1585,7 +1585,7 @@ fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
     assert!(editor.execute(splice(effect)).is_err());
     assert_eq!(editor.project(), &unbound);
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track,
             source: Some(source),
         }))
@@ -1613,7 +1613,7 @@ fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
     assert_eq!(editor.project(), &recorded);
     editor
         .execute(Command::from(
-            crate::DeviceCommand::SetNativeSourceReceiver {
+            crate::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },

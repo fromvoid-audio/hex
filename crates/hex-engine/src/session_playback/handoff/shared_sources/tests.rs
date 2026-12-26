@@ -86,10 +86,12 @@ fn fixture_at(rate: u32) -> Fixture {
         panic!("contributor")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
@@ -317,10 +319,12 @@ fn shared_analytic_release_through_receiver_suffix(
             })
             .unwrap();
         f.editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: f.receiver,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: f.receiver,
+                    source: None,
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(prepare(f.editor.project())).unwrap();
         if contributor_effects != 0 {
@@ -588,10 +592,12 @@ fn shared_handoff_relink_does_not_chase_or_reset_either_source() {
         old.apply(SessionPlaybackCommand::Play).unwrap();
         check_pcm(&mut old, 0, 7, 1.0);
         f.editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: f.contributor,
-                source: Some(target),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: f.contributor,
+                    source: Some(target),
+                },
+            ))
             .unwrap();
         let mut next = playback(&f);
         next.try_inherit_state_from(&mut old).unwrap();
@@ -665,7 +671,7 @@ fn shared_operator_class_adoption_imports_every_contributor_before_receiver_effe
         // topology is not the identity of the sounding source kernel.
         f.editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source: f.source,
                     track: Some(f.contributor),
                 },
@@ -898,10 +904,12 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         for (track, count) in [(receiver, 2), (contributor, 45)] {
             let Created::Clip(clip) = editor
@@ -1061,7 +1069,7 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             .id();
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(contributor),
                 },
@@ -1119,7 +1127,7 @@ fn operator_mute_retains_prepared_arrangement_identity() {
         );
         editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: None,
                 },
@@ -2344,7 +2352,7 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
             .unwrap();
         f.editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source: f.source,
                     track: Some(f.contributor),
                 },
@@ -2812,10 +2820,12 @@ fn source_owned_effects(
         .unwrap();
     for track in [f.receiver, f.contributor] {
         f.editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: None,
+                },
+            ))
             .unwrap();
     }
     let ids = effects
@@ -2838,10 +2848,12 @@ fn source_owned_effects(
         .collect();
     for track in [f.receiver, f.contributor] {
         f.editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track,
-                source: Some(f.source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track,
+                    source: Some(f.source),
+                },
+            ))
             .unwrap();
     }
     (instrument, ids)
@@ -3480,10 +3492,12 @@ fn unrelated_mute_preserves_overlapping_one_shots() {
             let mut f = one_shot_fixture(36);
             if !shared {
                 f.editor
-                    .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                        track: f.contributor,
-                        source: None,
-                    }))
+                    .execute(Command::from(
+                        hex_project::LinkedSourceEdit::BindTrackSource {
+                            track: f.contributor,
+                            source: None,
+                        },
+                    ))
                     .unwrap();
             }
             let Created::Track(track) = f
@@ -3547,7 +3561,7 @@ fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs(
         );
         f.editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source: f.source,
                     track: Some(f.contributor),
                 },
@@ -3836,7 +3850,7 @@ fn shared_handoff_receiver_change_preserves_held_phase_and_single_kernel() {
         let mut old = started(&f);
         f.editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source: f.source,
                     track: Some(f.contributor),
                 },
@@ -3992,10 +4006,12 @@ fn shared_sampler_scalar_retarget_preserves_ages_and_owns_no_outgoing_kernel() {
             }
         }
         f.editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: f.contributor,
-                source: None,
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: f.contributor,
+                    source: None,
+                },
+            ))
             .unwrap();
         let mut detached = playback(&f);
         detached.try_inherit_state_from(&mut attacked).unwrap();
@@ -4039,7 +4055,7 @@ fn shared_analytic_receiver_change_preserves_every_held_phase() {
         }
         f.editor
             .execute(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source: f.source,
                     track: Some(f.contributor),
                 },
@@ -4074,7 +4090,7 @@ fn shared_handoff_unlink_and_remove_release_only_the_disconnected_contributor() 
                 .execute(if remove {
                     Command::from(hex_project::TrackCommand::RemoveTrack(f.contributor))
                 } else {
-                    Command::from(hex_project::DeviceCommand::BindTrackSource {
+                    Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
                         track: f.contributor,
                         source: None,
                     })

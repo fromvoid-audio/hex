@@ -258,10 +258,12 @@ fn edited_loop_with_a_source_effect_follows_the_running_cursor_without_allocatio
         .instrument()
         .id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ))
         .unwrap();
     let utility = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -277,10 +279,12 @@ fn edited_loop_with_a_source_effect_follows_the_running_cursor_without_allocatio
         ))
         .unwrap();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Imported { asset, .. } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
@@ -504,10 +508,12 @@ fn source_utility_matrix_callback_retarget(
         panic!("contributor")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
         let Created::Clip(clip) = editor
@@ -841,10 +847,12 @@ fn shared_source_utility_matrix_handoff_preserves_pcm_without_allocations() {
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         for (track, pitch) in [(receiver, 60), (contributor, 67)] {
             let Created::Clip(clip) = editor
@@ -1011,10 +1019,12 @@ fn first_shared_source_utility_attachment_preserves_pcm_without_callback_allocat
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         for (track, pitch) in [(receiver, 60), (contributor, 67)] {
             let Created::Clip(clip) = editor
@@ -1263,10 +1273,12 @@ fn appending_neutral_source_utility_preserves_audio_without_callback_allocations
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         for (track, pitch) in [(receiver, 60), (contributor, 67)] {
             let Created::Clip(clip) = editor
@@ -1469,10 +1481,12 @@ fn removing_utility_from_shared_chain_waits_for_stop_without_callback_allocation
                 panic!("contributor")
             };
             editor
-                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track: contributor,
-                    source: Some(source),
-                }))
+                .execute(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track: contributor,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             for (track, pitch) in [(receiver, 60), (contributor, 67)] {
                 let Created::Clip(clip) = editor

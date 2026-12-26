@@ -82,10 +82,12 @@ fn probe_source_gain_handoff(handoff: Handoff) {
         .instrument()
         .id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ))
         .unwrap();
     let Created::Device(device) = editor
         .execute(Command::from(
@@ -134,10 +136,12 @@ fn probe_source_gain_handoff(handoff: Handoff) {
         ))
         .unwrap();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

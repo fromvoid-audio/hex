@@ -37,10 +37,12 @@ fn resident_sink_opens_and_publishes_audible_retained_receiver() {
         panic!("peer")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let hex_project::Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

@@ -104,10 +104,12 @@ fn fixture(release_frames: u64) -> (hex_project::Project, [Arc<PreparedRevision>
         panic!("contributor track");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Device(main) = editor
         .execute(Command::from(

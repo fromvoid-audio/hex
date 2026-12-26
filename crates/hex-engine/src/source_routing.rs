@@ -408,10 +408,12 @@ mod tests {
                 panic!("contributor")
             };
             editor
-                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track,
-                    source: Some(source),
-                }))
+                .execute(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
         }
         *PreparedSourceRouting::prepare(editor.project())

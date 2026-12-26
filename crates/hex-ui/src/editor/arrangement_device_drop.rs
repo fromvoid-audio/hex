@@ -410,10 +410,12 @@ mod tests {
             panic!("contributor");
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Track(member) = editor
             .execute(Command::from(hex_project::TrackCommand::AddTrack {

@@ -3,7 +3,7 @@ use crate::{Editor, test_instrument_state};
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
 
 fn create(name: &str) -> Command {
-    Command::from(crate::DeviceCommand::CreateNativeSource {
+    Command::from(crate::LinkedSourceEdit::CreateNativeSource {
         name: name.into(),
         devices: vec![test_instrument_state().unwrap()],
         instrument_index: 0,
@@ -30,7 +30,7 @@ fn section_splices_update_touch_only_automation_on_a_shared_source_once() {
             panic!("track")
         };
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source),
             }))
@@ -155,7 +155,7 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
         panic!("track")
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "complete source".into(),
             devices: vec![test_instrument_state().unwrap(); 5],
             instrument_index: 1,
@@ -247,7 +247,7 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(copied.source_id())
             }))
@@ -255,7 +255,7 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
     );
     assert_eq!(editor.project().snapshot(), before);
     editor
-        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        .execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             source,
         )))
         .unwrap();
@@ -266,7 +266,7 @@ fn independent_copy_keeps_the_complete_source_unit_with_fresh_internal_identitie
         "copied inactive child state retains its media"
     );
     editor
-        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        .execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             copied.source_id(),
         )))
         .unwrap();
@@ -305,7 +305,7 @@ fn inventory_retains_identity_and_edits_across_global_history_and_track_deletion
         }))
         .unwrap();
     editor
-        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
             source: first,
             name: "Kept Name".into(),
         }))
@@ -328,7 +328,7 @@ fn inventory_retains_identity_and_edits_across_global_history_and_track_deletion
     assert_eq!(editor.project().device(device).unwrap().state(), &state);
     let kept = editor.project().native_sources().to_vec();
     editor
-        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        .execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             first,
         )))
         .unwrap();
@@ -409,7 +409,7 @@ fn source_media_including_inactive_comparison_is_kept_until_explicit_removal() {
     );
     assert_eq!(editor.project(), &before);
     editor
-        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        .execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             source,
         )))
         .unwrap();
@@ -426,23 +426,23 @@ fn invalid_chain_media_and_preparation_refusals_leave_state_and_history_intact()
     add(&mut editor, "existing");
     let before = editor.project().clone();
     for command in [
-        Command::from(crate::DeviceCommand::CreateNativeSource {
+        Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "empty".into(),
             devices: vec![],
             instrument_index: 0,
         }),
-        Command::from(crate::DeviceCommand::CreateNativeSource {
+        Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "bad index".into(),
             devices: vec![test_instrument_state().unwrap()],
             instrument_index: 1,
         }),
         create("\n"),
-        Command::from(crate::DeviceCommand::CreateNativeSource {
+        Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "too many".into(),
             devices: vec![test_instrument_state().unwrap(); MAX_SOURCE_DEVICES + 1],
             instrument_index: 0,
         }),
-        Command::from(crate::DeviceCommand::CreateNativeSource {
+        Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "missing media".into(),
             devices: vec![
                 test_instrument_state()

@@ -10,9 +10,9 @@
 //! receives its audio. Duplicating a track makes an independent source instance.
 #[cfg(test)]
 use crate::Command;
-use crate::{
-    Created, Device, DeviceCommand, DeviceId, DeviceSnapshot, Invalid, Project, SourceId, TrackId,
-};
+#[cfg(any(test, feature = "linked-source-fixtures"))]
+use crate::{Created, LinkedSourceEdit};
+use crate::{Device, DeviceId, DeviceSnapshot, Invalid, Project, SourceId, TrackId};
 use std::{ops::Deref, sync::Arc};
 
 mod unit_parent;
@@ -426,6 +426,21 @@ impl Project {
     ) -> Result<(), Invalid> {
         self.set_source_receiver(source, track)
     }
+    /// Remove a retained source once no track plays it.
+    pub(crate) fn discard_unplayed_source(&mut self, source: SourceId) -> Result<(), Invalid> {
+        if self.source_contributors(source).next().is_some() {
+            return Err(Invalid(
+                "native source is still assigned to a track · unlink it first",
+            ));
+        }
+        let index = self
+            .native_sources
+            .iter()
+            .position(|s| s.id() == source)
+            .ok_or(Invalid("native source no longer exists"))?;
+        self.native_sources.remove(index);
+        Ok(())
+    }
     pub(crate) fn validate_source_bindings(&self) -> Result<(), Invalid> {
         for track in self.tracks() {
             if track.retained_source_path() && !track.receives_source_audio() {
@@ -572,9 +587,10 @@ impl Project {
     }
 }
 
-pub(crate) fn apply(project: &mut Project, command: DeviceCommand) -> Result<Created, Invalid> {
-    match command {
-        DeviceCommand::CreateNativeSource {
+#[cfg(any(test, feature = "linked-source-fixtures"))]
+pub(crate) fn apply(project: &mut Project, edit: LinkedSourceEdit) -> Result<Created, Invalid> {
+    match edit {
+        LinkedSourceEdit::CreateNativeSource {
             name,
             devices,
             instrument_index,
@@ -621,7 +637,7 @@ pub(crate) fn apply(project: &mut Project, command: DeviceCommand) -> Result<Cre
             )?);
             Ok(Created::NativeSource(id))
         }
-        DeviceCommand::RenameNativeSource { source, name } => {
+        LinkedSourceEdit::RenameNativeSource { source, name } => {
             crate::edit::name_valid(&name)?;
             project.edit_native_source(source, |definition| {
                 definition.name = name;
@@ -629,33 +645,18 @@ pub(crate) fn apply(project: &mut Project, command: DeviceCommand) -> Result<Cre
             })?;
             Ok(Created::None)
         }
-        DeviceCommand::BindTrackSource { track, source } => {
+        LinkedSourceEdit::BindTrackSource { track, source } => {
             project.bind_track_source(track, source)?;
             Ok(Created::None)
         }
-        DeviceCommand::SetNativeSourceReceiver { source, track } => {
+        LinkedSourceEdit::SetNativeSourceReceiver { source, track } => {
             project.set_native_source_receiver(source, track)?;
             Ok(Created::None)
         }
-        DeviceCommand::RemoveNativeSource(source) => {
-            if project
-                .tracks()
-                .iter()
-                .any(|t| t.source_id() == Some(source))
-            {
-                return Err(Invalid(
-                    "native source is still assigned to a track · unlink it first",
-                ));
-            }
-            let index = project
-                .native_sources
-                .iter()
-                .position(|s| s.id() == source)
-                .ok_or(Invalid("native source no longer exists"))?;
-            project.native_sources.remove(index);
+        LinkedSourceEdit::RemoveNativeSource(source) => {
+            project.discard_unplayed_source(source)?;
             Ok(Created::None)
         }
-        _ => Err(Invalid("unsupported native source command")),
     }
 }
 

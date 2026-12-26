@@ -180,14 +180,14 @@ fn a_removed_instrument_leaves_every_linked_track_and_its_unlinked_source() {
     let second = track(&mut editor, "second");
     run(
         &mut editor,
-        DeviceCommand::BindTrackSource {
+        hex_project::LinkedSourceEdit::BindTrackSource {
             track: second,
             source,
         },
     );
     run(
         &mut editor,
-        DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "spare".into(),
             devices: vec![removed()],
             instrument_index: 0,

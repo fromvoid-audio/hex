@@ -3481,10 +3481,12 @@ fn compensated_mutable_source_applies_live_input_with_and_without_shared_contrib
                 panic!("contributor")
             };
             editor
-                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track: contributor,
-                    source: Some(source),
-                }))
+                .execute(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track: contributor,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             contributor
         } else {

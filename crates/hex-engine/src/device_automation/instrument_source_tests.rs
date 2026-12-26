@@ -103,10 +103,12 @@ fn admitted_effects_preserve_instrument_lanes_and_unbinding_leaves_them_dormant(
         .automation()
         .to_vec();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ))
         .unwrap();
     editor
         .execute(Command::from(
@@ -119,10 +121,12 @@ fn admitted_effects_preserve_instrument_lanes_and_unbinding_leaves_them_dormant(
         ))
         .unwrap();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     assert!(crate::project_device_automation_target_supported(
         editor.project(),
@@ -134,7 +138,7 @@ fn admitted_effects_preserve_instrument_lanes_and_unbinding_leaves_them_dormant(
 
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },
@@ -171,7 +175,7 @@ fn instrument_automation_does_not_admit_an_unsupported_source_chain() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::NativeSource(source) = editor
             .execute(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: "unsupported source".into(),
                     devices,
                     instrument_index,
@@ -190,10 +194,12 @@ fn instrument_automation_does_not_admit_an_unsupported_source_chain() {
             panic!("receiver");
         };
         let before = editor.project().clone();
-        let binding = editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }));
+        let binding = editor.execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ));
         if instrument_index != 0 {
             assert_eq!(
                 binding.unwrap_err().0,

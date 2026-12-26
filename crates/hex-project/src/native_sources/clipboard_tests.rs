@@ -47,7 +47,7 @@ fn all_source_member_media_is_checked_before_pasting_a_frozen_unit() {
             .unwrap()
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::test_instrument_state().unwrap(), child_state(active)],
             instrument_index: 0,

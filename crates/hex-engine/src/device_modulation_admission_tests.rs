@@ -570,7 +570,7 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
     };
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![
                     hex_project::test_instrument_state().unwrap(),
@@ -639,10 +639,12 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
         device
     ));
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     assert!(eligible(&editor, device));
     assert!(crate::project_source_utility_mute_edit_supported(

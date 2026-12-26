@@ -108,7 +108,7 @@ fn shared_source_opens_on_a_group_and_leaves_the_original_file_alone() {
     };
     editor
         .execute(hex_project::Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track: peer,
                 source: Some(source),
             },

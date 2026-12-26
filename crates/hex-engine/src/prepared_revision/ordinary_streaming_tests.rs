@@ -207,10 +207,12 @@ fn fenced_retained_restart_preview_matches_committed_stream_demand() {
         panic!("peer")
     };
     f.editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let original = f.editor.project().clone();
     let mut snapshot = original.snapshot();

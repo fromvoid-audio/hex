@@ -127,7 +127,7 @@ fn automated_fixture() -> (Editor, TrackId, TrackId, ReturnId, DeviceId, DeviceI
     };
     // Add a NativeSource instrument and bind it to track_a.
     let Created::NativeSource(source_id) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "synth".into(),
             devices: vec![synth_state()],
             instrument_index: 0,
@@ -137,7 +137,7 @@ fn automated_fixture() -> (Editor, TrackId, TrackId, ReturnId, DeviceId, DeviceI
         panic!("expected native source");
     };
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track: track_a,
             source: Some(source_id),
         }))

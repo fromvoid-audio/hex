@@ -38,6 +38,7 @@ qos-threads = "=0.1.3"
 rustix = { version = "=1.1.5", features = ["time"] }
 
 [dev-dependencies]
+hex-project = { path = "../hex-project", features = ["linked-source-fixtures"] }
 hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
 hex-plugin-host = { path = "../hex-plugin-host", features = ["test-support"] }
 # Real provider/pair allocation probes only; no production device dependency.
@@ -45,7 +46,6 @@ hex-devices = { path = "../hex-devices" }
 hex-device-packages = { path = "../hex-device-packages" }
 hex-tuning = { path = "../hex-tuning" }
 hex-media = { path = "../hex-media" }
-hex-project = { path = "../hex-project" }
 # Actual completed automation files in native readiness/allocation tests only.
 hex-storage = { path = "../hex-storage" }
 hex-lattice = { path = "../hex-lattice", features = ["conformance"] }

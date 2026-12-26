@@ -976,10 +976,12 @@ mod tests {
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let mut receiver_clip = None;
         for (track, pitch) in [(receiver, 60), (contributor, 67)] {
@@ -1146,10 +1148,12 @@ mod tests {
             panic!("contributor")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Scene(scene) = editor
             .execute(Command::from(hex_project::ClipCommand::AddScene {

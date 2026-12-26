@@ -174,7 +174,7 @@ mod tests {
             session
                 .editor
                 .execute(Command::from(
-                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                         source,
                         track: receiver,
                     },

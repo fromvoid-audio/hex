@@ -6,7 +6,7 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
     let mut sources = Vec::new();
     for count in [2, 1] {
         let Created::NativeSource(source) = editor
-            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![crate::test_instrument_state().unwrap(); count],
                 instrument_index: 0,
@@ -32,13 +32,13 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
         panic!("track")
     };
     editor
-        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
             track,
             source: Some(sources[1].0),
         }))
         .unwrap();
     editor
-        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
             source: sources[0].0,
             name: "temporary".into(),
         }))
@@ -85,7 +85,7 @@ fn source_reorder_checks_typed_owner_and_keeps_bound_noops_harmless() {
 fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
     let mut setup = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::NativeSource(source) = setup
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::test_instrument_state().unwrap(); 6],
             instrument_index: 2,
@@ -154,7 +154,7 @@ fn source_unit_moves_keep_complete_subtrees_instrument_identity_and_history() {
     }
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
             source,
             name: "temporary".into(),
         }))
