@@ -2091,7 +2091,7 @@ fn apply_before_recording(
     cx: &mut gpui::TestAppContext,
     request: impl FnOnce(u64, &hex_project::Track, u64) -> hex_session::service::Request,
 ) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = crate::test_wait::hang_deadline();
     let revision = fixture.editor.update(cx, |view, _| {
         let state = view.state.as_ref().unwrap();
         let (track, revision) = (&state.project.tracks()[0], state.revision);
@@ -2158,7 +2158,7 @@ fn move_sampler_gain(
         assert!(view.sampler_parameter_pending(), "{:?}", view.error);
         view.finish_sampler_drag();
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = crate::test_wait::hang_deadline();
     while editor.read_with(cx, |view, _| view.device_control_pending()) {
         assert!(
             std::time::Instant::now() < deadline,
@@ -2227,7 +2227,7 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool, moved: M
             assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
         });
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = crate::test_wait::hang_deadline();
     let sink = if hardware {
         // Simulate one acknowledged connection. Keep its original sink for the
         // entire take so a disconnect/reconnect cannot hide lost note events.
