@@ -10,6 +10,7 @@ pub enum DeviceStyleRole {
     Layout,
     Display,
     Readout,
+    GraphValue,
     ErrorDisplay,
 }
 
@@ -58,11 +59,17 @@ pub fn device_style(theme: impl ThemeSource, role: DeviceStyleRole) -> ControlSt
             style.rail = theme.color(PaletteRole::Background);
             style.border = surface;
         }
-        DeviceStyleRole::Display | DeviceStyleRole::Readout | DeviceStyleRole::ErrorDisplay => {
+        DeviceStyleRole::Display
+        | DeviceStyleRole::Readout
+        | DeviceStyleRole::GraphValue
+        | DeviceStyleRole::ErrorDisplay => {
             style.background = display;
             style.rail = theme.color(PaletteRole::Border);
             style.text = readable_text(display, text);
-            if role == DeviceStyleRole::Readout {
+            if role == DeviceStyleRole::GraphValue {
+                // In-plot controls leave the accent to the moving signal.
+                style.border = display;
+            } else if role == DeviceStyleRole::Readout {
                 style.text = readable_text(display, style.accent);
             } else if role == DeviceStyleRole::ErrorDisplay {
                 style.text = readable_text(display, theme.color(PaletteRole::Error));
@@ -128,6 +135,9 @@ mod tests {
             assert_eq!(dial.accent, theme.color(PaletteRole::WarmAccent));
             assert!(super::super::contrast_ratio(dial.background, dial.text) >= 4.5);
             let display = device_style(theme, DeviceStyleRole::Display);
+            let graph = device_style(theme, DeviceStyleRole::GraphValue);
+            assert_eq!(graph.border, display.background);
+            assert_eq!(graph.text, display.text);
             let readout = device_style(theme, DeviceStyleRole::Readout);
             let error = device_style(theme, DeviceStyleRole::ErrorDisplay);
             assert!(super::super::contrast_ratio(error.background, error.text) >= 4.5);

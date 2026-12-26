@@ -58,7 +58,9 @@ pub(super) fn create_parameter_control(
                 ControlPresentation::GraphicDial => NumericControlPresentation::GraphicDial,
                 ControlPresentation::CompactDial => NumericControlPresentation::CompactDial,
                 ControlPresentation::MicroDial => NumericControlPresentation::MicroDial,
-                ControlPresentation::InlineValue => NumericControlPresentation::InlineValue,
+                ControlPresentation::InlineValue | ControlPresentation::GraphValue => {
+                    NumericControlPresentation::InlineValue
+                }
                 ControlPresentation::MeterFader => NumericControlPresentation::MeterFader,
                 ControlPresentation::FilledSlider => NumericControlPresentation::FilledSlider,
                 ControlPresentation::FilledVerticalSlider => {

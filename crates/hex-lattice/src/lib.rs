@@ -80,8 +80,8 @@ use hex_lattice_contract::{DeviceContractError, DeviceTypeId, MAX_NATIVE_DEVICE_
 use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState};
 pub use hex_tuning::{TuningTable, Waveform as TuningWaveform};
 pub use meter::{
-    BlockRenderWork, DeviceMeter, DevicePeaks, DynamicsMeter, PLAYHEAD_SLOTS, RenderWorkMeter,
-    RenderWorkSample, insert_playhead_youngest,
+    BandReading, BlockRenderWork, DeviceMeter, DevicePeaks, DynamicsMeter, PLAYHEAD_SLOTS,
+    RenderWorkMeter, RenderWorkSample, insert_playhead_youngest,
 };
 pub use modulation::{
     ForeignModulationRoute, ForeignTargetModulationRoute, HostGainModulationRoute,
