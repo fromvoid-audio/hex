@@ -426,7 +426,7 @@ impl SessionStructureConstruction {
                 follow: cell
                     .content()
                     .clip_id()
-                    .and_then(|clip| clip_follows.get(&clip).copied()),
+                    .and_then(|clip| clip_follows.get(&clip).cloned()),
                 audio,
                 midi: match cell.content() {
                     SessionCellContent::Midi(clip) => Some(clip.id()),
