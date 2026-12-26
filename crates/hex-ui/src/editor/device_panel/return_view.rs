@@ -267,7 +267,7 @@ pub(super) fn render_return_effect(
         device,
         cx,
         device_view.is_ok()
-            && super::peak_panel::supports(device.state().type_id())
+            && super::peak_panel::shows_history(device.state().type_id())
             && !view.device_panel.collapsed.contains(&device.id()),
     );
     let rendered = match &device_view {
