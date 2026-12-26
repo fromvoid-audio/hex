@@ -1,5 +1,6 @@
 //! An overlap buffer for centered live measurements and a sliding reference cache.
 use super::analysis::{Analyzer, Column, Frame};
+use std::time::Instant;
 
 pub(super) struct Stream {
     pub analyzer: Analyzer,
@@ -43,6 +44,61 @@ impl Stream {
     }
 }
 
+/// Presentation time in analysis hops. A background picture can be several
+/// whole hops behind the stream, even after the history has reached capacity.
+#[derive(Default)]
+pub(super) struct Scroll {
+    pub end: u64,
+    phase: f32,
+    limit: f32,
+    motion: Option<(Instant, f32)>,
+}
+
+impl Scroll {
+    const HOPS_PER_SECOND: f32 = 50.;
+    // Cover a late refresh, but never run more than 40 ms ahead of the audio.
+    const MAX_LEAD: f32 = 2.;
+
+    fn phase_at(&self, now: Instant) -> f32 {
+        let Some((at, speed)) = self.motion else {
+            return self.phase;
+        };
+        let elapsed = now.saturating_duration_since(at).as_secs_f32();
+        (self.phase + elapsed * speed).min(self.limit)
+    }
+
+    pub fn advance(&mut self, added: usize, phase: f32, at: Instant) {
+        self.end += added as u64;
+        // Bring the previous display position into the new column coordinates.
+        // Correct small packet timing errors through speed, never a backward step.
+        let predicted = self.phase_at(at) - added as f32;
+        let error = phase - predicted;
+        self.limit = phase + Self::MAX_LEAD;
+        let speed = if self.motion.is_some() && error < Self::MAX_LEAD {
+            self.phase = predicted;
+            // Correct over 100 ms, limited to a 10% change in scroll speed.
+            Self::HOPS_PER_SECOND + (error * 10.).clamp(-5., 5.)
+        } else {
+            self.phase = phase;
+            Self::HOPS_PER_SECOND
+        };
+        self.motion = Some((at, speed));
+    }
+
+    pub fn pause(&mut self, now: Instant) {
+        self.phase = self.phase_at(now);
+        self.motion = None;
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        self.motion.is_some() && self.phase_at(now) < self.limit
+    }
+
+    pub fn offset(&self, picture_end: u64, now: Instant) -> f32 {
+        self.end.saturating_sub(picture_end) as f32 + self.phase_at(now)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Excerpt {
     pub start: usize,
@@ -81,6 +137,67 @@ impl Excerpt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn delayed_picture_keeps_scrolling_across_hops_and_swaps_without_a_jump() {
+        let mut scroll = Scroll::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        scroll.advance(510, 0.75, start);
+        let old = scroll.end;
+        assert_eq!(scroll.offset(old, start), 0.75);
+        scroll.advance(1, 0.25, at(10));
+        assert_eq!(scroll.offset(old, at(10)), 1.25);
+        let next = scroll.end;
+        scroll.advance(2, 0., at(45));
+        for ms in [45, 50, 60] {
+            let previous = scroll.offset(old, at(ms));
+            assert!((previous - (0.75 + ms as f32 / 20.)).abs() < 0.0001);
+            assert_eq!(previous, 1. + scroll.offset(next, at(ms)));
+            assert_eq!(previous, 3. + scroll.offset(scroll.end, at(ms)));
+        }
+    }
+
+    #[test]
+    fn uneven_packets_change_speed_gently_and_a_pause_or_stall_stops_motion() {
+        let mut scroll = Scroll::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        scroll.advance(2, 0., start);
+        let image = scroll.end;
+        let mut last = 0.;
+        for ms in 1..=60 {
+            match ms {
+                14 => scroll.advance(1, 0., at(ms)),
+                44 => scroll.advance(1, 0., at(ms)),
+                _ => {}
+            }
+            let current = scroll.offset(image, at(ms));
+            assert!((0.044..=0.056).contains(&(current - last)));
+            last = current;
+        }
+        assert!(scroll.animating(at(60)));
+        assert!(!scroll.animating(at(90)));
+        assert_eq!(scroll.offset(image, at(90)), scroll.offset(image, at(500)));
+        scroll.pause(at(60));
+        assert!(!scroll.animating(at(61)));
+        assert_eq!(scroll.offset(image, at(500)), last);
+    }
+
+    #[test]
+    fn late_partial_packets_cannot_run_the_display_ahead_of_the_music() {
+        let mut scroll = Scroll::default();
+        let start = Instant::now();
+        scroll.advance(2, 0., start);
+        for i in 1..=4 {
+            let now = start + Duration::from_millis(i * 50);
+            let phase = i as f32 * 0.1;
+            scroll.advance(0, phase, now);
+            assert!(scroll.offset(scroll.end, now) <= phase + 2.);
+        }
+    }
+
     #[test]
     fn rolling_pcm_equals_the_same_file_window_across_variable_packet_sizes_and_gaps() {
         let mut stream = Stream::new(44_100);
