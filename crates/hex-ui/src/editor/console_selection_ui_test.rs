@@ -401,15 +401,11 @@ fn a_group_cell_launches_the_scene_inside_the_group(cx: &mut TestAppContext) {
             Some((group, scenes[0])),
             "the group's cell is selected"
         );
-        let project = &view.state.as_ref().unwrap().project;
-        let launch = |group| hex_engine::SessionPlaybackCommand::LaunchGroupScene {
-            scene: scenes[0],
-            group,
-            quantization: hex_engine::LaunchQuantization::Immediate,
-            note_chase: hex_engine::NoteChase::On,
-        };
-        let matches = super::session_grid::action_matches_project;
-        assert!(matches(Some(project), launch(group)));
-        assert!(!matches(Some(project), launch(tracks[0])));
+        // Without an output the launch is refused, and only when it is sent.
+        let error = view.error.as_ref().map(ToString::to_string);
+        assert_eq!(
+            error.as_deref(),
+            Some("session playback requires an audio output")
+        );
     });
 }

@@ -227,6 +227,13 @@ mod tests {
             12,
             Some(13)
         ));
+        let not_a_group = SessionPlaybackCommand::LaunchGroupScene {
+            scene,
+            group: track,
+            quantization: LaunchQuantization::Immediate,
+            note_chase: hex_engine::NoteChase::On,
+        };
+        assert!(!action_matches_project(Some(editor.project()), not_a_group));
         editor
             .execute(Command::from(hex_project::ClipCommand::RemoveScene(scene)))
             .unwrap();
@@ -584,6 +591,12 @@ mod tests {
                 quantization: LaunchQuantization::Immediate,
                 note_chase: hex_engine::NoteChase::Off,
             },
+            SessionPlaybackCommand::LaunchGroupScene {
+                scene,
+                group: track,
+                quantization: LaunchQuantization::Immediate,
+                note_chase: hex_engine::NoteChase::Off,
+            },
             SessionPlaybackCommand::StopTrack {
                 track,
                 quantization: LaunchQuantization::Immediate,
@@ -613,6 +626,17 @@ mod tests {
                         scene, note_chase, ..
                     } => SessionPlaybackCommand::LaunchSceneWithNoteChase {
                         scene,
+                        quantization,
+                        note_chase,
+                    },
+                    SessionPlaybackCommand::LaunchGroupScene {
+                        scene,
+                        group,
+                        note_chase,
+                        ..
+                    } => SessionPlaybackCommand::LaunchGroupScene {
+                        scene,
+                        group,
                         quantization,
                         note_chase,
                     },
