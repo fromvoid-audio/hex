@@ -1120,9 +1120,10 @@ fn an_older_project_with_a_removed_device_opens_without_it_and_keeps_its_file() 
         }))
         .unwrap();
     let files = Files::new();
-    let path = files.0.join("older.hex");
+    let path = files.0.join("older_b1.hex");
     let original = hex_storage::encode(editor.project()).unwrap();
     fs::write(&path, &original).unwrap();
+    hex_storage::project_name::record_build_start(&path, std::time::SystemTime::now());
     let service = Service::new(48_000, 32, 0).unwrap();
     next(&service);
 
@@ -1139,6 +1140,79 @@ fn an_older_project_with_a_removed_device_opens_without_it_and_keeps_its_file() 
     let tracks = crate::service::saved_track::saved_project_tracks(path.clone()).unwrap();
     assert_eq!(tracks.len(), 1);
     assert_eq!(fs::read(&path).unwrap(), original);
+
+    let edit = request(
+        &service,
+        Request::Edit(TrackCommand::Gain { track, gain: 0.75 }.into()),
+    );
+    assert!(edit.error.is_none());
+    for save in [
+        Request::SaveVersion(BuildTarget {
+            chosen: None,
+            include_bpm: false,
+        }),
+        Request::SaveCurrent,
+    ] {
+        let refused = request(&service, save);
+        assert!(refused.save_complete && refused.save_confirmation_required);
+        assert!(refused.error.as_deref().unwrap().contains("removed"));
+        assert!(refused.state.unsaved);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+    assert!(opened.document_format_upgrade_required);
+
+    let copy = files.0.join("copy.hex");
+    let saved = request(&service, Request::SaveNew(copy.clone()));
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    assert!(!saved.document_format_upgrade_required);
+    assert!(request(&service, Request::SaveCurrent).error.is_none());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(
+        hex_storage::load(&copy)
+            .unwrap()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+
+    let reopened = request(&service, Request::Open(path.clone()));
+    assert!(reopened.document_format_upgrade_required);
+    let overwrite = |project_generation| Request::SaveCurrentWithFormatUpgrade {
+        project_generation,
+        path: path.clone(),
+    };
+    let generation = |event: &Event| {
+        event
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .context()
+            .project_generation
+    };
+    assert!(
+        request(&service, overwrite(generation(&opened)))
+            .error
+            .is_some()
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let saved = request(&service, overwrite(generation(&reopened)));
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    assert!(!saved.document_format_upgrade_required);
+    assert!(
+        hex_storage::load(&path)
+            .unwrap()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+    assert_eq!(
+        hex_storage::load_recovery(&path).unwrap().project,
+        *editor.project()
+    );
+    assert!(request(&service, Request::SaveCurrent).error.is_none());
 }
 
 #[test]
