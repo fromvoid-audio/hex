@@ -127,11 +127,11 @@ pub use frame::{
 };
 pub use numeric::{NumericError, NumericScale, NumericSpec};
 pub use numeric_control::{
-    COMPACT_DIAL_HEIGHT, COMPACT_DIAL_WIDTH, INLINE_VALUE_HEIGHT, INLINE_VALUE_WIDTH,
-    MIXER_FADER_WIDTH, NumericControl, NumericControlConfig, NumericControlEvent,
-    NumericControlFinalValue, NumericControlKind, NumericControlPresentation, NumericEditState,
-    NumericEscape, NumericEventPhase, NumericGestureId, NumericTextRequest, NumericTextRequestId,
-    bind_numeric_control_keys,
+    COMPACT_DIAL_HEIGHT, COMPACT_DIAL_WIDTH, GRAPHIC_DIAL_DIAMETER, GRAPHIC_DIAL_HEIGHT,
+    GRAPHIC_DIAL_WIDTH, INLINE_VALUE_HEIGHT, INLINE_VALUE_WIDTH, MIXER_FADER_WIDTH, NumericControl,
+    NumericControlConfig, NumericControlEvent, NumericControlFinalValue, NumericControlKind,
+    NumericControlPresentation, NumericEditState, NumericEscape, NumericEventPhase,
+    NumericGestureId, NumericTextRequest, NumericTextRequestId, bind_numeric_control_keys,
 };
 pub use response_graph::{
     ResponseGraph, ResponseGraphAnalyzerStyle, ResponseGraphAxes, ResponseGraphAxisConstraint,

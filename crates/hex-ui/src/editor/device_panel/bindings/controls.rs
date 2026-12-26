@@ -55,6 +55,7 @@ pub(super) fn create_parameter_control(
                 spec = codec.apply(spec);
             }
             let appearance = match presentation {
+                ControlPresentation::GraphicDial => NumericControlPresentation::GraphicDial,
                 ControlPresentation::CompactDial | ControlPresentation::CenteredCompactDial => {
                     NumericControlPresentation::CompactDial
                 }
@@ -89,7 +90,10 @@ pub(super) fn create_parameter_control(
                     )
                 ) {
                     DialLayout::Pan
-                } else if presentation == ControlPresentation::CenteredCompactDial {
+                } else if matches!(
+                    presentation,
+                    ControlPresentation::CenteredCompactDial | ControlPresentation::GraphicDial
+                ) {
                     DialLayout::BottomGap
                 } else {
                     DialLayout::ReadoutGap
