@@ -16,8 +16,9 @@ use hex_project::DeviceId;
 const STAGE: f32 = 164.;
 const SHARED: f32 = 264.;
 const GAP: f32 = 4.;
-pub(super) const FRAME_WIDTH: f32 =
-    SHARED + 3. * (STAGE + GAP) + 2. * hex_widgets::DEVICE_BODY_INSET;
+pub(super) const FRAME_WIDTH: f32 = SHARED
+    + 3. * (STAGE + GAP)
+    + 2. * (hex_widgets::DEVICE_BODY_INSET + hex_widgets::DEVICE_FRAME_BORDER_WIDTH);
 
 pub(super) fn render_body(
     view: &mut EditorView,

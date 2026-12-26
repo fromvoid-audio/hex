@@ -31,7 +31,7 @@ fn kiln_fields_preserve_units_signed_fill_and_undo(cx: &mut TestAppContext) {
             let slider = bounds("slider");
             let fill = bounds("bar-fill");
             assert_eq!(fill.right(), slider.center().x);
-            // The inner field can be an odd number of half-pixels at 1×.
+            // The quarter point can round to a neighboring pixel at 1×.
             assert!((fill.size.width - slider.size.width * 0.25).abs() < px(1.));
         }
         editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
@@ -142,7 +142,20 @@ fn kiln_all_controls_fit_on_track_and_return_cards(cx: &mut TestAppContext) {
                     format!("device-{}-parameter-{parameter}", id.value()).into_boxed_str(),
                 ))
                 .expect("shared control");
-            assert!(control.size.width >= px(46.) && control.size.height >= px(14.));
+            // Compact selectors have a 12 px face in a 14 px layout slot.
+            // Numeric fields keep their full 18 px drag target.
+            let (width, height) = match parameter {
+                1 | 2 | 13..=15 | 23..=25 | 33..=35 => (64., 12.),
+                16 | 26 | 36 => (
+                    hex_widgets::COMPACT_DIAL_WIDTH,
+                    hex_widgets::COMPACT_DIAL_HEIGHT,
+                ),
+                _ => (60., 18.),
+            };
+            assert!(
+                control.size.width >= px(width) && control.size.height >= px(height),
+                "undersized parameter {parameter}: {control:?}"
+            );
             occupied.push(control);
         }
         for (i, a) in occupied.iter().enumerate() {
