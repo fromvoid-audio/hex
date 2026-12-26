@@ -166,6 +166,7 @@ impl Project {
                         alternative_origin: None,
                         follow_action: Default::default(),
                         lead_in: None,
+                        recall: Default::default(),
                     });
                     id
                 };
