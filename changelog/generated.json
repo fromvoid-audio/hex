@@ -52,11 +52,11 @@
         "base": "59782abc8b53610b5baac2e291f3c6bd1a9b9ee7",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "d14de3c16e7b0807041bad48397ca55a48a9e9ce74c80f241e5989f411bd9224",
+        "section_sha256": "a5bec588486802a151376eab97c0ec90cc53160151d2a6cda12683e7d7d0d03c",
         "source": "d6258943b351c550c3bf2216f1136d8171866d82",
         "version": "0.1.1"
       },
-      "input_sha256": "209b411e8359c34660176f45849021a2b807d7c7bfc04d1f1a4423d5483a300f",
+      "input_sha256": "62e755748ebbe293eae78f45af6797de83649223a168b43a90696308e974876a",
       "result": {
         "entries": [
           {
@@ -89,7 +89,7 @@
           },
           {
             "category": "features",
-            "text": "6 new native audio effects: shifter (pitch/frequency/ring-mod shifter with delay, lfo, and envelope follower), eq three (linkwitz-riley 3-band dj isolator), channel eq (3-band musical channel strip), redux (sample-rate reducer and bitcrusher), erosion (audio-rate phase-modulation degradation)."
+            "text": "6 new native audio effects: shifter (pitch/frequency/ring-mod shifter with delay, lfo, and envelope follower), eq three (linkwitz-riley 3-band dj isolator), channel eq (3-band musical channel strip), crush (sample-rate reducer and bitcrusher), fray (noise or sine modulation of a short delay)."
           },
           {
             "category": "features",
