@@ -1,11 +1,12 @@
 //! Orthographic projection and depth-tested rendering into a native image.
-use super::geometry::{ROWS, Surface, depth, frequency};
+use super::geometry::{ROWS, Surface};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Camera {
     pub yaw: f32,
     pub pitch: f32,
     pub zoom: f32,
+    pub pan: [f32; 2],
 }
 
 impl Default for Camera {
@@ -14,7 +15,29 @@ impl Default for Camera {
             yaw: -0.22,
             pitch: 0.92,
             zoom: 1.0,
+            pan: [0.; 2],
         }
+    }
+}
+
+impl Camera {
+    const ORIGIN: [f32; 2] = [0.5, 0.60];
+
+    pub fn zoom_at(self, anchor: [f32; 2], zoom: f32) -> Self {
+        if !zoom.is_finite() || zoom <= 0. || !anchor.iter().all(|v| v.is_finite()) {
+            return self;
+        }
+
+        let ratio = zoom / self.zoom;
+        let delta =
+            std::array::from_fn(|i| (anchor[i] - Self::ORIGIN[i] - self.pan[i]) * (1. - ratio));
+        Self { zoom, ..self }.translated(delta)
+    }
+
+    pub fn translated(self, delta: [f32; 2]) -> Self {
+        let limit = 0.36 * self.zoom;
+        let pan = std::array::from_fn(|i| (self.pan[i] + delta[i]).clamp(-limit, limit));
+        Self { pan, ..self }
     }
 }
 
@@ -33,7 +56,10 @@ impl Projection {
         let extent = (6.25 * sin.abs() + 2.65 * cos.abs()) * sp;
         let scale = (width as f32 / 7.9).min(height as f32 / 4.7_f32.max(extent * 1.3 + 0.7 * cp));
         Self {
-            origin: [width as f32 * 0.5, height as f32 * 0.60],
+            origin: [
+                (Camera::ORIGIN[0] + camera.pan[0]) * width as f32,
+                (Camera::ORIGIN[1] + camera.pan[1]) * height as f32,
+            ],
             scale: scale * camera.zoom,
             yaw: (sin, cos),
             pitch: (sp, cp),
@@ -71,6 +97,16 @@ const PALETTE: [[u8; 3]; 6] = [
     [215, 140, 218],
 ];
 
+// A short, symmetric contrast filter brings out separate hits and the
+// space between them. It changes illumination only, never z or picking.
+fn shade(z: f32, dx: f32, dy: f32, body: f32) -> (f32, f32) {
+    let relief = (z - body) / (0.10 + z + body);
+    let base = 0.49 + 0.39 * z;
+    let light = (base - 1.5 * dx + 1.4 * dy + 0.62 * relief).clamp(0.21, 1.1);
+    let gleam = (relief * 1.2 + (dy - dx) - 0.22).clamp(0., 0.38);
+    (light, gleam)
+}
+
 impl Raster {
     pub fn draw(
         camera: Camera,
@@ -91,7 +127,7 @@ impl Raster {
         let mut last_z = None;
         let n = surface.columns.len().min(count);
         let colors: [_; ROWS] = std::array::from_fn(|j| {
-            let hz = frequency(j as f32 / ROWS as f32 * depth(surface.mapping.upper));
+            let hz = surface.mapping.frequency(j as f32 / ROWS as f32);
             PALETTE[[80., 300., 1000., 3000., 8000.].partition_point(|edge| *edge <= hz)]
         });
         for (i, slice) in surface
@@ -105,13 +141,25 @@ impl Raster {
                 std::array::from_fn(|j| projection.project(x, j as f32 / ROWS as f32, slice.z[j]));
             if let Some(old) = last_z {
                 let old: &[f32; ROWS + 1] = old;
+                // Each face is centered between two 20 ms samples. Compare it
+                // with observations 70 ms either side, within the visible span.
+                let index = surface.columns.len() - n + i;
+                let ahead = &surface.columns[(index + 3).min(surface.columns.len() - 1)].z;
+                let behind =
+                    &surface.columns[index.saturating_sub(4).max(surface.columns.len() - n)].z;
                 for j in 0..ROWS {
                     let [p, q, r, s] = [previous[j], points[j], points[j + 1], previous[j + 1]];
-                    let dx = slice.z[j] - old[j];
-                    let dy = old[j + 1] - old[j];
+
+                    let dx = (slice.z[j] - old[j] + slice.z[j + 1] - old[j + 1]) * 0.5;
+                    let dy = (slice.z[j + 1] - slice.z[j] + old[j + 1] - old[j]) * 0.5;
                     let z = (old[j] + old[j + 1] + slice.z[j] + slice.z[j + 1]) * 0.25;
-                    let light = (0.63 - 1.6 * dx + 1.25 * dy + 0.29 * z).clamp(0.34, 1.12);
-                    let [red, green, blue] = colors[j].map(|c| (c as f32 * light).round() as u8);
+
+                    let body = (behind[j] + ahead[j] + behind[j + 1] + ahead[j + 1]) * 0.25;
+                    let (light, gleam) = shade(z, dx, dy, body);
+                    let [red, green, blue] = colors[j].map(|c| {
+                        let value = c as f32 * light;
+                        (value + (255. - value) * gleam).round() as u8
+                    });
                     let bgra = [blue, green, red, 255];
                     raster.triangle(p, q, r, bgra);
                     raster.triangle(p, r, s, bgra);
@@ -206,5 +254,30 @@ mod tests {
             assert_eq!(db, -25. - (column % 8) as f32);
             assert_ne!(left.pixels[4 * (h / 2 * w + w / 2) + 3], 0);
         }
+    }
+    #[test]
+    fn wheel_zoom_keeps_the_projection_under_the_cursor() {
+        let start = Camera::default();
+        let p = Projection::new(start, 960, 480);
+        let point = p.project(0.65, 0.29, 0.46);
+        let anchor = [point[0] / 960., point[1] / 480.];
+        let closer = start.zoom_at(anchor, 1.52);
+        let after = Projection::new(closer, 960, 480).project(0.65, 0.29, 0.46);
+        assert!(closer.zoom > 1.);
+        for i in 0..2 {
+            assert!((point[i] - after[i]).abs() < 0.001);
+        }
+        let back = closer.zoom_at(anchor, 1.);
+        assert!(back.pan.iter().all(|v| v.abs() < 0.00001));
+        assert!(start.zoom_at(anchor, f32::NAN) == start);
+    }
+    #[test]
+    fn light_separates_a_peak_from_a_tail_at_the_same_measured_height() {
+        let cut = shade(0.23, 0., 0., 0.08);
+        let held = shade(0.23, 0., 0., 0.23);
+        let gap = shade(0.23, 0., 0., 0.41);
+        assert!(cut.0 > held.0 && held.0 > gap.0);
+        assert!(cut.1 > held.1 && gap.1 == 0.);
+        assert_eq!(shade(0., 0., 0., 0.).1, 0.);
     }
 }

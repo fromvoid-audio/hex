@@ -176,7 +176,7 @@ impl EditorView {
             && self.device_panel.project_spectrum.expanded
             && !self.persistence.opening_project
             && !self.device_panel.sample_recorder.visible;
-        self.tick_terrain(spectrum_visible, cx);
+        let detached_terrain = self.tick_terrain(spectrum_visible, cx);
         if !spectrum_visible
             && let Some(audio) = &self.audio
             && audio
@@ -190,7 +190,7 @@ impl EditorView {
             && self.has_reference_track()
             && (self.device_panel.reference_player.visible
                 || self.device_panel.reference_player.is_volume_match_pending());
-        let expanded = spectrum_visible || reference_metering;
+        let expanded = spectrum_visible || reference_metering || detached_terrain;
         if !expanded {
             if let Some(audio) = self.audio.as_mut()
                 && audio.control.project_spectrum_desired().is_some()
@@ -322,7 +322,9 @@ impl EditorView {
             // avoiding full-window EditorView::render() at 60–120 Hz. Only mark
             // vsync activity when at least one canvas actually changed so silent
             // stopped frames still disarm cleanly.
-            if self.device_panel.project_spectrum.terrain_mounted {
+            if self.device_panel.project_spectrum.terrain_mounted
+                || (detached_terrain && !spectrum_visible)
+            {
                 return false;
             }
             if self.device_panel.project_spectrum.canvas.is_some() {

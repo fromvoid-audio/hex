@@ -46,12 +46,14 @@ impl VersionedDocument for Document {
 }
 
 impl TerrainPreferences {
+    pub const MIN_ZOOM: f32 = 0.6;
+    pub const MAX_ZOOM: f32 = 3.0;
     pub const HISTORIES: [usize; 3] = [170, 340, 510];
 
     fn validated(self) -> Result<Self, PreferencesError> {
         if Self::HISTORIES.contains(&self.history)
             && (0.0..=2.0).contains(&self.detail)
-            && (0.6..=1.6).contains(&self.zoom)
+            && (Self::MIN_ZOOM..=Self::MAX_ZOOM).contains(&self.zoom)
             && self.yaw.is_finite()
             && (0.16..=1.4).contains(&self.pitch)
         {
@@ -93,8 +95,12 @@ mod tests {
         prefs.enabled = true;
         prefs.history = 510;
         prefs.pitch = 1.1;
+        prefs.zoom = 3.0;
         prefs.save(&path).unwrap();
         assert_eq!(TerrainPreferences::load(&path).unwrap(), prefs);
+        prefs.zoom = 3.01;
+        assert!(prefs.save(&path).is_err());
+        prefs.zoom = 1.;
         prefs.history = usize::MAX;
         assert!(prefs.save(&path).is_err());
         let newer = br#"{"version":2}"#;
