@@ -542,6 +542,7 @@ impl EditorView {
         }
         self.retire_unsubmitted_export(request);
         if let Request::BounceArrangement { control, .. }
+        | Request::SaveLibraryItem { control, .. }
         | Request::CollectBouncedSamples { control, .. }
         | Request::PasteBounce { control, .. } = request
             && self

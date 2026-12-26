@@ -126,6 +126,45 @@ impl LptCachedPlan {
     }
 }
 
+/// The pool and the hosted endpoints are borrowed separately by the engine,
+/// but only the callback coordinator touches this state. Pair them on control.
+/// A physical callback can either hold a late wave or stage hosted input.
+/// Once a reply has been consumed, rolling back the graph cannot put it back.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(Clone, Default)]
+pub(crate) struct CallbackWave(Arc<std::sync::atomic::AtomicU8>);
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl CallbackWave {
+    const OPEN: u8 = 0;
+    const STAGING: u8 = 1;
+    const HELD: u8 = 2;
+
+    pub(crate) fn begin(&self) {
+        self.0.store(Self::OPEN, Relaxed);
+    }
+
+    pub(crate) fn stage(&self) -> bool {
+        if self.held() {
+            return false;
+        }
+        self.0.store(Self::STAGING, Relaxed);
+        true
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        self.0.load(Relaxed) == Self::HELD
+    }
+
+    fn staging(&self) -> bool {
+        self.0.load(Relaxed) == Self::STAGING
+    }
+
+    fn hold(&self) {
+        self.0.store(Self::HELD, Relaxed);
+    }
+}
+
 /// Bounded lock-free real-time worker pool for topological wave DSP execution.
 ///
 /// Construct and drop on the control thread; audio callbacks invoke only the
@@ -141,6 +180,8 @@ pub struct AudioWorkerPool {
     sample_rate: u32,
     callback_join_budget: Duration,
     callback_start: Option<Instant>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) callback_wave: CallbackWave,
     late_wave: Option<LateWave>,
     stall_budget: Duration,
     live_worker_recovery_budget: Duration,
@@ -303,6 +344,8 @@ impl AudioWorkerPool {
             // silence the output after abandoning a late wave.
             callback_join_budget: period - period / 8,
             callback_start: None,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            callback_wave: CallbackWave::default(),
             late_wave: None,
             stall_budget: DEFAULT_STALL_BUDGET,
             live_worker_recovery_budget: DEFAULT_LIVE_WORKER_RECOVERY_BUDGET,
