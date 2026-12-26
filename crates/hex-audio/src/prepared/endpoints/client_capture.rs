@@ -155,10 +155,10 @@ impl Client {
             .owner_mut()
             .and_then(|e| e.midi_recording.try_receipt())
     }
-    /// Drain callback-delivered applied Session route transitions into `out`.
+    /// Pass callback-delivered applied Session route transitions to `visit`.
     pub fn drain_session_route_transitions(
         &mut self,
-        out: &mut [SessionRouteTransitionObservation],
+        visit: impl FnMut(SessionRouteTransitionObservation),
     ) -> SessionRouteTransitionDrain {
         let Some(endpoints) = self.endpoints.owner_mut() else {
             return SessionRouteTransitionDrain {
@@ -167,7 +167,7 @@ impl Client {
                 dropped_total: 0,
             };
         };
-        endpoints.route_transitions.drain(&endpoints.status, out)
+        endpoints.route_transitions.drain(&endpoints.status, visit)
     }
     pub fn session_route_transitions_overflowed(&self) -> bool {
         self.endpoints
