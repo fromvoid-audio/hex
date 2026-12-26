@@ -164,6 +164,7 @@ fn insert_scene_copy(
                 name: clip.name.clone(),
                 volume: clip.volume.clone(),
                 source: Arc::new(clip.source.private_copy()?),
+                follow: clip.follow,
             }),
             SessionCellContent::Audio(clip) => SessionCellContent::Audio(SessionAudioClip {
                 active: clip.active,
@@ -175,6 +176,7 @@ fn insert_scene_copy(
                 source_end: clip.source_end,
                 loop_range: clip.loop_range,
                 gain: clip.gain,
+                follow: clip.follow,
             }),
         };
         duplicated_cells.push(SessionCell {
@@ -460,6 +462,7 @@ pub(super) fn insert_arrangement_audio_cell(
             name,
             loop_range: None,
             gain: original.gain(),
+            follow: None,
             asset: original.asset(),
             source_start: original.source_offset(),
             source_end,
@@ -526,6 +529,7 @@ pub(super) fn insert_arrangement_midi_cell(
             name: original.name.clone(),
             volume: original.volume.clone(),
             source,
+            follow: None,
         }),
     });
     Ok(Created::SessionClip(id))

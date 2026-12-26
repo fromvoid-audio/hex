@@ -4,6 +4,10 @@ use crate::{
     BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_SCENES, MAX_SESSION_CELLS, MidiSource,
     NoteId, SceneId, TrackId, midi_note_capacity,
 };
+pub use clip_follow::{
+    ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, MAX_CLIP_FOLLOW_PASSES,
+    TrackFollowOrder,
+};
 use std::sync::Arc;
 
 /// Stable scene intent captured before asynchronous Console work. Insert(None)
@@ -103,6 +107,7 @@ pub struct SessionMidiClip {
     pub(crate) name: Arc<str>,
     pub(crate) source: Arc<MidiSource>,
     pub(crate) volume: crate::MidiClipVolume,
+    pub(crate) follow: Option<ClipFollowAction>,
 }
 
 /// Positive half-open cycle in asset playback frames, independent of launch time.
@@ -177,6 +182,7 @@ pub struct SessionAudioClip {
     pub(crate) source_end: u64,
     pub(crate) loop_range: Option<SessionAudioLoop>,
     pub(crate) gain: crate::ClipGain,
+    pub(crate) follow: Option<ClipFollowAction>,
 }
 impl SessionAudioClip {
     /// Authored clip activation, independent of track mute or selection.
@@ -356,6 +362,7 @@ pub(crate) fn apply(
             target.follow_action = action;
             Ok(Created::None)
         }
+        ClipCommand::SetClipFollowAction { clip, action } => clip_follow::set(project, clip, action),
         ClipCommand::RemoveScene(scene) => {
             let index = project
                 .session
@@ -404,6 +411,7 @@ pub(crate) fn apply(
                     name: name.into(),
                     volume: crate::MidiClipVolume::default(),
                     source: Arc::new(source),
+                    follow: None,
                 }),
             });
             Ok(Created::SessionClip(id))
@@ -439,6 +447,7 @@ pub(crate) fn apply(
                     source_end,
                     loop_range: None,
                     gain: crate::ClipGain::UNITY,
+                    follow: None,
                 }),
             });
             Ok(Created::SessionClip(id))
@@ -738,6 +747,7 @@ pub(crate) fn apply(
     }
 }
 
+pub(crate) mod clip_follow;
 mod commands;
 pub(crate) mod scene_capture;
 mod timeline;

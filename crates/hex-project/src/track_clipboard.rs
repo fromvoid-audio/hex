@@ -430,6 +430,8 @@ pub(crate) fn paste(
             .try_reserve(clipboard.cells.len())
             .map_err(|_| Invalid("could not reserve pasted session cells"))?;
     }
+    let first_cell = project.session.cells.len();
+    let mut clip_copies = BTreeMap::new();
     for original in &clipboard.cells {
         let mut cell = original.clone();
         cell.track = mapped(cell.track);
@@ -440,7 +442,13 @@ pub(crate) fn paste(
             }
             SessionCellContent::Stop => {}
         }
+        if let (Some(from), Some(to)) = (original.content.clip_id(), cell.content.clip_id()) {
+            clip_copies.insert(from, to);
+        }
         project.session.cells.push(cell);
+    }
+    for cell in &mut project.session.cells[first_cell..] {
+        crate::session::clip_follow::remap(&mut cell.content, &clip_copies);
     }
     for (device, bus, dest) in outputs {
         project.set_device_output_route(device, bus, Some(dest))?;

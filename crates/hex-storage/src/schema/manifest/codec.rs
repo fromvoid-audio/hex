@@ -8,7 +8,8 @@ use super::devices::{
     SectionSer, SidechainDto, TempoPointDto, TrackIoDto, TrackMixerAutomationDto, TrackSer,
 };
 use super::dto::{
-    AutoFirstSectionDto, AutomationModeEntryDto, AutomationWriteStyleDto, DeviceChainOutSectionDto,
+    AutoFirstSectionDto, AutomationModeEntryDto, AutomationWriteStyleDto, ClipFollowActionDto,
+    DeviceChainOutSectionDto,
     DocumentDe, DocumentSer, FocalRangeDto, GroupTrackLimitDto, MarkTypeDto, ProjectSer,
     ReferenceTrackDto, SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
@@ -130,6 +131,15 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries.sort_by_key(|entry| entry.track);
             entries
         },
+        clip_follow_actions: project
+            .clip_follow_actions()
+            .into_iter()
+            .map(|entry| ClipFollowActionDto {
+                clip: entry.clip,
+                passes: entry.passes,
+                target: entry.target,
+            })
+            .collect(),
         scene_follow_actions: {
             let mut entries: Vec<_> = project
                 .scenes()
@@ -462,6 +472,15 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .map(|entry| hex_project::SceneFollowActionSnapshot {
                 scene: entry.scene,
                 after_bars: entry.after_bars,
+            })
+            .collect(),
+        clip_follow_actions: body
+            .clip_follow_actions
+            .into_iter()
+            .map(|entry| hex_project::ClipFollowActionSnapshot {
+                clip: entry.clip,
+                passes: entry.passes,
+                target: entry.target,
             })
             .collect(),
         track_midi_processors: body

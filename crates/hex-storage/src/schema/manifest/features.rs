@@ -497,6 +497,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "clip_follow_action",
+        crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION,
+        "older schema cannot save clip follow actions",
+        Project::has_clip_follow_actions,
+        ManifestGate::Dto {
+            refusal: "schemas before 181 cannot carry clip follow actions",
+            present: |project| !project.clip_follow_actions.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "group_device_automation",
         crate::GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION,
         "older schema cannot save automation of a group's devices on the tracks inside",
