@@ -26,7 +26,9 @@ pub use hex_media::normalize_sample_file;
 use hex_media::{Limits, ResampleLimits, decode_wav_file, waveform::Waveform};
 use hex_project::{Command, Created, Project};
 mod bounced_tracks;
+mod library_save;
 mod saved_track;
+pub use hex_storage::library_item::Kind as LibraryItemKind;
 pub use hex_storage::project_folder::rename as rename_project_folder;
 /// Save As filename admission for the recovery files storage keeps beside a project.
 pub use hex_storage::project_name;

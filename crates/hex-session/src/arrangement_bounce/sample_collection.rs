@@ -5,8 +5,16 @@ use crate::{Project, Session};
 use hex_project::{BounceTarget, BounceTrack, ClipId};
 use std::{path::Path, sync::atomic::Ordering};
 
+pub(crate) enum SampleTarget<'a> {
+    Wavs(&'a [ClipId]),
+    Preview {
+        track: hex_project::TrackId,
+        clip: Option<ClipId>,
+    },
+}
+
 pub(crate) struct SampleCollection<'a> {
-    pub(crate) clips: &'a [ClipId],
+    pub(crate) target: SampleTarget<'a>,
     pub(crate) directory: &'a Path,
     pub(crate) control: &'a hex_export::ExportControl,
 }
@@ -45,7 +53,7 @@ impl Session {
         ) -> Result<u64, String>,
     ) -> Result<usize, String> {
         let SampleCollection {
-            clips,
+            target,
             directory,
             control,
         } = spec;
@@ -56,11 +64,34 @@ impl Session {
             return Err("bounce destination is not a folder".into());
         }
         let project = self.project();
-        let target = BounceTarget::Clips(clips.to_vec());
-        let plans = project
-            .plan_audio_sample_collection(clips)
-            .map_err(|error| error.to_string())?;
-        let tails = target.includes_tails();
+        let preview = matches!(target, SampleTarget::Preview { .. });
+        let (target, plans) = match target {
+            SampleTarget::Wavs(clips) => (
+                BounceTarget::Clips(clips.to_vec()),
+                project
+                    .plan_audio_sample_collection(clips)
+                    .map_err(|e| e.to_string())?,
+            ),
+            SampleTarget::Preview { track, clip } => {
+                let target = match clip {
+                    Some(id) if project.clip(id).is_some() || project.midi_clip(id).is_some() => {
+                        BounceTarget::Clips(vec![id])
+                    }
+                    _ => BounceTarget::Track(track),
+                };
+                let mut item = project
+                    .plan_arrangement_bounce(&target, target.is_whole_track())
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|item| clip.is_none_or(|id| item.clips.contains(&id)))
+                    .ok_or("no clips to preview")?;
+                let limit =
+                    u64::from(project.sample_rate() * hex_storage::library_item::PREVIEW_SECONDS);
+                item.end = item.end.min(item.start.saturating_add(limit));
+                (target, vec![(item, "preview")])
+            }
+        };
+        let tails = !preview && target.includes_tails();
         for (item, _) in &plans {
             let _ = parallel::item_maximum_frames(item, tails, project.sample_rate())?;
         }
@@ -89,6 +120,11 @@ impl Session {
                 )?;
                 item_control.finish_bounce_item();
                 completed += 1;
+            }
+            // A library preview is private scratch. The item writer seals
+            // cancellation only when the actual library file is ready.
+            if preview {
+                return Ok(());
             }
             control
                 .seal_prepared_adoption()
