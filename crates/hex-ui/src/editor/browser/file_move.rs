@@ -53,6 +53,7 @@ impl EditorView {
     }
 
     pub(super) fn file_drop_target(
+        &self,
         row: gpui::Stateful<Div>,
         directory: PathBuf,
         cx: &Context<Self>,
@@ -61,14 +62,19 @@ impl EditorView {
         let target = directory.clone();
         let preset_target = directory.clone();
         let audio_target = directory.clone();
-        let copy_target = directory.clone();
+        let row = self.library_drop_target(row, directory.clone(), cx);
         row.can_drop(move |payload, window, cx| {
             let view = entity.read(cx);
             if view.browser.file_transfer_pending || view.browser.collecting_samples {
                 return false;
             }
             if let Some(clip) = payload.downcast_ref::<drag::ClipDrag>() {
-                return view.can_collect_arrangement_sample(clip);
+                return view.can_save_arrangement_clip(clip);
+            }
+            if let Some(clip) =
+                payload.downcast_ref::<super::super::console_clip_drag::ConsoleClipDrag>()
+            {
+                return view.session_grid.active_clip_drag == Some(*clip);
             }
             let (source, generation) = if let Some(audio) =
                 payload.downcast_ref::<drag::BrowserAudioDrag>()
@@ -133,12 +139,6 @@ impl EditorView {
         .drag_over::<drag::BrowserAudioDrag>(|style, _, _, cx| {
             style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
         })
-        .drag_over::<drag::ClipDrag>(|style, _, _, cx| {
-            style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
-        })
-        .on_drop(cx.listener(move |view, clip: &drag::ClipDrag, _, cx| {
-            view.collect_arrangement_samples(clip, &copy_target, cx);
-        }))
         .on_drop(
             cx.listener(move |view, audio: &drag::BrowserAudioDrag, _, cx| {
                 view.clear_browser_audio_drag(audio);
@@ -150,63 +150,14 @@ impl EditorView {
         }))
     }
 
-    fn can_collect_arrangement_sample(&self, clip: &drag::ClipDrag) -> bool {
+    pub(super) fn can_save_arrangement_clip(&self, clip: &drag::ClipDrag) -> bool {
         self.mode == EditorMode::Arrangement
             && self.persistence.bounce_control.is_none()
-            && matches!(clip.position, drag::ClipPosition::Audio { .. })
             && self
                 .interaction
                 .active_clip_drag
                 .as_ref()
                 .is_some_and(|active| Rc::ptr_eq(&active.group, &clip.group))
-    }
-
-    fn collect_arrangement_samples(
-        &mut self,
-        clip: &drag::ClipDrag,
-        directory: &Path,
-        cx: &mut Context<Self>,
-    ) {
-        if self.browser.file_transfer_pending
-            || !self.can_collect_arrangement_sample(clip)
-            || !self.drag_start_is_current(clip)
-            || !self.browser_has_drop_directory(directory, &self.browser_visible_entries(cx))
-        {
-            return;
-        }
-        let Some(state) = self.state.as_ref() else {
-            return;
-        };
-        let revision = state.revision;
-        let clips: Vec<_> = clip
-            .group
-            .borrow()
-            .ids
-            .iter()
-            .copied()
-            .filter(|&id| state.project.clip(id).is_some())
-            .collect();
-        self.retire_active_clip_drag();
-        if clips.is_empty() {
-            return;
-        }
-
-        let control = hex_session::service::ExportControl::default();
-        if self.enqueue(hex_session::service::Request::CollectBouncedSamples {
-            project_generation: self.project_generation,
-            revision,
-            clips,
-            directory: directory.to_owned(),
-            control: control.clone(),
-        }) {
-            self.persistence.bounce_fraction = 0.0;
-            self.persistence.bounce_progress_revision = 0;
-            self.persistence.bounce_control = Some(control);
-            self.browser.collecting_samples = true;
-            self.status = "bouncing samples".into();
-            self.error = None;
-        }
-        cx.notify();
     }
 
     pub(in crate::editor) fn finish_browser_sample_bounce(
@@ -226,14 +177,15 @@ impl EditorView {
         }
     }
 
-    fn browser_has_drop_directory(
+    pub(super) fn browser_has_drop_directory(
         &self,
         directory: &Path,
         entries: &[hex_library::LibraryEntry],
     ) -> bool {
-        (matches!(self.browser.section, BrowserSection::Place(_))
-            && directory == self.browser.directory
-            && !self.browser_place_unavailable())
+        directory == self.library_folder()
+            || (matches!(self.browser.section, BrowserSection::Place(_))
+                && directory == self.browser.directory
+                && !self.browser_place_unavailable())
             || self
                 .browser
                 .places

@@ -30,6 +30,7 @@ pub use crate::operator_waveform::builtin_waveform_preview as native_operator_wa
 pub use crate::overdrive::{
     OverdriveFilterResponse, filter_response as native_overdrive_filter_response,
 };
+pub use crate::redux::{CrushPreview, preview as native_crush_preview};
 pub use crate::reverb::{ReverbPreview, preview as native_reverb_preview};
 pub use crate::saturator::{
     SaturatorTransferCurve, transfer_curve as native_saturator_transfer_curve,

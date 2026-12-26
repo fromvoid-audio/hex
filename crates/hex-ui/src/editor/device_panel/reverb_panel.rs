@@ -217,6 +217,7 @@ pub(super) fn render_body(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     metadata: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let preview = preview(view, device, metadata).ok();
@@ -224,6 +225,12 @@ pub(super) fn render_body(
         .state
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
+    let input = super::effect_spectrum::overlay(
+        view,
+        cx,
+        hex_engine::PostNodeIdentity::new(owner, device.value(), metadata.type_id),
+        super::effect_spectrum::Signals::Input,
+    );
     // Freeze is the only modulated setting that shapes a plot.
     let live_decay = live_shape::overlay(
         view,
@@ -249,7 +256,7 @@ pub(super) fn render_body(
             "input",
             preview.as_ref().map(|p| p.input),
             34.0,
-            None,
+            Some(input.inset(px(1.))),
         ))
         .child(
             row()

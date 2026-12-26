@@ -7,6 +7,10 @@ pub(super) fn file_icon(kind: EntryKind, path: &Path) -> &'static str {
     let extension = path.extension().unwrap_or_default();
     match kind {
         EntryKind::Directory => "icons/browser-place/folder.svg",
+        EntryKind::LibraryItem if extension.eq_ignore_ascii_case("hextrack") => {
+            "icons/browser-place/track.svg"
+        }
+        EntryKind::LibraryItem => "icons/browser-place/preset.svg",
         EntryKind::Project => "icons/browser-place/projects.svg",
         EntryKind::DevicePackage => "icons/browser-place/package.svg",
         EntryKind::DevicePreset if extension.eq_ignore_ascii_case("hexchain") => {
