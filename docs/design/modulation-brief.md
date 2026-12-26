@@ -47,6 +47,7 @@ user's own:
 - Filter, Compressor, Gate, Overdrive, Saturator, Kiln and Rattle
 - Auto Pan and Shifter LFO shapes, Reverb decay
 - Filter Delay repeats and filter bands
+- Crush sample holds and reduced levels
 - Vector filter, envelopes and LFO
 - Wavetable graphs, Dyadra envelopes, Sampler region and envelope
 
