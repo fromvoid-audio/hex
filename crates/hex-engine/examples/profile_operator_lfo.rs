@@ -1,4 +1,4 @@
-//! Original prepared Operator hot-path measurement; no native deadline claim.
+//! Original prepared Vector hot-path measurement; no native deadline claim.
 use hex_devices::SineTable;
 use hex_engine::{
     PreparedRevision,

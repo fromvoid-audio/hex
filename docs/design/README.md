@@ -10,3 +10,10 @@ These subsystem briefs inherit the [Hex project overview](../../README.md) and s
 - [Kiln dynamic saturation](kiln-brief.md)
 - [Visible modulation](modulation-brief.md)
 - [Browser ratings and audition history](browser-ratings-brief.md)
+
+## Comparative research
+
+[Hex device design language](../Hex-device-design-language.pdf) studies how
+multiple sources handle controls, modulation, meters and signal flow. The
+examples and credits belong to this research. Use the briefs above for Hex
+device requirements.

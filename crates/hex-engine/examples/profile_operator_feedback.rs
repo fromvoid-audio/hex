@@ -1,4 +1,4 @@
-//! Release profiler for registered Operator feedback rendering and live retargets.
+//! Release profiler for registered Vector feedback rendering and live retargets.
 //! Offline SessionPlayback only; this is not a CPAL deadline measurement.
 #[path = "support/operator_feedback_fixture.rs"]
 mod fixture;
@@ -269,12 +269,12 @@ fn report_registered_storage(
     let pair_bytes = factory
         .declared_twin_bytes()
         .checked_mul(2)
-        .ok_or("declared Operator runtime pair size overflow")?;
+        .ok_or("declared Vector runtime pair size overflow")?;
     let proof = match factory.prepare_history_retarget_target()? {
         InstrumentHistoryRetargetPreparation::Prepared(proof) => proof,
         InstrumentHistoryRetargetPreparation::Unchanged
         | InstrumentHistoryRetargetPreparation::RequiresQuiescence => {
-            return Err("registered Operator did not provide its retarget target proof".into());
+            return Err("registered Vector did not provide its retarget target proof".into());
         }
     };
     println!(
@@ -319,7 +319,7 @@ fn verify_partition_checksum(revision: Arc<PreparedRevision>) -> Result<(), Box<
     ensure_finite_audible_pcm("whole-block partition", &expected)?;
     ensure_finite_audible_pcm("split-block partition", &actual)?;
     if expected != actual {
-        return Err("registered Operator PCM changed across 128/512-frame partitions".into());
+        return Err("registered Vector PCM changed across 128/512-frame partitions".into());
     }
     let mut checksum = FNV_OFFSET;
     update_checksum(&mut checksum, &expected);
@@ -439,7 +439,7 @@ fn verify_density_refusal(
     playback.apply(SessionPlaybackCommand::Play)?;
     let mut frame = [[0.0_f32; 2]; 1];
     match playback.render(&mut frame) {
-        Ok(()) => return Err("over-limit Operator occurrence identities were not refused".into()),
+        Ok(()) => return Err("over-limit Vector occurrence identities were not refused".into()),
         Err(error) if is_density_refusal(&error) => {}
         Err(error) => return Err(error.into()),
     }

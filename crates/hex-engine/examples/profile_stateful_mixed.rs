@@ -2,7 +2,7 @@
 //! handoffs. The mixed-tail modes also exercise bypass and detached effects.
 //! `--handoff-sweep` compares repeated fresh graph installs against uninterrupted PCM.
 //! This is a headless timing fixture, not a physical device deadline.
-//! `--companion` gives each Operator a looping, shaped envelope.
+//! `--companion` gives each Vector a looping, shaped envelope.
 //! `--asymmetric` also gives the fourth operator a different sustain level.
 //! `--distinct` gives all four operators different sustain levels.
 #[allow(dead_code)]
@@ -259,7 +259,7 @@ fn composition_oracle(
     }
     Ok(sum)
 }
-// Audio sources finish at the handoff while held Operator notes continue.
+// Audio sources finish at the handoff while held Vector notes continue.
 // On bypass, Utility ramps the continuously filtered output to dry; removal
 // retains the detached tail. Isolated tracks provide independent references.
 fn mixed_tail(

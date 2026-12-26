@@ -18,7 +18,7 @@ pub enum FadeCurveLaw {
 /// bend then determines its ordinate. Centered positions bypass the mapping to
 /// preserve the original sample-exact law. Overlapping ramps still multiply.
 /// All gain work is bounded, allocation-free scalar arithmetic; inversion is
-/// drawing/control-only. No proprietary reference algorithm is implied.
+/// drawing/control-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipFade {
     span: u64,

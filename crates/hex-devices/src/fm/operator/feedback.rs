@@ -1,4 +1,4 @@
-//! Sequential standalone Operator self-feedback voices.
+//! Sequential standalone Vector self-feedback voices.
 use super::{PreparedOperatorConfiguration, PreparedOperatorNote};
 use crate::{Invalid, SineTable, fm::OPERATORS};
 
@@ -164,7 +164,7 @@ impl PreparedOperatorFeedbackVoice {
             || !replacement.note_matches_configuration(&self.note)
         {
             return Err(Invalid(
-                "Operator voice cannot rebind without exact inactive history compatibility",
+                "Vector voice cannot rebind without exact inactive history compatibility",
             ));
         }
         self.configuration_id = replacement.configuration_id() << 1;

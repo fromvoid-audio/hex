@@ -1,4 +1,4 @@
-//! Operator envelope graph gesture admission, pending edit storage, and retirement.
+//! Vector envelope graph gesture admission, pending edit storage, and retirement.
 use super::*;
 
 pub(super) fn begin_gesture(

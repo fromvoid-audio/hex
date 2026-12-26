@@ -1,4 +1,4 @@
-//! Validated control-side Operator settings, versioned codec, and standalone preparation.
+//! Validated control-side Vector settings, versioned codec, and standalone preparation.
 use super::{
     CATALOG_STATE_VERSION, COMPANION_PAYLOAD_BYTES, COMPANION_STATE_VERSION, CORE_FIELDS,
     ENABLE_PAYLOAD_BYTES, ENABLE_STATE_VERSION, ENVELOPE_FIELDS, FEEDBACK_COUNT,

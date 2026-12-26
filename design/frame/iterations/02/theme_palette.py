@@ -1,7 +1,4 @@
-"""Four-accent orbital palette for Frame design only, never application runtime.
-Source: https://github.com/rebelot/kanagawa.nvim/blob/master/lua/kanagawa/colors.lua
-Cool orbital palette is Hex's own sci-fi variant; earlier Dragon trials are preserved.
-"""
+"""Orbital palette for the Hex design study."""
 THEME = {
     'background': '#2a2828',
     'surface': '#2f2d2d',

@@ -1,4 +1,4 @@
-//! Borrowed output gain for Operator's existing mutable runtimes. These helpers
+//! Borrowed output gain for Vector's existing mutable runtimes. These helpers
 //! do not alter oscillator, feedback, filter, envelope or voice-stealing history.
 use hex_lattice::{
     NativeInstrumentEvent, NativeInstrumentOccurrenceGain as Gain,

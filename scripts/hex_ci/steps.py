@@ -118,6 +118,7 @@ QUICK_STEPS = (
     Step("dependency-patches", ("python3", "scripts/check-dependency-patches.py")),
     Step("ui-style", ("python3", "scripts/check-ui-style.py")),
     Step("device-layout", ("python3", "scripts/check-device-layout.py")),
+    Step("product-language", ("python3", "scripts/product_language.py")),
     Step("format", ("cargo", "fmt", "--all", "--check")),
 )
 

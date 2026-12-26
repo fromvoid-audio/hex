@@ -684,9 +684,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
 
     fn render_active(playback: &mut Playback, frames: usize) -> Vec<hex_engine::Frame> {
         let mut output = vec![[0.0; 2]; frames];
-        playback
-            .render(&mut output)
-            .expect("active Operator render");
+        playback.render(&mut output).expect("active Vector render");
         assert!(output.iter().flatten().all(|sample| sample.is_finite()));
         assert!(output.iter().any(|frame| frame[0].abs() > 1.0e-6));
         output
@@ -698,7 +696,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
         scale: f32,
     ) {
         assert_eq!(actual.len(), reference.len());
-        // Operator retargets carrier weight over 240 frames at 48 kHz.
+        // Vector retargets carrier weight over 240 frames at 48 kHz.
         // Inspect a later section where the target is fully applied.
         for (actual_frame, reference_frame) in actual[384..].iter().zip(&reference[384..]) {
             for channel in 0..2 {
@@ -721,7 +719,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
             state,
             parameter,
         )
-        .expect("read Operator parameter")
+        .expect("read Vector parameter")
     }
 
     let service = Service::new(48_000, 8, 0).expect("service");
@@ -748,10 +746,10 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
             class: hex_engine::NativeDeviceClass::Instrument,
             type_id: Box::new(
                 hex_lattice_contract::DeviceTypeId::new("hex.instrument.operator")
-                    .expect("Operator type"),
+                    .expect("Vector type"),
             ),
         })
-        .expect("replace default instrument with Operator");
+        .expect("replace default instrument with Vector");
     let added = next_event(&service);
     assert!(added.error.is_none(), "{:?}", added.error);
     assert_eq!(
@@ -767,11 +765,11 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
         "hex.instrument.operator"
     );
 
-    // Parameter 78 is Operator's authored oscillator-one feedback. A
+    // Parameter 78 is Vector's authored oscillator-one feedback. A
     // nonzero value selects the mutable note law whose live handoff is
     // intentionally supported; analytic zero-feedback notes retain their
     // original immutable law during active playback.
-    let feedback = ParameterId::new(78).expect("Operator feedback parameter");
+    let feedback = ParameterId::new(78).expect("Vector feedback parameter");
     service
         .submit(Request::SetDeviceParameter {
             device,
@@ -816,14 +814,14 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
             .playback
             .as_ref()
             .and_then(Playback::prepared_revision)
-            .expect("Operator prepared revision"),
+            .expect("Vector prepared revision"),
     );
-    let mut active = before.playback.expect("Operator playback");
+    let mut active = before.playback.expect("Vector playback");
     let mut baseline = Playback::try_from_prepared_with_session(original_prepared)
         .expect("matching active runtime");
     active
         .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
-        .expect("play active Operator");
+        .expect("play active Vector");
     baseline
         .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
         .expect("play unchanged baseline");
@@ -831,7 +829,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
     let initial_baseline = render_active(&mut baseline, 128);
     assert_eq!(initial_active, initial_baseline);
 
-    let carrier = ParameterId::new(29).expect("Operator oscillator-one carrier");
+    let carrier = ParameterId::new(29).expect("Vector oscillator-one carrier");
     let key = GestureKey {
         generation: 0,
         token: 1,
@@ -884,7 +882,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
     assert_eq!(preview_start, baseline.position());
     preview_playback
         .try_inherit_runtime_from(&mut active)
-        .expect("compatible mutable Operator handoff");
+        .expect("compatible mutable Vector handoff");
     assert!(preview_playback.playing());
     assert_eq!(preview_playback.position(), preview_start);
     let changed = render_active(&mut preview_playback, 512);
@@ -918,7 +916,7 @@ fn operator_device_gesture_retargets_a_playing_feedback_note_and_commits_once() 
     let commit_start = preview_playback.position();
     committed_playback
         .try_inherit_runtime_from(&mut preview_playback)
-        .expect("second compatible mutable Operator handoff");
+        .expect("second compatible mutable Vector handoff");
     assert!(committed_playback.playing());
     assert_eq!(committed_playback.position(), commit_start);
     let committed_audio = render_active(&mut committed_playback, 512);

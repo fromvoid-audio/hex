@@ -1,3 +1,22 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bad8b5fff102aadc2e8e54c1dac7862298729db2..28015f56152e8f8ed6436218581ce5bba89fb11c 100644
+GIT binary patch
+delta 18
+ZcmbO|iMeGG^M<5^$w~IYn|l)aGXO`b2bll>
+
+delta 41
+xcmZpf#5{Wv^M<4ZF$IlOy>vYt1vejs;F8jm%zOpMU{C+a4}(QEmnQUQ0014w4qgBN
+
+diff --git a/src/host/coreaudio/macos/loopback.rs b/src/host/coreaudio/macos/loopback.rs
+index d57e093ad5c907d5072c3461ec95e508ded56208..a07d0a1525fcb733c972ef8de55786199c27b9ed 100644
+GIT binary patch
+delta 42
+ucmdn%{>5#>QE`sM^z`_=#N5=$55+Y&6hOSv%oHF;Ve&l%uFVA!zT5zOo)Crr
+
+delta 115
+zcmez3w%2{bQE?duCEv`vOyAU!)S_a?^z@?C^u&@>m(;S%<W!}}dJ+ng-->hCa_Q^q
+mE5Lw*QgVK-URHi_YC%R$WnOYdYH@a^9$r(FH!Dbla037>q$gJZ
+
 diff --git a/src/host/asio/device.rs b/src/host/asio/device.rs
 index e99dc6f..925755a 100644
 --- a/src/host/asio/device.rs

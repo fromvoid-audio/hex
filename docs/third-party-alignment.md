@@ -57,9 +57,13 @@ carries 35+ incremental deltas documented in `third_party/gpui/HEX-PATCHES.md`
 
 ## 3. `third_party/cpal` (0.18.2) upstream-alignment status
 
-`third_party/cpal` is pinned to published `cpal 0.18.2` (5 touched source files,
-verified by `scripts/check-cpal-patch.py` and `scripts/check-third-party.py --crate cpal`):
+`third_party/cpal` is pinned to published `cpal 0.18.2`. The two checks
+`scripts/check-cpal-patch.py` and `scripts/check-third-party.py --crate cpal`
+cover six implementation files and two documentation changes.
 
+- The changelog and loopback example use generic descriptions. Follow the
+  [documentation patch procedure](../third_party/cpal/HEX-PATCHES.md#documentation-patches)
+  when refreshing the pin.
 - **Retired on upgrade to `cpal 0.18.2`:** direct Core Audio device-property route
   probe (eliminating temporary Audio Unit construction during default-output queries)
   and default-input no-op disconnect callback bypass.
