@@ -58,6 +58,7 @@ pub(super) fn create_parameter_control(
                 ControlPresentation::GroupedDial(_) => NumericControlPresentation::GroupedDial,
                 ControlPresentation::CompactDial => NumericControlPresentation::CompactDial,
                 ControlPresentation::MicroDial => NumericControlPresentation::MicroDial,
+                ControlPresentation::WideMicroDial => NumericControlPresentation::WideMicroDial,
                 ControlPresentation::InlineValue | ControlPresentation::GraphValue => {
                     NumericControlPresentation::InlineValue
                 }

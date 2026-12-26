@@ -809,9 +809,9 @@ drive, compression and low end for drums, in one device.
 
 adds harmonics, from soft warmth to hard folding.
 
-- **drive** and **output**.
-- **curve**: eight shapes. **waveshaper** adds six more controls to design your own.
-- **base**: saturates the low end more or less.
+- raise **drive** to push the signal into the curve. trim **output** to match levels and use **mix** to blend in the dry signal.
+- the menu above the graph offers eight curves. choose **waveshaper** to hear the six sliders on the right. you can set them while the panel reads **idle**.
+- **base** changes how hard the low end is driven, even when **color** is off.
 - **color**: boosts a range going in and cuts it coming out. set it with **freq**, **width** and **depth**.
 - **soft clip**: a smooth ceiling at the output.
 - **dc**: removes offset.
@@ -820,12 +820,17 @@ adds harmonics, from soft warmth to hard folding.
 
 ![the overdrive device.](devices/hex.overdrive.png){.device}
 
-distortion in the style of a guitar pedal.
+choose which frequencies to distort. the curve shows the filter before
+distortion. read its level in db on the left.
 
-- **freq** and **bw**: the range that gets distorted.
-- **drive** and **tone**.
-- **dyn**: how much of the original movement in level is kept.
-- **mix**: dry against wet.
+drag the diamond sideways to set **freq** or up to widen the band. the guides
+point to the center frequency below and **width** in octaves on the right.
+with modulation, the moving dot shows the live setting. the diamond stays at
+your setting.
+
+- **drive** sets the amount of distortion. raise **tone** for a brighter sound.
+- **dynamics** brings back the original changes in level.
+- **mix** blends the dry and distorted signals.
 
 ## rattle
 
@@ -848,9 +853,9 @@ three saturation stages that can work on separate bands or feed each other.
 - **drive**, **mix** and **output**: the whole device.
 - **listen**: hear one stage, or only the difference.
 
-## redux
+## crush
 
-![the redux device.](devices/hex.redux.png){.device}
+![the crush device.](devices/hex.redux.png){.device}
 
 lowers sample rate and bit depth.
 
@@ -859,9 +864,9 @@ lowers sample rate and bit depth.
 - **pre filter** and **post filter**: soften the result.
 - **dry/wet**.
 
-## erosion
+## fray
 
-![the erosion device.](devices/hex.erosion.png){.device}
+![the fray device.](devices/hex.erosion.png){.device}
 
 roughens a sound by shaking a very short delay.
 
