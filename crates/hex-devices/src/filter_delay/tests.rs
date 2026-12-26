@@ -5,6 +5,56 @@ use hex_lattice_contract::{
 };
 
 #[test]
+fn preview_tracks_timing_level_feedback_and_muting_independently() {
+    let mut settings = settings::Settings::default();
+    let read = |s| {
+        preview(&settings::encode(s).unwrap())
+            .unwrap()
+            .map(|tap| tap.echoes())
+    };
+    let original = read(settings);
+    settings.taps[0].time_ms = 250.;
+    settings.taps[0].feedback = 0.5;
+    settings.taps[0].volume_db = 0.;
+    let echoes = read(settings);
+    assert_eq!(echoes[1..], original[1..]);
+    assert_eq!(echoes[0].len(), 4);
+    for (i, [x, y]) in echoes[0].iter().copied().enumerate() {
+        assert_eq!(x, (i + 1) as f32 * 0.25);
+        assert!((y * 72. - 60. + 6.0206 * i as f32).abs() < 0.001);
+    }
+    settings.taps[0].feedback = 0.;
+    assert_eq!(read(settings)[0].len(), 1);
+    settings.taps[0].on = false;
+    settings.taps[1].volume_db = MIN_DB;
+    settings.taps[2].time_ms = 1.;
+    settings.taps[2].feedback = 0.95;
+    let [left, sum, right] = read(settings);
+    assert!(left.is_empty() && sum.is_empty());
+    assert_eq!(right.len(), 64);
+}
+
+#[test]
+fn preview_uses_the_tap_filter_at_the_project_rate() {
+    let mut settings = settings::Settings::default();
+    settings.taps[0].filter_freq_hz = 2000.;
+    settings.taps[1].filter_freq_hz = 2000.;
+    settings.taps[1].filter_width = 4.;
+    settings.taps[2].on = false;
+    let taps = preview(&settings::encode(settings).unwrap()).unwrap();
+    let [wide, narrow, off] = taps.map(|tap| tap.band(48_000).unwrap());
+    assert!(off.is_empty());
+    assert!(taps[0].band(0).is_err());
+    assert_ne!(wide, taps[0].band(96_000).unwrap());
+    for curve in [&wide, &narrow] {
+        let &[x, y] = curve.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+        assert!((x - 2. / 3.).abs() < 0.01 && y > 0.98);
+        assert!(curve.iter().flatten().all(|v| (0.0..=1.0).contains(v)));
+    }
+    assert!(wide[wide.len() / 2][1] > narrow[narrow.len() / 2][1]);
+}
+
+#[test]
 fn codec_round_trips_and_refuses_malformed_or_unsupported_versions() {
     let default = FILTER_DELAY_DEFINITION.default_state().unwrap();
     assert_eq!(default.state_version(), 1);

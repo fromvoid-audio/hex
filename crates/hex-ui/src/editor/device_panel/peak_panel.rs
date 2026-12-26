@@ -6,6 +6,7 @@ use hex_widgets::CurvePlotGrid;
 
 mod crush;
 mod drum_bus;
+mod grain_echo;
 mod tone;
 
 pub(super) const WIDTH: f32 = 344.;
@@ -31,6 +32,7 @@ pub(super) fn supports(kind: DeviceTypeId) -> bool {
     matches!(
         hex_devices::effect_panel_type(kind).as_str(),
         Ok("hex.drum-bus"
+            | "hex.grain-echo"
             | "hex.transient-shaper"
             | "hex.clipper"
             | "hex.declick"
@@ -66,6 +68,9 @@ pub(super) fn render_body(
         type_id: metadata.type_id,
     };
     let panel = hex_devices::effect_panel_type(metadata.type_id);
+    if panel == hex_devices::grain_echo::TYPE_ID {
+        return grain_echo::render(view, cx, device, metadata, identity);
+    }
     if metadata.type_id == hex_devices::drum_bus::TYPE_ID {
         return drum_bus::render(view, cx, device, metadata, identity);
     }

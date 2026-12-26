@@ -177,6 +177,7 @@ impl AudioEventEditorState {
 /// Session grid, scene/cell selection, console returns, and routing panel state.
 pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) cells: super::session_grid::CellLookup,
+    pub(in crate::editor) jam: super::session_grid::JamRecorder,
     pub(super) active_clip_drag: Option<super::console_clip_drag::ConsoleClipDrag>,
     pub(super) clip_drag_preview: Option<super::drag::DropPreview>,
     pub(super) pending_clip_drop: Option<super::console_clip_drag::PendingConsoleClipDrop>,
@@ -204,6 +205,7 @@ impl Default for SessionGridState {
     fn default() -> Self {
         Self {
             cells: Default::default(),
+            jam: Default::default(),
             active_clip_drag: None,
             clip_drag_preview: None,
             pending_clip_drop: None,
