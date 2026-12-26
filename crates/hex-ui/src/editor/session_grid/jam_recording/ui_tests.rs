@@ -332,3 +332,35 @@ fn a_removed_control_leaves_the_choice_to_write_the_clips(cx: &mut TestAppContex
     assert_eq!(after.track(jam.tracks[1]).unwrap().midi_clips().len(), 1);
     jam.close();
 }
+
+#[gpui::test]
+fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContext) {
+    use hex_project::ConsolePadAction;
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    let press = |jam: &mut Jam, action| {
+        jam.editor.update(&mut jam.visual, |view, _| {
+            view.session_grid.quantization = LaunchQuantization::Quarter;
+            view.trigger_console_action(action);
+        });
+    };
+    jam.press("session-jam-record");
+    jam.run_until("the armed stop", |seen| !seen.playing);
+    jam.command(PlaybackCommand::Play);
+    jam.run_until("the first beat", |seen| seen.performance_frame > 100);
+    let clip = jam.clips[1];
+    press(&mut jam, ConsolePadAction::LaunchClip(clip));
+    jam.run_until("beat 1", |seen| seen.performance_frame > BEAT);
+    press(&mut jam, ConsolePadAction::StopAll);
+    jam.run_until("beat 3", |seen| seen.performance_frame > 3 * BEAT);
+    jam.press("session-jam-record");
+    let after = jam.project();
+    let [clip] = after.track(jam.tracks[1]).unwrap().midi_clips() else {
+        panic!("one recorded clip");
+    };
+    assert_eq!(
+        (clip.start(), clip.length()),
+        (BeatTime::ONE, BeatTime::ONE)
+    );
+    jam.close();
+}
