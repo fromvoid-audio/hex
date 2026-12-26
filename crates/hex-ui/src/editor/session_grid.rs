@@ -2,10 +2,12 @@
 mod actions;
 mod capture_playing;
 mod clip_repeat;
+mod jam_recording;
 pub(crate) use actions::PendingPlaybackAction;
 use actions::with_quantization;
 pub(super) use actions::{DeleteTarget, action_is_current, launch_action, resolve_delete_target};
 pub(super) use clip_repeat::console_clip_loops;
+pub(super) use jam_recording::JamRecorder;
 
 use super::console_columns::ColumnFrame;
 use super::console_track_page::TrackPage;
