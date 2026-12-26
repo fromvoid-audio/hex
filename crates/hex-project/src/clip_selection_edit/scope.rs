@@ -197,6 +197,7 @@ impl Command {
                 | ClipCommand::RemoveAsset(..)
                 | ClipCommand::RelinkAssets(..)
                 | ClipCommand::PlaceClip { .. }
+                | ClipCommand::PlaceConsolePerformance(..)
                 | ClipCommand::AddScene { .. }
                 | ClipCommand::InsertScene { .. }
                 | ClipCommand::DuplicateScene(..)

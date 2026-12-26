@@ -450,6 +450,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::DuplicateScene(value0) => {
             describe!("duplicate_scene"; ["value0" => value0.value()]; omitted="")
         }
+        ClipCommand::PlaceConsolePerformance(takes) => {
+            describe!("place_console_performance"; ["takes_count" => takes.len()]; omitted="takes")
+        }
         ClipCommand::SceneFromClips {
             name,
             clips,

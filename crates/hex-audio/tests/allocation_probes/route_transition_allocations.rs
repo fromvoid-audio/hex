@@ -138,23 +138,8 @@ fn callback_route_transition_delivery_and_overflow_allocate_and_free_nothing() {
         (0, 0, 0, 0)
     );
 
-    let mut out = [SessionRouteTransitionObservation {
-        output_identity: 0,
-        audio_revision: 0,
-        control_generation: 0,
-        transport_epoch: 0,
-        transition: AppliedSessionRouteTransition {
-            track,
-            scene: None,
-            previous: AppliedSessionRouteTarget::Arrangement,
-            target: AppliedSessionRouteTarget::Silence,
-            performance_frame: 0,
-            content_frame: 0,
-            loop_pass: 0,
-            beat: BeatTime::ZERO,
-        },
-    }; 4];
-    let drained = control.drain_session_route_transitions(&mut out);
+    let mut out = Vec::new();
+    let drained = control.drain_session_route_transitions(|event| out.push(event));
     assert_eq!(drained.count, 1);
     assert!(!drained.overflowed);
     assert_eq!(out[0].transition.scene, Some(scene));
