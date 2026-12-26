@@ -12,6 +12,12 @@ pub(crate) fn contains_locator_review(p: &Project) -> bool {
 pub(crate) fn contains_sampler_v4(project: &Project) -> bool {
     contains_sampler_version(project, 4)
 }
+pub(crate) fn contains_multiband_switches(project: &Project) -> bool {
+    const MULTIBAND: hex_lattice_contract::DeviceTypeId =
+        hex_lattice_contract::DeviceTypeId::from_static("hex.multiband_dynamics");
+    schema::device_assets::authored_states(project)
+        .any(|s| s.type_id() == MULTIBAND && s.state_version() >= 2)
+}
 pub(crate) fn contains_sampler_v5(project: &Project) -> bool {
     contains_sampler_version(project, 5)
 }
@@ -89,6 +95,11 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < MULTIBAND_SWITCHES_SCHEMA_VERSION && contains_multiband_switches(project) {
+        return Err(StorageError::Invalid(
+            "multiband band switches require schema 181",
+        ));
+    }
     if version < SAMPLER_V4_SCHEMA_VERSION && contains_sampler_v4(project) {
         return Err(StorageError::Invalid("sampler v4 requires schema 158"));
     }

@@ -4708,7 +4708,7 @@ fn schema180_group_device_automation_round_trips_and_refuses_a_downgrade() {
 }
 
 #[test]
-fn schema181_clip_follow_actions_round_trip_and_refuse_a_downgrade() {
+fn schema182_clip_follow_actions_round_trip_and_refuse_a_downgrade() {
     use hex_project::{ClipCommand, ClipFollowAction, ClipFollowTarget};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let add_track = hex_project::MidiCommand::AddMidiTrack {

@@ -342,6 +342,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "clip_follow_action",
+        crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION,
+        "older schema cannot save clip follow actions",
+        Project::has_clip_follow_actions,
+        ManifestGate::Dto {
+            refusal: "schemas before 182 cannot carry clip follow actions",
+            present: |project| !project.clip_follow_actions.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "clip_rgb",
         crate::CLIP_RGB_SCHEMA_VERSION,
         "older schema cannot save custom clip colors",
@@ -494,16 +504,6 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::decode::validation::contains_full_drum_grid,
         ManifestGate::DecodedProject {
             refusal: "schemas before 152 cannot carry drum rack v3",
-        },
-    ),
-    SchemaFeature::manifest(
-        "clip_follow_action",
-        crate::CLIP_FOLLOW_ACTION_SCHEMA_VERSION,
-        "older schema cannot save clip follow actions",
-        Project::has_clip_follow_actions,
-        ManifestGate::Dto {
-            refusal: "schemas before 181 cannot carry clip follow actions",
-            present: |project| !project.clip_follow_actions.is_empty(),
         },
     ),
     SchemaFeature::manifest(
@@ -744,6 +744,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::MODULATION_SLOT_COLOR_SCHEMA_VERSION,
         "older schema cannot save modulation slot colors",
         crate::schema::device_modulation::contains_colors,
+    ),
+    SchemaFeature::manifest(
+        "multiband_switches",
+        crate::MULTIBAND_SWITCHES_SCHEMA_VERSION,
+        "older schema cannot save multiband band switches",
+        crate::decode::validation::contains_multiband_switches,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 181 cannot carry multiband band switches",
+        },
     ),
     SchemaFeature::legacy(
         "musical_event_source",
@@ -1207,6 +1216,58 @@ pub(crate) fn schema_version_for(project: &Project) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiband_switches_need_overwrite_consent_and_cannot_be_downgraded() {
+        use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
+        use hex_project::{Editor, TrackCommand, TrackDeviceSlot};
+        let project = |version| {
+            let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+            let state = NativeDeviceState::new(
+                DeviceTypeId::from_static("hex.multiband_dynamics"),
+                version,
+                vec![1; 4],
+            )
+            .unwrap();
+            editor
+                .execute(
+                    TrackCommand::InsertTrackWithDevice {
+                        name: "bus".into(),
+                        before_track: None,
+                        slot: TrackDeviceSlot::Effect,
+                        state,
+                    }
+                    .into(),
+                )
+                .unwrap();
+            editor.project().clone()
+        };
+        let (old, new) = (project(1), project(2));
+        let dir = crate::test_temp::TempDir::new("multiband-states");
+        let path = dir.join("old.hex");
+        crate::save_new(&path, &old).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let (loaded, token) = crate::load_with_token(&path).unwrap();
+        assert_eq!(loaded, old);
+        assert!(!token.requires_schema_upgrade_for(&old));
+        assert!(
+            token.requires_schema_upgrade_for(&new),
+            "confirm before replacing v1"
+        );
+        let copy = dir.join("new.hex");
+        crate::save_new(&copy, &new).unwrap();
+        assert_eq!(crate::load(&copy).unwrap(), new);
+        assert_eq!(std::fs::read(path).unwrap(), original);
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
+        assert_eq!(wire["version"], 181);
+        wire["version"] = 180.into();
+        wire["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v != "multiband_switches");
+        assert!(crate::decode(&serde_json::to_vec(&wire).unwrap()).is_err());
+    }
 
     #[test]
     fn manifest_gates_match_post_126_schema_versions_exactly() {
