@@ -359,6 +359,7 @@ fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContex
         jam.editor.update(&mut jam.visual, |view, _| {
             view.session_grid.quantization = LaunchQuantization::Quarter;
             view.trigger_console_action(action);
+            assert_eq!(view.error, None, "{action:?} was refused");
         });
     };
     jam.press("session-jam-record");
@@ -374,8 +375,9 @@ fn midi_pads_launch_and_stop_on_the_grid_like_the_buttons(cx: &mut TestAppContex
     // Stopping every track also cuts the arrangement clip of the first one.
     jam.press("session-jam-replace");
     let after = jam.project();
-    let [clip] = after.track(jam.tracks[1]).unwrap().midi_clips() else {
-        panic!("one recorded clip");
+    let clips = after.track(jam.tracks[1]).unwrap().midi_clips();
+    let [clip] = clips else {
+        panic!("one recorded clip, not {}: {}", clips.len(), jam.status());
     };
     assert_eq!(
         (clip.start(), clip.length()),
