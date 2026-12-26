@@ -1,6 +1,7 @@
 //! Kiln splits a stereo signal into three interacting saturation cells.
-//! Native state v1 stores one little-endian f32 per binding in ID order.
-//! Choice indices must be integral and in range. No earlier versions exist.
+//! Native state stores one little-endian f32 per binding in ID order.
+//! V2 appends the three band mutes (0 or 1) to the 42 v1 controls. Decode
+//! v1 in memory with no mutes. Choice indices must be integral and in range.
 
 use crate::parameter_binding::Binding;
 use hex_lattice::{
@@ -21,11 +22,12 @@ pub use runtime::{KilnRuntime, transfer_curve};
 mod tests;
 
 pub const KILN_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.kiln");
-pub const KILN_STATE_VERSION: u32 = 1;
+pub const KILN_STATE_VERSION: u32 = 2;
 
 const CELL: usize = 10;
 const GLOBAL: usize = 12;
-const STATE_WORDS: usize = GLOBAL + 3 * CELL;
+pub(crate) const V1_PARAMETER_COUNT: usize = GLOBAL + 3 * CELL;
+const STATE_WORDS: usize = V1_PARAMETER_COUNT + 3;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
 use hex_lattice_contract::{
     MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
@@ -40,7 +42,7 @@ impl Default for Settings {
         Self(std::array::from_fn(|i| match DESCRIPTORS[i].default {
             ParameterValue::Float(v) => v,
             ParameterValue::Choice(v) => v as f32,
-            _ => 0.0,
+            ParameterValue::Bool(v) => f32::from(v),
         }))
     }
 }
@@ -114,6 +116,24 @@ const fn selector<const I: usize>(
     )
 }
 
+const fn mute<const I: usize>(label: &'static str) -> Binding<Settings> {
+    Binding::boolean(
+        ParameterDescriptor {
+            id: ParameterId::from_static(I as u32 + 1),
+            label: hex_lattice_contract::ParameterLabel::from_static(label),
+            kind: ParameterKind::Bool,
+            default: ParameterValue::Bool(false),
+            presentation: ParameterPresentation::Linear,
+        },
+        ParameterSemantics {
+            smoothing: ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::BOOLEAN_ENVELOPE
+        },
+        |s| s.0[I] == 1.,
+        |s, muted| s.0[I] = f32::from(muted),
+    )
+}
+
 const SHAPES: &[&str] = &[
     "clean", "velvet", "iron", "clip", "fold", "sine", "diode", "rectify", "crush", "ribbon",
     "cubic", "fracture",
@@ -171,17 +191,24 @@ const BINDINGS: [Binding<Settings>; STATE_WORDS] = [
     dial::<39>("c resonance", 0., 1., 0.15, None, false),
     dial::<40>("c mix", 0., 1., 1., None, false),
     dial::<41>("c level", -60., 12., 0., DB, false),
+    mute::<42>("a mute"),
+    mute::<43>("b mute"),
+    mute::<44>("c mute"),
 ];
 const DESCRIPTORS: &[ParameterDescriptor] =
     &crate::parameter_binding::descriptors(&BINDINGS, BINDINGS[0].descriptor);
 
 fn validate(settings: Settings) -> Result<(), DeviceContractError> {
     for binding in &BINDINGS {
-        if matches!(binding.descriptor.kind, ParameterKind::Choice { .. }) {
-            let v = settings.0[binding.descriptor.id.value() as usize - 1];
-            if v < 0. || v.fract() != 0. {
+        let v = settings.0[binding.descriptor.id.value() as usize - 1];
+        match binding.descriptor.kind {
+            ParameterKind::Choice { .. } if v < 0. || v.fract() != 0. => {
                 return Err(DeviceContractError::InvalidParameterValue);
             }
+            ParameterKind::Bool if !matches!(v, 0. | 1.) => {
+                return Err(DeviceContractError::InvalidParameterValue);
+            }
+            _ => {}
         }
         binding.descriptor.validate(binding.read(&settings))?;
     }
@@ -192,10 +219,12 @@ fn decode(state: &NativeDeviceState) -> Result<Settings, DeviceContractError> {
     if state.type_id() != KILN_TYPE_ID {
         return Err(DeviceContractError::WrongDeviceType);
     }
-    if state.state_version() != KILN_STATE_VERSION {
-        return Err(DeviceContractError::UnsupportedStateVersion);
-    }
-    if state.payload().len() != STATE_BYTES {
+    let expected = match state.state_version() {
+        1 => V1_PARAMETER_COUNT * size_of::<f32>(),
+        KILN_STATE_VERSION => STATE_BYTES,
+        _ => return Err(DeviceContractError::UnsupportedStateVersion),
+    };
+    if state.payload().len() != expected {
         return Err(DeviceContractError::MalformedState);
     }
 

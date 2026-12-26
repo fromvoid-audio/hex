@@ -37,7 +37,7 @@ pub(super) struct BindingPresentation {
     pub(super) compact_toggle_width: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct CapturedBinding {
     pub(super) pad: Option<drum_panel::voice::Address>,
     generation: u64,
@@ -70,8 +70,62 @@ fn current_device_package_sha256(
 }
 
 impl CapturedBinding {
+    pub(super) fn capture(
+        view: &EditorView,
+        key: ParameterKey,
+        identity: DeviceControlIdentity,
+        descriptor: ParameterDescriptor,
+    ) -> Self {
+        Self {
+            pad: drum_panel::voice::address(view, key.device),
+            generation: view.project_generation,
+            owner: view.device_panel.owner,
+            key,
+            identity,
+            descriptor,
+            package_sha256: current_device_package_sha256(view, key, identity),
+        }
+    }
+
+    /// A set of separately positioned buttons can share one choice lane.
+    pub(super) fn commit_choice(
+        self,
+        view: &mut EditorView,
+        choice: u32,
+        cx: &mut Context<EditorView>,
+    ) {
+        let value = ParameterValue::Choice(choice);
+        if !self.current(view, true)
+            || self.descriptor.validate(value).is_err()
+            || !finalize_controls(view, cx)
+        {
+            cx.notify();
+            return;
+        }
+        if let Some(pad) = self.pad {
+            pad.change(view, self.key, value, NumericEventPhase::Commit, cx);
+        } else {
+            view.remember_automation_parameter(
+                self.key.device,
+                automation_target(self.key.parameter),
+            );
+            controls::apply_discrete_parameter(view, self.key, value);
+        }
+        cx.notify();
+    }
+
     fn accepts_event(self, view: &EditorView, require_enabled: bool) -> bool {
         self.current(view, require_enabled)
+            && (!require_enabled
+                || view
+                    .device_panel
+                    .views
+                    .get(&self.key.device)
+                    .and_then(|(_, _, result)| result.as_ref().ok())
+                    .is_none_or(|metadata| {
+                        utility_panel::Modes::for_panel(view, self.key.device, metadata)
+                            .allows(self.key.parameter)
+                    }))
     }
     pub(super) fn current(self, view: &EditorView, require_enabled: bool) -> bool {
         if self.generation != view.project_generation || self.owner != view.device_panel.owner {
@@ -245,11 +299,13 @@ fn parameter_style(
 pub(super) enum ControlPresentation {
     Standard,
     CompactDial,
+    GroupedDial(DialLayout),
     CenteredCompactDial,
     GraphicDial,
     MicroDial,
     WideMicroDial,
     FilledSlider,
+    BipolarSlider,
     FilledVerticalSlider,
     InlineValue,
     GraphValue,
@@ -260,6 +316,7 @@ pub(super) enum ControlPresentation {
     CompactConfirmSelector,
     CompactWideSelector,
     CompactSegments { columns: usize },
+    WideSegments { columns: usize },
 }
 
 #[derive(Clone, Copy, Default)]
@@ -285,6 +342,19 @@ pub(crate) fn parameter_display_override(
     view: &mut EditorView,
     key: ParameterKey,
 ) -> Option<ParameterValue> {
+    let pending_value = view.device_panel.pending_values.get(&key).copied();
+    if pending_value.is_some()
+        && view.worker_requests_pending == 0
+        && view.pending_requests.is_empty()
+        && view.device_panel.gesture_barriers.is_empty()
+        && view.device_panel.gesture.snapshot().is_none()
+    {
+        view.device_panel.pending_values.remove(&key);
+    }
+    current_override(view, key)
+}
+
+pub(super) fn current_override(view: &EditorView, key: ParameterKey) -> Option<ParameterValue> {
     if let Some(value) = view
         .recording
         .native_automation
@@ -340,15 +410,6 @@ pub(crate) fn parameter_display_override(
                 }
                 _ => None,
             });
-    let pending_value = view.device_panel.pending_values.get(&key).copied();
-    if pending_value.is_some()
-        && view.worker_requests_pending == 0
-        && view.pending_requests.is_empty()
-        && view.device_panel.gesture_barriers.is_empty()
-        && view.device_panel.gesture.snapshot().is_none()
-    {
-        view.device_panel.pending_values.remove(&key);
-    }
     gesture_value.or_else(|| view.device_panel.pending_values.get(&key).copied())
 }
 
@@ -509,6 +570,7 @@ pub(super) fn render_parameter(
                 });
             }
             let (width, height) = match presentation {
+                ControlPresentation::GroupedDial(_) => (44.0, 87.0),
                 ControlPresentation::GraphicDial => (
                     hex_widgets::GRAPHIC_DIAL_WIDTH,
                     hex_widgets::GRAPHIC_DIAL_HEIGHT,
@@ -530,7 +592,9 @@ pub(super) fn render_parameter(
                     hex_widgets::INLINE_VALUE_HEIGHT,
                 ),
                 ControlPresentation::MeterFader => (60.0, 154.0),
-                ControlPresentation::FilledSlider => (60.0, 18.0),
+                ControlPresentation::FilledSlider | ControlPresentation::BipolarSlider => {
+                    (60.0, 18.0)
+                }
                 ControlPresentation::FilledVerticalSlider => (12.0, 32.0),
                 _ => (136.0, 26.0),
             };
@@ -646,10 +710,19 @@ pub(super) fn render_parameter(
                 ControlPresentation::CompactSelector
                 | ControlPresentation::CompactConfirmSelector => (64.0, 14.0),
                 ControlPresentation::CompactWideSelector => (120.0, 14.0),
-                ControlPresentation::CompactSegments { columns } => (
-                    64.0,
-                    values.len().div_ceil(columns.max(1)) as f32 * 16.0 - 2.0,
-                ),
+                ControlPresentation::CompactSegments { columns }
+                | ControlPresentation::WideSegments { columns } => {
+                    let width = if matches!(presentation, ControlPresentation::WideSegments { .. })
+                    {
+                        236.0
+                    } else {
+                        64.0
+                    };
+                    (
+                        width,
+                        values.len().div_ceil(columns.max(1)) as f32 * 16.0 - 2.0,
+                    )
+                }
                 _ => (136.0, 22.0),
             };
             div().w(px(width)).h(px(height)).child(entity.clone())

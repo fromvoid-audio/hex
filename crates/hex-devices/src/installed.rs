@@ -222,6 +222,10 @@ fn panel_parameters_match(
         || (builtin == crate::compressor::COMPRESSOR_TYPE_ID
             && actual.len() == 20
             && expected.get(..20) == Some(actual))
+        // Earlier signed Kilns have the original monitor but no band mutes.
+        || (builtin == crate::kiln::KILN_TYPE_ID
+            && actual.len() == crate::kiln::V1_PARAMETER_COUNT
+            && expected.get(..actual.len()) == Some(actual))
 }
 
 struct AudioGeneration {
@@ -512,6 +516,24 @@ pub fn publish_template_on_control(template: InstalledTemplate) -> Result<(), De
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_kiln_only_accepts_the_exact_pre_mute_bank() {
+        let id = crate::kiln::KILN_TYPE_ID;
+        let stock = crate::builtin_effect_registry()
+            .unwrap()
+            .definition(id)
+            .unwrap()
+            .descriptors();
+        assert!(panel_parameters_match(id, stock, stock));
+        assert!(panel_parameters_match(id, &stock[..42], stock));
+        for n in [41, 43, 44] {
+            assert!(!panel_parameters_match(id, &stock[..n], stock));
+        }
+        let mut reordered = stock[..42].to_vec();
+        reordered.swap(0, 1);
+        assert!(!panel_parameters_match(id, &reordered, stock));
+    }
+
     #[test]
     fn legacy_compressor_panel_requires_the_complete_v5_bank() {
         let id = crate::compressor::COMPRESSOR_TYPE_ID;

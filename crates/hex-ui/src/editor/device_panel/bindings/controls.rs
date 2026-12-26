@@ -18,15 +18,7 @@ pub(super) fn create_parameter_control(
     } = rendering;
 
     let descriptor = parameter.descriptor;
-    let binding = CapturedBinding {
-        pad: drum_panel::voice::address(view, key.device),
-        generation: view.project_generation,
-        owner: view.device_panel.owner,
-        key,
-        identity,
-        descriptor,
-        package_sha256: current_device_package_sha256(view, key, identity),
-    };
+    let binding = CapturedBinding::capture(view, key, identity, descriptor);
     let value = parameter.value;
     let BindingPolicy {
         tab_navigation,
@@ -55,6 +47,7 @@ pub(super) fn create_parameter_control(
                 spec = codec.apply(spec);
             }
             let appearance = match presentation {
+                ControlPresentation::GroupedDial(_) => NumericControlPresentation::GroupedDial,
                 ControlPresentation::GraphicDial => NumericControlPresentation::GraphicDial,
                 ControlPresentation::CompactDial | ControlPresentation::CenteredCompactDial => {
                     NumericControlPresentation::CompactDial
@@ -65,7 +58,9 @@ pub(super) fn create_parameter_control(
                     NumericControlPresentation::InlineValue
                 }
                 ControlPresentation::MeterFader => NumericControlPresentation::MeterFader,
-                ControlPresentation::FilledSlider => NumericControlPresentation::FilledSlider,
+                ControlPresentation::FilledSlider | ControlPresentation::BipolarSlider => {
+                    NumericControlPresentation::FilledSlider
+                }
                 ControlPresentation::FilledVerticalSlider => {
                     NumericControlPresentation::FilledVerticalSlider
                 }
@@ -82,7 +77,9 @@ pub(super) fn create_parameter_control(
             .ok()?
             .with_device_gestures()
             .with_dial_layout(
-                if matches!(
+                if let ControlPresentation::GroupedDial(layout) = presentation {
+                    layout
+                } else if matches!(
                     display_codec,
                     Some(
                         numeric_display::NumericDisplayCodec::Balance
@@ -324,10 +321,12 @@ pub(super) fn create_parameter_control(
                 .ok()?
                 .with_accessibility_name(resolved_label())
                 .with_appearance(appearance);
-            let config = if let ControlPresentation::CompactSegments { columns } = presentation {
-                config.with_segment_columns(columns).ok()?
-            } else {
-                config
+            let config = match presentation {
+                ControlPresentation::CompactSegments { columns }
+                | ControlPresentation::WideSegments { columns } => {
+                    config.with_segment_columns(columns).ok()?
+                }
+                _ => config,
             };
             let entity = cx.new(|control_cx| Selector::from_config(control_cx, config));
             let target = key;
@@ -536,7 +535,11 @@ pub(in crate::editor::device_panel) fn numeric_spec(
         max,
         default,
         scale,
-        2,
+        if matches!(presentation, ControlPresentation::GroupedDial(_)) {
+            1
+        } else {
+            2
+        },
         unit.map(|unit| std::sync::Arc::<str>::from(theme::text(unit).as_ref())),
     )
     .ok()

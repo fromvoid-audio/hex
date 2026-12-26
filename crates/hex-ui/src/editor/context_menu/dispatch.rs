@@ -388,6 +388,14 @@ impl EditorView {
                 }
                 cx.notify();
             }
+            EditorContextAction::ConsoleClipLoop {
+                generation,
+                revision,
+                clip,
+            } => {
+                self.toggle_console_clip_loop(clip, revision, generation);
+                cx.notify();
+            }
             EditorContextAction::InsertReturn { generation } => {
                 if generation != self.project_generation {
                     return;
@@ -837,6 +845,22 @@ impl EditorView {
                                     .scenes()
                                     .iter()
                                     .any(|item| item.id() == *scene)
+                        })
+                }
+                EditorContextAction::ConsoleClipLoop {
+                    generation,
+                    revision,
+                    clip,
+                } => {
+                    self.mode != super::super::EditorMode::Session
+                        || *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|state| {
+                            state.revision != *revision
+                                || super::super::session_grid::console_clip_loops(
+                                    &state.project,
+                                    *clip,
+                                )
+                                .is_none()
                         })
                 }
                 EditorContextAction::RenameTrackName {

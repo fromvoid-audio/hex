@@ -38,7 +38,7 @@ pub(in crate::editor) struct SendControl {
     pub(in crate::editor) _subscription: Subscription,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::editor) struct DeviceControlIdentity {
     pub(in crate::editor) class: NativeDeviceClass,
     pub(in crate::editor) type_id: hex_lattice_contract::DeviceTypeId,
@@ -51,6 +51,8 @@ pub(in crate::editor) struct DevicePanelState {
     pub(in crate::editor) main_selected: Option<u64>,
     pub(super) chain_window: chain_window::ChainWindow,
     pub(in crate::editor) out_section: out_section::State,
+    pub(super) bass_audition: Option<utility_panel::audition::Hold>,
+    pub(super) audition_focus: HashMap<DeviceId, gpui::FocusHandle>,
     pub(super) parameter_rows: HashMap<DeviceId, parameter_rows::RowWindow>,
     pub(in crate::editor) package_snapshots:
         HashMap<DeviceId, hex_lattice_contract::package_ui::PackagePresentationSnapshot>,
@@ -75,6 +77,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) selected_others: HashSet<DeviceId>,
     pub(super) dyadra: Option<(DeviceId, dyadra_panel::Selection)>,
     pub(super) wavetable_page: Option<(DeviceId, wavetable_panel::Page)>,
+    pub(super) kiln_panels: HashMap<DeviceId, kiln_panel::Panel>,
     pub(super) expanded_wavetable: Option<DeviceId>,
     pub(super) collapsed: HashSet<DeviceId>,
     /// Pure UI-only collapse of a parent device's nested child chain; never alters audio.
@@ -445,6 +448,7 @@ impl DevicePanelState {
         self.insertion = self
             .insertion
             .filter(|point| point.before.is_none_or(|id| alive.contains(&id)));
+        self.audition_focus.retain(|id, _| alive.contains(id));
         self.selected_device = self.selected_device.filter(|id| alive.contains(id));
         self.selected_others.retain(|id| alive.contains(id));
         self.selection_anchor = self.selection_anchor.filter(|id| alive.contains(id));

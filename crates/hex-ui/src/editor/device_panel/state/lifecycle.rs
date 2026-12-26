@@ -38,6 +38,7 @@ pub(in super::super) fn finalize_controls_except(
     excluded: &[ParameterKey],
     excluded_graph: Option<gpui::EntityId>,
 ) -> bool {
+    utility_panel::audition::cancel(view, cx);
     retire_removed_send_controls(view, cx);
     // A canonical replacement can arrive before the next render reconciles
     // cached widgets. Retire those drafts before synchronous owner submission.
@@ -421,6 +422,7 @@ pub(in crate::editor) fn clear_owner_state(
         }
         view.device_panel.expanded_wavetable = None;
         view.device_panel.wavetable_page = None;
+        view.device_panel.kiln_panels.clear();
         view.device_panel.dyadra = None;
         view.device_panel.collapsed.clear();
         view.device_panel.collapsed_children.clear();
@@ -448,6 +450,7 @@ pub(in crate::editor) fn displayed_owner(view: &EditorView) -> Option<DevicePane
 }
 
 pub(in crate::editor) fn cancel_all_controls(view: &mut EditorView, cx: &mut Context<EditorView>) {
+    utility_panel::audition::cancel(view, cx);
     let keys: Vec<_> = view.device_panel.controls.keys().copied().collect();
     for key in keys {
         if let Some(mut control) = view.device_panel.controls.remove(&key) {
@@ -520,6 +523,9 @@ pub(in crate::editor) fn retire_transfer_previews(
     type_of: impl Fn(DeviceId) -> Option<hex_lattice_contract::DeviceTypeId>,
 ) {
     let type_of = |device| type_of(device).map(hex_devices::effect_panel_type);
+    panel
+        .kiln_panels
+        .retain(|device, _| type_of(*device) == Some(hex_devices::kiln::KILN_TYPE_ID));
     panel.delay_panels.retain(|device, _| {
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.delay"))
     });

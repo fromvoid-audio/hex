@@ -619,6 +619,18 @@ fn mixed_arrangement_and_console_share_one_combined_voice_budget() {
         else {
             panic!("console clip")
         };
+        f.editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip,
+                    source_length: BeatTime::ONE,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::ONE,
+                    looping: false,
+                },
+            ))
+            .unwrap();
         for pitch in 0..if index == 0 { 1 } else { 32 } {
             f.editor
                 .execute(Command::from(hex_project::MidiCommand::AddMidiNote {

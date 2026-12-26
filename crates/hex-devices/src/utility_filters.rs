@@ -79,6 +79,7 @@ pub struct PreparedUtilityFilters {
     sample_rate: u32,
     dc_enabled: bool,
     bass_enabled: bool,
+    full_mono: bool,
     audition: bool,
     output_muted: bool,
     dc_pole: f64,
@@ -92,16 +93,18 @@ impl PreparedUtilityFilters {
             sample_rate,
             dc_enabled,
             bass_enabled,
+            full_mono,
             audition,
             output_muted,
             dc_pole,
             low,
             high,
         } = self;
-        let _: (&u32, &bool, &bool, &bool, &bool, &f64) = (
+        let _: (&u32, &bool, &bool, &bool, &bool, &bool, &f64) = (
             sample_rate,
             dc_enabled,
             bass_enabled,
+            full_mono,
             audition,
             output_muted,
             dc_pole,
@@ -140,6 +143,7 @@ impl PreparedUtilityFilters {
             sample_rate,
             dc_enabled,
             bass_enabled,
+            full_mono: false,
             audition,
             output_muted: false,
             dc_pole,
@@ -155,7 +159,18 @@ impl PreparedUtilityFilters {
         0
     }
     pub const fn is_identity(self) -> bool {
-        !self.dc_enabled && !self.bass_enabled && !self.output_muted
+        !self.dc_enabled && !self.bass_active() && !self.output_muted
+    }
+
+    // Full mono is a host matrix change. Keep the authored bass stage and
+    // its history intact, but pass the balanced matrix output through.
+    pub(crate) const fn with_full_mono(mut self, mono: bool) -> Self {
+        self.full_mono = mono && self.bass_enabled;
+        self
+    }
+
+    const fn bass_active(&self) -> bool {
+        self.bass_enabled && !self.full_mono
     }
 
     /// Zero the processor's input and output while continuing to advance every

@@ -562,7 +562,8 @@ fn stable_note_extent_update_has_a_closed_prepared_history_edge() {
             "growth must match requested note ends"
         );
         corrupted = changed.clone();
-        corrupted.midi_source_mut(clip).unwrap().looping = true;
+        let source = corrupted.midi_source_mut(clip).unwrap();
+        source.looping = !source.looping;
         assert!(
             !effect.validates_forward(&before, &corrupted),
             "loop changes cannot hide inside a note update"

@@ -86,8 +86,8 @@ class DeviceLayoutGuardTests(unittest.TestCase):
             original = panel.read_text()
             # A local header/surface fork must fail even when its legitimate
             # shared composition call remains elsewhere in the same function.
-            panel.write_text(original.replace("crate::device_composition::utility(active_theme, input, output)",
-                                              "crate::device_composition::utility(active_theme, input, output).bg(rgb(0x474747)).rounded(px(7.0))"))
+            panel.write_text(original.replace("crate::device_composition::utility(active_theme, channels, dials, switches, bass)",
+                                              "crate::device_composition::utility(active_theme, channels, dials, switches, bass).bg(rgb(0x474747)).rounded(px(7.0))"))
             errors = guard.analyze(root, gallery=False)
             self.assertTrue(any("device chrome" in error and "bg" in error for error in errors), errors)
             self.assertTrue(any("color literal" in error for error in errors), errors)
