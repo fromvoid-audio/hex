@@ -122,7 +122,6 @@ pub(crate) fn pair_bytes(
         hex_devices::drum_bus::DrumBusRuntime,
         hex_devices::transient_shaper::TransientShaperRuntime,
         hex_devices::eq_three::EqThreeRuntime,
-        hex_devices::channel_eq::ChannelEqRuntime,
         hex_devices::redux::ReduxRuntime,
         hex_devices::erosion::ErosionRuntime,
         hex_devices::kiln::KilnRuntime,
@@ -142,7 +141,6 @@ pub(crate) fn pair_bytes(
                 || entry.runtime_types_are::<hex_devices::compressor::CompressorRuntime>()
                 || entry.runtime_types_are::<hex_devices::rattle::RattleRuntime>()
                 || entry.runtime_types_are::<hex_devices::eq_three::EqThreeRuntime>()
-                || entry.runtime_types_are::<hex_devices::channel_eq::ChannelEqRuntime>()
                 || entry.runtime_types_are::<hex_devices::redux::ReduxRuntime>()
                 || entry.runtime_types_are::<hex_devices::erosion::ErosionRuntime>()
                 || entry.runtime_types_are::<hex_devices::kiln::KilnRuntime>()
@@ -173,7 +171,6 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::compressor::COMPRESSOR_TYPE_ID
         || id == hex_devices::eq::EQ_TYPE_ID
         || id == hex_devices::eq_three::EQ_THREE_TYPE_ID
-        || id == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID
         || id == hex_devices::redux::REDUX_TYPE_ID
         || id == hex_devices::erosion::EROSION_TYPE_ID
         || id == hex_devices::kiln::KILN_TYPE_ID

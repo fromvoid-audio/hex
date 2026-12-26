@@ -1,49 +1,25 @@
-//! Prepared Channel EQ state, steady/bypassed runtime processing, and host trait bindings.
+//! Prepared filters and steady or bypassed processing for this shape.
 
 use super::{
-    MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, SMOOTHING_MS, STATE_WORDS,
+    PARAMETERS, SMOOTHING_MS,
     filter_bank::{FilterBank, db_to_linear},
     kernels::{
         ChannelState, HpfLowStageParams, SPEC_CHUNK_FRAMES, frames_all_safe_nonzero,
         process_frame_split, run_hpf_low_spec_leaf, run_mid_high_spec_leaf,
     },
-    settings::{BINDINGS, ChannelEqDefinition, Settings, automation_supported, decode},
+    settings::Settings,
 };
 use hex_dsp::{OnePoleSmoother, flush_quiet};
-use hex_lattice::{
-    DevicePreparationContext, NativeDeviceDefinition, NativeProcessorRuntime, OutputTail,
-    PreparedNativeProcessor, PreparedProcessorFactory, PreparedRuntimeDevice,
-    ProcessorInstanceIdentity, StereoFrame, StereoMatrix,
-};
-use hex_lattice_contract::{
-    DeviceContractError, NativeDeviceState, ParameterDescriptor, ParameterId, ParameterSemantics,
-};
-use std::any::Any;
+use hex_lattice::StereoFrame;
+use hex_lattice_contract::DeviceContractError;
 
-impl ChannelEqDefinition {
-    pub fn prepare_owned(
-        state: &NativeDeviceState,
+impl PreparedGentle {
+    /// `admitted` follows this core's binding order.
+    pub(in crate::eq_three) fn new(
+        settings: Settings,
         sample_rate: u32,
-        parameters: &[ParameterId],
-    ) -> Result<PreparedChannelEq, DeviceContractError> {
-        state.require_asset_free_processing()?;
-        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate)
-            || parameters.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(DeviceContractError::InvalidParameterValue);
-        }
-        let settings = decode(state)?;
-        let mut admitted = [false; STATE_WORDS];
-        for &parameter in parameters {
-            let binding = crate::parameter_binding::binding(&BINDINGS, parameter)?;
-            binding.semantics.validate(binding.descriptor)?;
-            if !automation_supported(parameter) {
-                return Err(DeviceContractError::UnsupportedProcessingClass);
-            }
-            if let Some(index) = BINDINGS.iter().position(|b| b.descriptor.id == parameter) {
-                admitted[index] = true;
-            }
-        }
+        admitted: [bool; PARAMETERS],
+    ) -> Result<Self, DeviceContractError> {
         let smoothing = hex_dsp::one_pole_coefficient(sample_rate, SMOOTHING_MS * 0.001)
             .map_err(|_| DeviceContractError::InvalidParameterValue)?;
         let make_smoother = |initial: f64| -> Result<OnePoleSmoother, DeviceContractError> {
@@ -59,7 +35,7 @@ impl ChannelEqDefinition {
             f64::from(settings.output_gain_db),
             sample_rate,
         );
-        Ok(PreparedChannelEq {
+        Ok(Self {
             settings,
             sample_rate,
             admitted,
@@ -75,74 +51,11 @@ impl ChannelEqDefinition {
     }
 }
 
-impl NativeDeviceDefinition for ChannelEqDefinition {
-    fn source_effect_factory_bytes(&self) -> Option<usize> {
-        Some(crate::source_effect_arc_bytes::<PreparedChannelEq>())
-    }
-    fn supports_parameter_automation(
-        &self,
-        state: &NativeDeviceState,
-        parameter: ParameterId,
-    ) -> Result<bool, DeviceContractError> {
-        decode(state)?;
-        let Ok(binding) = crate::parameter_binding::binding(&BINDINGS, parameter) else {
-            return Ok(false);
-        };
-        binding.semantics.validate(binding.descriptor)?;
-        Ok(automation_supported(parameter))
-    }
-    fn prepare_automated_runtime_instance(
-        &self,
-        _identity: ProcessorInstanceIdentity,
-        state: &NativeDeviceState,
-        context: &DevicePreparationContext<'_>,
-        parameters: &[ParameterId],
-    ) -> Result<PreparedRuntimeDevice, DeviceContractError> {
-        Ok(crate::inline_owned::prepared_owned_runtime(
-            Self::prepare_owned(state, context.sample_rate, parameters)?,
-        ))
-    }
-    fn prepare_runtime_factory(
-        &self,
-        state: &NativeDeviceState,
-        context: &DevicePreparationContext<'_>,
-    ) -> Result<Option<PreparedProcessorFactory>, DeviceContractError> {
-        Ok(Some(crate::inline_owned::owned_factory(
-            Self::prepare_owned(state, context.sample_rate, &[])?,
-        )))
-    }
-    fn prepare_matrix(
-        &self,
-        state: &NativeDeviceState,
-    ) -> Result<StereoMatrix, DeviceContractError> {
-        decode(state)?;
-        Err(DeviceContractError::UnsupportedProcessingClass)
-    }
-    fn prepare_effect_matrix(
-        &self,
-        state: &NativeDeviceState,
-    ) -> Result<StereoMatrix, DeviceContractError> {
-        decode(state)?;
-        Ok(StereoMatrix::identity())
-    }
-    fn prepare_processor(
-        &self,
-        state: &NativeDeviceState,
-        context: &DevicePreparationContext<'_>,
-    ) -> Result<Option<Box<dyn PreparedNativeProcessor>>, DeviceContractError> {
-        Ok(Some(Box::new(Self::prepare_owned(
-            state,
-            context.sample_rate,
-            &[],
-        )?)))
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
-pub struct PreparedChannelEq {
+pub(in crate::eq_three) struct PreparedGentle {
     pub(super) settings: Settings,
     pub(super) sample_rate: u32,
-    pub(super) admitted: [bool; STATE_WORDS],
+    pub(super) admitted: [bool; PARAMETERS],
     pub(super) hpf_mix: OnePoleSmoother,
     pub(super) low_db: OnePoleSmoother,
     pub(super) mid_db: OnePoleSmoother,
@@ -153,80 +66,9 @@ pub struct PreparedChannelEq {
     pub(super) silence_frames: u32,
 }
 
-impl PreparedChannelEq {
-    fn supports(&self, parameter: ParameterId) -> bool {
-        BINDINGS
-            .iter()
-            .position(|b| b.descriptor.id == parameter)
-            .is_some_and(|index| self.admitted[index])
-    }
-}
-
-impl PreparedNativeProcessor for PreparedChannelEq {
-    fn supports_smoothed_bypass(&self) -> bool {
-        true
-    }
-    fn supports_power_off(&self) -> bool {
-        true
-    }
-    fn parameter_automation_descriptor(
-        &self,
-        parameter: ParameterId,
-    ) -> Option<ParameterDescriptor> {
-        self.supports(parameter)
-            .then(|| {
-                crate::parameter_binding::binding(&BINDINGS, parameter)
-                    .ok()
-                    .map(|b| b.descriptor)
-            })
-            .flatten()
-    }
-    fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
-        self.supports(parameter)
-    }
-    fn parameter_modulation_semantics(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
-        self.supports(parameter)
-            .then(|| {
-                crate::parameter_binding::binding(&BINDINGS, parameter)
-                    .ok()
-                    .map(|b| b.semantics)
-            })
-            .flatten()
-    }
-    fn runtime_version(&self) -> u32 {
-        1
-    }
-    fn declared_runtime_bytes(&self) -> usize {
-        size_of::<ChannelEqRuntime>()
-    }
-    fn create_runtime(&self) -> Box<dyn NativeProcessorRuntime> {
-        Box::new(crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(self))
-    }
-    fn algorithmic_latency_frames(&self) -> Option<u32> {
-        Some(0)
-    }
-    fn output_tail(&self) -> OutputTail {
-        OutputTail::Finite {
-            max_tail_frames: u64::from(self.silence_frames),
-        }
-    }
-    fn frequency_response_at_hz(&self, frequency_hz: f32) -> Option<[f32; 2]> {
-        if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
-            return None;
-        }
-        let mag = self.filters.magnitude_at_hz(
-            f64::from(frequency_hz),
-            self.sample_rate,
-            self.settings.high_pass,
-        ) as f32;
-        Some([mag, mag])
-    }
-}
-
-impl crate::inline_owned::InlinePreparedProcessor for PreparedChannelEq {
-    type Runtime = ChannelEqRuntime;
-    fn create_inline_runtime(&self) -> Self::Runtime {
-        ChannelEqRuntime {
+impl PreparedGentle {
+    pub(in crate::eq_three) fn create_runtime(&self) -> GentleRuntime {
+        GentleRuntime {
             base: *self,
             controls: crate::parameter_binding::Controls::new(self.settings, self.admitted),
             hpf_mix: self.hpf_mix,
@@ -241,12 +83,17 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedChannelEq {
             history_clear: true,
         }
     }
+
+    pub(in crate::eq_three) fn magnitude_at_hz(&self, frequency_hz: f64) -> f64 {
+        self.filters
+            .magnitude_at_hz(frequency_hz, self.sample_rate, self.settings.high_pass)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct ChannelEqRuntime {
-    pub(super) base: PreparedChannelEq,
-    pub(super) controls: crate::parameter_binding::Controls<Settings, STATE_WORDS>,
+pub(in crate::eq_three) struct GentleRuntime {
+    pub(super) base: PreparedGentle,
+    pub(super) controls: crate::parameter_binding::Controls<Settings, PARAMETERS>,
     pub(super) hpf_mix: OnePoleSmoother,
     pub(super) low_db: OnePoleSmoother,
     pub(super) mid_db: OnePoleSmoother,
@@ -259,7 +106,7 @@ pub struct ChannelEqRuntime {
     pub(super) history_clear: bool,
 }
 
-impl ChannelEqRuntime {
+impl GentleRuntime {
     pub(super) fn apply_targets(&mut self, settings: Settings) {
         self.hpf_mix
             .set_target(if settings.high_pass { 1.0 } else { 0.0 });
@@ -273,20 +120,20 @@ impl ChannelEqRuntime {
 
     pub(super) fn apply_single_target(&mut self, slot: usize, settings: Settings) {
         match slot {
-            0 => self
+            0 => self.low_db.set_target(f64::from(settings.low_gain_db)),
+            1 => self.mid_db.set_target(f64::from(settings.mid_gain_db)),
+            2 => self.high_db.set_target(f64::from(settings.high_gain_db)),
+            3 => self
                 .hpf_mix
                 .set_target(if settings.high_pass { 1.0 } else { 0.0 }),
-            1 => self.low_db.set_target(f64::from(settings.low_gain_db)),
-            2 => self.mid_db.set_target(f64::from(settings.mid_gain_db)),
-            3 => self.mid_hz.set_target(f64::from(settings.mid_freq_hz)),
-            4 => self.high_db.set_target(f64::from(settings.high_gain_db)),
+            4 => self.mid_hz.set_target(f64::from(settings.mid_freq_hz)),
             _ => self
                 .output_db
                 .set_target(f64::from(settings.output_gain_db)),
         }
     }
 
-    pub(super) fn all_smoothers_settled(&self) -> bool {
+    pub(in crate::eq_three) fn all_smoothers_settled(&self) -> bool {
         self.hpf_mix.is_settled()
             && self.low_db.is_settled()
             && self.mid_db.is_settled()
@@ -410,7 +257,11 @@ impl ChannelEqRuntime {
         }
     }
 
-    pub(super) fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+    pub(in crate::eq_three) fn process_frames(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+    ) {
         if frames.is_empty() {
             return;
         }
@@ -466,22 +317,8 @@ impl ChannelEqRuntime {
     }
 }
 
-impl NativeProcessorRuntime for ChannelEqRuntime {
-    fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
-        self.base.supports(parameter)
-    }
-    crate::parameter_binding::delegate_automated_block_processing!(process_automated);
-    fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        self.process_frames(frames, false);
-    }
-    fn process_bypassed_block(
-        &mut self,
-        frames: &mut [StereoFrame],
-        _: &dyn hex_lattice::DeviceResources,
-    ) {
-        self.process_frames(frames, true);
-    }
-    fn reset(&mut self) {
+impl GentleRuntime {
+    pub(in crate::eq_three) fn reset(&mut self) {
         self.controls.reset();
         self.hpf_mix = self.base.hpf_mix;
         self.low_db = self.base.low_db;
@@ -494,23 +331,18 @@ impl NativeProcessorRuntime for ChannelEqRuntime {
         self.silent_frames = 0;
         self.history_clear = true;
     }
-    fn is_quiescent(&self) -> bool {
+    pub(in crate::eq_three) fn clear_history(&mut self) {
+        if !self.history_clear {
+            self.channels = [ChannelState::default(); 2];
+            self.silent_frames = 0;
+            self.history_clear = true;
+        }
+    }
+    pub(in crate::eq_three) fn is_quiescent(&self) -> bool {
         self.history_clear || self.channels.iter().all(ChannelState::is_clear)
     }
-    fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
-        previous
-            .as_any()
-            .downcast_ref::<Self>()
-            .is_some_and(|previous| previous.base.sample_rate == self.base.sample_rate)
-    }
-    fn copy_history_from(&mut self, previous: &dyn NativeProcessorRuntime) {
-        let Some(previous) = previous
-            .as_any()
-            .downcast_ref::<Self>()
-            .filter(|previous| previous.base.sample_rate == self.base.sample_rate)
-        else {
-            return;
-        };
+    /// Both runtimes must use the same sample rate.
+    pub(in crate::eq_three) fn copy_history_from(&mut self, previous: &Self) {
         self.channels = previous.channels;
         self.silent_frames = previous.silent_frames;
         self.history_clear =
@@ -538,11 +370,5 @@ impl NativeProcessorRuntime for ChannelEqRuntime {
             self.high_db.set_target(previous.high_db.target());
             self.output_db.set_target(previous.output_db.target());
         }
-    }
-    fn can_retarget_parameters_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
-        self.can_copy_history_from(previous)
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
     }
 }

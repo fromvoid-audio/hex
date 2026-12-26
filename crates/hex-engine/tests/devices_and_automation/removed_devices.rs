@@ -267,3 +267,52 @@ fn a_removed_instrument_takes_its_removed_modulator_along() {
     )
     .unwrap();
 }
+
+#[test]
+fn channel_eq_leaves_tracks_and_drum_pads_while_eq_three_stays() {
+    let channel_eq =
+        NativeDeviceState::new(DeviceTypeId::from_static("hex.channel_eq"), 1, vec![0; 24])
+            .unwrap();
+    let eq_three =
+        hex_engine::default_native_device_state(hex_devices::eq_three::EQ_THREE_TYPE_ID).unwrap();
+    let mut editor = editor();
+    let bass = track(&mut editor, "bass");
+    for state in [channel_eq.clone(), eq_three.clone()] {
+        run(
+            &mut editor,
+            DeviceCommand::InsertDevice {
+                track: bass,
+                before: None,
+                state,
+            },
+        );
+    }
+    let drums = track(&mut editor, "drums");
+    let mut rack = DrumRackSpec::empty_grid(NonZeroU64::new(1).unwrap(), 36, 4).unwrap();
+    let pad = rack.pads[0].pad_id;
+    let sampler = hex_devices::sampler::state::empty_state().unwrap();
+    rack.set_pad_state(pad, Some(sampler)).unwrap();
+    rack.pads[0].effects = [channel_eq, eq_three]
+        .into_iter()
+        .zip(1_u8..)
+        .map(|(state, id)| hex_lattice::drum_rack::PadEffect {
+            id: std::num::NonZeroU8::new(id).unwrap(),
+            bypassed: false,
+            state,
+        })
+        .collect();
+    let kit = instrument(&mut editor, drums, rack.encode_state().unwrap());
+
+    let (opened, report) = project_without_removed(editor.project()).unwrap().unwrap();
+    assert_eq!(report.names, ["channel eq"]);
+    assert_eq!(report.tracks.len(), 2, "{:?}", report.tracks);
+    let kept = hex_devices::eq_three::EQ_THREE_TYPE_ID;
+    let devices = opened.track(bass).unwrap().devices();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].state().type_id(), kept);
+    let rack = DrumRackSpec::decode_and_migrate_state(opened.device(kit).unwrap().state()).unwrap();
+    let pad = rack.pad_by_id(pad).unwrap();
+    assert!(pad.state.is_some());
+    assert_eq!(pad.effects.len(), 1);
+    assert_eq!(pad.effects[0].state.type_id(), kept);
+}

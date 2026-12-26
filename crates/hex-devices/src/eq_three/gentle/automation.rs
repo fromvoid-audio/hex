@@ -1,7 +1,7 @@
-//! Sample-accurate automation fast paths and per-frame fallback for Channel EQ.
+//! Sample-accurate automation fast paths and per-frame fallback for the gentle shape.
 
 use super::{
-    STATE_WORDS,
+    PARAMETERS,
     filter_bank::{db_to_linear, peaking_with_cached_gain, proportional_mid_q},
     kernels::{
         HpfLowStageParams, SPEC_CHUNK_FRAMES, VaryingMidHighParams, frames_all_safe_nonzero,
@@ -9,7 +9,7 @@ use super::{
         run_varying_mid_high_spec_leaf,
     },
     parameter,
-    runtime::ChannelEqRuntime,
+    runtime::GentleRuntime,
     settings::BINDINGS,
 };
 use hex_dsp::{BiquadCoefficients, flush_quiet};
@@ -23,12 +23,12 @@ struct MidFreqFastParams {
     max_hz: f64,
 }
 
-impl ChannelEqRuntime {
+impl GentleRuntime {
     #[inline(never)]
     fn process_automated_output_gain_fast(
         &mut self,
         frames: &mut [StereoFrame],
-        resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
+        resolved: &mut crate::parameter_binding::Resolved<PARAMETERS>,
         varying_slot: usize,
         lane_values: &[Option<ParameterValue>],
         bypassed: bool,
@@ -135,7 +135,7 @@ impl ChannelEqRuntime {
     fn process_automated_mid_freq_fast(
         &mut self,
         frames: &mut [StereoFrame],
-        resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
+        resolved: &mut crate::parameter_binding::Resolved<PARAMETERS>,
         varying_slot: usize,
         lane_values: &[Option<ParameterValue>],
         params: MidFreqFastParams,
@@ -246,7 +246,7 @@ impl ChannelEqRuntime {
         Ok(())
     }
 
-    pub(super) fn process_automated(
+    pub(in crate::eq_three) fn process_automated(
         &mut self,
         frames: &mut [StereoFrame],
         values: &dyn hex_lattice::NativeParameterAutomation,

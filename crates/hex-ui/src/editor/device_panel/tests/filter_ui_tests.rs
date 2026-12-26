@@ -97,20 +97,30 @@ pub(super) fn exercise_filter(
 
 #[gpui::test]
 fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppContext) {
-    for name in [
-        "hex.drum-bus",
-        "hex.transient-shaper",
-        "hex.clipper",
-        "hex.declick",
-        "hex.channel_eq",
-        "hex.eq_three",
-        "hex.redux",
-        "hex.erosion",
-        "hex.phaser_flanger",
+    let split = Some(hex_devices::eq_three::SPLIT);
+    for (name, shape) in [
+        ("hex.drum-bus", None),
+        ("hex.transient-shaper", None),
+        ("hex.clipper", None),
+        ("hex.declick", None),
+        ("hex.eq_three", None),
+        ("hex.eq_three", split),
+        ("hex.redux", None),
+        ("hex.erosion", None),
+        ("hex.phaser_flanger", None),
     ] {
         let (project, track, _, _) = crate::editor::clip_drag_ui_test::midi_project();
         let kind = hex_lattice_contract::DeviceTypeId::from_static(name);
-        let state = hex_engine::default_native_device_state(kind).unwrap();
+        let mut state = hex_engine::default_native_device_state(kind).unwrap();
+        if let Some(shape) = shape {
+            state = hex_engine::patch_native_device_parameter_for_class(
+                NativeDeviceClass::Effect,
+                &state,
+                hex_devices::eq_three::parameter::SHAPE,
+                ParameterValue::Choice(shape),
+            )
+            .unwrap();
+        }
         let metadata =
             hex_engine::native_device_view_for_class(NativeDeviceClass::Effect, &state).unwrap();
         let mut controller = Editor::new(project, 8).unwrap();
@@ -157,6 +167,14 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
             assert!(contained(curve) && curve.bottom() <= scope.top());
         }
         for p in metadata.parameters {
+            let shown = name != "hex.eq_three"
+                || hex_devices::eq_three::parameter_acts_in_shape(
+                    p.descriptor.id,
+                    shape.unwrap_or(hex_devices::eq_three::GENTLE),
+                );
+            if !shown {
+                continue;
+            }
             let b = bounds(format!(
                 "device-{device}-parameter-{}",
                 p.descriptor.id.value()

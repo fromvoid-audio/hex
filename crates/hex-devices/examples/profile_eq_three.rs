@@ -1,8 +1,7 @@
-//! Finite, asset-free throughput probe for Channel EQ and EQ Three DSP and automation;
-//! run with `cargo run --release --locked -p hex-devices --example profile_channel_eq_three`.
+//! Finite, asset-free throughput probe for the DSP of both three-band equalizer shapes and automation;
+//! run with `cargo run --release --locked -p hex-devices --example profile_eq_three`.
 //! This does not measure physical callback deadlines.
-use hex_devices::channel_eq::{CHANNEL_EQ_DEFINITION, ChannelEqDefinition, parameter as ch_param};
-use hex_devices::eq_three::{EQ_THREE_DEFINITION, EqThreeDefinition, parameter as eq3_param};
+use hex_devices::eq_three::{EQ_THREE_DEFINITION, EqThreeDefinition, SPLIT, parameter};
 use hex_lattice::{
     EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, NativeProcessorRuntime,
     PreparedNativeProcessor,
@@ -69,7 +68,7 @@ fn fnv1a_frames(frames: &[[f32; 2]]) -> u64 {
     hash
 }
 
-fn bench_steady(
+fn bengentle_steady(
     runtime: &mut dyn NativeProcessorRuntime,
     source: &[[f32; 2]],
     warmup: usize,
@@ -93,7 +92,7 @@ fn bench_steady(
     Ok((ns_per_block, fnv1a_frames(&output)))
 }
 
-fn bench_automated(
+fn bengentle_automated(
     runtime: &mut dyn NativeProcessorRuntime,
     source: &[[f32; 2]],
     values: &dyn NativeParameterAutomation,
@@ -141,158 +140,158 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     let silence = vec![[0.0_f32; 2]; block];
 
-    // --- Channel EQ ---
-    let ch_state = CHANNEL_EQ_DEFINITION
+    // --- Gentle ---
+    let gentle_state = EQ_THREE_DEFINITION
         .default_state()
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
+            EQ_THREE_DEFINITION.patch_parameter(
                 &s,
-                ch_param::HIGH_PASS,
+                parameter::HIGH_PASS,
                 ParameterValue::Bool(true),
             )
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                ch_param::LOW_GAIN,
-                ParameterValue::Float(3.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::LOW, ParameterValue::Float(3.0))
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                ch_param::MID_GAIN,
-                ParameterValue::Float(-2.5),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::MID, ParameterValue::Float(-2.5))
         })
         .and_then(|s| {
-            CHANNEL_EQ_DEFINITION.patch_parameter(
-                &s,
-                ch_param::HIGH_GAIN,
-                ParameterValue::Float(2.0),
-            )
+            EQ_THREE_DEFINITION.patch_parameter(&s, parameter::HIGH, ParameterValue::Float(2.0))
         })?;
-    let mut rt_ch_steady =
-        ChannelEqDefinition::prepare_owned(&ch_state, rate, &[])?.create_runtime();
-    let mut rt_ch_silent =
-        ChannelEqDefinition::prepare_owned(&ch_state, rate, &[])?.create_runtime();
+    let mut rt_gentle_steady =
+        EqThreeDefinition::prepare_owned(&gentle_state, rate, &[])?.create_runtime();
+    let mut rt_gentle_silent =
+        EqThreeDefinition::prepare_owned(&gentle_state, rate, &[])?.create_runtime();
     let mut drain = vec![[0.0_f32; 2]; 30_000];
-    rt_ch_silent.process_block(&mut drain, &EMPTY_DEVICE_RESOURCES);
+    rt_gentle_silent.process_block(&mut drain, &EMPTY_DEVICE_RESOURCES);
 
-    let mut rt_ch_auto_gain =
-        ChannelEqDefinition::prepare_owned(&ch_state, rate, &[ch_param::OUTPUT_GAIN])?
+    let mut rt_gentle_auto_gain =
+        EqThreeDefinition::prepare_owned(&gentle_state, rate, &[parameter::OUTPUT_GAIN])?
             .create_runtime();
-    let mut rt_ch_auto_mid =
-        ChannelEqDefinition::prepare_owned(&ch_state, rate, &[ch_param::MID_FREQ])?
+    let mut rt_gentle_auto_mid =
+        EqThreeDefinition::prepare_owned(&gentle_state, rate, &[parameter::MID_FREQ])?
             .create_runtime();
-    let ch_const = ConstantAutomation {
-        ids: [ch_param::OUTPUT_GAIN],
+    let gentle_const = ConstantAutomation {
+        ids: [parameter::OUTPUT_GAIN],
         value: ParameterValue::Float(-1.5),
     };
-    let ch_gain_ramp = RampAutomation {
-        ids: [ch_param::OUTPUT_GAIN],
+    let gentle_gain_ramp = RampAutomation {
+        ids: [parameter::OUTPUT_GAIN],
         start: -6.0,
         span: 6.0,
         block_len: block,
     };
-    let ch_mid_ramp = RampAutomation {
-        ids: [ch_param::MID_FREQ],
+    let gentle_mid_ramp = RampAutomation {
+        ids: [parameter::MID_FREQ],
         start: 400.0,
         span: 2_000.0,
         block_len: block,
     };
 
-    let (ch_steady_ns, ch_steady_h) = bench_steady(rt_ch_steady.as_mut(), &source, 1_000, 10_000)?;
-    let (ch_silent_ns, ch_silent_h) = bench_steady(rt_ch_silent.as_mut(), &silence, 1_000, 10_000)?;
-    let (ch_const_ns, ch_const_h) =
-        bench_automated(rt_ch_auto_gain.as_mut(), &source, &ch_const, 1_000, 10_000)?;
-    let (ch_gain_ns, ch_gain_h) = bench_automated(
-        rt_ch_auto_gain.as_mut(),
+    let (gentle_steady_ns, gentle_steady_h) =
+        bengentle_steady(rt_gentle_steady.as_mut(), &source, 1_000, 10_000)?;
+    let (gentle_silent_ns, gentle_silent_h) =
+        bengentle_steady(rt_gentle_silent.as_mut(), &silence, 1_000, 10_000)?;
+    let (gentle_const_ns, gentle_const_h) = bengentle_automated(
+        rt_gentle_auto_gain.as_mut(),
         &source,
-        &ch_gain_ramp,
+        &gentle_const,
         1_000,
         10_000,
     )?;
-    let (ch_mid_ns, ch_mid_h) = bench_automated(
-        rt_ch_auto_mid.as_mut(),
+    let (gentle_gain_ns, gentle_gain_h) = bengentle_automated(
+        rt_gentle_auto_gain.as_mut(),
         &source,
-        &ch_mid_ramp,
+        &gentle_gain_ramp,
+        1_000,
+        10_000,
+    )?;
+    let (gentle_mid_ns, gentle_mid_h) = bengentle_automated(
+        rt_gentle_auto_mid.as_mut(),
+        &source,
+        &gentle_mid_ramp,
         1_000,
         10_000,
     )?;
 
     println!(
-        "channel_eq rate={rate} block={block} steady={ch_steady_ns:.1}ns silent={ch_silent_ns:.1}ns auto_const={ch_const_ns:.1}ns auto_gain={ch_gain_ns:.1}ns auto_mid={ch_mid_ns:.1}ns"
+        "gentle rate={rate} block={block} steady={gentle_steady_ns:.1}ns silent={gentle_silent_ns:.1}ns auto_const={gentle_const_ns:.1}ns auto_gain={gentle_gain_ns:.1}ns auto_mid={gentle_mid_ns:.1}ns"
     );
     println!(
-        "channel_eq_hashes steady={ch_steady_h:#018x} silent={ch_silent_h:#018x} auto_const={ch_const_h:#018x} auto_gain={ch_gain_h:#018x} auto_mid={ch_mid_h:#018x}"
+        "gentle_hashes steady={gentle_steady_h:#018x} silent={gentle_silent_h:#018x} auto_const={gentle_const_h:#018x} auto_gain={gentle_gain_h:#018x} auto_mid={gentle_mid_h:#018x}"
     );
 
-    // --- EQ Three ---
-    let eq3_24 = EQ_THREE_DEFINITION.default_state()?;
-    let eq3_48 = EQ_THREE_DEFINITION.patch_parameter(
-        &eq3_24,
-        eq3_param::SLOPE,
+    // --- Split ---
+    let split_24 = EQ_THREE_DEFINITION.patch_parameter(
+        &EQ_THREE_DEFINITION.default_state()?,
+        parameter::SHAPE,
+        ParameterValue::Choice(SPLIT),
+    )?;
+    let split_48 = EQ_THREE_DEFINITION.patch_parameter(
+        &split_24,
+        parameter::SLOPE,
         ParameterValue::Choice(1),
     )?;
-    let mut rt_eq3_24 = EqThreeDefinition::prepare_owned(&eq3_24, rate, &[])?.create_runtime();
-    let mut rt_eq3_48 = EqThreeDefinition::prepare_owned(&eq3_48, rate, &[])?.create_runtime();
-    let mut rt_eq3_silent = EqThreeDefinition::prepare_owned(&eq3_48, rate, &[])?.create_runtime();
+    let mut rt_split_24 = EqThreeDefinition::prepare_owned(&split_24, rate, &[])?.create_runtime();
+    let mut rt_split_48 = EqThreeDefinition::prepare_owned(&split_48, rate, &[])?.create_runtime();
+    let mut rt_split_silent =
+        EqThreeDefinition::prepare_owned(&split_48, rate, &[])?.create_runtime();
     let mut drain3 = vec![[0.0_f32; 2]; 30_000];
-    rt_eq3_silent.process_block(&mut drain3, &EMPTY_DEVICE_RESOURCES);
+    rt_split_silent.process_block(&mut drain3, &EMPTY_DEVICE_RESOURCES);
 
-    let mut rt_eq3_auto_gain =
-        EqThreeDefinition::prepare_owned(&eq3_24, rate, &[eq3_param::GAIN_LOW])?.create_runtime();
-    let mut rt_eq3_auto_freq =
-        EqThreeDefinition::prepare_owned(&eq3_48, rate, &[eq3_param::FREQ_LOW])?.create_runtime();
-    let eq3_const = ConstantAutomation {
-        ids: [eq3_param::GAIN_LOW],
+    let mut rt_split_auto_gain =
+        EqThreeDefinition::prepare_owned(&split_24, rate, &[parameter::LOW])?.create_runtime();
+    let mut rt_split_auto_freq =
+        EqThreeDefinition::prepare_owned(&split_48, rate, &[parameter::FREQ_LOW])?.create_runtime();
+    let split_const = ConstantAutomation {
+        ids: [parameter::LOW],
         value: ParameterValue::Float(-3.0),
     };
-    let eq3_gain_ramp = RampAutomation {
-        ids: [eq3_param::GAIN_LOW],
+    let split_gain_ramp = RampAutomation {
+        ids: [parameter::LOW],
         start: -12.0,
         span: 12.0,
         block_len: block,
     };
-    let eq3_freq_ramp = RampAutomation {
-        ids: [eq3_param::FREQ_LOW],
+    let split_freq_ramp = RampAutomation {
+        ids: [parameter::FREQ_LOW],
         start: 120.0,
         span: 400.0,
         block_len: block,
     };
 
-    let (eq3_24_ns, eq3_24_h) = bench_steady(rt_eq3_24.as_mut(), &source, 1_000, 10_000)?;
-    let (eq3_48_ns, eq3_48_h) = bench_steady(rt_eq3_48.as_mut(), &source, 1_000, 10_000)?;
-    let (eq3_silent_ns, eq3_silent_h) =
-        bench_steady(rt_eq3_silent.as_mut(), &silence, 1_000, 10_000)?;
-    let (eq3_const_ns, eq3_const_h) = bench_automated(
-        rt_eq3_auto_gain.as_mut(),
+    let (split_24_ns, split_24_h) = bengentle_steady(rt_split_24.as_mut(), &source, 1_000, 10_000)?;
+    let (split_48_ns, split_48_h) = bengentle_steady(rt_split_48.as_mut(), &source, 1_000, 10_000)?;
+    let (split_silent_ns, split_silent_h) =
+        bengentle_steady(rt_split_silent.as_mut(), &silence, 1_000, 10_000)?;
+    let (split_const_ns, split_const_h) = bengentle_automated(
+        rt_split_auto_gain.as_mut(),
         &source,
-        &eq3_const,
+        &split_const,
         1_000,
         10_000,
     )?;
-    let (eq3_gain_ns, eq3_gain_h) = bench_automated(
-        rt_eq3_auto_gain.as_mut(),
+    let (split_gain_ns, split_gain_h) = bengentle_automated(
+        rt_split_auto_gain.as_mut(),
         &source,
-        &eq3_gain_ramp,
+        &split_gain_ramp,
         1_000,
         10_000,
     )?;
-    let (eq3_freq_ns, eq3_freq_h) = bench_automated(
-        rt_eq3_auto_freq.as_mut(),
+    let (split_freq_ns, split_freq_h) = bengentle_automated(
+        rt_split_auto_freq.as_mut(),
         &source,
-        &eq3_freq_ramp,
+        &split_freq_ramp,
         500,
         5_000,
     )?;
 
     println!(
-        "eq_three   rate={rate} block={block} steady24={eq3_24_ns:.1}ns steady48={eq3_48_ns:.1}ns silent={eq3_silent_ns:.1}ns auto_const={eq3_const_ns:.1}ns auto_gain={eq3_gain_ns:.1}ns auto_freq48={eq3_freq_ns:.1}ns"
+        "split rate={rate} block={block} steady24={split_24_ns:.1}ns steady48={split_48_ns:.1}ns silent={split_silent_ns:.1}ns auto_const={split_const_ns:.1}ns auto_gain={split_gain_ns:.1}ns auto_freq48={split_freq_ns:.1}ns"
     );
     println!(
-        "eq_three_hashes   steady24={eq3_24_h:#018x} steady48={eq3_48_h:#018x} silent={eq3_silent_h:#018x} auto_const={eq3_const_h:#018x} auto_gain={eq3_gain_h:#018x} auto_freq48={eq3_freq_h:#018x}"
+        "split_hashes steady24={split_24_h:#018x} steady48={split_48_h:#018x} silent={split_silent_h:#018x} auto_const={split_const_h:#018x} auto_gain={split_gain_h:#018x} auto_freq48={split_freq_h:#018x}"
     );
     Ok(())
 }

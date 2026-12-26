@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 
 from build_device_package import sha256_file
+from build_effect_candidates import EFFECTS
 from package_device_sdk import CHECKER, ROOT, stage
 
 AUDIO = "01 Audio effects"
@@ -52,10 +53,13 @@ def assemble(work, key, openssl):
     sdk = work / SDK
     stage(sdk, checker)
     signing = ["--key", key, "--openssl", openssl]
-    for builder, batch, count in (
-        ("build_utility_candidate", AUDIO, 1), ("build_effect_candidates", AUDIO, 25),
-        ("build_synth_candidates", NOTES, 3), ("build_midi_candidates", NOTES, 8),
-    ):
+    candidates = (
+        ("build_utility_candidate", AUDIO, 1),
+        ("build_effect_candidates", AUDIO, len(EFFECTS)),
+        ("build_synth_candidates", NOTES, 3),
+        ("build_midi_candidates", NOTES, 8),
+    )
+    for builder, batch, count in candidates:
         directory = work / builder
         subprocess.run([sys.executable, ROOT / "scripts" / f"{builder}.py", directory,
                         *signing], cwd=ROOT, check=True)
@@ -76,7 +80,8 @@ def assemble(work, key, openssl):
     result = subprocess.run([sdk / CHECKER, "--probe-local-kit", work / "library", *files],
                             check=True, stdout=subprocess.PIPE, text=True)
     lines = result.stdout.splitlines()
-    if len(files) != 57 or len(lines) != len(files):
+    expected = sum(count for _, _, count in candidates) + len(profiles)
+    if len(files) != expected or len(lines) != len(files):
         raise ValueError("incomplete kit inventory")
     inventory = kit / "Publisher fingerprints.txt"
     inventory.write_text("".join(

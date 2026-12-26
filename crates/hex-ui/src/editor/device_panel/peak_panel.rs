@@ -9,6 +9,8 @@ pub(super) const WIDTH: f32 = 344.;
 pub(super) fn width(kind: DeviceTypeId) -> f32 {
     if kind == hex_devices::drum_bus::TYPE_ID {
         560.
+    } else if hex_devices::effect_panel_type(kind) == hex_devices::eq_three::EQ_THREE_TYPE_ID {
+        420.
     } else {
         WIDTH
     }
@@ -21,7 +23,6 @@ pub(super) fn supports(kind: DeviceTypeId) -> bool {
             | "hex.transient-shaper"
             | "hex.clipper"
             | "hex.declick"
-            | "hex.channel_eq"
             | "hex.eq_three"
             | "hex.redux"
             | "hex.erosion"
@@ -55,7 +56,32 @@ pub(super) fn render_body(
     };
     let panel = hex_devices::effect_panel_type(metadata.type_id);
     if !matches!(panel.as_str(), Ok("hex.clipper" | "hex.transient-shaper")) {
-        let count = metadata.parameters.len();
+        let shape = if panel == hex_devices::eq_three::EQ_THREE_TYPE_ID {
+            metadata
+                .parameters
+                .iter()
+                .find_map(|entry| match entry.value {
+                    ParameterValue::Choice(shape)
+                        if entry.descriptor.id == hex_devices::eq_three::parameter::SHAPE =>
+                    {
+                        Some(shape)
+                    }
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        // The shape of the three-band equalizer decides which controls act.
+        let parameters: Vec<_> = metadata
+            .parameters
+            .iter()
+            .filter(|entry| {
+                shape.is_none_or(|shape| {
+                    hex_devices::eq_three::parameter_acts_in_shape(entry.descriptor.id, shape)
+                })
+            })
+            .collect();
+        let count = parameters.len();
         let columns = if count <= 5 {
             count.max(1)
         } else {
@@ -68,8 +94,8 @@ pub(super) fn render_body(
             .justify_center()
             .gap(px(6.))
             .children(device_meter::scope_view(view, device, cx));
-        for row in metadata.parameters.chunks(columns) {
-            let controls = row.iter().map(|entry| {
+        for row in parameters.chunks(columns) {
+            let controls = row.iter().map(|&entry| {
                 let mode = match entry.value {
                     ParameterValue::Float(_) if count <= 5 => ControlPresentation::CompactDial,
                     ParameterValue::Float(_) => ControlPresentation::MicroDial,

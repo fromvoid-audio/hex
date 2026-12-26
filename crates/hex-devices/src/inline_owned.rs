@@ -116,7 +116,6 @@ macro_rules! impl_default_inline_runtime_state {
 }
 
 impl_default_inline_runtime_state!(
-    crate::channel_eq::ChannelEqRuntime,
     crate::declick::DeclickRuntime,
     crate::clipper::ClipperRuntime,
     crate::drum_bus::DrumBusRuntime,
@@ -212,7 +211,6 @@ macro_rules! impl_inline_owned_factory {
 
 impl_inline_owned_factory!(
     crate::auto_pan::PreparedAutoPan,
-    crate::channel_eq::PreparedChannelEq,
     crate::compressor::PreparedCompressor,
     crate::declick::PreparedDeclick,
     crate::clipper::PreparedClipper,

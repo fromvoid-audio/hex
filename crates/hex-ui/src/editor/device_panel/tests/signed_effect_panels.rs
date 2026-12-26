@@ -23,8 +23,6 @@ panel!(rattle, "rattle");
 panel!(clipper, "clipper");
 panel!(transient_shaper, "transient-shaper");
 panel!(declick, "declick");
-panel!(channel_eq, "channel_eq");
-panel!(eq_three, "eq_three");
 panel!(redux, "redux");
 panel!(erosion, "erosion");
 panel!(phaser_flanger, "phaser_flanger");

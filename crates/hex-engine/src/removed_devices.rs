@@ -27,6 +27,7 @@ const REMOVED: &[(DeviceTypeId, &str)] = &[
     ),
     (DeviceTypeId::from_static("hex.instrument.fm4"), "fm4"),
     (DeviceTypeId::from_static("hex.instrument.sine"), "sine"),
+    (DeviceTypeId::from_static("hex.channel_eq"), "channel eq"),
 ];
 
 /// What [`project_without_removed`] took out.
@@ -56,7 +57,7 @@ fn removed_name(type_id: DeviceTypeId) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/// Empty the rack slots that hold a removed device. `None` when there are none.
+/// Empty the rack slots that hold a removed device and drop removed pad effects. `None` when there are none.
 /// A rack that cannot be read is left for the ordinary open checks to report.
 fn cleaned_rack(
     state: &NativeDeviceState,
@@ -85,6 +86,13 @@ fn cleaned_rack(
             if clean(&mut pad.state)? {
                 pad.effects.clear();
             }
+        }
+        for pad in &mut rack.pads {
+            pad.effects.retain(|effect| {
+                let name = removed_name(effect.state.type_id());
+                names.extend(name);
+                name.is_none()
+            });
         }
         rack.encode_state()
     } else if state.type_id() == INSTRUMENT_RACK_TYPE_ID {

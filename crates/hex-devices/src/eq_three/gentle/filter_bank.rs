@@ -1,4 +1,4 @@
-//! Channel EQ 4-band filter bank design (HPF, low/high shelves, proportional-Q mid bell).
+//! the gentle shape 4-band filter bank design (HPF, low/high shelves, proportional-Q mid bell).
 
 use super::{HIGH_SHELF_HZ, HPF_HZ, LOW_SHELF_HZ, SHELF_SLOPE};
 use hex_dsp::{BiquadCoefficients, Decibels};

@@ -144,8 +144,7 @@ fn compressor_power_transition_uses_its_detector_until_off_and_restarts_fresh() 
 #[test]
 fn zero_latency_inline_effects_support_smoothed_power_transition() {
     for definition in [
-        &crate::channel_eq::CHANNEL_EQ_DEFINITION as &'static dyn NativeDeviceDefinition,
-        &crate::eq_three::EQ_THREE_DEFINITION,
+        &crate::eq_three::EQ_THREE_DEFINITION as &'static dyn NativeDeviceDefinition,
         &crate::erosion::EROSION_DEFINITION,
         &crate::phaser_flanger::PHASER_FLANGER_DEFINITION,
         &crate::redux::REDUX_DEFINITION,

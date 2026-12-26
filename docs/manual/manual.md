@@ -689,25 +689,26 @@ a parametric equalizer with up to 64 bands.
 - **mode**: treat stereo, left and right, or mid and side separately.
 - `/` switches the selected bands off and on.
 
-## eq three
+## three band eq
 
-![the eq three device.](devices/hex.eq_three.png){.device}
+![the three band eq device.](devices/hex.eq_three.png){.device}
 
-a three-band equalizer for quick moves, with a kill switch for each band.
+a quick equalizer for the lows, mids and highs, with two shapes.
 
-- **gain low, mid, high** and **kill**.
-- **freq low** and **freq high**: where the bands meet.
-- **slope**: 24 or 48 db per octave.
-
-## channel eq
-
-![the channel eq device.](devices/hex.channel_eq.png){.device}
-
-a simple mixer-style equalizer.
-
+- **shape**: **gentle** boosts or cuts each area softly. **split** divides the sound into three separate bands that you can turn down or off.
+- **low, mid, high**: the level of each area. the gentle shape goes up or down by up to 15 db. the split shape goes from silence up to 6 db.
 - **high pass**: removes rumble.
-- **low**, **mid**, **high**: boost or cut. **mid freq** moves the middle band.
 - **output**: level.
+
+only in the gentle shape:
+
+- **mid freq**: moves the middle area.
+
+only in the split shape:
+
+- **kill low, kill mid, kill high**: mute a band.
+- **freq low** and **freq high**: where the bands meet.
+- **slope**: 24 or 48 db per octave. a higher slope separates the bands more sharply.
 
 ## compressor
 

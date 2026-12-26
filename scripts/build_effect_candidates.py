@@ -12,7 +12,7 @@ SOURCE = ROOT / "third_party/hex-device-abi-qual/fixtures/effects"
 # None means the module reports latency during control-side preparation.
 EFFECTS = {
     "compressor": None, "gate": None, "limiter": None, "declick": None,
-    "eq": 0, "eq_three": 0, "channel_eq": 0, "saturator": 11, "filter": 0,
+    "eq": 0, "saturator": 11, "filter": 0,
     "clipper": 11, "transient-shaper": 0, "auto-pan": 0, "chorus": 0,
     "phaser_flanger": 0, "reverb": 0, "overdrive": 11, "delay": 0,
     "rattle": 11, "redux": 0, "erosion": 0, "shifter": 0, "multiband_dynamics": 0,
