@@ -288,6 +288,7 @@ pub(super) fn button(
         )
         .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
+            let modifiers = event.keystroke.modifiers;
             match key {
                 "space" | "enter" => {
                     if !event.is_held {
@@ -315,13 +316,16 @@ pub(super) fn button(
                     adjust(
                         view,
                         hold.key,
-                        sign * if event.keystroke.modifiers.shift {
-                            1.0
-                        } else {
-                            5.0
-                        },
+                        sign * if modifiers.shift { 1.0 } else { 5.0 },
                         cx,
                     );
+                }
+                "tab" if !(modifiers.control || modifiers.alt || modifiers.platform) => {
+                    if modifiers.shift {
+                        window.focus_prev();
+                    } else {
+                        window.focus_next();
+                    }
                 }
                 _ => return,
             }
