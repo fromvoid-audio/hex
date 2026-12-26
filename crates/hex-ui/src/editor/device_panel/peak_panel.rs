@@ -4,11 +4,13 @@ use super::*;
 use hex_lattice_contract::DeviceTypeId;
 use hex_widgets::CurvePlotGrid;
 
+mod drum_bus;
+
 pub(super) const WIDTH: f32 = 344.;
 
 pub(super) fn width(kind: DeviceTypeId) -> f32 {
     if kind == hex_devices::drum_bus::TYPE_ID {
-        560.
+        drum_bus::WIDTH
     } else if hex_devices::effect_panel_type(kind) == hex_devices::eq_three::EQ_THREE_TYPE_ID {
         420.
     } else {
@@ -60,6 +62,9 @@ pub(super) fn render_body(
         type_id: metadata.type_id,
     };
     let panel = hex_devices::effect_panel_type(metadata.type_id);
+    if metadata.type_id == hex_devices::drum_bus::TYPE_ID {
+        return drum_bus::render(view, cx, device, metadata, identity);
+    }
     if !matches!(panel.as_str(), Ok("hex.clipper" | "hex.transient-shaper")) {
         let shape = if panel == hex_devices::eq_three::EQ_THREE_TYPE_ID {
             metadata
