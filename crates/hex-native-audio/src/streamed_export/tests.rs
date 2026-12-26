@@ -818,7 +818,7 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
                 assert_ne!(
                     on_pcm.unwrap(),
                     rendered,
-                    "held Operator note makes the policy observable"
+                    "held Vector note makes the policy observable"
                 );
             }
         }

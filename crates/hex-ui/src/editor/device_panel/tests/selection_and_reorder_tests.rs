@@ -1173,7 +1173,7 @@ fn browser_instrument_dropped_on_instrument_card_replaces_in_place_and_retires_o
         .expect("sine browser row");
     let operator_card = visual
         .debug_bounds(card_selector)
-        .expect("wide Operator card");
+        .expect("wide Vector card");
     assert_eq!(
         operator_card.size.width,
         px(operator_panel::OPERATOR_FRAME_WIDTH
@@ -1490,7 +1490,7 @@ fn exercise_operator_panel(cx: &mut TestAppContext, type_id: hex_lattice_contrac
             type_id: Box::new(type_id),
             before: None,
         })
-        .expect("add native Operator");
+        .expect("add native Vector");
     let added = receive_service_event(&service);
     let state = added.state;
     let instrument = state
@@ -1498,7 +1498,7 @@ fn exercise_operator_panel(cx: &mut TestAppContext, type_id: hex_lattice_contrac
         .track(track)
         .expect("track")
         .instrument()
-        .expect("Operator instrument");
+        .expect("Vector instrument");
     assert_eq!(instrument.state().type_id(), type_id);
     let instrument_id = instrument.id();
     // Custom authored routing retains all new global controls without exposing a matrix.
@@ -1519,7 +1519,7 @@ fn exercise_operator_panel(cx: &mut TestAppContext, type_id: hex_lattice_contrac
 
     let frame_selector =
         Box::leak(format!("instrument-device-{}", instrument_id.value()).into_boxed_str());
-    let frame = visual.debug_bounds(frame_selector).expect("Operator frame");
+    let frame = visual.debug_bounds(frame_selector).expect("Vector frame");
     assert_eq!(
         frame.size.width,
         px(operator_panel::OPERATOR_FRAME_WIDTH
@@ -1554,7 +1554,7 @@ fn exercise_operator_panel(cx: &mut TestAppContext, type_id: hex_lattice_contrac
     }
     let body_selector =
         Box::leak(format!("operator-body-{}", instrument_id.value()).into_boxed_str());
-    let body = visual.debug_bounds(body_selector).expect("Operator body");
+    let body = visual.debug_bounds(body_selector).expect("Vector body");
     assert_eq!(body.size.height, px(198.0));
     let shell_selector =
         Box::leak(format!("operator-shell-{}", instrument_id.value()).into_boxed_str());
@@ -2000,14 +2000,14 @@ fn exercise_operator_envelope(
             type_id: Box::new(type_id),
             before: None,
         })
-        .expect("add native Operator");
+        .expect("add native Vector");
     let initial = receive_service_event(&service).state;
     let device = initial
         .project
         .track(track)
         .expect("track")
         .instrument()
-        .expect("Operator")
+        .expect("Vector")
         .id();
     let get = |state: &ViewState, parameter: u32| {
         operator_parameter_value(state, track, device, parameter)
@@ -2017,7 +2017,7 @@ fn exercise_operator_envelope(
     let envelope_values: Vec<f32> = (33..=38)
         .map(|parameter| match get(&initial, parameter) {
             ParameterValue::Float(value) => value,
-            _ => panic!("Operator envelope value is not numeric"),
+            _ => panic!("Vector envelope value is not numeric"),
         })
         .collect();
     let attack_x = |seconds: f32| {
@@ -2029,7 +2029,7 @@ fn exercise_operator_envelope(
     let path = _temp_file.path().to_path_buf();
     service
         .submit(Request::SaveNew(path.clone()))
-        .expect("save initial Operator fixture");
+        .expect("save initial Vector fixture");
     let saved = receive_service_event(&service);
     assert!(saved.save_complete);
     assert!(saved.error.is_none());
@@ -2043,7 +2043,7 @@ fn exercise_operator_envelope(
     visual.run_until_parked();
     let graph = visual
         .debug_bounds("operator-envelope-graph")
-        .expect("editable Operator envelope graph");
+        .expect("editable Vector envelope graph");
     let width = graph.size.width - px(14.0);
     let peak = point(
         graph.origin.x + px(7.0) + width * attack_x(envelope_values[3]),
@@ -2115,7 +2115,7 @@ fn exercise_operator_envelope(
     let _initial = receive_service_event(&reload);
     reload
         .submit(Request::Open(path.clone()))
-        .expect("reopen saved Operator project");
+        .expect("reopen saved Vector project");
     let reopened = receive_service_event(&reload).state;
     assert_eq!(get(&reopened, 36), ParameterValue::Float(edited_attack));
 
@@ -2159,7 +2159,7 @@ fn exercise_operator_envelope(
         };
         let Some(ParameterControl::Float { entity, .. }) = view.device_panel.controls.get(&key)
         else {
-            panic!("Operator initial value field remains cached")
+            panic!("Vector initial value field remains cached")
         };
         entity.read_with(cx, |control, _| {
             assert!(
@@ -2192,7 +2192,7 @@ fn operator_envelope_release_drag_cancels_and_commits_after_outside_release(
             )),
             before: None,
         })
-        .expect("add native Operator");
+        .expect("add native Vector");
     let _operator_added = receive_service_event(&service);
     service
         .submit(Request::Edit(Command::from(
@@ -2212,13 +2212,13 @@ fn operator_envelope_release_drag_cancels_and_commits_after_outside_release(
         .track(track)
         .expect("track")
         .instrument()
-        .expect("Operator")
+        .expect("Vector")
         .id();
     let float_value = |state: &ViewState, parameter| match operator_parameter_value(
         state, track, device, parameter,
     ) {
         ParameterValue::Float(value) => value,
-        _ => panic!("Operator envelope parameter is numeric"),
+        _ => panic!("Vector envelope parameter is numeric"),
     };
     let original_release = float_value(&state, 38);
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -2364,7 +2364,7 @@ fn operator_envelope_release_drag_cancels_and_commits_after_outside_release(
         view.device_panel
             .operator_pages
             .get_mut(&device)
-            .expect("Operator page")
+            .expect("Vector page")
             .page = operator_panel::OperatorPage::Routing;
         cx.notify();
     });
@@ -2405,7 +2405,7 @@ fn operator_envelope_release_drag_cancels_and_commits_after_outside_release(
         view.device_panel
             .operator_pages
             .get_mut(&device)
-            .expect("Operator page")
+            .expect("Vector page")
             .page = operator_panel::OperatorPage::Envelope;
         cx.notify();
     });
@@ -2464,27 +2464,27 @@ fn operator_shell_controls_preserve_edits_across_explicit_context_selection(
             )),
             before: None,
         })
-        .expect("add native Operator");
+        .expect("add native Vector");
     let state = receive_service_event(&service).state;
     let operator = state
         .project
         .track(track)
         .expect("track")
         .instrument()
-        .expect("Operator instrument")
+        .expect("Vector instrument")
         .id();
     let operator_level = |state: &ViewState, parameter: u32| {
         let instrument = state
             .project
             .track(track)
             .and_then(hex_project::Track::instrument)
-            .expect("Operator instrument");
+            .expect("Vector instrument");
         hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, instrument.state())
-            .expect("Operator view")
+            .expect("Vector view")
             .parameters
             .into_iter()
             .find(|item| item.descriptor.id.value() == parameter)
-            .expect("Operator parameter")
+            .expect("Vector parameter")
             .value
     };
     let original_d_level = operator_level(&state, 11);
@@ -2549,7 +2549,7 @@ fn operator_shell_controls_preserve_edits_across_explicit_context_selection(
                 format!("device-{}-parameter-{parameter}-slider", operator.value())
                     .into_boxed_str(),
             ))
-            .expect("Operator shell level slider");
+            .expect("Vector shell level slider");
         let background =
             operator_context_selection_tests::row_background(&mut visual, operator, selected);
         visual.simulate_click(background, Modifiers::default());
@@ -2760,7 +2760,7 @@ fn operator_shell_controls_preserve_edits_across_explicit_context_selection(
         assert_eq!(
             parameter_value(state, track, utility, utility_parameter,),
             ParameterValue::Bool(utility_enabled),
-            "Operator context changes leave the neighboring Utility unchanged"
+            "Vector context changes leave the neighboring Utility unchanged"
         );
         assert!(
             view.device_panel
@@ -2790,14 +2790,14 @@ fn operator_shell_fixed_rows_fit_without_shrinking_controls(cx: &mut TestAppCont
             )),
             before: None,
         })
-        .expect("add native Operator");
+        .expect("add native Vector");
     let mut state = receive_service_event(&service).state;
     let instrument = state
         .project
         .track(track)
         .expect("track")
         .instrument()
-        .expect("Operator instrument");
+        .expect("Vector instrument");
     let instrument_id = instrument.id();
     for operator in 0..4_u32 {
         service
@@ -2819,7 +2819,7 @@ fn operator_shell_fixed_rows_fit_without_shrinking_controls(cx: &mut TestAppCont
             .debug_bounds(Box::leak(
                 format!("operator-shell-{}", instrument_id.value()).into_boxed_str(),
             ))
-            .expect("Operator shell");
+            .expect("Vector shell");
         assert_eq!(
             shell.size.width,
             px(crate::device_composition::VECTOR_SHELL_WIDTH)

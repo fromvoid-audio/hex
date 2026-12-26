@@ -580,7 +580,7 @@ fn saved_off_toggle_waits_for_exact_prepared_recovery_ack_before_silent_start(
     });
     assert!(
         off.iter().flatten().all(|sample| *sample == 0.0),
-        "Off must suppress the held Operator note"
+        "Off must suppress the held Vector note"
     );
 
     // A real persisted On choice makes the same held-note fixture audible.
@@ -611,7 +611,7 @@ fn saved_off_toggle_waits_for_exact_prepared_recovery_ack_before_silent_start(
     }
     assert!(
         audible,
-        "On must chase the same held Operator note after the real save"
+        "On must chase the same held Vector note after the real save"
     );
     fixture.finish(cx);
 }

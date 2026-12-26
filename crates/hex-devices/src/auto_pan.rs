@@ -1,7 +1,8 @@
 //! Original stereo Auto Pan-Tremolo with bounded parameter transitions and
 //! tempo-synced or free-running modulation.
 //!
-//! Supports Ableton Live 12 Auto Pan-Tremolo modes and controls:
+//! ## Modes and controls
+//!
 //! - `mode`: `panning` (stereo offset between L/R) or `tremolo` (in-phase L/R)
 //! - `amount`, `rate` (`0.05..=20.0 hz`), `rate_mode` (`hz` | `sync`),
 //!   `sync_division` (16 musical divisions from `1/64` to `8 bars` driven by

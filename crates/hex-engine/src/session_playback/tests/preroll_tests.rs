@@ -687,7 +687,7 @@ fn skipped_unsupported_operator_edit_uses_actual_source_law() {
         .unwrap(),
     );
 
-    // B changes an immutable Operator law but is never published. C is
+    // B changes an immutable Vector law but is never published. C is
     // prepared from B, while the audio owner is still on A; target-bound proof
     // and actual-source validation should allow the compatible A -> C edit.
     let mut actual_a = SessionPlayback::new(old_revision.clone()).unwrap();

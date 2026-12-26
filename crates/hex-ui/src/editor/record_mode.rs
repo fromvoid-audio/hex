@@ -1120,7 +1120,7 @@ mod tests {
         let midi_track = editor.update(cx, |view, _| {
             view.state.as_ref().unwrap().project.tracks()[0].id()
         });
-        // Insert Operator instrument via Service so worker + audio graph stay canonical.
+        // Insert Vector instrument via Service so worker + audio graph stay canonical.
         editor.update(cx, |view, _| {
             let vector = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
