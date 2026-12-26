@@ -145,7 +145,9 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
     assert!(shown(&visual, 0).bar.is_some(), "the old clip still plays");
     send(
         &mut visual,
-        SessionPlaybackCommand::CancelPending { track: tracks[0] },
+        SessionPlaybackCommand::CancelPending {
+            track: Some(tracks[0]),
+        },
     );
     wait(&mut visual, cx, "the cancel", &|visual| {
         shown(visual, 2) == ConsoleLoopState::default()
