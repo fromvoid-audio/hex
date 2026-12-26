@@ -706,8 +706,8 @@ pub enum Request {
         reply: SyncSender<Result<PathBuf, String>>,
     },
     SaveCurrent,
-    /// Explicit user consent to lose older-reader compatibility through a schema
-    /// upgrade or document growth. Bound to the selected document and project
+    /// Explicit consent to overwrite after a compatibility change or removal
+    /// of devices on open. Bound to the selected document and project
     /// generation; normal exact-byte file-token checks still apply.
     SaveCurrentWithFormatUpgrade {
         project_generation: u64,
