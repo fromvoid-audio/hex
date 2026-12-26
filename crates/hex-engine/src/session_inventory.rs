@@ -182,7 +182,7 @@ pub enum PreparedSessionCellContent {
     Audio(ClipId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedSessionCell {
     pub track: TrackId,
     pub scene: SceneId,

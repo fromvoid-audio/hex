@@ -63,7 +63,7 @@ impl SessionStructureConstruction {
         Ok(self.cells.iter().map(|row| PreparedSessionCell {
             track: row.track,
             scene: row.scene,
-            follow: row.follow,
+            follow: row.follow.clone(),
             content: row.audio.as_ref().map_or_else(
                 || {
                     row.midi.map_or(

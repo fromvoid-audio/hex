@@ -484,10 +484,11 @@ impl SessionPlayback {
                 else {
                     continue;
                 };
-                let Some(cell) = self.revision.session().cells().get(cell_index).copied() else {
+                let Some((cell_track, content)) = self.revision.session().cell_route(cell_index)
+                else {
                     continue;
                 };
-                let crate::PreparedSessionCellContent::Audio(clip) = cell.content else {
+                let crate::PreparedSessionCellContent::Audio(clip) = content else {
                     continue;
                 };
                 if raw_audio {
@@ -497,11 +498,11 @@ impl SessionPlayback {
                     let position = scene_position - cell_start;
                     let index = if routes
                         .get(position)
-                        .is_some_and(|route| route.id == cell.track)
+                        .is_some_and(|route| route.id == cell_track)
                     {
                         Some(position)
                     } else {
-                        routes.iter().position(|route| route.id == cell.track)
+                        routes.iter().position(|route| route.id == cell_track)
                     };
                     if !index
                         .and_then(|i| tracks.get(i))
