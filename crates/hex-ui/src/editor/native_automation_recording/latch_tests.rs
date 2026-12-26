@@ -1,6 +1,6 @@
 use super::*;
 use hex_devices::delay::{DRY_WET, FEEDBACK};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[gpui::test]
 fn delay_latch_resumes_and_switches_parameters(cx: &mut gpui::TestAppContext) {

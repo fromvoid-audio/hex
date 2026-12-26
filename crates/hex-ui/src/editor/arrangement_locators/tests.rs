@@ -342,7 +342,7 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
 #[gpui::test]
 fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     use hex_engine::PlaybackCommand;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     cx.update(super::super::bind_editor_keys);
     let environment = super::super::test_environment::Environment::new().unwrap();
@@ -637,7 +637,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     cx: &mut TestAppContext,
 ) {
     use hex_engine::LaunchQuantization;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     cx.update(super::super::bind_editor_keys);
     let environment = super::super::test_environment::Environment::new().unwrap();

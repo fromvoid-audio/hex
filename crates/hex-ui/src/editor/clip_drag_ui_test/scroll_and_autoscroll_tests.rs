@@ -497,7 +497,7 @@ fn audition_fixture_editor() -> Editor {
 #[gpui::test]
 fn held_midi_move_keeps_one_silent_preview_until_drop(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::Acquire;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     let mut project_editor = audition_fixture_editor();
     let mut commands = Vec::new();
@@ -774,7 +774,7 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
 #[ignore = "opt-in optimized held clip audition admission latency probe"]
 fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::Acquire;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     let mut model = audition_fixture_editor();
     let mut commands = Vec::new();
@@ -861,7 +861,7 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
             target.sequence > prior.sequence,
             "resuming a move must request a fresh silent selection"
         );
-        let deadline = started + Duration::from_secs(3);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let applied = editor.update(&mut visual, |view, cx| {
@@ -913,7 +913,7 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut TestAppContext) {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     for (alt, platform) in [(false, false), (true, false), (true, true)] {
         let mut project = audition_fixture_editor();
