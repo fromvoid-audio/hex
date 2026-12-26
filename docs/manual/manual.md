@@ -1016,12 +1016,12 @@ echoes with separate times for left and right.
 
 ![the filter delay device.](devices/hex.filter_delay.png){.device}
 
-three delays, for left, left plus right, and right, each with its own filter.
+each column is a separate delay. click **left**, **l+r** or **right** to switch that tap on or off. the middle tap takes the average of both input channels.
 
-- **on**, **time** and **feedback** for each delay.
-- **freq** and **width**: the filter.
-- **volume** and **pan**.
-- **dry**: level of the original sound.
+- **time** sets the delay in milliseconds. **feedback** controls how much of each repeat comes back.
+- **freq** sets the centre of the band-pass filter. raise **filter q** to narrow the band.
+- **level** and **pan** place each tap in the stereo mix.
+- **dry** sets the level of the original sound across all three taps.
 
 ## reverb
 

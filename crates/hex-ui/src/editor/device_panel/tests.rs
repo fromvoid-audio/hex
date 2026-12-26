@@ -48,6 +48,8 @@ pub(in crate::editor) mod eq_ui_tests;
 
 mod external_ui_tests;
 
+mod filter_delay_ui_tests;
+
 mod filter_ui_tests;
 
 mod fold_tests;

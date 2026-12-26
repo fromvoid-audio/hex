@@ -366,6 +366,8 @@ pub(in crate::editor::device_panel) fn effect_body(
 ) -> Stateful<Div> {
     let device_id = device.id();
     let panel = hex_devices::effect_panel_type(device_view.type_id);
+    #[cfg(all(test, feature = "ui-test-support"))]
+    let panel = view.device_panel.effect_panel_fixture.unwrap_or(panel);
     if panel == hex_devices::container::TYPE_ID
         && let [mix] = device_view.parameters.as_slice()
     {
@@ -404,6 +406,8 @@ pub(in crate::editor::device_panel) fn effect_body(
         saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
     } else if panel.as_str() == Ok("hex.reverb") {
         reverb_panel::render_body(view, cx, device_id, device_view)
+    } else if panel == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID {
+        filter_delay_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.delay") {
         delay_panel::render_body(view, cx, device_id, device.state(), device_view)
     } else if panel == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID {
