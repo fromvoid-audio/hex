@@ -317,7 +317,10 @@ mod tests {
         editor.execute(Command::from(clear)).unwrap();
         assert_eq!(target(&editor, track, a), None);
         let project = editor.project();
-        assert_eq!(&Project::from_snapshot(project.snapshot()).unwrap(), project);
+        assert_eq!(
+            &Project::from_snapshot(project.snapshot()).unwrap(),
+            project
+        );
         assert!(editor.undo());
         assert_eq!(target(&editor, track, a), Some(c));
         assert!(editor.undo());

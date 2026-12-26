@@ -362,7 +362,9 @@ pub(crate) fn apply(
             target.follow_action = action;
             Ok(Created::None)
         }
-        ClipCommand::SetClipFollowAction { clip, action } => clip_follow::set(project, clip, action),
+        ClipCommand::SetClipFollowAction { clip, action } => {
+            clip_follow::set(project, clip, action)
+        }
         ClipCommand::RemoveScene(scene) => {
             let index = project
                 .session

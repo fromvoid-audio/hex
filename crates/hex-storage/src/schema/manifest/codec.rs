@@ -9,9 +9,9 @@ use super::devices::{
 };
 use super::dto::{
     AutoFirstSectionDto, AutomationModeEntryDto, AutomationWriteStyleDto, ClipFollowActionDto,
-    DeviceChainOutSectionDto,
-    DocumentDe, DocumentSer, FocalRangeDto, GroupTrackLimitDto, MarkTypeDto, ProjectSer,
-    ReferenceTrackDto, SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
+    DeviceChainOutSectionDto, DocumentDe, DocumentSer, FocalRangeDto, GroupTrackLimitDto,
+    MarkTypeDto, ProjectSer, ReferenceTrackDto, SceneFollowActionDto, TrackFocalRangesDto,
+    TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
