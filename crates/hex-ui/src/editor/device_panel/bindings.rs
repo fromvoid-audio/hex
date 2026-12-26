@@ -245,6 +245,7 @@ fn parameter_style(
 pub(super) enum ControlPresentation {
     Standard,
     CompactDial,
+    CenteredCompactDial,
     GraphicDial,
     MicroDial,
     WideMicroDial,
@@ -512,7 +513,7 @@ pub(super) fn render_parameter(
                     hex_widgets::GRAPHIC_DIAL_WIDTH,
                     hex_widgets::GRAPHIC_DIAL_HEIGHT,
                 ),
-                ControlPresentation::CompactDial => (
+                ControlPresentation::CompactDial | ControlPresentation::CenteredCompactDial => (
                     hex_widgets::COMPACT_DIAL_WIDTH,
                     hex_widgets::COMPACT_DIAL_HEIGHT,
                 ),

@@ -10,6 +10,7 @@ use std::ops::Range;
 
 pub(crate) struct NumericTextElement {
     pub(crate) input: Entity<NumericControl>,
+    pub(crate) centered: bool,
 }
 
 impl NumericControl {
@@ -283,7 +284,13 @@ impl Element for NumericTextElement {
         } else {
             px(0.0)
         };
-        let origin_x = bounds.left() - shift;
+        // Center the resting value below the dial. Keep the editor's leading
+        // edge stable as the user types and let long drafts scroll as usual.
+        let origin_x = if self.centered && !input.is_editing() && line.width <= bounds.size.width {
+            bounds.center().x - line.width / 2.0
+        } else {
+            bounds.left() - shift
+        };
         let selection = (!selected.is_empty()).then(|| {
             fill(
                 Bounds::from_corners(
@@ -386,6 +393,43 @@ mod tests {
     use super::selection_tint;
     use crate::ControlStyle;
     use gpui::EntityInputHandler;
+
+    #[gpui::test]
+    fn bottom_gap_compact_dial_centers_its_readout_without_moving_the_editor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (handle, control) =
+            crate::tests::open_numeric_control(cx, crate::NumericControlKind::Knob);
+        control.update(cx, |control, cx| {
+            control.set_presentation(crate::NumericControlPresentation::CompactDial, cx);
+        });
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let left = control.read_with(cx, |control, _| control.last_bounds.unwrap().left());
+        assert_eq!(
+            control.read_with(cx, |control, _| control.last_origin_x),
+            Some(left)
+        );
+        control.update(cx, |control, cx| {
+            control.set_dial_layout(crate::DialLayout::BottomGap, cx);
+        });
+        visual.run_until_parked();
+        let knob = visual.debug_bounds("test-control-knob").unwrap();
+        control.read_with(cx, |control, _| {
+            let width = control.last_layout.as_ref().unwrap().width;
+            assert_eq!(
+                control.last_origin_x.unwrap() + width / 2.0,
+                knob.center().x
+            );
+        });
+        let field = visual.debug_bounds("test-control-value").unwrap();
+        visual.simulate_click(field.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+        control.read_with(cx, |control, _| {
+            assert!(control.is_editing());
+            assert_eq!(control.last_origin_x, Some(left));
+        });
+    }
 
     #[gpui::test]
     fn native_updates_after_finish_leave_the_numeric_readout_closed(cx: &mut gpui::TestAppContext) {

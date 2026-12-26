@@ -1,4 +1,4 @@
-//! Square display and disclosure controls share one footer baseline.
+//! The view icons and named disclosure buttons share one footer baseline.
 use super::*;
 use display::Mode;
 
@@ -20,18 +20,8 @@ impl Icon {
 
     fn strokes(self) -> &'static [&'static [(u8, u8)]] {
         match self {
-            Self::Sidechain => &[
-                &[(1, 2), (13, 2)],
-                &[(1, 12), (4, 12), (6, 6), (8, 12), (13, 12)],
-            ],
-            Self::Advanced => &[
-                &[(1, 3), (13, 3)],
-                &[(1, 7), (13, 7)],
-                &[(1, 11), (13, 11)],
-                &[(4, 1), (4, 5)],
-                &[(10, 5), (10, 9)],
-                &[(6, 9), (6, 13)],
-            ],
+            Self::Sidechain => &[&[(9, 3), (5, 7), (9, 11)]],
+            Self::Advanced => &[&[(5, 3), (9, 7), (5, 11)]],
             Self::View(Mode::Meters) => {
                 &[&[(2, 12), (2, 8)], &[(7, 12), (7, 5)], &[(12, 12), (12, 1)]]
             }
@@ -77,14 +67,22 @@ pub(super) fn button(
         .cursor_pointer()
         .border_1()
         .border_color(gpui::transparent_black())
+        .rounded(px(2.0))
+        .text_color(rgb(color))
+        .when(active, |el| {
+            el.bg(gpui::Hsla::from(rgb(color)).opacity(0.14))
+        })
+        .when(matches!(icon, Icon::Advanced), |el| el.flex_row_reverse())
         .hover(move |el| el.bg(rgb(hover)))
         .focus(move |el| el.border_color(rgb(focus)))
         .tooltip(move |_, cx| {
             cx.new(|_| super::super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::control(label),
                 description: match icon {
-                    Icon::Sidechain => "show or hide key routing and eq",
-                    Icon::Advanced => "show or hide envelope and output settings",
+                    Icon::Sidechain => {
+                        "drop a track header to set the key · click for routing and eq"
+                    }
+                    Icon::Advanced => "show or hide timing and envelope settings",
                     Icon::View(Mode::Curve) => "input −60…0 db · output −66…24 db",
                     Icon::View(Mode::Meters) => "input, gain reduction and output",
                     Icon::View(Mode::Activity) => "recent levels and gain reduction",
@@ -103,7 +101,12 @@ pub(super) fn button(
                         } else {
                             1.4
                         }));
-                    for stroke in icon.strokes() {
+                    let glyph = match (icon, active) {
+                        (Icon::Sidechain, true) => Icon::Advanced,
+                        (Icon::Advanced, true) => Icon::Sidechain,
+                        _ => icon,
+                    };
+                    for stroke in glyph.strokes() {
                         for (i, &(x, y)) in stroke.iter().enumerate() {
                             let p = bounds.origin + point(px(f32::from(x)), px(f32::from(y)));
                             if i == 0 {
@@ -118,7 +121,8 @@ pub(super) fn button(
                     }
                 },
             )
-            .size(px(14.0)),
+            .size(px(14.0))
+            .flex_shrink_0(),
         )
 }
 
@@ -130,6 +134,7 @@ pub(super) fn toggles(
     let theme = theme::ActiveTheme::get(cx);
     let toggle = |icon: Icon, active, field: fn(&mut Panels) -> &mut bool| {
         button(theme, device, icon, active)
+            .w_full()
             .debug_selector(move || {
                 format!("compressor-toggle-{}-{}", icon.label(), device.value())
             })
@@ -149,6 +154,7 @@ pub(super) fn toggles(
     };
     (
         toggle(Icon::Sidechain, open.sidechain, |p| &mut p.sidechain),
-        toggle(Icon::Advanced, open.advanced, |p| &mut p.advanced),
+        toggle(Icon::Advanced, open.advanced, |p| &mut p.advanced)
+            .child(theme::text(Icon::Advanced.label())),
     )
 }
