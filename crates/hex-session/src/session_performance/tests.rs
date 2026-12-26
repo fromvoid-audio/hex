@@ -509,31 +509,46 @@ fn a_later_loop_pass_replaces_only_what_it_played() {
 
 #[test]
 fn an_audio_clip_that_follows_on_is_recorded_where_it_started() {
+    use hex_project::ClipFollowTarget;
+    for target in [
+        ClipFollowTarget::Next,
+        ClipFollowTarget::Pool { repeat: false },
+    ] {
+        record_a_follow(target);
+    }
+}
+
+fn record_a_follow(target: hex_project::ClipFollowTarget) {
     let (dir, mut session, initial_rev, _, audio_track, _, _, _, first) = setup_two_track_session();
-    let add = hex_project::ClipCommand::AddScene {
-        name: "second".into(),
+    let import = |session: &mut Session, name: &str| {
+        let add = hex_project::ClipCommand::AddScene { name: name.into() };
+        let Created::Scene(scene) = session.editor.execute(Command::from(add)).unwrap() else {
+            panic!("scene")
+        };
+        let source = dir.prepared_wav(name, 6_000, 6_554);
+        let previous = Some(initial_rev.as_ref());
+        let imported =
+            session.import_session_audio_clip_revision(source, audio_track, scene, previous);
+        let (Created::SessionClip(clip), revision) = imported.unwrap() else {
+            panic!("clip")
+        };
+        (clip, revision)
     };
-    let Created::Scene(scene) = session.editor.execute(Command::from(add)).unwrap() else {
-        panic!("scene")
-    };
-    let follow = hex_project::ClipCommand::SetClipFollowAction {
-        clip: first,
-        action: Some(
-            hex_project::ClipFollowAction::new(1, hex_project::ClipFollowTarget::Next).unwrap(),
-        ),
-    };
-    session.editor.execute(Command::from(follow)).unwrap();
-    let (Created::SessionClip(_), revision) = session
-        .import_session_audio_clip_revision(
-            dir.prepared_wav("next.wav", 6_000, 6_554),
-            audio_track,
-            scene,
-            Some(initial_rev.as_ref()),
-        )
-        .unwrap()
-    else {
-        panic!("clip")
-    };
+    let (second, _) = import(&mut session, "next.wav");
+    // With two clips in the pool, the other one always comes next.
+    let pooled = matches!(target, hex_project::ClipFollowTarget::Pool { .. });
+    for clip in [Some(first), pooled.then_some(second)]
+        .into_iter()
+        .flatten()
+    {
+        let follow = hex_project::ClipCommand::SetClipFollowAction {
+            clip,
+            action: Some(hex_project::ClipFollowAction::new(1, target).unwrap()),
+        };
+        session.editor.execute(Command::from(follow)).unwrap();
+    }
+    // A clip that never plays. Importing it prepares the rules above.
+    let (_, revision) = import(&mut session, "unused.wav");
 
     let mut live = SessionPlayback::new(revision).unwrap();
     let mut capture =

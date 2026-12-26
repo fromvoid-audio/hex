@@ -11,9 +11,10 @@ use super::devices::{
     read_sidechains, read_track_io,
 };
 use super::{SliceSeq, bounded, required_option};
+use crate::StorageError;
 use hex_project::{
-    MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS, MAX_TEMPO_POINTS,
-    MAX_TRACKS, MeterPoint, TempoPoint,
+    ClipFollowTargetSnapshot, MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS,
+    MAX_TEMPO_POINTS, MAX_TRACKS, MeterPoint, TempoPoint,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -493,7 +494,7 @@ pub(super) struct SceneFollowActionDto {
     pub(super) after_bars: u16,
 }
 
-/// `target` is absent when the clip starts the next one on its track.
+/// With neither `target` nor `pool` the clip starts the next one on its track.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ClipFollowActionDto {
@@ -501,6 +502,57 @@ pub(super) struct ClipFollowActionDto {
     pub(super) passes: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) target: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pool: Option<ClipFollowPoolDto>,
+}
+
+/// Which clips of the pool can start: every one, or every other one.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ClipFollowPoolDto {
+    Any,
+    Other,
+}
+
+impl ClipFollowActionDto {
+    pub(super) fn new(entry: hex_project::ClipFollowActionSnapshot) -> Self {
+        let (target, pool) = match entry.target {
+            ClipFollowTargetSnapshot::Next => (None, None),
+            ClipFollowTargetSnapshot::Clip(clip) => (Some(clip), None),
+            ClipFollowTargetSnapshot::Pool { repeat: true } => (None, Some(ClipFollowPoolDto::Any)),
+            ClipFollowTargetSnapshot::Pool { repeat: false } => {
+                (None, Some(ClipFollowPoolDto::Other))
+            }
+        };
+        Self {
+            clip: entry.clip,
+            passes: entry.passes,
+            target,
+            pool,
+        }
+    }
+
+    pub(super) fn into_snapshot(
+        self,
+    ) -> Result<hex_project::ClipFollowActionSnapshot, StorageError> {
+        let target = match (self.target, self.pool) {
+            (None, None) => ClipFollowTargetSnapshot::Next,
+            (Some(clip), None) => ClipFollowTargetSnapshot::Clip(clip),
+            (None, Some(pool)) => ClipFollowTargetSnapshot::Pool {
+                repeat: matches!(pool, ClipFollowPoolDto::Any),
+            },
+            (Some(_), Some(_)) => {
+                return Err(StorageError::Invalid(
+                    "a clip follow action has both a clip and a pool",
+                ));
+            }
+        };
+        Ok(hex_project::ClipFollowActionSnapshot {
+            clip: self.clip,
+            passes: self.passes,
+            target,
+        })
+    }
 }
 
 fn read_clip_follow_actions<'de, D>(deserializer: D) -> Result<Vec<ClipFollowActionDto>, D::Error>

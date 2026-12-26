@@ -82,6 +82,8 @@ impl SessionPlayback {
             continuation,
             anchor,
         } = options;
+        // Before looking ahead, so the same random follows are found.
+        self.clocks.run = previous.clocks.run;
         let mut preflight = self.preflight_handoff(
             previous,
             PreflightInput {
