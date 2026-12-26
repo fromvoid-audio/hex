@@ -92,6 +92,9 @@ impl EditorView {
         let Some(g) = self.tracks.reorder.gesture.take() else {
             return captured;
         };
+        if g.moved && self.drop_track_on_library(g.track, g.generation, g.revision, position, cx) {
+            return true;
+        }
         if g.moved
             && crate::editor::track_io::drop_track_header_on_input(
                 self,

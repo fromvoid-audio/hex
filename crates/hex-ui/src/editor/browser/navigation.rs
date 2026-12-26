@@ -190,7 +190,7 @@ impl EditorView {
         {
             let path = self
                 .browser_selected_entry(cx)
-                .filter(|entry| entry.kind == EntryKind::WaveAudio)
+                .filter(|entry| matches!(entry.kind, EntryKind::WaveAudio | EntryKind::LibraryItem))
                 .map(|entry| entry.path);
             self.browser_selection_audition(path, cx);
         }
@@ -243,7 +243,9 @@ impl EditorView {
             return;
         }
 
-        if self.browser.section == BrowserSection::Instruments {
+        if self.browser.section == BrowserSection::Instruments
+            && self.browser_selected_entry(cx).is_none()
+        {
             let Some(BrowserItemKey::Device(class, type_id)) = self.browser_selected_item(cx)
             else {
                 self.error =
@@ -331,7 +333,10 @@ impl EditorView {
         };
         if matches!(
             entry.kind,
-            EntryKind::WaveAudio | EntryKind::DevicePreset | EntryKind::DevicePackage
+            EntryKind::WaveAudio
+                | EntryKind::DevicePreset
+                | EntryKind::DevicePackage
+                | EntryKind::LibraryItem
         ) && self
             .browser
             .search
@@ -344,6 +349,7 @@ impl EditorView {
         match entry.kind {
             EntryKind::Directory => self.toggle_browser_folder(entry.path, false, cx),
             EntryKind::WaveAudio => self.insert_browser_audio(entry.path, cx),
+            EntryKind::LibraryItem => self.play_browser_sample(entry.path, cx),
             EntryKind::DevicePackage => self.drop_external_paths(&[entry.path], window, cx),
             EntryKind::DevicePreset => self.load_browser_device_preset(entry.path, cx),
             EntryKind::Project => self.open_browser_project(entry.path, cx),
@@ -853,6 +859,18 @@ impl EditorView {
                 .samples
                 .visible_with_listing(&query, None, listing),
             BrowserSection::Projects => self.browser.samples.folder(&query, listing, true),
+            BrowserSection::Instruments if self.browser.device_class_filter.is_none() => {
+                let files = self.browser.samples.folder(&query, listing, false);
+                return self.browser.ratings.visible(Arc::new(
+                    files
+                        .iter()
+                        .filter(|entry| {
+                            matches!(entry.kind, EntryKind::LibraryItem | EntryKind::WaveAudio)
+                        })
+                        .cloned()
+                        .collect(),
+                ));
+            }
             BrowserSection::Instruments
             | BrowserSection::Plugins
             | BrowserSection::Modulators
