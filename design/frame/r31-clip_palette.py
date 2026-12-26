@@ -66,8 +66,8 @@ def palette():
         raise ValueError('palette must contain exactly 64 distinct colors')
     if any(c['labelContrast']<4.5 for c in entries):
         raise ValueError('palette label contrast falls below 4.5:1')
-    return dict(version=1,id='hex-clip-colors',theme='hex kanagawa dragon',
+    return dict(version=1,id='hex-clip-colors',theme='hex charcoal',
                 count=64,identityCount=56,utilityCount=8,
-                construction='eight upstream Kanagawa Dragon seeds in four restrained hue groups, each with seven OKLCH tonal levels; dark lightness levels with restored seed chroma for clearer hue identity; sRGB gamut mapping by chroma reduction',
+                construction='eight palette seeds in four restrained hue groups, each with seven OKLCH tonal levels; dark lightness levels with restored seed chroma for clearer hue identity; sRGB gamut mapping by chroma reduction',
                 usage='identity colors for clips/tracks/elements; utility colors for neutral or standout elements; selection/focus must use a separate outline, not color alone',
                 colors=entries)

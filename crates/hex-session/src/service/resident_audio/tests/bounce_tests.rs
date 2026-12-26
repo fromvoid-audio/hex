@@ -828,7 +828,7 @@ fn in_place_bounce_and_history_succeed_with_live_midi_input_and_audition() {
         let mut current = None;
 
         // Vector admits live expression on both tracks without rebuilding an
-        // Operator bank on every history step. Sine would drop expression.
+        // Vector bank on every history step. Sine would drop expression.
         let instrument_state = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_devices::operator_state::OPERATOR_TYPE_ID,

@@ -3,7 +3,7 @@
   "version": 1,
   "archive": {
     "version": 1,
-    "designId": "hex-yield-workstation",
+    "designId": "hex-orbital-workstation",
     "sourceRevisionId": "hex-layout-r22",
     "currentRevisionId": "hex-layout-r22",
     "revisions": [
@@ -13,8 +13,8 @@
         "parentRevisionId": null,
         "document": {
           "version": 1,
-          "id": "hex-yield-workstation",
-          "name": "hex / yield workstation",
+          "id": "hex-orbital-workstation",
+          "name": "hex / workstation",
           "revisionId": "hex-layout-r20",
           "width": 1900,
           "height": 1120,
@@ -1652,7 +1652,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "♧ m4l"
+              "text": "♧ tools"
             },
             {
               "id": "n-69",
@@ -1932,7 +1932,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "♧ splice"
+              "text": "♧ loops"
             },
             {
               "id": "n-83",
@@ -2032,7 +2032,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "□ 3rdparty"
+              "text": "□ sounds"
             },
             {
               "id": "n-88",
@@ -2594,7 +2594,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv instrument"
+              "text": "▸ ▤ adjust"
             },
             {
               "id": "n-115",
@@ -2614,7 +2614,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv lfo"
+              "text": "▸ ▤ arpeggiator"
             },
             {
               "id": "n-116",
@@ -2634,7 +2634,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv shaper"
+              "text": "▸ ▤ auto pan"
             },
             {
               "id": "n-117",
@@ -2654,7 +2654,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv triggers"
+              "text": "▸ ▤ chord"
             },
             {
               "id": "n-118",
@@ -2674,7 +2674,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv utility"
+              "text": "▸ ▤ chorus"
             },
             {
               "id": "n-119",
@@ -2714,7 +2714,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drift"
+              "text": "▸ ▤ dyadra"
             },
             {
               "id": "n-121",
@@ -2734,7 +2734,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drum buss"
+              "text": "▸ ▤ drum bus"
             },
             {
               "id": "n-122",
@@ -2774,7 +2774,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drum sampler"
+              "text": "▸ ▤ sampler"
             },
             {
               "id": "n-124",
@@ -2794,7 +2794,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds clang"
+              "text": "▸ ▤ filter"
             },
             {
               "id": "n-125",
@@ -2814,7 +2814,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds clap"
+              "text": "▸ ▤ gate"
             },
             {
               "id": "n-126",
@@ -2834,7 +2834,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds cymbal"
+              "text": "▸ ▤ limiter"
             },
             {
               "id": "n-127",
@@ -2854,7 +2854,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds fm"
+              "text": "▸ ▤ mix"
             },
             {
               "id": "n-128",
@@ -2874,7 +2874,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds hh"
+              "text": "▸ ▤ pitch"
             },
             {
               "id": "n-129",
@@ -2894,7 +2894,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds kick"
+              "text": "▸ ▤ rattle"
             },
             {
               "id": "n-130",
@@ -2914,7 +2914,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds snare"
+              "text": "▸ ▤ reverb"
             },
             {
               "id": "n-131",
@@ -2934,7 +2934,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds tom"
+              "text": "▸ ▤ scale"
             },
             {
               "id": "n-132",
@@ -2954,7 +2954,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ dynamic tube"
+              "text": "▸ ▤ shifter"
             },
             {
               "id": "n-133",
@@ -2974,7 +2974,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ echo"
+              "text": "▸ ▤ sine"
             },
             {
               "id": "n-134",
@@ -2994,7 +2994,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ electric"
+              "text": "▸ ▤ vector"
             },
             {
               "id": "n-135",
@@ -3014,7 +3014,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ envelope follower"
+              "text": "▸ ▤ follower"
             },
             {
               "id": "n-136",
@@ -3034,7 +3034,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ envelope midi"
+              "text": "▸ ▤ velocity"
             },
             {
               "id": "n-137",
@@ -3073,7 +3073,7 @@
                 "padding": 0
               },
               "parentId": "n-137",
-              "text": "▸ ▤ eq eight"
+              "text": "▸ ▤ eq"
             },
             {
               "id": "n-139",
@@ -3093,7 +3093,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ eq three"
+              "text": "▸ ▤ three band eq"
             },
             {
               "id": "n-140",
@@ -71137,7 +71137,7 @@
                 "verticalAlign": "middle"
               },
               "parentId": "verb",
-              "text": "● ◉ ↗ valhalla…"
+              "text": "● ◉ ↗ reverb"
             },
             {
               "id": "n-2583",
@@ -71238,7 +71238,7 @@
                 "verticalAlign": "middle"
               },
               "parentId": "eq",
-              "text": "● ↟ eq eight                                     ◉ ▣"
+              "text": "● ↟ eq                                           ◉ ▣"
             },
             {
               "id": "eq-chart",
@@ -109786,8 +109786,8 @@
         "parentRevisionId": "hex-layout-r20",
         "document": {
           "version": 1,
-          "id": "hex-yield-workstation",
-          "name": "hex / yield workstation",
+          "id": "hex-orbital-workstation",
+          "name": "hex / workstation",
           "revisionId": "hex-layout-r21",
           "width": 1900,
           "height": 1120,
@@ -111425,7 +111425,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "♧ m4l"
+              "text": "♧ tools"
             },
             {
               "id": "n-69",
@@ -111705,7 +111705,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "♧ splice"
+              "text": "♧ loops"
             },
             {
               "id": "n-83",
@@ -111805,7 +111805,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "□ 3rdparty"
+              "text": "□ sounds"
             },
             {
               "id": "n-88",
@@ -112367,7 +112367,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv instrument"
+              "text": "▸ ▤ adjust"
             },
             {
               "id": "n-115",
@@ -112387,7 +112387,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv lfo"
+              "text": "▸ ▤ arpeggiator"
             },
             {
               "id": "n-116",
@@ -112407,7 +112407,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv shaper"
+              "text": "▸ ▤ auto pan"
             },
             {
               "id": "n-117",
@@ -112427,7 +112427,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv triggers"
+              "text": "▸ ▤ chord"
             },
             {
               "id": "n-118",
@@ -112447,7 +112447,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv utility"
+              "text": "▸ ▤ chorus"
             },
             {
               "id": "n-119",
@@ -112487,7 +112487,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drift"
+              "text": "▸ ▤ dyadra"
             },
             {
               "id": "n-121",
@@ -112507,7 +112507,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drum buss"
+              "text": "▸ ▤ drum bus"
             },
             {
               "id": "n-122",
@@ -112547,7 +112547,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drum sampler"
+              "text": "▸ ▤ sampler"
             },
             {
               "id": "n-124",
@@ -112567,7 +112567,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds clang"
+              "text": "▸ ▤ filter"
             },
             {
               "id": "n-125",
@@ -112587,7 +112587,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds clap"
+              "text": "▸ ▤ gate"
             },
             {
               "id": "n-126",
@@ -112607,7 +112607,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds cymbal"
+              "text": "▸ ▤ limiter"
             },
             {
               "id": "n-127",
@@ -112627,7 +112627,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds fm"
+              "text": "▸ ▤ mix"
             },
             {
               "id": "n-128",
@@ -112647,7 +112647,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds hh"
+              "text": "▸ ▤ pitch"
             },
             {
               "id": "n-129",
@@ -112667,7 +112667,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds kick"
+              "text": "▸ ▤ rattle"
             },
             {
               "id": "n-130",
@@ -112687,7 +112687,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds snare"
+              "text": "▸ ▤ reverb"
             },
             {
               "id": "n-131",
@@ -112707,7 +112707,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds tom"
+              "text": "▸ ▤ scale"
             },
             {
               "id": "n-132",
@@ -112727,7 +112727,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ dynamic tube"
+              "text": "▸ ▤ shifter"
             },
             {
               "id": "n-133",
@@ -112747,7 +112747,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ echo"
+              "text": "▸ ▤ sine"
             },
             {
               "id": "n-134",
@@ -112767,7 +112767,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ electric"
+              "text": "▸ ▤ vector"
             },
             {
               "id": "n-135",
@@ -112787,7 +112787,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ envelope follower"
+              "text": "▸ ▤ follower"
             },
             {
               "id": "n-136",
@@ -112807,7 +112807,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ envelope midi"
+              "text": "▸ ▤ velocity"
             },
             {
               "id": "n-137",
@@ -112846,7 +112846,7 @@
                 "padding": 0
               },
               "parentId": "n-137",
-              "text": "▸ ▤ eq eight"
+              "text": "▸ ▤ eq"
             },
             {
               "id": "n-139",
@@ -112866,7 +112866,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ eq three"
+              "text": "▸ ▤ three band eq"
             },
             {
               "id": "n-140",
@@ -180910,7 +180910,7 @@
                 "verticalAlign": "middle"
               },
               "parentId": "verb",
-              "text": "● ◉ ↗ valhalla…"
+              "text": "● ◉ ↗ reverb"
             },
             {
               "id": "n-2583",
@@ -181011,7 +181011,7 @@
                 "verticalAlign": "middle"
               },
               "parentId": "eq",
-              "text": "● ↟ eq eight                                     ◉ ▣"
+              "text": "● ↟ eq                                           ◉ ▣"
             },
             {
               "id": "eq-chart",
@@ -219559,8 +219559,8 @@
         "parentRevisionId": "hex-layout-r21",
         "document": {
           "version": 1,
-          "id": "hex-yield-workstation",
-          "name": "hex / yield workstation",
+          "id": "hex-orbital-workstation",
+          "name": "hex / workstation",
           "revisionId": "hex-layout-r22",
           "width": 1900,
           "height": 1120,
@@ -221198,7 +221198,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "♧ m4l"
+              "text": "♧ tools"
             },
             {
               "id": "n-69",
@@ -221478,7 +221478,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "♧ splice"
+              "text": "♧ loops"
             },
             {
               "id": "n-83",
@@ -221578,7 +221578,7 @@
                 "padding": 0
               },
               "parentId": "browser-nav",
-              "text": "□ 3rdparty"
+              "text": "□ sounds"
             },
             {
               "id": "n-88",
@@ -222140,7 +222140,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv instrument"
+              "text": "▸ ▤ adjust"
             },
             {
               "id": "n-115",
@@ -222160,7 +222160,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv lfo"
+              "text": "▸ ▤ arpeggiator"
             },
             {
               "id": "n-116",
@@ -222180,7 +222180,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv shaper"
+              "text": "▸ ▤ auto pan"
             },
             {
               "id": "n-117",
@@ -222200,7 +222200,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv triggers"
+              "text": "▸ ▤ chord"
             },
             {
               "id": "n-118",
@@ -222220,7 +222220,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ cv utility"
+              "text": "▸ ▤ chorus"
             },
             {
               "id": "n-119",
@@ -222260,7 +222260,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drift"
+              "text": "▸ ▤ dyadra"
             },
             {
               "id": "n-121",
@@ -222280,7 +222280,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drum buss"
+              "text": "▸ ▤ drum bus"
             },
             {
               "id": "n-122",
@@ -222320,7 +222320,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ drum sampler"
+              "text": "▸ ▤ sampler"
             },
             {
               "id": "n-124",
@@ -222340,7 +222340,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds clang"
+              "text": "▸ ▤ filter"
             },
             {
               "id": "n-125",
@@ -222360,7 +222360,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds clap"
+              "text": "▸ ▤ gate"
             },
             {
               "id": "n-126",
@@ -222380,7 +222380,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds cymbal"
+              "text": "▸ ▤ limiter"
             },
             {
               "id": "n-127",
@@ -222400,7 +222400,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds fm"
+              "text": "▸ ▤ mix"
             },
             {
               "id": "n-128",
@@ -222420,7 +222420,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds hh"
+              "text": "▸ ▤ pitch"
             },
             {
               "id": "n-129",
@@ -222440,7 +222440,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds kick"
+              "text": "▸ ▤ rattle"
             },
             {
               "id": "n-130",
@@ -222460,7 +222460,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds snare"
+              "text": "▸ ▤ reverb"
             },
             {
               "id": "n-131",
@@ -222480,7 +222480,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ ds tom"
+              "text": "▸ ▤ scale"
             },
             {
               "id": "n-132",
@@ -222500,7 +222500,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ dynamic tube"
+              "text": "▸ ▤ shifter"
             },
             {
               "id": "n-133",
@@ -222520,7 +222520,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ echo"
+              "text": "▸ ▤ sine"
             },
             {
               "id": "n-134",
@@ -222540,7 +222540,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ electric"
+              "text": "▸ ▤ vector"
             },
             {
               "id": "n-135",
@@ -222560,7 +222560,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ envelope follower"
+              "text": "▸ ▤ follower"
             },
             {
               "id": "n-136",
@@ -222580,7 +222580,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ envelope midi"
+              "text": "▸ ▤ velocity"
             },
             {
               "id": "n-137",
@@ -222619,7 +222619,7 @@
                 "padding": 0
               },
               "parentId": "n-137",
-              "text": "▸ ▤ eq eight"
+              "text": "▸ ▤ eq"
             },
             {
               "id": "n-139",
@@ -222639,7 +222639,7 @@
                 "padding": 0
               },
               "parentId": "browser",
-              "text": "▸ ▤ eq three"
+              "text": "▸ ▤ three band eq"
             },
             {
               "id": "n-140",
@@ -290683,7 +290683,7 @@
                 "verticalAlign": "middle"
               },
               "parentId": "verb",
-              "text": "● ◉ ↗ valhalla…"
+              "text": "● ◉ ↗ reverb"
             },
             {
               "id": "n-2583",
@@ -290784,7 +290784,7 @@
                 "verticalAlign": "middle"
               },
               "parentId": "eq",
-              "text": "● ↟ eq eight                                     ◉ ▣"
+              "text": "● ↟ eq                                           ◉ ▣"
             },
             {
               "id": "eq-chart",
@@ -329338,7 +329338,7 @@
   },
   "feedback": {
     "version": 3,
-    "design": "hex-yield-workstation",
+    "design": "hex-orbital-workstation",
     "revisionId": "hex-layout-r22",
     "width": 1900,
     "height": 1120,
@@ -329347,15 +329347,15 @@
   },
   "styleguide": {
     "id": "hex-compact-layout",
-    "name": "hex / yield workstation",
-    "summary": "Softer Yield Editorial Terminal surfaces, reference-led geometry, 64 smoky clip colors.",
-    "document": "Adapted from Yield default theme and the supplied original Yield concept. Background/surface #252927, overlay #303532, control wells #202422, hairlines #363c39, primary text #d8d7d3, muted text #a4aaa6, coral accent #e95843. Surface colors are deliberately lightened for a softer Hex concept; they are not claimed exact current Yield tokens. Clip palette: 56 low-chroma shades in eight hue families plus eight utility colors, specified in clip-colors.json.",
-    "prompt": "Keep the original Yield concept softness: gently lifted charcoal surfaces, low contrast wells and separators, warm text and restrained coral accents. Use 64 smoky coordinated clip colors instead of a bright rainbow. Match compact layout and widget placement; use lowercase Ioskeley Mono.",
+    "name": "hex / workstation",
+    "summary": "Soft charcoal panels, compact controls and 64 smoky clip colors.",
+    "document": "Background/surface #252927, overlay #303532, control wells #202422, hairlines #363c39, primary text #d8d7d3, muted text #a4aaa6, coral accent #e95843. Clip palette: 56 low-chroma shades in eight hue families plus eight utility colors, specified in clip-colors.json.",
+    "prompt": "Use gently lifted charcoal surfaces, low contrast wells and separators, warm text and restrained coral accents. Use 64 smoky coordinated clip colors instead of a bright rainbow. Match compact layout and widget placement; use lowercase Ioskeley Mono.",
     "rules": [
       "all app text is lowercase",
       "all app text uses Ioskeley Mono",
       "flat surfaces, one-pixel dividers, no decorative cards",
-      "Yield coral remains the primary interface accent; clip colors are low-chroma, smoky and coordinated; utility colors are available for neutral or standout elements",
+      "Coral remains the primary interface accent; clip colors are low-chroma, smoky and coordinated; utility colors are available for neutral or standout elements",
       "keep transport and track context visible",
       "prototype states do not establish audio or device behavior",
       "preserve compact density; minimal dead space, small gutters, compact controls and contiguous panels"

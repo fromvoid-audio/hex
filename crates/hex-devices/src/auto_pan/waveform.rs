@@ -149,7 +149,7 @@ impl Waveform {
     }
 }
 
-/// Apply Live 12's Shape sculpting around 0.5, keeping `[0, 1]` endpoints exact
+/// Shape the waveform around 0.5, keeping `[0, 1]` endpoints exact
 /// and preserving bit-identical identity when `shape == 0.0`.
 #[inline]
 pub(super) fn apply_shape(value: f64, shape: f64) -> f64 {

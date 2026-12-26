@@ -40,7 +40,7 @@ fn operator_metadata_inventory_covers_panel_and_preserved_legacy_parameters() {
         .expect("registered instrument catalog")
         .into_iter()
         .find(|entry| entry.type_id.as_str() == Ok("hex.instrument.operator"))
-        .expect("registered Operator descriptor");
+        .expect("registered Vector descriptor");
     let registered_ids: std::collections::BTreeSet<_> = registered
         .parameters
         .iter()

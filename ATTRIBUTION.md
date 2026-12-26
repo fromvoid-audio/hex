@@ -10,12 +10,13 @@ are recorded in `assets/fonts/ioskeley-mono/source.json`. The font license is al
 copied into the local development app bundle. Asset licensing does not choose a
 license for Hex's application code.
 
-PhotoCraft is an engineering reference. No PhotoCraft application code or assets
-have been copied into this workspace.
-
 The optional MTS-ESP adapter follows ODDSound commit
 `f214739b8832e7f297cb9970d0c0efbf783f1462`; its interface notice remains in
 `third_party/mts-esp-master/LICENSE-ODDSOUND.txt`. Hex does not redistribute
 ODDSound's runtime library. The pinned VST3 SDK MIT/component notices are retained
 by the native builder; those licenses grant no license for third-party plugin
 content. See `crates/hex-plugin-scan/native/DEPENDENCIES.md` for the pinned inputs.
+
+The early design palettes in `design/frame/r27-theme_palette.py`,
+`r28-theme_palette.py`, `r29-theme_palette.py` and `r31-theme_palette.py` use
+color values from [the upstream palette](https://github.com/rebelot/kanagawa.nvim/blob/master/lua/kanagawa/colors.lua).

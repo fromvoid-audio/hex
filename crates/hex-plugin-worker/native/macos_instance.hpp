@@ -315,7 +315,7 @@ public:
         if (processing_thread != std::thread::id{} && processing_thread != std::this_thread::get_id()) return false;
         processing_thread = std::this_thread::get_id();
         host->bind_processing_thread();
-        // Steinberg's base AudioEffect leaves this notification unimplemented.
+        // The SDK's base AudioEffect leaves this notification unimplemented.
         const auto result=processor->setProcessing(true);
         if (result!=kResultOk && result!=kNotImplemented) { processing_fault.store(true); return false; }
         processing.store(true);

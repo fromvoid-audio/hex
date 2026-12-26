@@ -485,7 +485,7 @@ impl EditorView {
             .children(monitor_button)
     }
 
-    /// Ableton-style stacked Console I/O section (`in` source picker, direct
+    /// Stacked Console I/O section (`in` source picker, direct
     /// `in | auto | off` monitoring bar, and `out` destination picker).
     pub(super) fn build_console_io_section(
         &mut self,
@@ -1378,7 +1378,7 @@ mod tests {
             "last track should start below the scroll viewport before typing"
         );
 
-        // Ableton-style fuzzy search: typing "vl" selects and scrolls "vocal lead" into view.
+        // Typing "vl" selects and scrolls "vocal lead" into view.
         visual.simulate_keystrokes("v");
         visual.simulate_keystrokes("l");
         visual.run_until_parked();

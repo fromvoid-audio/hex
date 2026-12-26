@@ -389,7 +389,7 @@ fn legacy_sixty_fifth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
         NativeDeviceClass::Instrument,
         DeviceTypeId::from_static("hex.instrument.operator"),
     )
-    .expect("Operator defaults");
+    .expect("Vector defaults");
     state = hex_engine::patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
         &state,
@@ -405,7 +405,7 @@ fn legacy_sixty_fifth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
         ParameterValue::Choice(2),
     )
     .expect("legacy parallel routing");
-    // Operator feedback runtime admits up to 64 overlapping voices (#2226)
+    // Vector feedback runtime admits up to 64 overlapping voices (#2226)
     // and refuses the 65th overlapping onset atomically.
     state = hex_engine::patch_native_device_parameter_for_class(
         NativeDeviceClass::Instrument,
@@ -447,7 +447,7 @@ fn legacy_sixty_fifth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
                 }),
                 Some(&graph),
             )
-            .expect("voice fits declared Operator 64-voice feedback capacity");
+            .expect("voice fits declared Vector 64-voice feedback capacity");
     }
 
     let before_refusal = session.project().snapshot();

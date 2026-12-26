@@ -1,4 +1,4 @@
-//! Operator modulation matrix storage, codec, LFO slot migration, and FM edge editing.
+//! Vector modulation matrix storage, codec, LFO slot migration, and FM edge editing.
 
 use super::*;
 
@@ -70,7 +70,7 @@ impl ModMatrix {
                 }
             }
         }
-        // 2. Operator LFO -> Slot "lfo 1" pitch (a–d) and filter frequency routes.
+        // 2. Vector LFO -> Slot "lfo 1" pitch (a–d) and filter frequency routes.
         let lfo_amount = (settings.lfo.amount() * 100.0) as f32;
         if settings.lfo.active() && lfo_amount != 0.0 {
             for op in 0..OPERATORS {
@@ -278,8 +278,8 @@ fn controller_destination_target(code: u32) -> Option<VectorModTarget> {
     }
 }
 
-/// Translation of Operator's LFO settings into the shared `hex.modulator.lfo`
-/// library slot format, recording any extended Operator LFO features whose
+/// Translation of Vector's LFO settings into the shared `hex.modulator.lfo`
+/// library slot format, recording any extended Vector LFO features whose
 /// per-voice evaluation remains owned by Vector's runtime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LfoSlotMigration {
@@ -303,7 +303,7 @@ pub fn migrate_lfo_to_shared_slot(
         3 => (shared_lfo::Waveform::Square, true),
         _ => (shared_lfo::Waveform::Sine, false),
     };
-    // Match Operator's DSP precedence (`non_uniform.rs`): `is_high()` overrides
+    // Match Vector's DSP precedence (`non_uniform.rs`): `is_high()` overrides
     // `sync()` and multiplies the rate by 100.0 (clamped at 0.45 * sample_rate).
     // Bound migrated Hertz by the minimum device rate ceiling so every encoded
     // shared LFO state prepares cleanly at all supported sample rates.

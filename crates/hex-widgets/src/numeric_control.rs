@@ -112,7 +112,7 @@ pub enum NumericControlPresentation {
     VerticalSlider,
     /// Input-level well with a ceiling triangle and editable numeric readout.
     MeterFader,
-    /// Resizable Ableton-style vertical mixer fader with top editable readout
+    /// Resizable vertical mixer fader with top editable readout
     /// and a dB-aligned triangular thumb.
     MixerFader,
 }

@@ -259,7 +259,7 @@ inline HostDispatch Host::refresh_controller_on_control(IEditController* control
         valid=controller->getParameterInfo(static_cast<int32>(i),parameter.info)==kResultOk;
         if (!valid) break;
         auto& info=parameter.info;
-        // Arturia Rev LX-24 exposes private MIDI helpers with this reserved
+        // Some plug-ins expose private MIDI helpers with this reserved
         // flag and no normalized default. Keep their IDs and live values
         // while publishing stable, non-editable descriptors to the host.
         constexpr int32 private_midi_helper_flag=0x400;

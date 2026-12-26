@@ -1,4 +1,4 @@
-//! Top-level three-pane Operator body composition and keyboard navigation handler.
+//! Top-level three-pane Vector body composition and keyboard navigation handler.
 use super::*;
 
 pub(in crate::editor::device_panel) fn render_body(

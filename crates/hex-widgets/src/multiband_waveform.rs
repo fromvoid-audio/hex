@@ -1,4 +1,4 @@
-//! Bounded, read-only multiband scrolling waveform plot (MiniMeters-inspired).
+//! Bounded, read-only multiband scrolling waveform plot.
 //!
 //! Displays a right-aligned rolling history of Main stereo peak/RMS slices
 //! tinted per column by normalized Low/Mid/High band energy. The caller owns

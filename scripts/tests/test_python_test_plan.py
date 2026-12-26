@@ -315,6 +315,7 @@ class SelectionTests(unittest.TestCase):
             ("dev", "test_rust_dev"),
             ("scripts/tests/test_rust_dev.py", "test_rust_dev"),
             ("scripts/sync-manual.py", "test_sync_manual"),
+            ("scripts/product_language.py", "test_product_language"),
             ("scripts/tests/test_sync_manual.py", "test_sync_manual"),
             ("scripts/cargo-slot.py", "test_cargo_slot"),
             ("scripts/tests/test_cargo_slot.py", "test_cargo_slot"),

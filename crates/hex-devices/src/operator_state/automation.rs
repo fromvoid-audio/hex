@@ -1,4 +1,4 @@
-//! Core Operator (Vector) parameter automation and sample-rate modulation target catalog.
+//! Core Vector parameter automation and sample-rate modulation target catalog.
 //!
 //! The public grants are sorted by `ParameterId` as required by
 //! `hex-lattice`'s `InstrumentParameterRuntime` and `hex-engine`'s instrument
