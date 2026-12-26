@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Lets tests build the shape of older projects that share an instrument without a group.
+linked-source-fixtures = []
+
 [dependencies]
 sysinfo = { version = "=0.31.4", default-features = false, features = ["system"] }
 hex-tuning = { path = "../hex-tuning" }

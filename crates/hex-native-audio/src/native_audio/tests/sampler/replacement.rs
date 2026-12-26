@@ -693,10 +693,12 @@ fn unassigned_sampler_replacement_commits_and_undoes_through_private_fence() {
     h.run(Request::SaveNew(saved.clone()));
     let mut project = hex_project::Editor::new(hex_storage::load(&saved).unwrap(), 16).unwrap();
     project
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: None,
+            },
+        ))
         .unwrap();
     let state = project.project().device(device).unwrap().state().clone();
     project
@@ -711,7 +713,7 @@ fn unassigned_sampler_replacement_commits_and_undoes_through_private_fence() {
     .unwrap();
     let hex_project::Created::NativeSource(empty_source) = project
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "empty".into(),
                 devices: vec![empty],
                 instrument_index: 0,

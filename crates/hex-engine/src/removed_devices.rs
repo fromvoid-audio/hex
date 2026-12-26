@@ -10,7 +10,7 @@ use hex_lattice::{
 };
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 use hex_project::{
-    Command, Device, DeviceCommand, DeviceComparison, DeviceId, Editor, Invalid,
+    Command, Device, DeviceCommand, DeviceComparison, DeviceId, Editor, Invalid, NativeSource,
     PortableDeviceUnit, Project,
 };
 use std::sync::Arc;
@@ -201,25 +201,30 @@ pub fn project_without_removed(
     while let Some(command) = next_instrument_removal(editor.project()) {
         editor.execute(Command::from(command))?;
     }
-    Ok(Some((Arc::unwrap_or_clone(editor.project_arc()), report)))
+    let mut cleaned = Arc::unwrap_or_clone(editor.project_arc());
+    while let Some(source) = cleaned
+        .native_sources()
+        .iter()
+        .find(|source| is_removed(source.instrument()))
+        .map(NativeSource::id)
+    {
+        cleaned = cleaned.without_unplayed_source(source)?;
+    }
+    Ok(Some((cleaned, report)))
 }
 
-/// Take the next removed instrument out of a track, or a source that no track
-/// plays any more. Emptying a group also empties the tracks inside it.
+/// Take the next removed instrument out of a track. Emptying a group also
+/// empties the tracks inside it.
 fn next_instrument_removal(project: &Project) -> Option<DeviceCommand> {
-    let is_removed = |device: &Device| removed_name(device.state().type_id()).is_some();
     project
         .tracks()
         .iter()
         .find(|track| track.instrument().is_some_and(is_removed))
         .map(|track| DeviceCommand::RemoveInstrument { track: track.id() })
-        .or_else(|| {
-            project
-                .native_sources()
-                .iter()
-                .find(|source| is_removed(source.instrument()))
-                .map(|source| DeviceCommand::RemoveNativeSource(source.id()))
-        })
+}
+
+fn is_removed(device: &Device) -> bool {
+    removed_name(device.state().type_id()).is_some()
 }
 
 /// The track that shows a device.

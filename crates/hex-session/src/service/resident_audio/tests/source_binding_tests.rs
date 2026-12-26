@@ -375,7 +375,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
     assert!(
         session
             .command_resident_snapshot(
-                Command::from(hex_project::DeviceCommand::BindTrackSource {
+                Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
                     track,
                     source: None,
                 }),
@@ -395,7 +395,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
+        Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
             track,
             source: None,
         }),
@@ -420,7 +420,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::from(hex_project::DeviceCommand::RemoveNativeSource(source_id)),
+        Command::from(hex_project::LinkedSourceEdit::RemoveNativeSource(source_id)),
         8,
     );
     snapshot = next;
@@ -444,7 +444,7 @@ fn retained_sampler_unlink_delete_rebind_undo_redo_preserves_resident_pcm() {
         &mut session,
         &snapshot,
         &mut sink,
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
+        Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
             track,
             source: Some(source_id),
         }),
@@ -507,7 +507,7 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
     };
     let Created::NativeSource(source) = session
         .command(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![hex_project::test_instrument_state().unwrap()],
                 instrument_index: 0,
@@ -541,7 +541,7 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
     let before = session.project().snapshot();
     let original = prepare(&session, &mut sink);
     let bind = || {
-        Command::from(hex_project::DeviceCommand::BindTrackSource {
+        Command::from(hex_project::LinkedSourceEdit::BindTrackSource {
             track,
             source: Some(source),
         })
@@ -688,7 +688,7 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
     .unwrap();
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "unassigned".into(),
                 devices: vec![empty],
                 instrument_index: 0,
@@ -709,7 +709,7 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
         .id();
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "other".into(),
                 devices: vec![
                     created
@@ -737,7 +737,7 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
         .id();
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(other),
+            hex_project::LinkedSourceEdit::RemoveNativeSource(other),
         )))
         .unwrap();
     let created = receive();
@@ -844,7 +844,7 @@ fn resident_worker_loads_and_replaces_unassigned_sampler_originals() {
     };
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source),
             },

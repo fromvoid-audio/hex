@@ -276,10 +276,12 @@ fn native_to_hosted_replacement(
             panic!("contributor");
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         Some(contributor)
     } else {

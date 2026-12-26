@@ -362,7 +362,7 @@ mod tests {
 
         // 2. BindTrackSource(_, None) prunes incoming MIDI route cleanly.
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track: destination,
                 source: None,
             }))

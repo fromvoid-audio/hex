@@ -45,9 +45,7 @@ pub(super) fn stage(
         && let Some(source) = with.track(track).and_then(|track| track.source_id())
         && without.native_source(source).is_none()
     {
-        let Ok((next, _)) = stripped.preview_command(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(source),
-        )) else {
+        let Ok(next) = stripped.without_unplayed_source(source) else {
             return Ok(None);
         };
         stripped = next;

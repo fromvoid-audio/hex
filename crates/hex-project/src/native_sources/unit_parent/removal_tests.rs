@@ -14,7 +14,7 @@ fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_med
         panic!("asset")
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::test_instrument_state().unwrap(); 6],
             instrument_index: 2,
@@ -107,7 +107,7 @@ fn source_effect_subtrees_remove_in_one_prepared_history_step_without_losing_med
 fn source_instrument_and_missing_device_removal_refuse_without_losing_redo() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::CreateNativeSource {
             name: "source".into(),
             devices: vec![crate::test_instrument_state().unwrap()],
             instrument_index: 0,
@@ -123,7 +123,7 @@ fn source_instrument_and_missing_device_removal_refuse_without_losing_redo() {
         .instrument()
         .id();
     editor
-        .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+        .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
             source,
             name: "temporary".into(),
         }))
@@ -141,7 +141,7 @@ fn source_instrument_and_missing_device_removal_refuse_without_losing_redo() {
     }
     assert!(editor.redo());
     editor
-        .execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        .execute(Command::from(crate::LinkedSourceEdit::RemoveNativeSource(
             source,
         )))
         .unwrap();

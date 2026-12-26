@@ -353,10 +353,12 @@ mod tests {
             else {
                 panic!("track")
             };
-            e.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: shared,
-                source: Some(source),
-            }))
+            e.execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: shared,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         }
         e.project().clone()

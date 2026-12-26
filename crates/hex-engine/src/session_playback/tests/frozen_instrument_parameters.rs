@@ -491,10 +491,12 @@ fn four_level_curves_match_base_oracle_with_shared_clip_gain_pause_and_seek() {
                 panic!("track")
             };
             editor
-                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track: contributor,
-                    source: Some(source),
-                }))
+                .execute(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track: contributor,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             let Created::Clip(clip) = editor
                 .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

@@ -426,7 +426,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
     // then load the saved unit preset onto the shared source root.
     project2
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track: track2_b,
                 source: Some(source2),
             },
@@ -609,7 +609,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
         .id();
     project2
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track: op_t2b,
                 source: Some(op_source2),
             },

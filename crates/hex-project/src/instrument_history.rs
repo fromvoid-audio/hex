@@ -531,7 +531,7 @@ mod tests {
             NativeDeviceState::new(DeviceTypeId::from_static("test.instrument"), 1, vec![0])
                 .unwrap();
         let create = |name: &str| {
-            Command::from(crate::DeviceCommand::CreateNativeSource {
+            Command::from(crate::LinkedSourceEdit::CreateNativeSource {
                 name: name.into(),
                 devices: vec![state.clone(), state.clone()],
                 instrument_index: 0,
@@ -600,7 +600,7 @@ mod tests {
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::from(crate::DeviceCommand::RenameNativeSource {
+            .execute(Command::from(crate::LinkedSourceEdit::RenameNativeSource {
                 source,
                 name: "renamed".into(),
             }))
@@ -608,7 +608,7 @@ mod tests {
         assert!(before.instrument_history_delta(editor.project()).is_none());
         assert!(editor.undo());
         editor
-            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            .execute(Command::from(crate::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source),
             }))

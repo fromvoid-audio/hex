@@ -163,7 +163,7 @@ fn receiving_vector_exposes_granted_assignments_and_retires_unrouted_targets() {
     assert_eq!(editor.project(), &before, "discovery never authors a curve");
     editor
         .execute(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: None,
             },

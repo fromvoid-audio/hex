@@ -535,10 +535,12 @@ fn saved_tracks_that_shared_an_instrument_are_offered_as_a_group_holding_it() {
         .unwrap();
     let source = editor.project().track(ids[0]).unwrap().source_id();
     editor
-        .execute(Command::from(DeviceCommand::BindTrackSource {
-            track: ids[1],
-            source,
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: ids[1],
+                source,
+            },
+        ))
         .unwrap();
     let song = dir.0.join("shared.hex");
     let saved = hex_storage::encode(editor.project()).unwrap();

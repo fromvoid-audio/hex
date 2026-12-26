@@ -637,10 +637,12 @@ fn bounce_capture_uses_the_live_receiver_and_projects_only_the_isolated_instrume
         panic!("contributor track");
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let canonical = editor.project();
     let mut isolated = canonical.snapshot();

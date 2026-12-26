@@ -28,7 +28,7 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
     )
     .unwrap();
     let created = edit(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "shared".into(),
             devices: vec![
                 hex_project::test_instrument_state().unwrap(),
@@ -46,10 +46,12 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
     let mut locals = Vec::new();
     let mut last = created;
     for track in &tracks {
-        edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: *track,
-            source: Some(source),
-        }));
+        edit(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: *track,
+                source: Some(source),
+            },
+        ));
         let prefix = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: *track,
             before: Some(instrument),
@@ -281,7 +283,7 @@ fn shared_source_utility_matrix_with_filter(
             .unwrap();
     }
     let created = edit(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "shared".into(),
             devices: vec![
                 hex_project::test_instrument_state().unwrap(),
@@ -300,14 +302,18 @@ fn shared_source_utility_matrix_with_filter(
         .unwrap()
         .post_instrument_effects()[0]
         .id();
-    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: receiver,
-        source: Some(source),
-    }));
-    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: contributor,
-        source: Some(source),
-    }));
+    edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: receiver,
+            source: Some(source),
+        },
+    ));
+    edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: contributor,
+            source: Some(source),
+        },
+    ));
     let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
@@ -466,7 +472,7 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
     };
     let Created::NativeSource(source) = editor
         .execute(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "source".into(),
                 devices: vec![
                     hex_project::test_instrument_state().unwrap(),
@@ -488,10 +494,12 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
         .post_instrument_effects()[0]
         .id();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let available = |editor: &Editor| {
         let gain = super::super::modulators::source_utility_gain_available(
@@ -780,7 +788,7 @@ fn shared_source_mode_inner(
         .patch_parameter(&utility, parameter, ParameterValue::Bool(initial))
         .unwrap();
     let created = edit(Command::from(
-        hex_project::DeviceCommand::CreateNativeSource {
+        hex_project::LinkedSourceEdit::CreateNativeSource {
             name: "shared".into(),
             devices: vec![
                 hex_project::test_instrument_state().unwrap(),
@@ -799,14 +807,18 @@ fn shared_source_mode_inner(
         .unwrap()
         .post_instrument_effects()[0]
         .id();
-    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: receiver,
-        source: Some(source),
-    }));
-    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: contributor,
-        source: Some(source),
-    }));
+    edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: receiver,
+            source: Some(source),
+        },
+    ));
+    edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: contributor,
+            source: Some(source),
+        },
+    ));
     let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
@@ -1101,10 +1113,12 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
         .unwrap()
         .instrument()
         .id();
-    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
-        track: contributor,
-        source: Some(source),
-    }));
+    edit(Command::from(
+        hex_project::LinkedSourceEdit::BindTrackSource {
+            track: contributor,
+            source: Some(source),
+        },
+    ));
     let utility = hex_engine::default_native_device_state(
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
     )
@@ -1289,7 +1303,7 @@ fn single_instrument_omits_housing_outline_while_multi_card_source_paints_outlin
     .unwrap();
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "grouped".into(),
                 devices: vec![hex_project::test_instrument_state().unwrap(), effect],
                 instrument_index: 0,
@@ -1310,7 +1324,7 @@ fn single_instrument_omits_housing_outline_while_multi_card_source_paints_outlin
     });
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track,
                 source: Some(source),
             }

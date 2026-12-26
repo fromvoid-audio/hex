@@ -110,10 +110,12 @@ mod tests {
             panic!("peer")
         };
         editor
-            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: peer,
-                source: Some(source),
-            }))
+            .execute(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: peer,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         (editor.project().clone(), receiver.value(), peer.value())
     }

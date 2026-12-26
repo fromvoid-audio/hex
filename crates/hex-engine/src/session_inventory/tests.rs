@@ -107,10 +107,12 @@ fn shared_source_retains_independent_console_cells_and_bounds_combined_voices() 
         .unwrap();
     let source = editor.project().track(first).unwrap().source_id().unwrap();
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: second,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: second,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let scene = add_scene(&mut editor, "scene");
     let first_clip = add_cell(&mut editor, first, scene, "first");

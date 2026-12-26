@@ -118,10 +118,12 @@ fn fenced_live_retained_receiver_restart_installs_at_current_cursor_without_allo
         panic!("peer")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -347,10 +349,12 @@ fn retained_receiver_reopened_from_storage_renders_peer_without_callback_allocat
         panic!("peer")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {

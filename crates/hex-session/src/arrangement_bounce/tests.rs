@@ -721,10 +721,12 @@ fn retained_source_roles_follow_isolated_track_and_audio_group_projections() {
         panic!("peer")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(peer_clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -870,10 +872,12 @@ fn whole_receiver_projection_excludes_peer_midi_before_source_processing() {
             panic!("peer")
         };
         session
-            .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: peer,
-                source: Some(source),
-            }))
+            .command(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: peer,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = session
             .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -966,10 +970,12 @@ fn shared_receiver_bounce_case(whole_track: bool) {
         panic!("midi track")
     };
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source_id),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source_id),
+            },
+        ))
         .unwrap();
     let Created::Clip(contributor_clip) = session
         .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -1147,10 +1153,12 @@ fn shared_source_range_bounces_keep_only_selected_tracks_causal_input() {
             panic!("track")
         };
         session
-            .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .command(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(contributor_clip) = session
             .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -1186,7 +1194,7 @@ fn shared_source_range_bounces_keep_only_selected_tracks_causal_input() {
         if choose_contributor {
             session
                 .command(Command::from(
-                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                         source,
                         track: Some(selected),
                     },
@@ -1282,10 +1290,12 @@ fn shared_contributor_selected_clip_renders_its_own_source_without_other_notes()
         panic!("track")
     };
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = session
         .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -1326,7 +1336,7 @@ fn shared_contributor_selected_clip_renders_its_own_source_without_other_notes()
     // disable the other track's clip, then compile before restoring the project.
     session
         .command(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(contributor),
             },
@@ -1413,10 +1423,12 @@ fn whole_contributor_bounce_preserves_shared_source_and_receiver() {
         panic!("track")
     };
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = session
         .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -1457,7 +1469,7 @@ fn whole_contributor_bounce_preserves_shared_source_and_receiver() {
     // disable the other track's clip, then compile before restoring the project.
     session
         .command(Command::from(
-            hex_project::DeviceCommand::SetNativeSourceReceiver {
+            hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                 source,
                 track: Some(contributor),
             },
@@ -1570,10 +1582,12 @@ fn whole_contributor_bounce_preserves_shared_source_and_receiver() {
         panic!("replacement")
     };
     reopened
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: replacement,
-            source: Some(source),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: replacement,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     assert_eq!(
         reopened.project().native_source(source).unwrap().receiver(),
@@ -1606,10 +1620,12 @@ fn shared_contributor_console_midi_matches_isolated_routed_playback() {
             panic!("track")
         };
         session
-            .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source),
-            }))
+            .command(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = session
             .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -1681,7 +1697,7 @@ fn shared_contributor_console_midi_matches_isolated_routed_playback() {
         let frames = item.end as usize;
         session
             .command(Command::from(
-                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                     source,
                     track: Some(contributor),
                 },
@@ -1765,10 +1781,12 @@ fn contributor_console_midi_bounce_cancellation_preserves_project() {
         panic!("midi track")
     };
     session
-        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source_id),
-        }))
+        .command(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source_id),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = session
         .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
@@ -1879,10 +1897,12 @@ fn nonreceiver_audio_bounce_case(shared: bool) {
     };
     if shared {
         session
-            .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: contributor,
-                source: Some(source_id),
-            }))
+            .command(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: contributor,
+                    source: Some(source_id),
+                },
+            ))
             .unwrap();
     }
     let effect = hex_engine::default_native_device_state_for_class(
@@ -2356,10 +2376,12 @@ fn whole_track_bounce_replaces_every_console_source_keeps_loops_cells_and_atomic
                 panic!("contributor")
             };
             session
-                .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track: id,
-                    source: Some(source),
-                }))
+                .command(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track: id,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             id
         });
@@ -2540,14 +2562,16 @@ fn whole_track_console_second_output_cancel_and_final_publication_fail_without_p
                 panic!("receiver")
             };
             session
-                .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track: receiver,
-                    source: Some(source),
-                }))
+                .command(Command::from(
+                    hex_project::LinkedSourceEdit::BindTrackSource {
+                        track: receiver,
+                        source: Some(source),
+                    },
+                ))
                 .unwrap();
             session
                 .command(Command::from(
-                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
                         source,
                         track: Some(receiver),
                     },
@@ -2666,10 +2690,12 @@ fn shared_console_bounce_refuses_other_authored_midi_without_changing_project_or
             panic!("peer")
         };
         session
-            .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
-                track: peer,
-                source: Some(source),
-            }))
+            .command(Command::from(
+                hex_project::LinkedSourceEdit::BindTrackSource {
+                    track: peer,
+                    source: Some(source),
+                },
+            ))
             .unwrap();
         if console_midi {
             // Preserve the exact Console source and identifiers on a second track.

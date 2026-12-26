@@ -157,13 +157,8 @@ impl Project {
                 slot,
                 overwrite,
             } => self.capture_track_sound(track, slot, overwrite),
-            source_cmd @ (DeviceCommand::CreateNativeSource { .. }
-            | DeviceCommand::BindTrackSource { .. }
-            | DeviceCommand::SetNativeSourceReceiver { .. }
-            | DeviceCommand::RenameNativeSource { .. }
-            | DeviceCommand::RemoveNativeSource(_)) => {
-                crate::native_sources::apply(self, source_cmd)
-            }
+            #[cfg(any(test, feature = "linked-source-fixtures"))]
+            DeviceCommand::LinkedSource(edit) => crate::native_sources::apply(self, edit),
             main_cmd @ (DeviceCommand::InsertMainDevice { .. }
             | DeviceCommand::ReplaceMainDevice { .. }
             | DeviceCommand::MoveMainDevice { .. }) => crate::main_devices::apply(self, main_cmd),

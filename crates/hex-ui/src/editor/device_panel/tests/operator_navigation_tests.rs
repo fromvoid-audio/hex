@@ -636,7 +636,7 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     .unwrap();
     service
         .submit(Request::Edit(Command::from(
-            hex_project::DeviceCommand::CreateNativeSource {
+            hex_project::LinkedSourceEdit::CreateNativeSource {
                 name: "unassigned operator".into(),
                 devices: vec![operator.clone()],
                 instrument_index: 0,
@@ -658,7 +658,7 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     for name in ["delete operator", "replacement project"] {
         service
             .submit(Request::Edit(Command::from(
-                hex_project::DeviceCommand::CreateNativeSource {
+                hex_project::LinkedSourceEdit::CreateNativeSource {
                     name: name.into(),
                     devices: vec![operator.clone()],
                     instrument_index: 0,
@@ -743,7 +743,7 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     }
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
-            hex_project::DeviceCommand::BindTrackSource {
+            hex_project::LinkedSourceEdit::BindTrackSource {
                 track: contributor,
                 source: Some(source)
             }
@@ -802,7 +802,7 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     let (deleted_source, deleted_device) = retained[0];
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
-            hex_project::DeviceCommand::RemoveNativeSource(deleted_source)
+            hex_project::LinkedSourceEdit::RemoveNativeSource(deleted_source)
         ))))
     });
     pump_until(&editor, &mut visual, |view| {

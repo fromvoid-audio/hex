@@ -279,10 +279,12 @@ fn shared_project() -> (Project, hex_project::TrackId, hex_project::TrackId) {
         panic!("contributor track")
     };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .execute(Command::from(
+            hex_project::LinkedSourceEdit::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor

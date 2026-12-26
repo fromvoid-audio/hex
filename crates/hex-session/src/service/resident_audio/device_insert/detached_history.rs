@@ -2,54 +2,43 @@
 use super::GraphEditOperation;
 use hex_project::{Command, Editor, Invalid, Project, SourceId, StagedProjectHistory, TrackId};
 
-enum SourceEdge {
-    Retained { track: TrackId, source: SourceId },
-    Created { track: TrackId, source: SourceId },
+struct SourceEdge {
+    track: TrackId,
+    source: SourceId,
+    /// The project without the instrument still retains its source.
+    retained: bool,
 }
 
 pub(super) fn stage(
     editor: &mut Editor,
     redo: bool,
 ) -> Result<Option<(StagedProjectHistory, GraphEditOperation)>, Invalid> {
-    let Some((kind, operation)) = editor.inspect_history(redo, binding_change).flatten() else {
+    let Some((change, operation)) = editor.inspect_history(redo, binding_change).flatten() else {
         return Ok(None);
     };
-    match kind {
-        SourceEdge::Retained { track, source } => {
-            let command = if operation == GraphEditOperation::InsertDevice {
-                Command::from(hex_project::DeviceCommand::BindTrackSource {
-                    track,
-                    source: Some(source),
-                })
+    let Some(edge) = editor.stage_history(redo)? else {
+        return Ok(None);
+    };
+    let (without, with) = if operation == GraphEditOperation::InsertDevice {
+        (editor.project(), edge.project())
+    } else {
+        (edge.project(), editor.project())
+    };
+    let exact = with
+        .preview_command(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument {
+                track: change.track,
+            },
+        ))
+        .and_then(|(stripped, _)| {
+            if change.retained {
+                Ok(stripped)
             } else {
-                Command::from(hex_project::DeviceCommand::RemoveInstrument { track })
-            };
-            let Ok(expected) = editor.stage_edit(command) else {
-                return Ok(None);
-            };
-            let Some(edge) = editor.stage_history(redo)? else {
-                return Ok(None);
-            };
-            Ok((edge.project() == expected.project()).then_some((edge, operation)))
-        }
-        SourceEdge::Created { track, source } => {
-            let Some(edge) = editor.stage_history(redo)? else {
-                return Ok(None);
-            };
-            let (without, with) = if operation == GraphEditOperation::InsertDevice {
-                (editor.project(), edge.project())
-            } else {
-                (edge.project(), editor.project())
-            };
-            let exact = with
-                .preview_commands([
-                    Command::from(hex_project::DeviceCommand::RemoveInstrument { track }),
-                    Command::from(hex_project::DeviceCommand::RemoveNativeSource(source)),
-                ])
-                .is_ok_and(|(stripped, _)| stripped == *without);
-            Ok(exact.then_some((edge, operation)))
-        }
-    }
+                stripped.without_unplayed_source(change.source)
+            }
+        })
+        .is_ok_and(|stripped| stripped == *without);
+    Ok(exact.then_some((edge, operation)))
 }
 
 fn binding_change(before: &Project, after: &Project) -> Option<(SourceEdge, GraphEditOperation)> {
@@ -80,13 +69,23 @@ fn binding_change(before: &Project, after: &Project) -> Option<(SourceEdge, Grap
     {
         return None;
     }
-    match detached.native_source(source) {
-        Some(retained) => (retained.receiver().is_none()
-            && detached.source_contributors(source).next().is_none()
-            && instrument == retained.instrument())
-        .then_some((SourceEdge::Retained { track, source }, operation)),
-        None => Some((SourceEdge::Created { track, source }, operation)),
+    let retained = detached.native_source(source);
+    if retained.is_some_and(|retained| {
+        retained.receiver().is_some()
+            || detached.source_contributors(source).next().is_some()
+            || instrument != retained.instrument()
+    }) {
+        return None;
     }
+    let retained = retained.is_some();
+    Some((
+        SourceEdge {
+            track,
+            source,
+            retained,
+        },
+        operation,
+    ))
 }
 
 #[cfg(test)]

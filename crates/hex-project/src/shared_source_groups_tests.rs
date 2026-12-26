@@ -35,7 +35,7 @@ impl Song {
         });
         let source = self.project().track(receiver).unwrap().source_id();
         for &track in players {
-            self.run(DeviceCommand::BindTrackSource { track, source });
+            self.run(crate::LinkedSourceEdit::BindTrackSource { track, source });
         }
     }
     fn group(&mut self, tracks: &[TrackId]) -> TrackId {
