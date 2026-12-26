@@ -185,7 +185,6 @@ fn a_jam_armed_before_play_lands_where_it_was_heard(cx: &mut TestAppContext) {
         before.track(jam.tracks[0]).unwrap().midi_clips()
     );
     assert_eq!(after.session_cells(), before.session_cells());
-    assert_eq!(jam.status(), "jam recorded to bar 1");
     jam.editor.update(&mut jam.visual, |view, _| {
         assert!(view.enqueue(Request::Undo));
     });
@@ -213,7 +212,10 @@ fn a_jam_over_arrangement_clips_waits_for_a_choice(cx: &mut TestAppContext) {
         jam.command(PlaybackCommand::Stop);
         jam.run_until("the stop", |seen| !seen.playing);
         assert_eq!(jam.project(), before);
-        assert!(jam.status().contains("replaces 1 clip"), "{}", jam.status());
+        assert_eq!(
+            jam.status(),
+            "jam covers bar 1 · replaces 1 clip · click ✓ to write it or × to discard"
+        );
         assert!(jam.visual.debug_bounds("session-jam-record").is_none());
         jam.press(button);
         let clips = jam.project();

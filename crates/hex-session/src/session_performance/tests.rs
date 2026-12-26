@@ -551,7 +551,7 @@ fn an_audio_clip_that_follows_on_is_recorded_where_it_started() {
 
     let take = capture.resolve(session.project()).unwrap();
     session.editor.execute(take.command()).unwrap();
-    let placed: Vec<_> = session
+    let mut placed: Vec<_> = session
         .project()
         .track(audio_track)
         .unwrap()
@@ -559,7 +559,8 @@ fn an_audio_clip_that_follows_on_is_recorded_where_it_started() {
         .iter()
         .map(|clip| (clip.start(), clip.duration()))
         .collect();
-    // The arrangement clip around the take, then one pass of the first clip.
+    placed.sort_unstable();
+    // The arrangement clip around the take, and one pass of the first clip.
     assert_eq!(
         placed,
         [(0, 4_000), (4_000, 4_000), (8_000, 4_000), (12_000, 4_000)]

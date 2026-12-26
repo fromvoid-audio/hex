@@ -82,6 +82,24 @@ fn place(editor: &mut Editor, takes: Vec<ConsoleTake>) -> Result<Created, Invali
     editor.execute(ClipCommand::PlaceConsolePerformance(takes.into()).into())
 }
 
+/// First and last beat of every clip on `track`, as heard.
+fn midi_frames(editor: &Editor, track: TrackId) -> Vec<(u64, u64)> {
+    let project = editor.project();
+    let frame = |raw| {
+        let frame = project.tempo_map().beat_to_frame(BeatTime::from_raw(raw));
+        frame.unwrap() / 24_000
+    };
+    let clips = project.track(track).unwrap().midi_clips().iter();
+    let mut ranges: Vec<_> = clips
+        .map(|clip| {
+            let start = clip.start().raw();
+            (frame(start), frame(start + clip.length().raw()))
+        })
+        .collect();
+    ranges.sort_unstable();
+    ranges
+}
+
 #[test]
 fn takes_keep_the_loop_phase_of_each_clip() {
     let (mut editor, [audio, midi], [audio_clip, midi_clip]) = fixture();
@@ -150,16 +168,35 @@ fn a_clip_that_plays_once_ends_and_the_rest_of_its_range_is_cleared() {
     let before = editor.project().snapshot();
     let started = Some((midi_clip, ConsoleElapsed::Midi(beat(1))));
     place(&mut editor, vec![take(midi, 0, 8, started)]).unwrap();
-    let clips = editor.project().track(midi).unwrap().midi_clips();
-    let ranges: Vec<_> = clips
-        .iter()
-        .map(|clip| (clip.start(), clip.length()))
-        .collect();
-    assert_eq!(ranges, [(beat(0), beat(3)), (beat(8), beat(5))]);
+    // The old clip keeps what sounded from the end of the take.
+    assert_eq!(midi_frames(&editor, midi), [(0, 3), (8, 13)]);
     assert!(editor.undo());
     let mut restored = editor.project().snapshot();
     restored.next_id = before.next_id;
     assert_eq!(restored, before);
+}
+
+#[test]
+fn a_looping_take_meets_the_clip_it_cuts_without_overlap() {
+    let (mut editor, [_, midi], [_, midi_clip]) = fixture();
+    let old = MidiCommand::PlaceMidiClip {
+        track: midi,
+        start: beat(0),
+        length: beat(16),
+    };
+    editor.execute(old.into()).unwrap();
+    let started = Some((midi_clip, ConsoleElapsed::Midi(BeatTime::ZERO)));
+    place(&mut editor, vec![take(midi, 4, 10, started)]).unwrap();
+    let clips = editor.project().track(midi).unwrap().midi_clips();
+    let mut ranges: Vec<_> = clips
+        .iter()
+        .map(|clip| (clip.start(), clip.length()))
+        .collect();
+    ranges.sort_unstable();
+    assert_eq!(
+        ranges,
+        [(beat(0), beat(4)), (beat(4), beat(6)), (beat(10), beat(6))]
+    );
 }
 
 #[test]
