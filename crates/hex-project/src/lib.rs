@@ -70,7 +70,8 @@ pub use arrangement_locators::{
 mod arrangement_sections;
 pub use arrangement_sections::{
     ArrangementSection, ArrangementSectionSnapshot, AutoFirstSection, AutoFirstSectionSnapshot,
-    MAX_ARRANGEMENT_SECTIONS, SectionClipboard, SectionReorderPreview, SectionSplicePreview,
+    MAX_ARRANGEMENT_SECTIONS, SceneTimeClipboard, SceneTimeEdit, SectionClipboard,
+    SectionReorderPreview, SectionSplicePreview,
 };
 mod audio_event_fade;
 mod audio_events;

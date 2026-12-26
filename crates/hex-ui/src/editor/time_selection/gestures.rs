@@ -327,7 +327,7 @@ impl EditorView {
 
     /// Keep only the time of a range drawn in Main. Without tracks no clip,
     /// automation or track command can reach ordinary content through it.
-    fn enter_scene_range(&mut self, selection: TimeSelection) {
+    pub(in crate::editor) fn enter_scene_range(&mut self, selection: TimeSelection) {
         let selection = TimeSelection {
             anchor_track: None,
             end_track: None,

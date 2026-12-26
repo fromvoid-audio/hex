@@ -175,6 +175,8 @@ pub enum SectionCommand {
     /// Merge the earliest-to-latest selected marker span, including intervening
     /// markers/gaps, retaining earliest identity/name/color and all music.
     MergeArrangementSections(Vec<crate::SectionId>),
+    /// Edit a span of Main like clips, leaving tracks, tempo and song length.
+    EditSceneTime(crate::SceneTimeEdit),
     /// One song-wide cut-and-insert permutation, resolved against stable IDs.
     ReorderSectionBefore {
         section: crate::SectionId,
