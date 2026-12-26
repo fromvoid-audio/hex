@@ -221,6 +221,24 @@ fn terrain_pop_out_reuses_one_view_and_closes_with_its_editor(cx: &mut TestAppCo
     assert!(cx.windows().is_empty());
 }
 
+fn pan_over_gain_target(
+    visual: &mut VisualTestContext,
+    terrain: &Entity<Terrain>,
+    id: &'static str,
+) {
+    click(visual, "terrain-pan");
+    let start = visual.debug_bounds(id).unwrap().center();
+    let end = start + point(px(0.), px(12.));
+    let before = terrain.read_with(&*visual, |v, _| v.camera());
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    assert!(terrain.read_with(&*visual, |v, _| v.gain_drag.is_none()));
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(terrain.read_with(&*visual, |v, _| v.camera().pan[1] > before.pan[1]));
+    click(visual, "terrain-reset");
+}
+
 #[gpui::test]
 fn terrain_surface_previews_relative_gains_and_releases_one_undo(cx: &mut TestAppContext) {
     use crate::editor::track_gain::tests::{actor_fixture, pump};
@@ -257,6 +275,7 @@ fn terrain_surface_previews_relative_gains_and_releases_one_undo(cx: &mut TestAp
         cx.notify();
     });
     visual.run_until_parked();
+    pan_over_gain_target(&mut visual, &terrain, "terrain-mix");
     let camera = terrain.read_with(cx, |v, _| v.camera());
     let start = visual.debug_bounds("terrain-mix").unwrap().center();
     let end = point(start.x, start.y - px(12.));
@@ -306,6 +325,12 @@ fn detached_terrain_gain_cancels_on_escape_and_selection_change(cx: &mut TestApp
     let mut visual = VisualTestContext::from_window(window, cx);
     let selector: &'static str =
         Box::leak(format!("terrain-track-{}", track.value()).into_boxed_str());
+    let terrain = editor.read_with(cx, |e, _| {
+        e.device_panel.project_spectrum.terrain.clone().unwrap()
+    });
+    visual.simulate_resize(size(px(1280.), px(480.)));
+    visual.run_until_parked();
+    pan_over_gain_target(&mut visual, &terrain, selector);
     for reselect in [false, true] {
         visual.run_until_parked();
         let start = visual.debug_bounds(selector).unwrap().center();

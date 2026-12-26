@@ -247,7 +247,13 @@ impl Terrain {
             .relative()
             .overflow_hidden()
             .bg(rgb(style.background))
-            .cursor(CursorStyle::Crosshair)
+            .cursor(if self.drag.is_some_and(|drag| drag.pan) {
+                CursorStyle::ClosedHand
+            } else if self.pan_mode {
+                CursorStyle::OpenHand
+            } else {
+                CursorStyle::Crosshair
+            })
             .child(background);
         let name = if i == 0 {
             if self.follow {
@@ -279,7 +285,7 @@ impl Terrain {
                     && let Some(track) = self.legend.iter().find(|t| t.id.value() == id)
                 {
                     label = format!("{} · {label}", track.name);
-                    if !self.frozen {
+                    if self.can_drag_gain() {
                         area = area.cursor(CursorStyle::ResizeUpDown);
                     }
                 }
@@ -426,11 +432,13 @@ impl Terrain {
                         .flex_shrink_0()
                         .bg(rgb(style.background))
                         .text_color(rgb(track.color))
-                        .when(!self.frozen, |chip| chip.cursor(CursorStyle::ResizeUpDown))
+                        .when(self.can_drag_gain(), |chip| {
+                            chip.cursor(CursorStyle::ResizeUpDown)
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                                if !event.modifiers.shift && !view.frozen {
+                                if !event.modifiers.shift && view.can_drag_gain() {
                                     view.press_gain(target, event.position.y, window, cx);
                                     cx.stop_propagation();
                                 }
@@ -538,7 +546,7 @@ impl Terrain {
             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                 if i == 1
                     && !event.modifiers.shift
-                    && !view.frozen
+                    && view.can_drag_gain()
                     && let Some(pic) = view.panes[1].picture.as_ref()
                     && let Some((x, y)) = view.panes[1].pick(event.position, dx, dy)
                     && let Some(id) = pic.surface.track_at(x, y, pic.key.count)
@@ -551,8 +559,9 @@ impl Terrain {
                 view.drag = Some(Drag {
                     origin: event.position,
                     camera: view.camera(),
-                    pan: event.modifiers.shift,
+                    pan: view.pan_mode || event.modifiers.shift,
                 });
+                cx.notify();
                 cx.stop_propagation();
             }),
         )
@@ -648,6 +657,18 @@ impl Terrain {
                     .px_1()
                     .text_color(rgb(style.accent))
                     .child(theme::text("terrain")),
+            )
+            .child(
+                button(
+                    "terrain-pan",
+                    "pan".into(),
+                    "drag either surface to pan · click again to return to orbit",
+                    self.pan_mode,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.pan_mode = !view.pan_mode;
+                    cx.notify();
+                })),
             )
             .child(
                 button(
@@ -854,6 +875,7 @@ impl Terrain {
                             v.prefs.pitch = c.pitch;
                             v.prefs.zoom = c.zoom;
                             v.pan = c.pan;
+                            v.pan_mode = false;
                             v.focus = Focus::All;
                         }
                         "terrain-zoom" => v.zoom_at([0.5, 0.5], v.prefs.zoom + step * 0.1),
@@ -923,6 +945,7 @@ impl Render for Terrain {
                 }
                 if view.drag.take().is_some() {
                     view.save(cx);
+                    cx.notify();
                 }
             };
         div()
