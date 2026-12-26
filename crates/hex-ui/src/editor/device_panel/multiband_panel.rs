@@ -135,7 +135,7 @@ pub(super) fn render_body(
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
     use ControlPresentation::{
-        CompactButton, CompactDial, CompactSelector, GraphValue, InlineValue,
+        CenteredCompactDial as Dial, CompactButton, CompactSelector, GraphValue, InlineValue,
     };
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Display);
@@ -258,14 +258,14 @@ pub(super) fn render_body(
         );
         dials = dials.child(
             group_cell(DIALS)
-                .child(control(id(4), "attack", CompactDial, None))
-                .child(control(id(5), "release", CompactDial, None))
-                .child(control(id(6), "gain", CompactDial, None)),
+                .child(control(id(4), "attack", Dial, None))
+                .child(control(id(5), "release", Dial, None))
+                .child(control(id(6), "gain", Dial, None)),
         );
         right = right.child(cell().child(control(
             global,
             title,
-            CompactDial,
+            Dial,
             (global == AMOUNT).then_some(Codec::Percent),
         )));
         let pair = |a: Div, b: Div| div().flex().gap(px(2.)).child(a).child(b);
