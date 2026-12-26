@@ -430,5 +430,6 @@ fn scene_from_clips_combines_rows_and_undo_removes_only_the_new_scene() {
     let restored = Project::from_snapshot(project.snapshot()).unwrap();
     assert_eq!(&restored, project);
     assert!(editor.undo());
-    assert_eq!(editor.project().snapshot().scenes, before.snapshot().scenes);
+    assert_eq!(editor.project().scenes(), before.scenes());
+    assert_eq!(editor.project().session_cells(), before.session_cells());
 }

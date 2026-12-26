@@ -5,13 +5,13 @@ use crate::editor::{
     midi_canvas::creation_tests::{fixture, pump},
 };
 use gpui::{Modifiers, MouseButton, TestAppContext};
-use std::time::Instant;
+use std::{sync::atomic::Ordering::Acquire, time::Instant};
 
 #[gpui::test]
 fn saving_a_scene_copies_the_applied_clips_and_ignores_a_queued_launch(cx: &mut TestAppContext) {
     let _guard = graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, _) = fixture(cx);
-    let mut edit = |visual: &mut gpui::VisualTestContext, command: Command| {
+    let edit = |visual: &mut gpui::VisualTestContext, command: Command| {
         editor.update(visual, |view, _| {
             assert!(view.enqueue(Request::Edit(command)));
         });
@@ -100,11 +100,23 @@ fn saving_a_scene_copies_the_applied_clips_and_ignores_a_queued_launch(cx: &mut 
             SessionPlaybackCommand::LaunchClip { quantization, .. }
                 if quantization != LaunchQuantization::Immediate
         );
-        editor.update(&mut visual, |view, _| {
-            if queues {
-                // A stopped transport applies launches at once.
-                view.toggle_play();
+        if queues {
+            // A stopped transport applies launches at once.
+            editor.update(&mut visual, |view, _| {
+                let control = &mut view.audio.as_mut().unwrap().control;
+                control.command(hex_engine::PlaybackCommand::Play).unwrap();
+            });
+            let deadline = crate::test_wait::hang_deadline();
+            while editor.read_with(&visual, |view, _| {
+                let status = view.audio_status().unwrap();
+                status.performance_frame.load(Acquire) == 0
+            }) {
+                held_pointer_tests::pump_output(&editor, cx, &mut output, &mut backend);
+                visual.run_until_parked();
+                assert!(Instant::now() < deadline, "playback never started");
             }
+        }
+        editor.update(&mut visual, |view, _| {
             let revision = view.state.as_ref().unwrap().revision;
             view.queue_session_command(command, revision);
         });
@@ -113,7 +125,8 @@ fn saving_a_scene_copies_the_applied_clips_and_ignores_a_queued_launch(cx: &mut 
             held_pointer_tests::pump_output(&editor, cx, &mut output, &mut backend);
             visual.run_until_parked();
             let applied = editor.read_with(&visual, |view, _| {
-                let mut entries = std::array::from_fn(|_| SessionRouteEntry::default());
+                let mut entries: [_; hex_audio::prepared::SESSION_ROUTE_CAPACITY] =
+                    std::array::from_fn(|_| SessionRouteEntry::default());
                 let read = view.audio_status().unwrap().session_routes(&mut entries);
                 let owner = |track: TrackId| {
                     entries
