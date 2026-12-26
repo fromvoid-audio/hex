@@ -178,6 +178,19 @@ impl Plugins {
                     cleanup: false,
                 });
     }
+
+    /// An unopened output can never drive poll_reopen. Retire the old capture
+    /// bindings while keeping restart_states for Save and retry. Original
+    /// editor leases still own their retirement receipts.
+    pub(in crate::native_audio) fn abandon_unopened_restore(&mut self, generation: u64) {
+        if self.reopen.as_ref().is_some_and(|restore| {
+            restore.context.project_generation == generation && restore.output.is_none()
+        }) {
+            self.reopen = None;
+            self.retire_document_sources(generation);
+        }
+    }
+
     pub(in crate::native_audio) fn reopen_ready(&self) -> Option<AudioSourceContext> {
         self.reopen
             .as_ref()
@@ -505,5 +518,28 @@ pub(super) fn catalog_selection(
         cid: selected.cid,
         executable_sha256: &selected.executable_sha256,
         info_sha256: &selected.info_sha256,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_open_cannot_abandon_another_document_or_a_live_restore() {
+        let context = AudioSourceContext {
+            project_generation: 3,
+            editor_revision: 10,
+        };
+        let mut plugins = Plugins {
+            reopen: Some(Reopen::pending_for_test(context)),
+            ..Default::default()
+        };
+        plugins.abandon_unopened_restore(2);
+        assert!(plugins.hold_reopen(context));
+
+        plugins.reopen.as_mut().unwrap().output = Some(7);
+        plugins.abandon_unopened_restore(3);
+        assert!(plugins.hold_reopen(context));
     }
 }
