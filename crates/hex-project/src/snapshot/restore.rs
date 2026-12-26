@@ -522,16 +522,16 @@ impl Project {
                 track_focal_ranges: track_focal_ranges_map,
             },
         )?;
-        let session = restore_session(
+        let mut session = restore_session(
             snapshot.session,
             snapshot.scene_follow_actions,
             snapshot.clip_follow_actions,
             snapshot.scene_lead_ins,
-            snapshot.scene_recalls,
             snapshot.console_pads,
             &tracks,
             &mut ctx,
         )?;
+        crate::session::scene_recall::restore(&mut session, snapshot.scene_recalls)?;
         if snapshot.next_id <= max_id {
             return Err(Invalid("next project id must exceed all existing ids"));
         }
