@@ -759,7 +759,7 @@ mod unit_tests {
             view.recording.console_automation.style = AutomationWriteStyle::Latch;
             view.toggle_play();
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let deadline = crate::test_wait::hang_deadline();
         let mut started = false;
         let mut flushed = false;
         loop {
@@ -922,7 +922,7 @@ mod unit_tests {
             view.recording.console_automation.style = AutomationWriteStyle::Latch;
             view.toggle_play();
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let deadline = crate::test_wait::hang_deadline();
         let mut clicks = 0;
         let mut final_frame = 0;
         while clicks < 3 {

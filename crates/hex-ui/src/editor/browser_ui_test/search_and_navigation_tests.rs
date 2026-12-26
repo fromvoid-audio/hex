@@ -80,7 +80,7 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
             .contains("stage=worker_start generation=1 "),
         "opening the preview must not wait for another foreground turn"
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frames = [[0.0; 2]; 256];
@@ -103,7 +103,7 @@ fn browser_audition_stage_diagnostics_capture_windowed_and_fallback_timings_with
     editor.update(&mut visual, |view, cx| {
         view.play_browser_sample_from(adpcm_path.clone(), 0.0, cx);
     });
-    let fallback_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let fallback_deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frames = [[0.0; 2]; 64];
@@ -277,7 +277,7 @@ fn browser_windowed_audition_supersession_wakes_backpressure_wait_without_timer_
         view.browser.section = BrowserSection::Samples;
         view.play_browser_sample_from(first, 0.0, cx);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
@@ -360,7 +360,7 @@ fn browser_windowed_audition_supersession_and_stop_silence_the_old_source(cx: &m
         view.browser.section = BrowserSection::Samples;
         view.play_browser_sample_from(first, 0.0, cx);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
@@ -448,7 +448,7 @@ fn browser_windowed_audition_reports_source_change_and_stops(cx: &mut TestAppCon
         view.browser.section = BrowserSection::Samples;
         view.play_browser_sample_from(path.clone(), 0.0, cx);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
@@ -604,7 +604,7 @@ fn browser_adpcm_audition_keeps_resident_fallback(cx: &mut TestAppContext) {
         view.browser.section = BrowserSection::Samples;
         view.play_browser_sample_from(path, 0.0, cx);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
@@ -773,7 +773,7 @@ fn stale_browser_audition_cannot_cancel_a_replacement_output_or_request(cx: &mut
             );
         });
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         backend.render(&mut frame).unwrap();
@@ -844,7 +844,7 @@ fn windowed_browser_audition_handles_device_fault_and_output_replacement(cx: &mu
         view.browser.section = BrowserSection::Samples;
         view.play_browser_sample_from(path.clone(), 0.0, cx);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
         let mut frame = [[0.0; 2]; 1];
@@ -1417,7 +1417,7 @@ fn browser_audition_sync_starts_on_the_applied_beat_and_scrubbing_bypasses_sync(
         editor.update(&mut visual, |view, cx| {
             view.play_browser_sample_from(path.clone(), offset, cx)
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let deadline = crate::test_wait::hang_deadline();
         loop {
             visual.run_until_parked();
             let mut frame = [[0.0; 2]; 1];
