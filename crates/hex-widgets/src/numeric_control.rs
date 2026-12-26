@@ -96,6 +96,8 @@ pub enum NumericControlKind {
 pub enum NumericControlPresentation {
     Knob,
     CompactDial,
+    /// A narrow, centered dial in a horizontal group.
+    GroupedDial,
     MicroDial,
     WideMicroDial,
     /// Compact rotary mixer dial (e.g. Console pan) without a top label row.
@@ -121,6 +123,7 @@ impl NumericControlPresentation {
         match self {
             Self::Knob
             | Self::CompactDial
+            | Self::GroupedDial
             | Self::MicroDial
             | Self::WideMicroDial
             | Self::MixerDial
@@ -141,6 +144,7 @@ impl NumericControlPresentation {
             Self::Knob | Self::HorizontalSlider | Self::VerticalSlider => {
                 NumericControlAppearance::Standard
             }
+            Self::GroupedDial => NumericControlAppearance::GroupedDial,
             Self::CompactDial => NumericControlAppearance::CompactDial,
             Self::MicroDial => NumericControlAppearance::MicroDial,
             Self::WideMicroDial => NumericControlAppearance::WideMicroDial,
@@ -173,6 +177,7 @@ enum NumericControlAppearance {
     #[default]
     Standard,
     CompactDial,
+    GroupedDial,
     MicroDial,
     WideMicroDial,
     MixerDial,

@@ -72,6 +72,16 @@ fn current_device_package_sha256(
 impl CapturedBinding {
     fn accepts_event(self, view: &EditorView, require_enabled: bool) -> bool {
         self.current(view, require_enabled)
+            && (!require_enabled
+                || view
+                    .device_panel
+                    .views
+                    .get(&self.key.device)
+                    .and_then(|(_, _, result)| result.as_ref().ok())
+                    .is_none_or(|metadata| {
+                        utility_panel::Modes::for_panel(view, self.key.device, metadata)
+                            .allows(self.key.parameter)
+                    }))
     }
     pub(super) fn current(self, view: &EditorView, require_enabled: bool) -> bool {
         if self.generation != view.project_generation || self.owner != view.device_panel.owner {
@@ -244,6 +254,7 @@ fn parameter_style(
 pub(super) enum ControlPresentation {
     Standard,
     CompactDial,
+    GroupedDial(DialLayout),
     MicroDial,
     FilledSlider,
     FilledVerticalSlider,
@@ -281,6 +292,19 @@ pub(crate) fn parameter_display_override(
     view: &mut EditorView,
     key: ParameterKey,
 ) -> Option<ParameterValue> {
+    let pending_value = view.device_panel.pending_values.get(&key).copied();
+    if pending_value.is_some()
+        && view.worker_requests_pending == 0
+        && view.pending_requests.is_empty()
+        && view.device_panel.gesture_barriers.is_empty()
+        && view.device_panel.gesture.snapshot().is_none()
+    {
+        view.device_panel.pending_values.remove(&key);
+    }
+    current_override(view, key)
+}
+
+pub(super) fn current_override(view: &EditorView, key: ParameterKey) -> Option<ParameterValue> {
     if let Some(value) = view
         .recording
         .native_automation
@@ -336,15 +360,6 @@ pub(crate) fn parameter_display_override(
                 }
                 _ => None,
             });
-    let pending_value = view.device_panel.pending_values.get(&key).copied();
-    if pending_value.is_some()
-        && view.worker_requests_pending == 0
-        && view.pending_requests.is_empty()
-        && view.device_panel.gesture_barriers.is_empty()
-        && view.device_panel.gesture.snapshot().is_none()
-    {
-        view.device_panel.pending_values.remove(&key);
-    }
     gesture_value.or_else(|| view.device_panel.pending_values.get(&key).copied())
 }
 
@@ -505,6 +520,7 @@ pub(super) fn render_parameter(
                 });
             }
             let (width, height) = match presentation {
+                ControlPresentation::GroupedDial(_) => (44.0, 87.0),
                 ControlPresentation::CompactDial => (
                     hex_widgets::COMPACT_DIAL_WIDTH,
                     hex_widgets::COMPACT_DIAL_HEIGHT,

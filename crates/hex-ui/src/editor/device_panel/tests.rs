@@ -2439,3 +2439,5 @@ mod signed_parameter_rows;
 
 mod dyadra_ui_tests;
 mod wavetable_ui_tests;
+
+mod utility_tests;

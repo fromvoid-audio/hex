@@ -38,6 +38,7 @@ pub(in super::super) fn finalize_controls_except(
     excluded: &[ParameterKey],
     excluded_graph: Option<gpui::EntityId>,
 ) -> bool {
+    utility_panel::audition::cancel(view, cx);
     retire_removed_send_controls(view, cx);
     // A canonical replacement can arrive before the next render reconciles
     // cached widgets. Retire those drafts before synchronous owner submission.
@@ -448,6 +449,7 @@ pub(in crate::editor) fn displayed_owner(view: &EditorView) -> Option<DevicePane
 }
 
 pub(in crate::editor) fn cancel_all_controls(view: &mut EditorView, cx: &mut Context<EditorView>) {
+    utility_panel::audition::cancel(view, cx);
     let keys: Vec<_> = view.device_panel.controls.keys().copied().collect();
     for key in keys {
         if let Some(mut control) = view.device_panel.controls.remove(&key) {

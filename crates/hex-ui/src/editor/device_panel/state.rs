@@ -51,6 +51,8 @@ pub(in crate::editor) struct DevicePanelState {
     pub(in crate::editor) main_selected: Option<u64>,
     pub(super) chain_window: chain_window::ChainWindow,
     pub(in crate::editor) out_section: out_section::State,
+    pub(super) bass_audition: Option<utility_panel::audition::Hold>,
+    pub(super) audition_focus: HashMap<DeviceId, gpui::FocusHandle>,
     pub(super) parameter_rows: HashMap<DeviceId, parameter_rows::RowWindow>,
     pub(in crate::editor) package_snapshots:
         HashMap<DeviceId, hex_lattice_contract::package_ui::PackagePresentationSnapshot>,
@@ -445,6 +447,7 @@ impl DevicePanelState {
         self.insertion = self
             .insertion
             .filter(|point| point.before.is_none_or(|id| alive.contains(&id)));
+        self.audition_focus.retain(|id, _| alive.contains(id));
         self.selected_device = self.selected_device.filter(|id| alive.contains(id));
         self.selected_others.retain(|id| alive.contains(id));
         self.selection_anchor = self.selection_anchor.filter(|id| alive.contains(id));

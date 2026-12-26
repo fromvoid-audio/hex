@@ -283,7 +283,11 @@ impl Element for NumericTextElement {
         } else {
             px(0.0)
         };
-        let origin_x = bounds.left() - shift;
+        let origin_x = if input.centered_readout() && !input.editing.is_editing() {
+            bounds.left() + (bounds.size.width - line.width).max(px(0.0)) / 2.0
+        } else {
+            bounds.left() - shift
+        };
         let selection = (!selected.is_empty()).then(|| {
             fill(
                 Bounds::from_corners(

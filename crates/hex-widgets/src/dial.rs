@@ -21,16 +21,26 @@ pub enum DialLayout {
     /// Bottom opening, center-up needle and a reset marker above the rail.
     /// The caller must supply a bipolar spec and its canonical neutral default.
     Pan,
+    /// Symmetric 0–400% stereo field. The first quarter is mono to unity.
+    StereoWidth,
 }
 
 impl DialLayout {
     /// Clockwise angle in radians at a normalized rail position.
     pub fn angle(self, position: f32) -> f32 {
-        self.start() + position.clamp(0.0, 1.0) * SWEEP
+        let position = position.clamp(0.0, 1.0);
+        if self == Self::StereoWidth {
+            // Return the right edge, also used by the modulation overlay.
+            let width = position * 4.0;
+            return self.start()
+                + (width.min(1.0) + (width - 1.0).max(0.0) / 3.0) * std::f32::consts::FRAC_PI_4;
+        }
+        self.start() + position * SWEEP
     }
 
     fn start(self) -> f32 {
         match self {
+            Self::StereoWidth => -std::f32::consts::FRAC_PI_2,
             Self::ReadoutGap => std::f32::consts::FRAC_PI_2,
             Self::BottomGap | Self::Pan => 3.0 * std::f32::consts::FRAC_PI_4,
         }
@@ -90,6 +100,10 @@ pub(crate) fn paint_dial(
     style: ControlStyle,
     window: &mut Window,
 ) {
+    if value.layout == DialLayout::StereoWidth {
+        paint_stereo_width(bounds, value, enabled, style, window);
+        return;
+    }
     let pan = value.layout == DialLayout::Pan;
     let center =
         bounds.origin + point(px(size / 2.0), px(size / 2.0 + if pan { 1.5 } else { 0.0 }));
@@ -139,10 +153,83 @@ pub(crate) fn paint_dial(
     }
 }
 
+fn paint_stereo_width(
+    bounds: Bounds<Pixels>,
+    value: DialValue,
+    enabled: bool,
+    style: ControlStyle,
+    window: &mut Window,
+) {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    let size = f32::from(bounds.size.width);
+    let pivot = bounds.center() + point(px(0.0), px(size * 0.225));
+    let radius = size * 0.475;
+    let polar = |angle: f32, distance: f32| {
+        pivot + point(px(angle.sin() * distance), px(-angle.cos() * distance))
+    };
+    let arc = |path: &mut PathBuilder, angle: f32| {
+        for step in 1..=48 {
+            path.line_to(polar(angle * (step as f32 / 24.0 - 1.0), radius));
+        }
+    };
+    let mut rail = PathBuilder::stroke(px(1.6));
+    rail.move_to(polar(-FRAC_PI_2, radius));
+    arc(&mut rail, FRAC_PI_2);
+    if let Ok(path) = rail.build() {
+        window.paint_path(path, rgb(style.dial_rail));
+    }
+    let angle = value.angle(value.position) + FRAC_PI_2;
+    let color = rgb(if enabled { style.accent } else { style.muted });
+    if angle > 0.0 {
+        let mut fill = PathBuilder::fill();
+        fill.move_to(pivot);
+        fill.line_to(polar(-angle, radius));
+        arc(&mut fill, angle);
+        fill.close();
+        if let Ok(path) = fill.build() {
+            window.paint_path(path, gpui::Hsla::from(color).opacity(0.14));
+        }
+    }
+    let mut edges = PathBuilder::stroke(px(1.3));
+    edges.move_to(pivot);
+    edges.line_to(polar(-angle, radius));
+    if angle > 0.0 {
+        arc(&mut edges, angle);
+        edges.line_to(pivot);
+    }
+    if let Ok(path) = edges.build() {
+        window.paint_path(path, color);
+    }
+    let mut marks = PathBuilder::stroke(px(1.0));
+    for angle in [-FRAC_PI_4, FRAC_PI_4] {
+        marks.move_to(polar(angle, radius + 1.0));
+        marks.line_to(polar(angle, radius + 3.0));
+    }
+    if let Ok(path) = marks.build() {
+        window.paint_path(path, rgb(style.muted));
+    }
+    window.paint_quad(
+        gpui::fill(
+            Bounds::centered_at(pivot, gpui::size(px(2.5), px(2.5))),
+            rgb(style.text),
+        )
+        .corner_radii(px(1.25)),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{NumericScale, NumericSpec};
+
+    #[test]
+    fn stereo_width_right_edge_opens_symmetrically_from_mono_through_unity() {
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+        let rail = DialLayout::StereoWidth;
+        assert_eq!(rail.angle(0.0), -FRAC_PI_2);
+        assert_eq!(rail.angle(0.25), -FRAC_PI_4);
+        assert_eq!(rail.angle(1.0), 0.0);
+    }
 
     #[test]
     fn dial_amount_uses_parameter_normalization_and_lower_right_gap() {

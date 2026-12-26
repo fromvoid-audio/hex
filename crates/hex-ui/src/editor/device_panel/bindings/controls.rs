@@ -55,6 +55,7 @@ pub(super) fn create_parameter_control(
                 spec = codec.apply(spec);
             }
             let appearance = match presentation {
+                ControlPresentation::GroupedDial(_) => NumericControlPresentation::GroupedDial,
                 ControlPresentation::CompactDial => NumericControlPresentation::CompactDial,
                 ControlPresentation::MicroDial => NumericControlPresentation::MicroDial,
                 ControlPresentation::InlineValue | ControlPresentation::GraphValue => {
@@ -78,7 +79,9 @@ pub(super) fn create_parameter_control(
             .ok()?
             .with_device_gestures()
             .with_dial_layout(
-                if matches!(
+                if let ControlPresentation::GroupedDial(layout) = presentation {
+                    layout
+                } else if matches!(
                     display_codec,
                     Some(
                         numeric_display::NumericDisplayCodec::Balance
@@ -527,7 +530,11 @@ pub(in crate::editor::device_panel) fn numeric_spec(
         max,
         default,
         scale,
-        2,
+        if matches!(presentation, ControlPresentation::GroupedDial(_)) {
+            1
+        } else {
+            2
+        },
         unit.map(|unit| std::sync::Arc::<str>::from(theme::text(unit).as_ref())),
     )
     .ok()

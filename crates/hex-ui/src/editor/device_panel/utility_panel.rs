@@ -26,6 +26,51 @@ const BASS_MONO: ParameterId = ParameterId::from_static(12);
 const BASS_MONO_CUTOFF: ParameterId = ParameterId::from_static(13);
 const BASS_MONO_AUDITION: ParameterId = ParameterId::from_static(14);
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Modes {
+    muted: bool,
+    mono: bool,
+}
+
+impl Modes {
+    pub(super) fn for_panel(
+        view: &EditorView,
+        device: DeviceId,
+        metadata: &NativeDeviceView,
+    ) -> Self {
+        if hex_devices::effect_panel_type(metadata.type_id) != hex_devices::utility::UTILITY_TYPE_ID
+        {
+            return Self::default();
+        }
+        let on = |parameter| {
+            let key = super::ParameterKey { device, parameter };
+            super::bindings::current_override(view, key)
+                .or_else(|| view.device_panel.playback_values.native(key))
+                .or_else(|| {
+                    metadata
+                        .parameters
+                        .iter()
+                        .find(|p| p.descriptor.id == parameter)
+                        .map(|p| p.value)
+                })
+                == Some(ParameterValue::Bool(true))
+        };
+        Self {
+            muted: on(MUTE),
+            mono: on(MONO),
+        }
+    }
+
+    pub(super) fn allows(self, id: ParameterId) -> bool {
+        (!self.muted || id == MUTE)
+            && !(self.mono
+                && matches!(
+                    id,
+                    WIDTH | BASS_MONO | BASS_MONO_CUTOFF | BASS_MONO_AUDITION
+                ))
+    }
+}
+
 pub(super) fn render_body(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -44,81 +89,111 @@ pub(super) fn render_body(
     };
 
     let active_theme = theme::ActiveTheme::get(cx);
-    let input_heading = section_heading(active_theme, "input");
-    let output_heading = section_heading(active_theme, "output");
-    let polarity = div()
-        .flex()
-        .w_full()
-        .gap(px(2.0))
-        .child(control(
-            view,
-            cx,
-            device,
-            identity,
-            parameter(INVERT_LEFT),
-            ControlPresentation::CompactButton,
-            Some("ø l"),
-        ))
-        .child(control(
-            view,
-            cx,
-            device,
-            identity,
-            parameter(INVERT_RIGHT),
-            ControlPresentation::CompactButton,
-            Some("ø r"),
-        ));
-    let channel = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(CHANNEL),
-        ControlPresentation::CompactSelector,
-        None,
-    );
-    let mode_parameter = parameter(MID_SIDE_ENABLED);
-    let mode_enabled = mode_parameter.is_some_and(|parameter| parameter.enabled);
-    let mode_key = super::ParameterKey {
-        device,
-        parameter: MID_SIDE_ENABLED,
+    let mut value = |id| {
+        parameter(id).map(|p| {
+            super::effective_parameter_value(
+                view,
+                super::ParameterKey {
+                    device,
+                    parameter: id,
+                },
+                p.value,
+            )
+        })
     };
-    let mode_value = mode_parameter
-        .map(|parameter| super::effective_parameter_value(view, mode_key, parameter.value));
-    let mid_side = matches!(mode_value, Some(ParameterValue::Bool(true)));
-    let selected_dial = if mid_side { MID_SIDE_BALANCE } else { WIDTH };
-    let selected_label = if mid_side { "mid/side" } else { "width" };
-    let selected_value = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(selected_dial),
-        ControlPresentation::CompactDial,
-        Some(selected_label),
-    );
+    let modes = Modes {
+        muted: value(MUTE) == Some(ParameterValue::Bool(true)),
+        mono: value(MONO) == Some(ParameterValue::Bool(true)),
+    };
+    let mid_side = value(MID_SIDE_ENABLED) == Some(ParameterValue::Bool(true));
+    let cutoff_value = value(BASS_MONO_CUTOFF);
+    let bass_value = value(BASS_MONO);
+    let audition_value = value(BASS_MONO_AUDITION);
+    let enabled = |id| parameter(id).is_some_and(|p| p.enabled) && modes.allows(id);
+    let mut bind = |id, presentation, label| {
+        let parameter = parameter(id).copied().map(|mut p| {
+            p.enabled = enabled(id);
+            p
+        });
+        control(
+            view,
+            cx,
+            device,
+            identity,
+            parameter.as_ref(),
+            presentation,
+            label,
+        )
+        .when(!enabled(id), |control| control.opacity(0.42))
+    };
+    use ControlPresentation::{CompactButton, CompactSelector, GroupedDial, InlineValue};
+    use hex_widgets::DialLayout;
+    let channels = crate::device_composition::utility_row()
+        .child(bind(INVERT_LEFT, CompactButton, Some("ø l")))
+        .child(bind(INVERT_RIGHT, CompactButton, Some("ø r")))
+        .child(bind(CHANNEL, CompactSelector, None));
+    let first = if mid_side {
+        bind(
+            MID_SIDE_BALANCE,
+            GroupedDial(DialLayout::BottomGap),
+            Some("mid/side"),
+        )
+    } else {
+        bind(WIDTH, GroupedDial(DialLayout::StereoWidth), Some("width"))
+    };
+    let balance = bind(BALANCE, GroupedDial(DialLayout::Pan), Some("balance"));
+    let gain = bind(GAIN, GroupedDial(DialLayout::BottomGap), Some("gain"));
+    let switches = crate::device_composition::utility_row()
+        .child(bind(MONO, CompactButton, Some("mono")))
+        .child(bind(DC_REMOVE, CompactButton, Some("dc")))
+        .child(bind(MUTE, CompactButton, Some("mute")));
+    let bass_toggle = bind(BASS_MONO, CompactButton, Some("bass mono"));
+    let cutoff = bind(BASS_MONO_CUTOFF, InlineValue, Some("bass mono cutoff"));
+    let mode_enabled = enabled(MID_SIDE_ENABLED);
+    let menu = move |view: &mut EditorView,
+                     event: &MouseDownEvent,
+                     window: &mut gpui::Window,
+                     cx: &mut Context<EditorView>| {
+        cx.stop_propagation();
+        view.open_utility_mode_context_menu(
+            event.position,
+            device,
+            mode_enabled,
+            mid_side,
+            window,
+            cx,
+        );
+    };
     let dial = div()
         .id(("utility-width-dial", device.value()))
         .debug_selector(|| format!("utility-width-dial-{}", device.value()))
-        .w_full()
-        .flex()
-        .justify_center()
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if mode_enabled {
-                    view.open_utility_mode_context_menu(
-                        event.position,
-                        device,
-                        mode_enabled,
-                        mid_side,
-                        window,
-                        cx,
-                    );
-                }
-            }),
-        )
+        .relative()
+        .w(px(44.0))
+        .h(px(87.0))
+        .child(first)
+        .when(mode_enabled, |dial| {
+            dial.on_mouse_down(MouseButton::Right, cx.listener(menu))
+                .child(
+                    div()
+                        .id(("utility-mode", device.value()))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(21.0))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, cx.listener(menu))
+                        .child(
+                            div()
+                                .absolute()
+                                .right_0()
+                                .top(px(6.0))
+                                .text_size(px(8.0))
+                                .text_color(rgb(super::control_style(active_theme).muted))
+                                .child("⌄"),
+                        ),
+                )
+        })
         .tooltip(move |_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::control(if mid_side {
@@ -126,57 +201,23 @@ pub(super) fn render_body(
                 } else {
                     "stereo width"
                 }),
-                description: if mid_side {
-                    "mid/side · right-click for width".into()
-                } else {
-                    "width · right-click for mid/side mode".into()
-                },
+                description: "click the label or right-click to switch width and mid/side".into(),
             })
             .into()
-        })
-        .child(selected_value);
-
-    let mono = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(MONO),
-        ControlPresentation::CompactButton,
-        Some("mono"),
-    );
-    let bass = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(BASS_MONO),
-        ControlPresentation::CompactButton,
-        Some("bass mono"),
-    );
-    let audition = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(BASS_MONO_AUDITION),
-        ControlPresentation::CompactButton,
-        Some("bass mono audition"),
-    );
-    let cutoff = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(BASS_MONO_CUTOFF),
-        ControlPresentation::InlineValue,
-        Some("bass mono cutoff"),
-    );
-    let cutoff_row = div()
-        .flex()
-        .w_full()
-        .items_center()
-        .gap(px(2.0))
+        });
+    let dials = [div().child(dial), balance, gain];
+    let initial = match (bass_value, cutoff_value, audition_value) {
+        (
+            Some(ParameterValue::Bool(bass)),
+            Some(ParameterValue::Float(hz)),
+            Some(ParameterValue::Bool(listen)),
+        ) if enabled(BASS_MONO) && enabled(BASS_MONO_CUTOFF) && enabled(BASS_MONO_AUDITION) => {
+            Some(audition::Settings { bass, hz, listen })
+        }
+        _ => None,
+    };
+    let bass = crate::device_composition::utility_row()
+        .child(bass_toggle)
         .child(
             div()
                 .id(("utility-cutoff", device.value()))
@@ -189,99 +230,15 @@ pub(super) fn render_body(
                 })
                 .child(cutoff),
         )
-        .child(
-            div()
-                .id(("utility-bass-mono-audition", device.value()))
-                .debug_selector(|| format!("utility-bass-mono-audition-{}", device.value()))
-                .tooltip(|_, cx| {
-                    cx.new(|_| super::super::transport::MiniTooltip {
-                        kind: crate::tooltips::Kind::Identification,
-                        description: theme::text("bass mono audition"),
-                    })
-                    .into()
-                })
-                .child(audition),
-        );
-    let input = crate::device_composition::rail_column()
-        .id(("utility-input", device.value()))
-        .debug_selector(|| format!("utility-input-{}", device.value()))
-        .w(px(64.0))
-        .h_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_between()
-        .gap(px(2.0))
-        .child(input_heading)
-        .child(polarity)
-        .child(channel)
-        .child(dial)
-        .child(mono)
-        .child(bass)
-        .child(cutoff_row);
-
-    let gain = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(GAIN),
-        ControlPresentation::CompactDial,
-        Some("gain"),
-    );
-    let balance = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(BALANCE),
-        ControlPresentation::CompactDial,
-        Some("balance"),
-    );
-    let mute = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(MUTE),
-        ControlPresentation::CompactButton,
-        Some("mute"),
-    );
-    let dc = control(
-        view,
-        cx,
-        device,
-        identity,
-        parameter(DC_REMOVE),
-        ControlPresentation::CompactButton,
-        Some("dc"),
-    );
-    let mute_dc = div().flex().gap(px(2.0)).child(mute).child(dc);
-    let output = crate::device_composition::rail_column()
-        .id(("utility-output", device.value()))
-        .debug_selector(|| format!("utility-output-{}", device.value()))
-        .w(px(64.0))
-        .h_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_between()
-        .gap(px(2.0))
-        .child(output_heading)
-        .child(gain)
-        .child(balance)
-        .child(mute_dc);
-
-    crate::device_composition::utility(active_theme, input, output)
+        .child(audition::button(view, cx, device, initial));
+    crate::device_composition::utility(active_theme, channels, dials, switches, bass)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),
         ))
         .debug_selector(move || format!("device-body-{}", device.value()))
 }
 
-fn section_heading(theme: impl theme::ThemeSource, label: &'static str) -> Div {
-    hex_widgets::device_caption(theme::text(label), super::control_style(theme))
-}
+pub(super) mod audition;
 
 fn control(
     view: &mut EditorView,

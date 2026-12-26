@@ -138,30 +138,61 @@ pub fn dense_rail(theme: impl ThemeSource, content: impl IntoElement) -> Div {
     .child(content)
 }
 
-pub fn utility(theme: impl ThemeSource, input: impl IntoElement, output: impl IntoElement) -> Div {
+/// Three peer controls share a single rail. The low-frequency tools stay
+/// together beneath the full-band switches, inside the original Mix frame.
+pub fn utility(
+    theme: impl ThemeSource,
+    channels: Div,
+    dials: [Div; 3],
+    switches: Div,
+    bass: Div,
+) -> Div {
     let theme = theme.active_theme();
+    let style = theme::device_style(theme, DeviceStyleRole::Layout);
+    let [width, balance, gain] = dials;
+    let divider = || hex_widgets::device_divider(style).h(px(40.0));
+    let rail = || {
+        device_compact_section(style, DeviceSectionSurface::Rail)
+            .flex()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .flex_shrink_0()
+    };
     body(theme)
-        .relative()
         .w(px(140.0))
-        .overflow_hidden()
-        .gap(px(2.0))
-        .py(px(2.0))
+        .flex_col()
+        .items_center()
+        .justify_between()
+        .pt(px(9.0))
+        .pb(px(6.0))
+        .child(channels)
         .child(
-            compact_rail(theme, input)
-                .debug_selector(|| "device-input-section".into())
-                .w(px(64.0))
-                .flex_shrink_0(),
+            rail()
+                .debug_selector(|| "utility-dials".into())
+                .h(px(95.0))
+                .child(width)
+                .child(divider())
+                .child(balance)
+                .child(divider())
+                .child(gain),
         )
-        .child(hex_widgets::device_divider(theme::device_style(
-            theme,
-            DeviceStyleRole::Layout,
-        )))
+        .child(switches)
         .child(
-            compact_rail(theme, output)
-                .debug_selector(|| "device-output-section".into())
-                .w(px(64.0))
-                .flex_shrink_0(),
+            rail()
+                .debug_selector(|| "utility-bass".into())
+                .h(px(27.0))
+                .child(bass),
         )
+}
+
+pub fn utility_row() -> Div {
+    device_layout(DeviceLayout::Row)
+        .w(px(130.0))
+        .h(px(14.0))
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
 }
 
 /// A graph receives one rounded boundary. Vertical insets preserve its width.
