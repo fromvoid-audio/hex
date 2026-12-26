@@ -1017,6 +1017,8 @@ echoes with separate times for left and right.
 
 each column is a separate delay. click **left**, **l+r** or **right** to switch that tap on or off. the middle tap takes the average of both input channels.
 
+read the three coloured rows together to see when the echoes line up. the marks show the first second, up to 64 repeats per tap. their height estimates the level of each repeat. the matching curves below show which frequencies each tap lets through, even while playback is stopped.
+
 - **time** sets the delay in milliseconds. **feedback** controls how much of each repeat comes back.
 - **freq** sets the centre of the band-pass filter. raise **filter q** to narrow the band.
 - **level** and **pan** place each tap in the stereo mix.
