@@ -46,11 +46,13 @@ user's own:
 
 - Filter, Compressor, Gate, Overdrive, Saturator, Kiln and Rattle
 - Auto Pan and Shifter LFO shapes, Reverb decay
-- Operator filter, envelopes and LFO
+- Vector filter, envelopes and LFO
 - Wavetable graphs, Dyadra envelopes, Sampler region and envelope
 
 No modulator can be assigned to the settings behind the Clipper and Transient
-Shaper shapes, the Delay filter, the Reverb input filter and the Operator
-harmonics, so those displays have nothing to follow.
+Shaper shapes, the Delay filter, the Reverb input filter and the Vector
+harmonics, so those displays have nothing to follow. The Drum Bus bass preview
+follows Tune, Snap and Decay during edits and Arrangement automation. These
+three parameters do not accept modulator assignments.
 
 Gaps for displays: none.

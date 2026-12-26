@@ -452,7 +452,7 @@ impl MidiEvent {
                 if i32::try_from(id.get()).is_ok() {
                     return carries_note_identity || identified_expression;
                 }
-                // Steinberg ivstevents.h reserves this range for the plug-in.
+                // VST3 ivstevents.h reserves this range for the plug-in.
                 direction == EventDirection::Output
                     && carries_note_identity
                     && (id.get() == u32::MAX || (-10_000..=-1_000).contains(&(id.get() as i32)))

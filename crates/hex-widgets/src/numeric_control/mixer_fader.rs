@@ -1,4 +1,4 @@
-//! Ableton-style vertical mixer fader presentation and dB-aligned travel scale.
+//! Vertical mixer fader presentation and dB-aligned travel scale.
 //!
 //! Keeps the triangular fader thumb aligned to the shared Console dB meter ticks
 //! (`+6, 0, -6, -12, -18, -24, -30, -36, -42, -48, -54, -60 dB`) and tracks 1:1
@@ -205,7 +205,7 @@ impl NumericControl {
                             .h(px(1.0))
                             .bg(rgb(style.muted)),
                     )
-                    // Ableton-style right-pointing triangular fader thumb (`▶`).
+                    // Right-pointing triangular fader thumb (`▶`).
                     .child(
                         div()
                             .debug_selector(move || format!("{handle_id}-slider-thumb"))
@@ -295,7 +295,7 @@ mod tests {
         .unwrap();
         assert_eq!(fader_position_for_value(&spec, 0.0), 0.0);
         assert_eq!(fader_position_for_value(&spec, 2.0), 1.0);
-        // Unity (0 dB) sits at the exact Ableton/hex meter unity mark (969/1080).
+        // Unity (0 dB) sits at the Console meter unity mark (969/1080).
         assert!((fader_position_for_value(&spec, 1.0) - 969.0 / 1080.0).abs() < 1e-6);
         // -24 dB sits at the exact midpoint (0.5).
         let neg24 = 10.0_f64.powf(-24.0 / 20.0);

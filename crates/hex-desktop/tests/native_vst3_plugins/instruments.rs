@@ -6838,7 +6838,7 @@ fn assert_mixed_insert_pcm(block: &[hex_engine::Frame; 256], start: u64) {
         });
     assert!(
         high - low > 0.01,
-        "expected a held Diva note in the right channel"
+        "expected a held instrument note in the right channel"
     );
 }
 
@@ -6964,7 +6964,7 @@ fn exercise_mixed_seamless_instrument(
     let pending = h.next();
     assert!(
         pending.error.is_none(),
-        "second Diva preparation: {:?}",
+        "second instrument preparation: {:?}",
         pending.error
     );
     assert!(pending.state.project == before.project);
@@ -6972,12 +6972,15 @@ fn exercise_mixed_seamless_instrument(
     while prepared.try_recv().is_err() {
         h.pump();
         if let Ok(event) = h.service.try_event() {
-            panic!("second Diva finished before publication: {:?}", event.error);
+            panic!(
+                "second instrument finished before publication: {:?}",
+                event.error
+            );
         }
         h.render_worker_step();
         assert!(
             Instant::now() < deadline,
-            "second Diva never prepared: {:?}",
+            "second instrument never prepared: {:?}",
             *h.plugin_failure.lock().unwrap()
         );
         std::thread::sleep(Duration::from_millis(2));
@@ -6995,7 +6998,7 @@ fn exercise_mixed_seamless_instrument(
                 .filter(|pair| (pair[1][1] - pair[0][1]).abs() > 0.0002)
                 .count()
                 > 16,
-            "original Diva lost its held signal"
+            "original instrument lost its held signal"
         );
         wait(|| {
             h.callback
@@ -7025,10 +7028,13 @@ fn exercise_mixed_seamless_instrument(
             status(h)
                 .rejected_revision()
                 .is_none_or(|(revision, _)| revision != submitted.audio_revision),
-            "second Diva callback refusal: {:?}",
+            "second instrument callback refusal: {:?}",
             status(h).rejected_revision()
         );
-        assert!(Instant::now() < deadline, "second Diva receipt timed out");
+        assert!(
+            Instant::now() < deadline,
+            "second instrument receipt timed out"
+        );
     };
     assert_eq!(installed_source.context, submitted.context);
     assert_eq!(
@@ -7041,7 +7047,7 @@ fn exercise_mixed_seamless_instrument(
         let event = h.next();
         assert!(
             event.error.is_none(),
-            "second Diva install: {:?}",
+            "second instrument install: {:?}",
             event.error
         );
         assert!(event.device_insert_confirmation.is_none());
@@ -7075,7 +7081,7 @@ fn exercise_mixed_seamless_instrument(
     );
     assert_eq!(retained_sources(h), retained);
     println!(
-        "seamless_second_diva output={} predecessor_revision={} installed_revision={} marked_start={previous_start}..{}",
+        "seamless_second_instrument output={} predecessor_revision={} installed_revision={} marked_start={previous_start}..{}",
         installed_source.output_identity,
         predecessor.audio_revision,
         installed_source.audio_revision,
@@ -7229,7 +7235,7 @@ fn exercise_mixed_limiter_consent(
             .filter(|pair| (pair[1][1] - pair[0][1]).abs() > 0.0002)
             .count()
             > 16,
-        "held Diva note did not continue through the Limiter"
+        "held instrument note did not continue through the Limiter"
     );
     println!(
         "confirmed_limiter output={} predecessor_revision={} installed_revision={} fade_start={position}",
@@ -7263,7 +7269,7 @@ fn exercise_mixed_hosted_consent(
                 .filter(|pair| (pair[1][1] - pair[0][1]).abs() > 0.0002)
                 .count()
                 > 16,
-            "held Diva note vanished before the hosted edit"
+            "held instrument note vanished before the hosted edit"
         );
     };
     for proceed in [false, true] {
@@ -7430,7 +7436,7 @@ fn exercise_mixed_hosted_consent(
         }
         assert!(
             heard_held,
-            "held Diva note did not continue through the hosted Main effect"
+            "held instrument note did not continue through the hosted Main effect"
         );
         println!(
             "confirmed_hosted output={} installed_revision={} fade_start={fade_start}",

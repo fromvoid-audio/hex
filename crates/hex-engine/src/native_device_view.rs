@@ -515,7 +515,7 @@ mod tests {
         let operator = instruments
             .iter()
             .find(|entry| entry.name == "vector")
-            .expect("Operator instrument is registered");
+            .expect("Vector instrument is registered");
 
         let state = crate::default_native_device_state_for_class(
             NativeDeviceClass::Instrument,
@@ -649,10 +649,10 @@ mod tests {
             velocity_id,
             ParameterValue::Float(0.5),
         )
-        .expect("generic Operator velocity patch");
+        .expect("generic Vector velocity patch");
         let patched_view =
             native_device_view_for_class(NativeDeviceClass::Instrument, &patched_operator)
-                .expect("patched Operator view");
+                .expect("patched Vector view");
         assert_eq!(
             patched_view
                 .parameters

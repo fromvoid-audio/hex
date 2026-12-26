@@ -73,8 +73,16 @@ def main() -> int:
         print(f"cpal file inventory differs: {sorted(actual ^ (set(expected) | metadata))}", file=sys.stderr)
         return 1
     errors = []
-    allowed_delta = {"src/host/asio/device.rs", "src/host/mod.rs", "src/host/coreaudio/macos/device.rs", "src/host/coreaudio/macos/mod.rs",
-                     "src/host/coreaudio/mod.rs", "src/platform/mod.rs"}
+    allowed_delta = {
+        "CHANGELOG.md",
+        "src/host/asio/device.rs",
+        "src/host/mod.rs",
+        "src/host/coreaudio/macos/device.rs",
+        "src/host/coreaudio/macos/loopback.rs",
+        "src/host/coreaudio/macos/mod.rs",
+        "src/host/coreaudio/mod.rs",
+        "src/platform/mod.rs",
+    }
     for name, digests in expected.items():
         path = root / name
         if path.is_symlink() or not path.is_file():

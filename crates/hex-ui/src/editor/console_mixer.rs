@@ -1,4 +1,4 @@
-//! Ableton-style Console mixer presentation reusing canonical controls, gestures and meters.
+//! Console mixer presentation reusing canonical controls, gestures and meters.
 //! The page is shared with the clip grid; no numeric entity is mounted twice.
 
 use super::{
@@ -194,7 +194,7 @@ impl EditorView {
                 .border_color(rgb(border));
         };
 
-        // 1. Optional Ableton-style I/O routing section.
+        // 1. Optional I/O routing section.
         if show_io {
             let mut io_tracks = div()
                 .h_full()
@@ -269,7 +269,7 @@ impl EditorView {
             );
         }
 
-        // 2. Optional Ableton-style Sends dial section.
+        // 2. Optional Sends dial section.
         if show_sends {
             let mut sends_tracks = div()
                 .h_full()

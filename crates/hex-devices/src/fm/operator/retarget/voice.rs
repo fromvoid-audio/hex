@@ -1,4 +1,4 @@
-//! Voice-side retarget rendering and boundary application for Operator feedback voices.
+//! Voice-side retarget rendering and boundary application for Vector feedback voices.
 use super::*;
 
 impl PreparedOperatorFeedbackVoice {
@@ -70,7 +70,7 @@ impl PreparedOperatorFeedbackVoice {
             )
         {
             return Err(Invalid(
-                "Operator retarget does not match the prepared voice configuration",
+                "Vector retarget does not match the prepared voice configuration",
             ));
         }
         let next_age = self
@@ -267,7 +267,7 @@ impl PreparedOperatorFeedbackVoice {
     ) -> Result<(), Invalid> {
         if !self.can_rebind_after_exact_history_copy(source, replacement, ramp) {
             return Err(Invalid(
-                "Operator voice cannot rebind without exact history compatibility",
+                "Vector voice cannot rebind without exact history compatibility",
             ));
         }
         if let Some((original, _, elapsed_frames)) = ramp {

@@ -1,4 +1,4 @@
-//! Compact Operator composition backed by the shared device control entities.
+//! Compact Vector composition backed by the shared device control entities.
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, finalize_controls, parameter_control_with_presentation,

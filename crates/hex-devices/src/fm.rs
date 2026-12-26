@@ -51,7 +51,7 @@ impl Oscillator {
 
 /// Validated directed graph: `modulation[source][target]`, plus output weights.
 /// Cross-modulation edges form a DAG and may use any oscillator order. The
-/// separate Operator feedback voice handles self-feedback outside this matrix.
+/// separate Vector feedback voice handles self-feedback outside this matrix.
 ///
 /// Internally stores row-major incoming modulation weights (`incoming[target][source]`),
 /// compact topological indices (`order`), and active modulator/carrier bitmasks so

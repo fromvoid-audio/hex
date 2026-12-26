@@ -9,7 +9,7 @@ The external measurement crate copied that file byte-for-byte and depended on
 the exact clean verification checkout; its small separate target avoided native
 GPUI cache interference. Both runs used the same release settings and machine.
 
-The production Operator registry applies a 64-entry harmonic snapshot to the
+The production Vector registry applies a 64-entry harmonic snapshot to the
 default authored state. Four warm-ups precede 16 measured patches. Independent
 readback checks every requested value after each patch. Compilation, source
 construction, readback and caller destruction are outside the timer. Internal

@@ -1,5 +1,5 @@
 //! Bounded read-only overlaid spectrum plot with calibrated logarithmic Hz and
-//! dBFS grids, Prism-style peak ribbons, and interactive crosshair readout.
+//! dBFS grids, peak ribbons, and interactive crosshair readout.
 //! Product owns identities, units, signal processing and colors.
 mod axes;
 mod overlays;
@@ -109,7 +109,7 @@ pub struct SpectrumPlotConfig {
     pub max_dbfs: f32,
     /// Show calibrated frequency/dB margins and labels when panel height permits.
     pub show_axes: bool,
-    /// Paint a translucent Prism-style ribbon between the primary peak and live curves.
+    /// Paint a translucent ribbon between the primary peak and live curves.
     pub peak_ribbon: bool,
     /// Optional listening response, independent of the measured signal.
     pub response: Option<SpectrumPlotResponse>,
@@ -212,7 +212,7 @@ pub fn format_hz_and_note(hz: f32) -> Option<(String, String)> {
 }
 
 /// Paint every supplied independent layer in order, with the final layer above
-/// the others, using calibrated studio axes, optional Prism-style peak ribbon,
+/// the others, using calibrated studio axes, optional peak ribbon,
 /// and optional interactive crosshair readout.
 pub fn layered_spectrum_plot_with_config(
     layers: SpectrumPlotLayers,

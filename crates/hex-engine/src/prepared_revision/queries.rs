@@ -177,7 +177,7 @@ impl PreparedRevision {
 
     /// Whether an Arrangement seek must reconstruct stateful history instead
     /// of using the direct absolute-frame sampler path. Built-in Sine and
-    /// Operator MIDI notes are deterministic functions of note age and gate
+    /// Vector MIDI notes are deterministic functions of note age and gate
     /// duration, so they can be evaluated directly at a seek destination.
     /// Mutable Arrangement instruments and stateful track/return processors
     /// carry history and require preroll. Return processors are checked

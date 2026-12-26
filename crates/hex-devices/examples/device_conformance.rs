@@ -137,7 +137,7 @@ fn run_catalog_conformance() -> Result<(usize, String), Box<dyn std::error::Erro
     .map_err(|e| format!("populated eq: record: {e}"))?;
     let count = records.len();
     let json = format!(
-        "{{\"schema\":2,\"scope\":\"default-state bootstrap conformance; not native acceptance or reference parity\",\"sample_rates\":[8000,44100,48000,96000,192000],\"devices\":[{}],\"fixtures\":[{populated}]}}",
+        "{{\"schema\":2,\"scope\":\"default-state bootstrap conformance only\",\"sample_rates\":[8000,44100,48000,96000,192000],\"devices\":[{}],\"fixtures\":[{populated}]}}",
         records.join(",")
     );
     Ok((count, json))

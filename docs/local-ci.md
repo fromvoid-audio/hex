@@ -29,7 +29,7 @@ guard API boundaries. To reproduce just the latter, run
 
 From a clean checkout on Windows, run `py -3 scripts/portable-preflight.py`
 with Git, Cargo and rustfmt on PATH. On macOS use `python3` in place of
-`py -3`. This runs all nine quick guards, including workspace formatting,
+`py -3`. This runs the quick guards, including the Hex language check and formatting,
 with a per-worktree lock and reports the commit after checking for drift.
 A fresh checkout respects the pinned byte rules for vendored files.
 
@@ -222,7 +222,7 @@ checks. Changes to product source still select its unit and rendered support
 coverage.
 
 The windowed library and the standalone MIDI pressure, recorder layout and
-Operator focus tests use `ui-test-support` in separate invocations:
+Vector focus tests use `ui-test-support` in separate invocations:
 
 ```sh
 cargo test -p hex-ui --features ui-test-support --lib --locked
@@ -239,7 +239,7 @@ The nearest-rank p95 of three samples equals the worst sample. Check the
 inventory and exit codes separately and time setup and discovery with a wall
 clock. Summed case durations double-count concurrent work.
 
-For first-process Operator timing, build just the optimized test executable:
+For first-process Vector timing, build just the optimized test executable:
 
 ```sh
 mkdir -p artifacts
@@ -856,6 +856,15 @@ native UI, listening, device deadline or release acceptance. Keep SDK paths and
 local receipts out of Git; record the exact receipt hashes and result with the
 issue or PR being verified.
 
+### Installed instrument automation cases
+
+For the optional installed instrument edit tests, set
+`HEX_TEST_VST3_INSTRUMENT_CATALOG` to the catalog path and
+`HEX_TEST_VST3_INSTRUMENT_BUNDLE` to the exact bundle filename in that catalog.
+The fourth-lane regression needs automatable parameter IDs 148, 86, 91 and 97.
+The stopped history regressions use ID 97. Use the same instrument build when
+comparing runs and check the recorded class ID and executable digest.
+
 ### Controlled desktop VST3 cases
 
 Use the two verified original receipts above. List the exact test names with
@@ -1173,6 +1182,7 @@ python3 scripts/check-gpui-patch.py
 python3 scripts/check-dependency-patches.py
 python3 scripts/check-ui-style.py
 python3 scripts/check-device-layout.py
+python3 scripts/product_language.py
 cargo fmt --all --check
 cargo test -p PACKAGE --locked TEST_NAME
 cargo test -p hex-audio --features allocation-probe --locked

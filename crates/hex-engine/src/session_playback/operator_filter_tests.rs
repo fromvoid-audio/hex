@@ -382,7 +382,7 @@ fn operator_filter_does_not_import_an_active_analytic_enable_continuation() {
             .flatten()
             .any(|r| r.elapsed_at(active.performance_frame()).unwrap() < r.duration())
     );
-    // Since #13261 unified Operator's mutable execution on `harmonic_runtime`,
+    // Since #13261 unified Vector's mutable execution on `harmonic_runtime`,
     // enabling the filter imports an active analytic enable continuation
     // smoothly, while an incompatible law change (e.g., oscillator ratio)
     // still refuses without advancing the active runtime.
