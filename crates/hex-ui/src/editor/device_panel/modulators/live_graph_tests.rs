@@ -206,6 +206,35 @@ fn live_nodes(
 }
 
 #[gpui::test]
+fn wave_bank_display_follows_committed_audio(cx: &mut gpui::TestAppContext) {
+    use crate::editor::device_panel::wave_bank_panel;
+    let class = NativeDeviceClass::Effect;
+    let mut playing = Playing::new(
+        cx,
+        class,
+        default_state(class, hex_devices::wave_bank::TYPE_ID),
+        ParameterId::from_static(6),
+        |_, _| {},
+    );
+    let mut readings = Vec::new();
+    wave_bank_panel::DRAWN.take();
+    for _ in 0..24 {
+        playing.tick();
+        if let Some((device, levels)) = wave_bank_panel::DRAWN.take() {
+            assert_eq!(device, playing.device);
+            if !readings.contains(&levels) {
+                readings.push(levels);
+            }
+            if readings.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(readings.len(), 2, "distinct rendered live gain curves");
+    playing.fixture.finish(cx);
+}
+
+#[gpui::test]
 fn eq_nodes_move_with_modulated_gain(cx: &mut gpui::TestAppContext) {
     use hex_devices::eq::{EqState, Node, NodeId, NodeParameter};
     let id = NodeId::new(1).unwrap();

@@ -1044,6 +1044,19 @@ the two rows show one second of delay movement for the left and right channels. 
 - **high pass** keeps the low end clean.
 - **mix**: dry against wet.
 
+## wave bank
+
+![wave bank with left and right gain curves, range, oscillator and output controls.](devices/hex.wave-bank.png){.device}
+
+wave bank moves a pattern of gains across 16 fixed frequency bands on each side of the stereo signal. try it on a sustained chord or a drum loop. choose **curve** to follow the shape or **bars** to see all 32 levels in pairs. during playback the display follows the applied gains. when stopped, it shows the starting shape.
+
+- set **sync** to **free** and turn **rate** from 0 to 4 hz. at zero, drag **position** through one cycle by hand. **rev** changes direction. **freeze** holds all four clocks while you adjust the shape.
+- choose a note length or up to 32 four-beat bars under **sync** to follow the project tempo. **timing** gives straight, triplet, dotted or a longer cycle of 1.618 times the selected length.
+- raise **density** for more peaks and **ripple** for sharper contours. negative **depth** swaps peaks and dips. **bias** shifts the whole shape up or down. **variation** bends the spacing. higher **stiffness** values let bands open faster and **release** sets how long they take to close.
+- set the **low** and **high** limits separately or move them together in octaves with **slide**. **slope** sets the width of the transition. adjust the two outside gains independently or **link** them to the low gain.
+- select **a**, **b** or **c** to edit one lfo. choose **position**, **depth** or **bias** as its target. set the shape, minimum and maximum offsets, speed and direction. the three offsets add together. choose **off** to remove a route. random holds a value for one cycle.
+- choose **center** for matched motion or spread the two waves apart with **narrow**, **wide** or **opposed**. **width** adjusts the stereo signal and **bass mono** centers the lows around 120 hz. use **mix** to blend the result with the original sound.
+
 ## phaser-flanger
 
 ![the phaser-flanger device.](devices/hex.phaser_flanger.png){.device}

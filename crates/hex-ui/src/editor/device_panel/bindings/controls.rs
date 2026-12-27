@@ -19,7 +19,9 @@ pub(super) fn create_parameter_control(
 
     let descriptor = parameter.descriptor;
     let binding = CapturedBinding::capture(view, key, identity, descriptor);
-    let value = parameter.value;
+    let adapter = presentation;
+    let presentation = adapter.widget();
+    let value = adapter.widget_value(parameter.value);
     let BindingPolicy {
         tab_navigation,
         toggle_appearance,
@@ -40,7 +42,7 @@ pub(super) fn create_parameter_control(
         key.device.value(),
         key.parameter.value()
     );
-    match (descriptor.kind, value) {
+    match (adapter.widget_kind(descriptor.kind), value) {
         (ParameterKind::Float { .. }, ParameterValue::Float(value)) => {
             let mut spec = numeric_spec(descriptor, presentation, display_codec)?;
             if let Some(codec) = display_codec {
@@ -195,7 +197,7 @@ pub(super) fn create_parameter_control(
                 if !binding.accepts_event(view, true) || !matches!(view.device_panel.controls.get(&key),
                     Some(ParameterControl::Bool { entity, .. }) if entity.entity_id() == emitter.entity_id()) { return; }
                 if let Some(pad)=binding.pad{
-                    pad.change(view,key,ParameterValue::Bool(event.checked),NumericEventPhase::Commit,cx);
+                    pad.change(view,key,adapter.authored(ParameterValue::Bool(event.checked)),NumericEventPhase::Commit,cx);
                     return;
                 }
                 // A discrete control may hide a numeric field (for example,
@@ -219,6 +221,7 @@ pub(super) fn create_parameter_control(
                                 })
                                 .map(|parameter| parameter.value)
                         })
+                        .map(|v|adapter.widget_value(v))
                         .unwrap_or(ParameterValue::Bool(!event.checked));
                     if let (
                         ParameterValue::Bool(previous),
@@ -276,7 +279,7 @@ pub(super) fn create_parameter_control(
                         view.error = Some(error.into());
                     }
                 } else {
-                    apply_discrete_parameter(view, target, ParameterValue::Bool(event.checked));
+                    apply_discrete_parameter(view, target, adapter.authored(ParameterValue::Bool(event.checked)));
                 }
                 cx.notify();
             });
@@ -339,7 +342,7 @@ pub(super) fn create_parameter_control(
                         return;
                     };
                     if let Some(pad)=binding.pad{
-                        pad.change(view,key,ParameterValue::Choice(value),NumericEventPhase::Commit,cx);
+                        pad.change(view,key,adapter.authored(ParameterValue::Choice(value)),NumericEventPhase::Commit,cx);
                         return;
                     }
                     if !finalize_controls_except_graph(view, cx, emitter.entity_id()) {
@@ -381,7 +384,7 @@ pub(super) fn create_parameter_control(
                         };
                         if let Err(error) = result { view.error = Some(error.into()); }
                     } else {
-                        apply_discrete_parameter(view, target, ParameterValue::Choice(value));
+                        apply_discrete_parameter(view, target, adapter.authored(ParameterValue::Choice(value)));
                     }
                     cx.notify();
                 });

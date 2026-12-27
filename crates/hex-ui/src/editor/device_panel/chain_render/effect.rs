@@ -406,6 +406,8 @@ pub(in crate::editor::device_panel) fn effect_body(
         saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
     } else if panel.as_str() == Ok("hex.reverb") {
         reverb_panel::render_body(view, cx, device_id, device_view, owner)
+    } else if panel == hex_devices::wave_bank::TYPE_ID {
+        wave_bank_panel::render_body(view, cx, device_id, device_view)
     } else if panel == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID {
         filter_delay_panel::render_body(view, cx, device_id, device_view, owner)
     } else if panel.as_str() == Ok("hex.delay") {

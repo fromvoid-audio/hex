@@ -37,6 +37,7 @@ pub use crate::saturator::{
     SaturatorTransferCurve, transfer_curve as native_saturator_transfer_curve,
 };
 pub use crate::shifter::{ShifterLfoPreview, lfo_preview as native_shifter_lfo_preview};
+pub use crate::wave_bank::preview as native_wave_bank_preview;
 
 /// Adapt an edited control bank for the panel's preview math only. The actual
 /// project, cache key, runtime and subsequent edits retain the package state.

@@ -424,6 +424,7 @@ pub(in crate::editor) fn clear_owner_state(
         view.device_panel.expanded_wavetable = None;
         view.device_panel.wavetable_page = None;
         view.device_panel.kiln_panels.clear();
+        view.device_panel.wave_banks.clear();
         view.device_panel.dyadra = None;
         view.device_panel.collapsed.clear();
         view.device_panel.collapsed_children.clear();
@@ -524,6 +525,9 @@ pub(in crate::editor) fn retire_transfer_previews(
     type_of: impl Fn(DeviceId) -> Option<hex_lattice_contract::DeviceTypeId>,
 ) {
     let type_of = |device| type_of(device).map(hex_devices::effect_panel_type);
+    panel
+        .wave_banks
+        .retain(|device, _| type_of(*device) == Some(hex_devices::wave_bank::TYPE_ID));
     panel
         .kiln_panels
         .retain(|device, _| type_of(*device) == Some(hex_devices::kiln::KILN_TYPE_ID));

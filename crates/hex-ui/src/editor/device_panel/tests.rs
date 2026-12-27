@@ -54,6 +54,8 @@ mod filter_delay_ui_tests;
 
 mod filter_ui_tests;
 
+mod wave_bank_ui_tests;
+
 mod fold_tests;
 
 mod gate_ui_tests;

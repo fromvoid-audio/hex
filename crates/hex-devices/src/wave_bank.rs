@@ -143,6 +143,17 @@ impl PreparedWaveBank {
     }
 }
 
+/// Initial band gains for a stopped transport, using the same clock origin,
+/// control ranges and frequency centers as a newly prepared processor.
+pub fn preview(state: &NativeDeviceState, rate: u32) -> Result<[f32; 32], DeviceContractError> {
+    let config = PreparedWaveBank::prepare_owned(state, rate, &[])?;
+    let mut runtime = config.create_inline_runtime();
+    runtime
+        .motion
+        .tick(&config.authored, &config.geometry, None, 0, true);
+    Ok(runtime.band_levels())
+}
+
 impl PreparedNativeProcessor for PreparedWaveBank {
     fn supports_parameter_automation(&self, id: ParameterId) -> bool {
         parameter_index(Self::PARAMETERS, id).is_some_and(|index| self.admitted[index])
