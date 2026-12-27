@@ -453,6 +453,7 @@ mod tests {
             let tint = draw(&marked);
             assert_eq!(plain.z_buffer, tint.z_buffer);
             assert_ne!(plain.pixels, tint.pixels);
+            assert_eq!(surface.track_at(0.5, 0.5, 48), None);
             assert_eq!(marked.track_at(0.5, 0.5, 48), Some(2));
             marked.spotlight = Some(9);
             assert_ne!(tint.pixels, draw(&marked).pixels);
