@@ -1,11 +1,11 @@
 //! A private, beat-indexed stereo print. Only the monitor output reads it.
 use crate::{Audio, Frame, Invalid};
-use hex_project::{BeatTime, TempoMap};
+use hex_project::{BeatTime, MetronomePrint, TempoMap};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct MetronomeLoop {
-    audio: Audio,
+    print: Arc<MetronomePrint>,
     length: std::num::NonZeroU64,
     segments: Arc<[Segment]>,
     trim: f32,
@@ -20,7 +20,7 @@ struct Segment {
 
 impl MetronomeLoop {
     /// Up to 32 MiB of stereo samples per capture, before any rendering starts.
-    pub const MAX_FRAMES: usize = 4_194_304;
+    pub const MAX_FRAMES: usize = MetronomePrint::MAX_FRAMES;
 
     pub fn new(
         audio: Audio,
@@ -28,26 +28,36 @@ impl MetronomeLoop {
         start: BeatTime,
         end: BeatTime,
     ) -> Result<Self, Invalid> {
-        let length = end
-            .raw()
-            .checked_sub(start.raw())
-            .and_then(std::num::NonZeroU64::new)
-            .ok_or(Invalid("empty metronome scene"))?;
-        let origin = map.beat_to_frame(start)?;
         if audio.sample_rate() != map.sample_rate()
-            || audio.frames().len() > Self::MAX_FRAMES
-            || map.beat_to_frame(end)?.checked_sub(origin) != Some(audio.frames().len() as u64)
+            || audio.frames().len() != MetronomePrint::frame_count(map, start, end)?
         {
             return Err(Invalid("metronome audio does not match the scene"));
         }
-        let peak = audio
-            .frames()
-            .iter()
-            .flatten()
-            .fold(0f32, |peak, s| peak.max(s.abs()));
-        if peak < 1e-7 {
-            return Err(Invalid("scene is silent · check the clips and main output"));
-        }
+        let frames = match audio.try_unwrap_frames() {
+            Ok((_, frames)) => frames,
+            Err(shared) => shared.frames().to_vec(),
+        };
+        Self::from_print(Arc::new(MetronomePrint::new(
+            frames,
+            map.clone(),
+            start,
+            end,
+        )?))
+    }
+
+    pub fn print(&self) -> &Arc<MetronomePrint> {
+        &self.print
+    }
+
+    /// Build the playback index once on control from the saved capture clock.
+    pub fn from_print(print: Arc<MetronomePrint>) -> Result<Self, Invalid> {
+        let map = print.tempo_map();
+        let start = print.start();
+        let end = print.end();
+        let length = std::num::NonZeroU64::new(end.raw() - start.raw())
+            .ok_or(Invalid("empty metronome scene"))?;
+        let origin = map.beat_to_frame(start)?;
+        let peak = print.peak();
         // Map each recorded tempo span to source frames once on control.
         // Never consult the source document or its tempo map during playback.
         let mut segments = Vec::new();
@@ -70,7 +80,7 @@ impl MetronomeLoop {
             frame = at;
         }
         Ok(Self {
-            audio,
+            print,
             length,
             segments: segments.into(),
             trim: (0.16 / peak).min(1.0),
@@ -84,7 +94,7 @@ impl MetronomeLoop {
         let index = self.segments.partition_point(|s| s.beat <= beat);
         let segment = &self.segments[index - 1]; // Always starts at beat zero.
         let phase = (beat - segment.beat) as f64 * segment.frames_per_tick;
-        let frames = self.audio.frames();
+        let frames = self.print.frames();
         let at = (segment.frame + phase as usize).min(frames.len() - 1);
         let a = frames[at];
         let b = frames.get(at + 1).unwrap_or(&frames[0]);

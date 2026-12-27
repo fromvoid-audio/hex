@@ -831,6 +831,12 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("save_current_with_format_upgrade"; ["project_generation" => project_generation, "path_redacted_bytes" => path.as_os_str().len()]; omitted="")
         }
+        Request::SetSceneMetronome {
+            project_generation,
+            scene,
+        } => {
+            describe!("set_scene_metronome"; ["project_generation" => project_generation, "selected" => scene.selected(), "frames" => scene.print().frames().len()]; omitted="name, audio")
+        }
         Request::SetAutomationWriteStyle {
             project_generation,
             style,

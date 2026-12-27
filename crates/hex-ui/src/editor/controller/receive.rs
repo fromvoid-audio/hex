@@ -592,7 +592,11 @@ impl EditorView {
             } else {
                 Vec::new()
             };
+        let restore_metronome = event.project_replaced || self.state.is_none();
         self.state = Some(Arc::clone(&event_state));
+        if restore_metronome {
+            self.restore_scene_metronome();
+        }
         self.sync_automation_write_style(event.project_replaced);
         if !event.project_replaced {
             if let Ok(mut cache) = self

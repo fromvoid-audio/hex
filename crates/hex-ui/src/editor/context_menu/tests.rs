@@ -3428,3 +3428,98 @@ fn scene_metronome_capture_selects_custom_and_survives_switching_sounds(cx: &mut
         assert!(!view.metronome_enabled());
     });
 }
+
+#[gpui::test]
+fn scene_metronome_follows_the_saved_document_and_never_leaks_into_another(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    use hex_engine::playback::{MetronomeSettings, MetronomeSound};
+    let (files, handle, editor, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let path = files.root().join("printed.hex");
+    let inactive = files.root().join("alternate.hex");
+    let (revision, name) = editor.update(&mut visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let section = &state.project.arrangement_sections()[0];
+        let (revision, id, name) = (state.revision, section.id(), section.name().to_owned());
+        view.audio_pub.metronome_settings = MetronomeSettings::new(MetronomeSound::Click, 275);
+        view.set_scene_metronome(
+            view.project_generation,
+            revision,
+            hex_session::service::MetronomeScene::Arrangement(id),
+        );
+        assert!(view.audio_pub.scene_metronome.pending());
+        (revision, name)
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    while editor.update(&mut visual, |view, cx| {
+        view.tick(cx);
+        view.audio_pub.scene_metronome.pending()
+    }) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(state.revision, revision);
+        assert!(state.unsaved);
+        assert_eq!(
+            view.audio_pub.metronome_settings.sound,
+            MetronomeSound::Custom
+        );
+        assert!(view.enqueue(Request::SaveNew(path.clone())));
+    });
+    pump(&editor, &mut visual);
+    let saved = hex_storage::load(&path).unwrap();
+    let scene = saved
+        .scene_metronome()
+        .expect("save lost the custom metronome");
+    assert_eq!(scene.name(), name);
+    assert!(scene.selected());
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.open_metronome_menu(window.mouse_position(), window, cx);
+        let item = view.interaction.context_menu.as_ref().unwrap().items[1]
+            .action
+            .clone();
+        view.select_context_item(item, window, cx);
+        assert!(view.enqueue(Request::SaveNew(inactive.clone())));
+    });
+    pump(&editor, &mut visual);
+    assert_eq!(
+        hex_storage::load(&inactive).unwrap().scene_metronome(),
+        Some(&scene.with_selected(false))
+    );
+    for (request, custom, available) in [
+        (Request::Open(path.clone()), true, true),
+        (
+            Request::NewWithAudioMode {
+                mode: hex_session::DocumentAudioMode::Resident,
+                reservation: None,
+            },
+            false,
+            false,
+        ),
+        (Request::Open(path), true, true),
+        (Request::Open(inactive), false, true),
+    ] {
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(request)));
+        pump(&editor, &mut visual);
+        editor.update_in(&mut visual, |view, window, cx| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let settings = view.audio_pub.metronome_settings;
+            assert_eq!(settings.sound == MetronomeSound::Custom, custom);
+            assert_eq!(settings.volume_percent(), 275);
+            view.open_metronome_menu(window.mouse_position(), window, cx);
+            let item = &view.interaction.context_menu.as_ref().unwrap().items[3];
+            assert_eq!(dispatch::context_item_enabled(item), available);
+            if available {
+                assert!(context_item_label(item).contains(&name));
+            }
+            view.dismiss_context_menu(window, cx);
+            assert!(!view.metronome_enabled());
+        });
+    }
+}
