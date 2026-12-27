@@ -219,6 +219,7 @@ fn duplicate_overflow_and_clip_limit_refuse_atomically() {
         auto_first_section: Default::default(),
         target_gain_db: None,
         automation_write_style: Default::default(),
+        scene_metronome: None,
         track_sounds: Vec::new(),
         review_markers: Default::default(),
         arrangement_locators: Vec::new(),

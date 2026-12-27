@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = SCENE_MORPH_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = SCENE_METRONOME_SCHEMA_VERSION;
+/// Schema 188 carries a frozen scene metronome. Projects without one keep
+/// their former schema. Older projects start with no custom metronome.
+pub const SCENE_METRONOME_SCHEMA_VERSION: u32 = 188;
 /// Schema 185 stores the MIDI pads that trigger console actions. Projects
 /// without one keep their previous schema.
 pub const CONSOLE_PADS_SCHEMA_VERSION: u32 = 185;

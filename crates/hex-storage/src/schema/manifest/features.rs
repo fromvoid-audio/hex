@@ -943,6 +943,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "scene_metronome",
+        crate::SCENE_METRONOME_SCHEMA_VERSION,
+        "older schema cannot save a scene metronome",
+        |project| project.scene_metronome().is_some(),
+        ManifestGate::Dto {
+            refusal: "schemas before 188 cannot carry a scene metronome",
+            present: |project| project.scene_metronome.is_some(),
+        },
+    ),
+    SchemaFeature::manifest(
         "scene_morph",
         crate::SCENE_MORPH_SCHEMA_VERSION,
         "older schema cannot save scene morphs",

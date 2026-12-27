@@ -289,6 +289,8 @@ pub use routing::{
 mod console_performance;
 mod console_to_arrangement;
 pub use console_performance::{ConsoleElapsed, ConsoleTake, ConsoleTakeClip, grid_beat_at_frame};
+mod scene_metronome;
+pub use scene_metronome::{MetronomePrint, SceneMetronome};
 mod session;
 mod snapshot;
 mod split_tracks;

@@ -10,6 +10,7 @@ use super::devices::{
     read_main_devices, read_midi_routes, read_mixer_automation, read_return_feeds, read_sections,
     read_sidechains, read_track_io,
 };
+use super::scene_metronome::SceneMetronomeDto;
 use super::{SliceSeq, bounded, required_option};
 use crate::StorageError;
 use hex_project::{
@@ -94,7 +95,9 @@ fn read_native_sources<'de, D: Deserializer<'de>>(
     bounded(d, MAX_NATIVE_SOURCES)
 }
 
-fn read_tempo_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<TempoPointDto>, D::Error> {
+pub(super) fn read_tempo_points<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<TempoPointDto>, D::Error> {
     bounded(d, MAX_TEMPO_POINTS)
 }
 
@@ -136,6 +139,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) target_gain_db: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) automation_write_style: Option<AutomationWriteStyleDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) scene_metronome: Option<SceneMetronomeDto<'a>>,
     pub(super) loop_region: Option<LoopRegionDto>,
     pub(super) tempo_points: SliceSeq<'a, TempoPoint, TempoPointDto>,
     pub(super) meter_points: SliceSeq<'a, MeterPoint, MeterPointDto>,
@@ -804,6 +809,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) target_gain_db: Option<f32>,
     #[serde(default)]
     pub(super) automation_write_style: Option<AutomationWriteStyleDto>,
+    #[serde(default, borrow)]
+    pub(super) scene_metronome: Option<SceneMetronomeDto<'a>>,
     #[serde(deserialize_with = "required_option")]
     pub(super) loop_region: Option<LoopRegionDto>,
     #[serde(deserialize_with = "read_tempo_points")]
