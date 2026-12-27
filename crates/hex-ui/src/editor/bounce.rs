@@ -650,6 +650,10 @@ impl EditorView {
             self.error = Some("finish or cancel the current edit before bouncing".into());
             return BounceStart::Rejected;
         }
+        if matches!(&target, BounceTarget::Clips(clips) if clips.is_empty()) {
+            self.status = "select clips or a time range to bounce".into();
+            return BounceStart::Rejected;
+        }
         let planned = match self.plan_bounce_display(&target, in_place, adoption) {
             Ok(Some(planned)) => planned,
             Ok(None) => return BounceStart::Rejected,
@@ -1225,6 +1229,32 @@ mod tests {
             assert!(visual.debug_bounds(child_mute_selector).is_none());
         }
     }
+
+    #[gpui::test]
+    fn empty_bounce_shortcuts_prompt_for_a_selection_without_starting_a_job(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let before = editor.read_with(&visual, |view, _| {
+            assert!(view.selected_clip_ids().is_empty());
+            assert!(view.normalized_time_selection().is_none());
+            view.state.as_ref().unwrap().revision
+        });
+        for key in ["b", "b", "cmd-b"] {
+            visual.simulate_keystrokes(key);
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                assert!(view.error.is_none(), "{:?}", view.error);
+                assert_eq!(view.status, "select clips or a time range to bounce");
+                assert!(view.persistence.bounce_control.is_none());
+                assert_eq!(view.worker_requests_pending, 0);
+                assert_eq!(view.state.as_ref().unwrap().revision, before);
+            });
+        }
+    }
+
     #[gpui::test]
     fn rendered_b_mutes_sources_and_cmd_b_keeps_originals_with_one_undo(cx: &mut TestAppContext) {
         let (handle, editor, audio, _, files) = fixture_with_bounce_media(cx, true);
