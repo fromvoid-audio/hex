@@ -11,6 +11,40 @@ mod staged_edit_tests {
     }
 
     #[test]
+    fn removal_intent_follows_the_exact_history_edge_and_excludes_batches() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let add = || {
+            Command::from(crate::TrackCommand::AddTrack {
+                name: "keys".into(),
+            })
+        };
+        let Created::Track(track) = editor.execute(add()).unwrap() else {
+            panic!("track")
+        };
+        let remove = || Command::from(crate::TrackCommand::RemoveTrack(track));
+        editor.execute(remove()).unwrap();
+        assert_eq!(
+            editor.next_history_removal(false),
+            Some(HistoryRemoval::Track)
+        );
+        assert_eq!(
+            editor.next_history_description(false).as_deref(),
+            Some("remove track")
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.next_history_removal(true),
+            Some(HistoryRemoval::Track)
+        );
+        assert_eq!(editor.next_history_removal(false), None);
+        editor
+            .execute_many_prepared(vec![remove(), add()], |_, _| Ok::<_, Invalid>(()))
+            .unwrap();
+        assert_eq!(editor.next_history_removal(false), None);
+        assert_eq!(editor.next_history_removal(true), None);
+    }
+
+    #[test]
     fn staged_insert_is_private_until_its_one_history_commit() {
         let original = Project::new(48_000).unwrap();
         let mut editor = Editor::new(original.clone(), 2).unwrap();

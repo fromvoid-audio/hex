@@ -309,7 +309,9 @@ pub use edit::{
     MidiCommand, MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate, RoutingCommand,
     SectionCommand, SplitTarget, TrackCommand, TrackDeviceSlot,
 };
-pub use history::{Editor, SampleRateHistoryAction, StagedProjectEdit, StagedProjectHistory};
+pub use history::{
+    Editor, HistoryRemoval, SampleRateHistoryAction, StagedProjectEdit, StagedProjectHistory,
+};
 mod import_existing;
 pub use import_existing::ExistingAudioPlacement;
 pub use instrument_history::{

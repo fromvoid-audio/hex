@@ -35,6 +35,15 @@ struct HistoryEntry {
     stopped_bounce: bool,
 }
 
+/// Original single-command removal on either side of the history cursor.
+/// Undo restores the removed content. Redo removes it again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HistoryRemoval {
+    Track,
+    Tracks,
+    Device,
+}
+
 /// A rate-changing edge uses the exact same bounded history stacks as edits.
 pub enum SampleRateHistoryAction {
     Apply {
@@ -274,6 +283,20 @@ impl Editor {
             .map(|edge| edge.action.describe())
             .collect();
         (undo, redo)
+    }
+
+    /// Identify an explicit removal without inferring it from a change in
+    /// inventory, which can also be part of an import or a compound edit.
+    pub fn next_history_removal(&self, redo: bool) -> Option<HistoryRemoval> {
+        let edge = if redo {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        }?;
+        match edge.action {
+            Action::Removal(removal) => Some(removal),
+            _ => None,
+        }
     }
 
     /// Whether the newest edit split clips.

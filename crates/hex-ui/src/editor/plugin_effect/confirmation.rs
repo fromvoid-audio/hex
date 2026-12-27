@@ -15,6 +15,7 @@ pub(super) fn device_confirmation_title(operation: GraphEditOperation) -> &'stat
         GraphEditOperation::PowerDevice => "interrupt playback to change device power?",
         GraphEditOperation::RouteSidechain => "interrupt playback to change sidechain routing?",
         GraphEditOperation::RemoveTrack => "interrupt playback to remove this track?",
+        GraphEditOperation::RestoreTrack => "interrupt playback to undo track removal?",
     }
 }
 

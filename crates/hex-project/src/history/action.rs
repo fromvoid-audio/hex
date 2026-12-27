@@ -1,5 +1,6 @@
 //! Compact control-side intent. History never retains a command or a user's
 //! file, clip or track name just to explain an undo.
+use super::HistoryRemoval;
 use crate::{
     ClipCommand as Clip, Command, DeviceCommand as Device, MidiCommand as Midi,
     TrackCommand as Track,
@@ -11,6 +12,7 @@ const SPLIT_CLIP: &str = "split clip";
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Named(&'static str),
+    Removal(HistoryRemoval),
     Clips(&'static str, usize),
     Batch(usize),
 }
@@ -23,6 +25,9 @@ impl Action {
     pub(super) fn describe(self) -> String {
         match self {
             Self::Named(label) => label.to_owned(),
+            Self::Removal(HistoryRemoval::Track) => "remove track".into(),
+            Self::Removal(HistoryRemoval::Tracks) => "remove tracks".into(),
+            Self::Removal(HistoryRemoval::Device) => "remove device".into(),
             Self::Clips(verb, 1) => format!("{verb} clip"),
             Self::Clips(verb, count) => format!("{verb} {count} clips"),
             Self::Batch(count) => format!("{count} edits"),
@@ -89,8 +94,8 @@ impl Action {
                 | Track::InsertTrack { .. }
                 | Track::InsertDefaultTrack { .. }
                 | Track::InsertDefaultTrackWithGain { .. } => "add track",
-                Track::RemoveTrack(_) => "remove track",
-                Track::RemoveTracks(_) => "remove tracks",
+                Track::RemoveTrack(_) => return Self::Removal(HistoryRemoval::Track),
+                Track::RemoveTracks(_) => return Self::Removal(HistoryRemoval::Tracks),
                 Track::RenameTrack { .. } => "rename track",
                 Track::MoveTrackBefore { .. } => "move track",
                 Track::MoveTracksBefore { .. } => "move tracks",
@@ -131,7 +136,7 @@ impl Action {
                 Device::MoveTrackDevice { .. }
                 | Device::MoveDevice { .. }
                 | Device::MoveMainDevice { .. } => "move device",
-                Device::RemoveDevice(_) => "remove device",
+                Device::RemoveDevice(_) => return Self::Removal(HistoryRemoval::Device),
                 Device::LoadInstrument { .. } | Device::InsertInstrument { .. } => {
                     "load instrument"
                 }
