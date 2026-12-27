@@ -62,6 +62,7 @@ impl Action {
                 }
                 Clip::RenameClip { .. } => "rename clip",
                 Clip::RemoveClip(_) => "delete clip",
+                Clip::CommitNormalizedAudio(_) => "normalize audio",
                 Clip::CommitArrangementBounce { .. } => "bounce arrangement",
                 Clip::SplitClip { .. }
                 | Clip::SplitWithAutoFade { .. }

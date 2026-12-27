@@ -170,6 +170,7 @@ impl Command {
                 | ClipCommand::CreateArrangementFades { .. }
                 | ClipCommand::MoveClipsWithOverwrite { .. }
                 | ClipCommand::MoveClipsToNewTracks { .. }
+                | ClipCommand::CommitNormalizedAudio(_)
                 | ClipCommand::GroupAudioEventRange { .. }
                 | ClipCommand::LoopTimeRange { .. }
                 | ClipCommand::RegroupAudioLoop(_)

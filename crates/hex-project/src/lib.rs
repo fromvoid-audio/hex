@@ -114,6 +114,8 @@ pub use clip_alias::{
     AliasContentSnapshot, AliasMemberSnapshot, AliasSourceSnapshot, ClipAliasesSnapshot,
 };
 mod audio_event_group;
+mod normalized_audio;
+pub use normalized_audio::{NormalizeTarget, NormalizedSample};
 mod audio_event_placement_preview;
 mod audio_event_timeline;
 pub use audio_event_placement_preview::AudioEventPlacementPreview;
