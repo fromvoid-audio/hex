@@ -48,14 +48,17 @@ impl EditorView {
 
 fn gain_edit(clip: &Clip, selection: &State, amount: i32) -> Result<AudioEventEdit, Invalid> {
     let events = clip.editable_audio_events_view()?;
-    if let Some((start, end)) = selection.range.filter(|(a, b)| a < b) {
+    let range = selection.range.filter(|(a, b)| a < b);
+    if range.is_some() || selection.multiple() {
         let mut gains = Vec::new();
-        for event in events
-            .events
-            .iter()
-            .filter(|e| e.start < end && e.end > start)
-        {
+        for event in events.events.iter().filter(|e| match range {
+            Some((start, end)) => e.start < end && e.end > start,
+            None => selection.contains_event(e.id),
+        }) {
             gains.push((event.id, draw(event.gain, amount)?));
+        }
+        if range.is_none() && gains.len() != selection.selected_ids().count() {
+            return Err(Invalid("audio event selection changed"));
         }
         if gains.is_empty() {
             return Err(Invalid("no audio events in the selection"));

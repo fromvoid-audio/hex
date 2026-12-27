@@ -41,6 +41,14 @@ pub(super) use placement::MusicalEventWaveform;
 pub(in crate::editor) use play_start::Camera as PlayStartCamera;
 pub(super) use view::view;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InspectorScope {
+    Clip,
+    Event,
+    Events(usize),
+    Time { start: u64, end: u64 },
+}
+
 fn is_event_amplitude_edit(operation: &AudioEventEdit) -> bool {
     matches!(
         operation,
@@ -499,19 +507,34 @@ impl EditorView {
         !std::mem::replace(recovery_attempted, true)
     }
 
+    pub(super) fn audio_inspector_scope(&self, clip: ClipId) -> InspectorScope {
+        let detail = &self.audio_detail.event;
+        if detail.owner != Some((clip, self.project_generation))
+            || detail.source_view
+            || self.selected_clip_count() > 1
+        {
+            return InspectorScope::Clip;
+        }
+        if let Some((start, end)) = detail.range.filter(|(a, b)| a < b) {
+            InspectorScope::Time { start, end }
+        } else if detail.multiple() {
+            InspectorScope::Events(detail.selected_ids().count())
+        } else if detail.selected.is_some() {
+            InspectorScope::Event
+        } else {
+            InspectorScope::Clip
+        }
+    }
+
     pub(super) fn processing_event(
         &self,
         clip: ClipId,
     ) -> Option<super::musical_audio_controls::EventTarget> {
         let detail = &self.audio_detail.event;
-        let mut id = detail.selected?;
-        if detail.owner != Some((clip, self.project_generation))
-            || detail.range.is_some()
-            || detail.source_view
-            || self.selected_clip_count() > 1
-        {
+        if self.audio_inspector_scope(clip) != InspectorScope::Event {
             return None;
         }
+        let mut id = detail.selected?;
         let clip = self.state.as_ref()?.project.clip(clip)?;
         let events = clip.editable_audio_events_view().ok()?;
         let event = events.events.iter().find(|item| item.id == id)?;

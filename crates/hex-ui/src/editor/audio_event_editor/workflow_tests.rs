@@ -5471,3 +5471,61 @@ fn modified_event_gestures_hold_cancel_and_commit_the_same_read(cx: &mut TestApp
         });
     }
 }
+
+#[gpui::test]
+fn audio_inspector_tracks_event_group_and_time_at_compact_width(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    visual.simulate_resize(size(px(1060.), px(760.)));
+    for at in [32_000, 64_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    let events = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+    };
+    let before = editor.read_with(&visual, |view, _| events(view));
+    let ids = [before.events[0].id, before.events[2].id];
+    let grid = visual.debug_bounds("audio-event-grid").unwrap();
+    let inspector = visual.debug_bounds("arrangement-audio-controls").unwrap();
+    for (count, label) in [
+        (1, "audio-inspector-event"),
+        (0, "audio-inspector-time"),
+        (2, "audio-inspector-events"),
+    ] {
+        editor.update(&mut visual, |view, cx| {
+            let state = &mut view.audio_detail.event;
+            state.select_events(ids[..count].iter().copied());
+            if count == 0 {
+                state.range = Some((16_000, 48_000));
+            }
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for name in ["audio-event-random-gain", "audio-event-random-more", label] {
+            let bounds = visual.debug_bounds(name).expect(name);
+            assert!(
+                inspector.contains(&bounds.center()),
+                "{name} must be accessible in the inspector"
+            );
+        }
+        assert_eq!(visual.debug_bounds("audio-event-grid"), Some(grid));
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.processing_event(clip).is_some(), count == 1);
+        });
+    }
+    let target = visual.debug_bounds("audio-event-random-gain").unwrap();
+    visual.simulate_click(target.center(), Modifiers::default());
+    visual.run_until_parked();
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let after = events(view);
+        assert_ne!(after.events[0].gain, before.events[0].gain);
+        assert_ne!(after.events[2].gain, before.events[2].gain);
+        assert_eq!(after.events[1], before.events[1]);
+    });
+}

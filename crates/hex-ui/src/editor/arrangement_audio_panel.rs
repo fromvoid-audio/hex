@@ -93,6 +93,12 @@ pub(super) fn view(
     let grouped_audio = retained_source_count > 0;
     let asset = state.project.asset(clip.asset())?;
     let source_end = source_start.checked_add(source_length)?;
+    use super::audio_event_editor::InspectorScope;
+    let scope = view.audio_inspector_scope(clip_id);
+    let aggregate = matches!(
+        scope,
+        InspectorScope::Time { .. } | InspectorScope::Events(_)
+    );
     let event = view.processing_event(clip_id);
     let window = ClipWindow {
         event,
@@ -185,7 +191,15 @@ pub(super) fn view(
             .child(super::clip_chrome::label(active_theme, label))
             .child(toggle)
     };
-    let warp = if grouped_audio && event.is_none() {
+    let (label, selector) = match scope {
+        InspectorScope::Clip => ("sample", "audio-inspector-clip"),
+        InspectorScope::Event => ("event", "audio-inspector-event"),
+        InspectorScope::Time { .. } => ("time selection", "audio-inspector-time"),
+        InspectorScope::Events(_) => ("events", "audio-inspector-events"),
+    };
+    let warp = if aggregate {
+        div()
+    } else if grouped_audio && event.is_none() {
         super::clip_chrome::label(active_theme, "select an event")
     } else {
         controls::toggle(view, window, true, cx)
@@ -201,7 +215,8 @@ pub(super) fn view(
     let switches = if wide {
         switches
             .child(
-                heading("sample", warp)
+                heading(label, warp)
+                    .debug_selector(move || selector.into())
                     .flex_1()
                     .border_r_1()
                     .border_color(border),
@@ -211,7 +226,12 @@ pub(super) fn view(
         switches
             .px(px(6.))
             .gap(px(4.))
+            .debug_selector(move || selector.into())
+            .when(!grouped_audio || event.is_some() || aggregate, |row| {
+                row.child(super::clip_chrome::label(active_theme, label))
+            })
             .child(warp)
+            .child(div().flex_1())
             .child(loop_toggle)
     };
 
@@ -230,7 +250,40 @@ pub(super) fn view(
     };
     let rule = || div().h(px(1.)).flex_shrink_0().bg(border);
     let mut sample = column();
-    if let Some(target) = event {
+    if let InspectorScope::Time { start, end } = scope {
+        let beats = clip.audio_edit().is_some_and(|edit| {
+            matches!(edit.domain.clock, hex_project::AudioDomainClock::Beats(_))
+        });
+        let position = |value: u64| {
+            if beats {
+                format!(
+                    "{:.3}b",
+                    value as f64 / hex_project::BeatTime::ONE.raw() as f64
+                )
+            } else {
+                format!("{:.3}s", value as f64 / f64::from(window.sample_rate))
+            }
+        };
+        for (name, value) in [("start", start), ("end", end), ("length", end - start)] {
+            sample = sample.child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_between()
+                    .h(px(18.))
+                    .text_xs()
+                    .child(super::clip_chrome::label(active_theme, name))
+                    .child(theme::text(position(value))),
+            );
+        }
+    } else if let InspectorScope::Events(count) = scope {
+        sample = sample.child(
+            div()
+                .text_xs()
+                .child(theme::text(format!("{count} selected"))),
+        );
+    } else if let Some(target) = event {
         let pitch = controls::number(view, window, Field::Pitch, "pitch", None, cx);
         sample = sample.child(
             div().flex().items_center().gap(px(8.)).child(pitch).child(
@@ -274,6 +327,9 @@ pub(super) fn view(
                 .child(levels),
         );
     }
+    if scope != InspectorScope::Clip {
+        sample = sample.child(view.event_gain_controls(cx));
+    }
     // Leave room for the longest caption, padding and the label gap.
     let value_width = (timing_width - if wide { 84. } else { 92. }).min(256.);
     let mut timing_field = |field, label| {
@@ -293,7 +349,7 @@ pub(super) fn view(
             if wide { "start" } else { "position" },
         ))
         .child(timing_field(Field::Length, "length"));
-    if grouped_audio || event.is_some() {
+    if grouped_audio || event.is_some() || aggregate {
         timing = timing.child(timing_field(Field::Gain, "clip gain"));
     }
     if !grouped_audio {
@@ -314,7 +370,7 @@ pub(super) fn view(
     }
 
     let mut body = scroll("arrangement-audio-controls-scroll").flex_1();
-    if !grouped_audio || event.is_some() {
+    if !grouped_audio || scope != InspectorScope::Clip {
         body = body.child(sample).child(rule());
     }
     let timing_column = if wide {
@@ -329,7 +385,7 @@ pub(super) fn view(
         body = body.child(timing);
         None
     };
-    if event.is_none() || grouped_audio {
+    if !aggregate && (event.is_none() || grouped_audio) {
         body =
             body.when(!wide, |body| body.child(rule()))
                 .child(super::musical_audio_controls::view(
