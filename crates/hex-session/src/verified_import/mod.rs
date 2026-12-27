@@ -151,6 +151,7 @@ impl Session {
                 ClipCommand::GroupTimeRangeOrCreate(range) => {
                     self.group_time_range_or_create_adds_midi_clip(range)
                 }
+                ClipCommand::PasteOverClips { clipboard, .. } => clipboard.contains_midi(),
                 ClipCommand::PasteClips { clipboard, .. }
                 | ClipCommand::PasteClipsInto { clipboard, .. } => clipboard.contains_midi(),
                 ClipCommand::PasteTimeRange { clipboard, .. }

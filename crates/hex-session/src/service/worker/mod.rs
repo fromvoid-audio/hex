@@ -54,10 +54,7 @@ pub(super) fn reconcile_barrier_revision(
     }
 }
 
-pub(super) enum ArrangementClipboard {
-    Range(Arc<hex_project::RangeClipboard>),
-    Clips(Arc<hex_project::ClipClipboard>),
-}
+pub(super) use hex_project::ArrangementClipboard;
 
 /// Worker request/event channels, export lane, and automation recording lanes
 /// borrowed directly from [`WorkerLoop`] during request dispatch.

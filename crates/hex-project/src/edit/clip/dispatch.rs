@@ -220,6 +220,14 @@ impl Project {
                 track,
                 frame,
             } => crate::time_range::paste_on_source_tracks(self, &clipboard, track, frame),
+            ClipCommand::PasteOverClips { clipboard, clips } => {
+                crate::time_range::paste_over_clips(
+                    self,
+                    &clipboard,
+                    &clips,
+                    crate::time_range::AutomationPolicy::Follow,
+                )
+            }
             ClipCommand::PasteTimeRangeInto { clipboard, target } => {
                 crate::time_range::paste_into(self, &clipboard, &target)
             }

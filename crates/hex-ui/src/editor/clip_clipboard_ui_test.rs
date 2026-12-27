@@ -1728,19 +1728,28 @@ fn cmd_y_pastes_over_the_selected_clips_or_existing_range_in_one_edit(cx: &mut T
         }
         visual.simulate_keystrokes("secondary-y");
         pump(&editor, &mut visual);
-        editor.read_with(&visual, |view, _| {
+        let pasted = editor.read_with(&visual, |view, _| {
             assert!(view.error.is_none(), "{:?}", view.error);
             let result = view.state.as_ref().unwrap().project.tracks()[0].clips();
-            assert_eq!(result.len(), 4, "paste should fill the gap between clips");
             assert_eq!(result[0], original[0]);
+            assert!(
+                result[1..]
+                    .iter()
+                    .all(|new| original.iter().all(|old| new.id() != old.id()))
+            );
             let spans: Vec<_> = result[1..]
                 .iter()
                 .map(|clip| (clip.start(), clip.duration()))
                 .collect();
-            assert_eq!(
-                spans,
-                [(96_000, 24_000), (120_000, 24_000), (144_000, 24_000)]
-            );
+            if existing_range {
+                assert_eq!(
+                    spans,
+                    [(96_000, 24_000), (120_000, 24_000), (144_000, 24_000)]
+                );
+            } else {
+                assert_eq!(spans, [(96_000, 24_000), (144_000, 24_000)]);
+            }
+            result.to_vec()
         });
         visual.simulate_keystrokes("secondary-z");
         pump(&editor, &mut visual);
@@ -1750,5 +1759,15 @@ fn cmd_y_pastes_over_the_selected_clips_or_existing_range_in_one_edit(cx: &mut T
                 original
             );
         });
+        visual.simulate_keystrokes("secondary-shift-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.tracks()[0].clips(),
+                pasted
+            );
+        });
+        visual.simulate_keystrokes("secondary-z");
+        pump(&editor, &mut visual);
     }
 }
