@@ -595,9 +595,11 @@ pub(super) fn stage_reply(
     state: &mut State,
     expected: u64,
 ) -> Result<(), Fault> {
-    if state.next_output_reply > expected {
-        return Err(Fault::Protocol);
-    }
+    // Count unanswered gaps on entry. Ordered late replies free capacity for
+    // later quanta. At the full backlog only an on-time reply can recover.
+    let outstanding = expected
+        .checked_sub(state.next_output_reply)
+        .ok_or(Fault::Protocol)?;
     let mut stale_releases: Option<Events> = None;
     let mut stale_cleanup_channels = 0u16;
     let mut stale_sustain_off_channels = 0u16;
@@ -637,7 +639,6 @@ pub(super) fn stage_reply(
                     state.output_event_cursor = 0;
                     state.output_parameter_cursor = 0;
                     state.output_gap = false;
-                    state.consecutive_output_gaps = 0;
                     return Ok(());
                 }
                 for &event in reply.block.events.as_slice() {
@@ -656,10 +657,7 @@ pub(super) fn stage_reply(
                 }
                 chunk.commit_all();
             }
-            Err(_)
-                if conceal_output_gap
-                    && state.consecutive_output_gaps < MAX_CONCEALED_OUTPUT_GAPS =>
-            {
+            Err(_) if conceal_output_gap && outstanding < u64::from(MAX_CONCEALED_OUTPUT_GAPS) => {
                 state.output.block.reset_for_quantum(binding, quantum, 0, 0);
                 state.output.block.pcm[..usize::from(quantum)].fill([0.0; 2]);
                 if let Some(stale) = stale_releases.as_ref() {
@@ -675,7 +673,6 @@ pub(super) fn stage_reply(
                 state.output_event_cursor = 0;
                 state.output_parameter_cursor = 0;
                 state.output_gap = true;
-                state.consecutive_output_gaps += 1;
                 return Ok(());
             }
             Err(_) => {
