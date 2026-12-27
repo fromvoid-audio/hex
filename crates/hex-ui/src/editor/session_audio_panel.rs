@@ -1,29 +1,45 @@
-//! Compact source-window and cycle controls for the selected Console audio cell.
+//! Clip editor source-window and cycle controls for the selected Console audio cell.
 //! The waveform also shows the accepted Session playback position of that cell.
 #[path = "session_audio_panel/playhead.rs"]
 mod playhead;
 
-use super::EditorView;
+use super::{EditorView, clip_chrome, waveform, waveform_geometry::WaveformMapping};
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, relative, rgb};
 use hex_audio::prepared::SessionRouteOwner;
 use hex_project::{AssetId, ClipId, Command, SessionAudioClip, SessionCellContent, TrackId};
-use hex_session::CachedWaveform;
 use playhead::playhead_fraction;
 
-const WAVEFORM_COLUMNS: usize = 48;
-pub(super) const DETAIL_HEIGHT: f32 = 38.0;
-
-pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Option<Stateful<Div>> {
-    if view.mode != super::EditorMode::Session {
-        return None;
+fn source_mapping(gain: hex_project::ClipGain) -> WaveformMapping {
+    WaveformMapping::GainedSource {
+        timeline_origin: 0,
+        gain: gain.linear(),
+        detail: true,
     }
+}
+
+impl EditorView {
+    pub(super) fn detail_session_audio(&self) -> Option<&SessionAudioClip> {
+        if self.mode != super::EditorMode::Session {
+            return None;
+        }
+        let (track, scene) = self.session_grid.selected_cell?;
+        match self.state.as_ref()?.project.session_cell(track, scene)? {
+            SessionCellContent::Audio(clip) => Some(clip),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn view(
+    view: &EditorView,
+    window: &gpui::Window,
+    cx: &mut Context<EditorView>,
+) -> Option<Div> {
+    let clip = view.detail_session_audio()?;
     let edit_pending = view.edit_pending();
     let (track, scene) = view.session_grid.selected_cell?;
     let state = view.state.as_ref()?;
-    let SessionCellContent::Audio(clip) = state.project.session_cell(track, scene)? else {
-        return None;
-    };
     let id = clip.id();
     let asset_id = clip.asset();
     let start = clip.source_start();
@@ -46,209 +62,216 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
         revision,
         project_generation,
     };
-    let waveform = state
-        .waveforms
-        .get(&asset_id)
-        .map(|waveform| waveform_bars(waveform, start, end));
-    let mut row = div()
-        .id("session-audio-source-panel")
-        .w_full()
-        .h(px(view.audio_detail.detail_body_height))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(6.0))
-        .debug_selector(|| "session-audio-source-panel".into())
-        .border_t_1()
-        .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)))
-        .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Raised)))
-        .text_xs();
-    let active_theme = theme::ActiveTheme::get(cx);
-    row = row.child(
-        div()
-            .w(px(100.0))
-            .flex_shrink_0()
-            .truncate()
-            .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
-            .child(theme::text(name)),
+    let palette = theme::ActiveTheme::get(cx);
+    let border = rgb(palette.color(theme::PaletteRole::Border));
+    let identity = state.project.track(track)?.color();
+    let active = view.displayed_clip_active(id, clip.active());
+    let fill = theme::clip_activity_fill(
+        palette,
+        identity,
+        view.displayed_clip_flavor(id, clip.flavor()),
+        false,
+        active,
     );
-    row = row
-        .child(source_adjust_button(
+    let kind = clip_chrome::Content::ConsoleAudio;
+    let width = view
+        .audio_detail
+        .detail_resize
+        .inspector_width(view.workspace_body_width(window));
+    let title = view
+        .clip_editor_title(kind, fill, active, cx)
+        .child(div().min_w_0().flex_1().truncate().child(theme::text(name)))
+        .child(theme::text("audio"));
+    let line = |label| {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .h(px(21.))
+            .items_center()
+            .gap(px(4.))
+            .child(clip_chrome::label(palette, label))
+    };
+    let value = |value: String| {
+        div()
+            .min_w_0()
+            .flex_1()
+            .text_xs()
+            .text_right()
+            .truncate()
+            .child(theme::text(value))
+    };
+    let source = |label,
+                  frames: u64,
+                  earlier,
+                  later,
+                  tips: [&'static str; 2],
+                  cx: &mut Context<EditorView>| {
+        line(label)
+            .child(value(frames.to_string()))
+            .child(source_adjust_button(
+                cx,
+                "−",
+                tips[0],
+                captured,
+                earlier,
+                edit_pending,
+            ))
+            .child(source_adjust_button(
+                cx,
+                "+",
+                tips[1],
+                captured,
+                later,
+                edit_pending,
+            ))
+    };
+    use SourceEdge::{EndEarlier, EndLater, StartEarlier, StartLater};
+    let mut fields = div()
+        .id("session-audio-fields")
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .flex_1()
+        .overflow_y_scroll()
+        .px(px(6.))
+        .py(px(3.))
+        .child(source(
+            "source in",
+            start,
+            StartEarlier,
+            StartLater,
+            ["move source start earlier", "move source start later"],
             cx,
-            "−",
-            "move source start earlier",
-            SourceWindow {
-                clip: id,
-                asset: asset_id,
-                track,
-                scene,
-                start,
-                end,
-                asset_frames,
-                revision,
-                project_generation,
-            },
-            SourceEdge::StartEarlier,
-            edit_pending,
         ))
-        .child(source_adjust_button(
+        .child(source(
+            "source out",
+            end,
+            EndEarlier,
+            EndLater,
+            ["move source end earlier", "move source end later"],
             cx,
-            "+",
-            "move source start later",
-            SourceWindow {
-                clip: id,
-                asset: asset_id,
-                track,
-                scene,
-                start,
-                end,
-                asset_frames,
-                revision,
-                project_generation,
-            },
-            SourceEdge::StartLater,
-            edit_pending,
         ))
         .child(
-            div()
-                .w(px(72.0))
-                .flex_shrink_0()
-                .truncate()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Muted,
+            line("gain")
+                .child(value(format!(
+                    "{:+.1} db",
+                    f64::from(gain.millidb()) / 1000.
                 )))
-                .debug_selector(|| "session-audio-source-readout".into())
-                .id(("session-audio-source-readout", id.value()))
-                .tooltip(move |_, cx| {
-                    let description = format!("source {start}–{end} / {asset_frames} frames");
-                    cx.new(|_| super::transport::MiniTooltip {
-                        kind: crate::tooltips::Kind::Identification,
-                        description: description.into(),
-                    })
-                    .into()
-                })
-                .child(theme::text(format!("source {start}–{end}"))),
+                .child(gain_adjust_button(cx, captured, gain, -1, edit_pending))
+                .child(gain_adjust_button(cx, captured, gain, 1, edit_pending)),
         )
-        .child(source_adjust_button(
-            cx,
-            "−",
-            "move source end earlier",
-            SourceWindow {
-                clip: id,
-                asset: asset_id,
-                track,
-                scene,
-                start,
-                end,
-                asset_frames,
-                revision,
-                project_generation,
-            },
-            SourceEdge::EndEarlier,
-            edit_pending,
-        ))
-        .child(source_adjust_button(
-            cx,
-            "+",
-            "move source end later",
-            SourceWindow {
-                clip: id,
-                asset: asset_id,
-                track,
-                scene,
-                start,
-                end,
-                asset_frames,
-                revision,
-                project_generation,
-            },
-            SourceEdge::EndLater,
-            edit_pending,
-        ));
-    row = row
-        .child(gain_adjust_button(cx, captured, gain, -1, edit_pending))
+        .child(div().h(px(1.)).bg(border).my(px(3.)).flex_shrink_0())
+        .child(
+            line("loop")
+                .child(value(
+                    if loop_range.is_some() { "on" } else { "off" }.into(),
+                ))
+                .child(session_audio_loop_button(
+                    cx,
+                    captured,
+                    loop_range,
+                    None,
+                    edit_pending,
+                )),
+        );
+    if let Some(range) = loop_range {
+        let mut edges = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .debug_selector(|| "session-audio-loop-readout".into());
+        for (label, frame, earlier, later) in [
+            ("loop start", range.start(), StartEarlier, StartLater),
+            ("loop end", range.end(), EndEarlier, EndLater),
+        ] {
+            edges = edges.child(
+                line(label)
+                    .child(value(frame.to_string()))
+                    .child(session_audio_loop_button(
+                        cx,
+                        captured,
+                        loop_range,
+                        Some((earlier, "−")),
+                        edit_pending,
+                    ))
+                    .child(session_audio_loop_button(
+                        cx,
+                        captured,
+                        loop_range,
+                        Some((later, "+")),
+                        edit_pending,
+                    )),
+            );
+        }
+        fields = fields.child(edges);
+    }
+    let inspector = view
+        .clip_editor_inspector(kind, width, cx)
+        .child(title)
+        .child(fields);
+    let header = clip_chrome::toolbar("session-audio-source-panel", clip_chrome::TOOLBAR_HEIGHT)
+        .px(px(6.))
+        .gap(px(8.))
+        .border_b_1()
+        .border_color(border)
+        .child(clip_chrome::label(palette, "source"))
         .child(
             div()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Muted,
-                )))
+                .flex_shrink_0()
+                .text_xs()
+                .debug_selector(|| "session-audio-source-readout".into())
                 .child(theme::text(format!(
-                    "gain {:+.1} db",
-                    f64::from(gain.millidb()) / 1_000.0
+                    "{start}–{end} / {asset_frames} frames"
                 ))),
         )
-        .child(gain_adjust_button(cx, captured, gain, 1, edit_pending));
-    row = row.child(session_audio_loop_button(
-        cx,
-        captured,
-        loop_range,
-        None,
-        edit_pending,
-    ));
-    if let Some(range) = loop_range {
-        for (edge, glyph) in [
-            (SourceEdge::StartEarlier, "‹"),
-            (SourceEdge::StartLater, "›"),
-        ] {
-            row = row.child(session_audio_loop_button(
-                cx,
-                captured,
-                loop_range,
-                Some((edge, glyph)),
-                edit_pending,
-            ));
-        }
-        row = row.child(
-            div()
-                .text_color(rgb(theme::color_in(
-                    active_theme,
-                    theme::PaletteRole::Muted,
-                )))
-                .debug_selector(|| "session-audio-loop-readout".into())
-                .child(theme::text(format!("{}–{}", range.start(), range.end()))),
+        .child(clip_chrome::divider(palette))
+        .child(div().flex_shrink_0().text_xs().child(theme::text(format!(
+            "{:.3}s",
+            (end - start) as f64 / f64::from(state.project.sample_rate())
+        ))));
+    let mut bars = div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
+        .debug_selector(|| "session-audio-waveform".into());
+    if let Some(waveform) = state.waveforms.get(&asset_id) {
+        let ink = theme::clip_waveform_ink(
+            palette,
+            identity,
+            theme::ClipWaveformBackground::Source,
+            active,
         );
-        for (edge, glyph) in [(SourceEdge::EndEarlier, "‹"), (SourceEdge::EndLater, "›")] {
-            row = row.child(session_audio_loop_button(
-                cx,
-                captured,
-                loop_range,
-                Some((edge, glyph)),
-                edit_pending,
-            ));
-        }
-    }
-    if let Some(amplitudes) = waveform {
-        let linear_gain = gain.linear();
-        let mut bars = div()
-            .debug_selector(|| "session-audio-waveform".into())
-            .relative()
-            .h(px(24.0))
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(1.0));
-        for amplitude in amplitudes {
+        bars = bars.child(waveform::waveform_canvas(
+            std::sync::Arc::clone(waveform),
+            source_mapping(gain),
+            start,
+            end,
+            Some(std::rc::Rc::clone(
+                &view.audio_detail.waveform_geometry_cache,
+            )),
+            None,
+            ink,
+        ));
+        if let Some(range) = loop_range {
+            let at = |frame: u64| {
+                (frame.saturating_sub(start) as f32 / end.saturating_sub(start).max(1) as f32)
+                    .min(1.)
+            };
             bars = bars.child(
-                div().flex_1().h(px(22.0)).flex().items_center().child(
-                    div()
-                        .w_full()
-                        .h(px(
-                            ((amplitude * linear_gain).clamp(0.0, 1.0) * 20.0).max(1.0)
-                        ))
-                        .bg(rgb(theme::color_in(
-                            active_theme,
-                            theme::PaletteRole::Waveform,
-                        ))),
-                ),
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(relative(at(range.start())))
+                    .right(relative(1. - at(range.end())))
+                    .h(px(4.))
+                    .bg(rgb(palette.color(theme::PaletteRole::Primary))),
             );
         }
         if view.uses_sibling_playback_overlay() {
             let slots = std::rc::Rc::clone(&view.audio_pub.playback_subviews.slots);
-            let color = theme::color_in(active_theme, theme::PaletteRole::Secondary);
+            let color = palette.color(theme::PaletteRole::Secondary);
             bars = bars.child(
                 gpui::canvas(
                     move |bounds, window, _| {
@@ -277,15 +300,31 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
                     .bottom_0()
                     .left(relative(fraction))
                     .w(px(1.0))
-                    .bg(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::Secondary,
-                    ))),
+                    .bg(rgb(palette.color(theme::PaletteRole::Secondary))),
             );
         }
-        row = row.child(bars);
+    } else {
+        bars = bars
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(clip_chrome::label(palette, "waveform unavailable"));
     }
-    Some(row)
+    let timeline = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .flex_1()
+        .h_full()
+        .child(header)
+        .child(bars);
+    Some(view.clip_editor_frame(
+        kind,
+        view.audio_detail.detail_body_height,
+        inspector,
+        timeline,
+        cx,
+    ))
 }
 
 impl EditorView {
@@ -638,42 +677,6 @@ fn adjusted_source_range(
         SourceEdge::EndEarlier => (start, end.saturating_sub(step).max(start + 1)),
         SourceEdge::EndLater => (start, end.saturating_add(step).min(asset_frames)),
     }
-}
-
-fn waveform_bars(waveform: &CachedWaveform, start: u64, end: u64) -> Vec<f32> {
-    let source_frames = waveform.source_frames();
-    let start = usize::try_from(start)
-        .unwrap_or(usize::MAX)
-        .min(source_frames);
-    let end = usize::try_from(end)
-        .unwrap_or(usize::MAX)
-        .min(source_frames)
-        .max(start);
-    if start == end || source_frames == 0 || waveform.bins().is_empty() {
-        return vec![0.0; WAVEFORM_COLUMNS];
-    }
-    (0..WAVEFORM_COLUMNS)
-        .map(|column| {
-            let left = start + fraction(end - start, column, WAVEFORM_COLUMNS);
-            if left >= end {
-                return 0.0;
-            }
-            let right = (start + fraction(end - start, column + 1, WAVEFORM_COLUMNS))
-                .max(left + 1)
-                .min(end);
-            waveform
-                .peaks_for_frames(left, right)
-                .into_iter()
-                .flatten()
-                .map(|peak| peak.min.abs().max(peak.max.abs()))
-                .fold(0.0_f32, f32::max)
-                .clamp(0.0, 1.0)
-        })
-        .collect()
-}
-
-fn fraction(length: usize, numerator: usize, denominator: usize) -> usize {
-    usize::try_from((length as u128 * numerator as u128) / denominator as u128).unwrap_or(length)
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

@@ -117,28 +117,12 @@ impl EditorView {
         if !requested.is_finite() {
             return self.cancel_clip_detail_resize(cx);
         }
-        let session_audio = self.mode == super::EditorMode::Session
-            && self
-                .session_grid
-                .selected_cell
-                .is_some_and(|(track, scene)| {
-                    self.state.as_ref().is_some_and(|state| {
-                        matches!(
-                            state.project.session_cell(track, scene),
-                            Some(hex_project::SessionCellContent::Audio(_))
-                        )
-                    })
-                });
-        let minimum = if session_audio {
-            super::session_audio_panel::DETAIL_HEIGHT
-        } else {
-            MIN_HEIGHT
-                + if self.midi_clip().is_some() {
-                    self.midi_editor.velocity.visible_height()
-                } else {
-                    0.0
-                }
-        };
+        let minimum = MIN_HEIGHT
+            + if self.midi_clip().is_some() && self.detail_session_audio().is_none() {
+                self.midi_editor.velocity.visible_height()
+            } else {
+                0.0
+            };
         self.audio_detail.clip_view_open = requested >= COLLAPSE_HEIGHT.min(minimum / 2.0);
         if !self.audio_detail.clip_view_open {
             self.audio_detail.detail_resize.preferred = resize.preferred;
@@ -179,7 +163,9 @@ impl EditorView {
         )
     }
     fn clip_inspector_target(&self) -> Option<hex_project::ClipId> {
-        self.detail_midi_clip_data()
+        self.detail_session_audio()
+            .map(|clip| clip.id())
+            .or_else(|| self.detail_midi_clip_data())
             .or_else(|| self.detail_audio_clip_data().map(|data| data.1))
     }
 

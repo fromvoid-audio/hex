@@ -231,7 +231,27 @@ fn clip_detail_pointer_resize_collapse_restore_and_fixed_devices(cx: &mut TestAp
         let body_selector = if midi {
             "midi-note-roll"
         } else if session {
-            "session-audio-source-panel"
+            let panel = visual
+                .debug_bounds("session-audio-source-panel")
+                .expect("source row");
+            let title = visual
+                .debug_bounds("session-audio-clip-title")
+                .expect("Console clip title");
+            assert_eq!(title.origin.y, panel.origin.y);
+            assert_eq!(title.size.height, panel.size.height);
+            let inspector = visual.debug_bounds("session-audio-controls").unwrap();
+            assert!(inspector.size.height > px(100.));
+            let handle = visual
+                .debug_bounds("audio-inspector-resize")
+                .unwrap()
+                .center();
+            let moved = point(handle.x + px(44.), handle.y);
+            visual.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+            let expanded = visual.debug_bounds("session-audio-controls").unwrap();
+            assert_eq!(expanded.size.width, inspector.size.width + px(44.));
+            "session-audio-clip-view"
         } else {
             "arrangement-audio-clip-view"
         };

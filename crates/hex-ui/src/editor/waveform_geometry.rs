@@ -230,7 +230,7 @@ pub(super) struct WaveformGeometry {
 
 #[cfg(test)]
 pub(super) struct WaveformChannelGeometry {
-    outline: Vec<gpui::Point<Pixels>>,
+    pub(super) outline: Vec<gpui::Point<Pixels>>,
 }
 impl AsRef<hex_widgets::WaveformGeometry> for WaveformGeometry {
     fn as_ref(&self) -> &hex_widgets::WaveformGeometry {
