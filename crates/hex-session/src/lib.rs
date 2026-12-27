@@ -375,6 +375,7 @@ fn validate_command_media(command: &Command) -> Result<(), SessionError> {
                 | ClipCommand::ImportPreparedAudioClip { .. }
                 | ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
                 | ClipCommand::ImportPreparedSessionAudioClip { .. }
+                | ClipCommand::CommitNormalizedAudio(_)
                 | ClipCommand::CommitArrangementBounce { .. }
                 | ClipCommand::ConvertMidiClipToAudio { .. }
         ),

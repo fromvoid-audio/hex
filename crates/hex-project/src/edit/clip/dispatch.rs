@@ -64,6 +64,7 @@ impl Project {
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            ClipCommand::CommitNormalizedAudio(samples) => self.commit_normalized_audio(samples),
             ClipCommand::PaintClipDynamics { audio, velocities } => {
                 self.paint_clip_dynamics(audio, velocities)
             }

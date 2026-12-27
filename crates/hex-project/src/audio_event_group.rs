@@ -68,7 +68,58 @@ pub(crate) fn prepare(
         promote_direct_frame_root(project, original, &mut edit, &mut next)?;
     }
 
-    let mut sub_events = next.copy_range(start, end);
+    let sub_clip = isolated_events(project, original, &next, next.copy_range(start, end), span)?;
+
+    let new_source_id = next
+        .sources
+        .iter()
+        .map(|root| root.id)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or(Invalid("retained audio source identity exhausted"))?;
+    let new_root = project.restore_retained_audio_root(
+        new_source_id,
+        sub_clip.retained_snapshot(),
+        Arc::clone(&project.tempo_map),
+    )?;
+
+    next.carve(start, end)?;
+    let new_event_id = next.id()?;
+    next.events.push(AudioEvent {
+        active: true,
+        gain: ClipGain::UNITY,
+        source: new_source_id,
+        id: new_event_id,
+        start,
+        end,
+        source_start: 0,
+        fade: None,
+    });
+    next.events.sort_by_key(|event| event.start);
+
+    let used_sources: BTreeSet<u64> = next.events.iter().map(|event| event.source).collect();
+    next.sources.retain(|root| used_sources.contains(&root.id));
+    if next.sources.len() >= MAX_AUDIO_EVENTS {
+        return Err(Invalid("grouped audio source limit reached"));
+    }
+    next.sources
+        .try_reserve(1)
+        .map_err(|_| Invalid("could not reserve grouped audio roots"))?;
+    next.sources.push(new_root);
+    next.validate(length)?;
+
+    finish_candidate(project, original, edit, next)
+}
+
+/// Retain the source clocks and read offsets, dropping the container's own envelope.
+pub(crate) fn isolated_events(
+    project: &Project,
+    original: &Clip,
+    next: &AudioEvents,
+    mut sub_events: Vec<AudioEvent>,
+    span: u64,
+) -> Result<Clip, Invalid> {
     if sub_events.is_empty() {
         return Err(Invalid("selected range contains no audio events"));
     }
@@ -127,46 +178,7 @@ pub(crate) fn prepare(
     }));
     sub_clip.edit = Some(Arc::new(sub_edit));
 
-    let new_source_id = next
-        .sources
-        .iter()
-        .map(|root| root.id)
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-        .ok_or(Invalid("retained audio source identity exhausted"))?;
-    let new_root = project.restore_retained_audio_root(
-        new_source_id,
-        sub_clip.retained_snapshot(),
-        Arc::clone(&project.tempo_map),
-    )?;
-
-    next.carve(start, end)?;
-    let new_event_id = next.id()?;
-    next.events.push(AudioEvent {
-        active: true,
-        gain: ClipGain::UNITY,
-        source: new_source_id,
-        id: new_event_id,
-        start,
-        end,
-        source_start: 0,
-        fade: None,
-    });
-    next.events.sort_by_key(|event| event.start);
-
-    let used_sources: BTreeSet<u64> = next.events.iter().map(|event| event.source).collect();
-    next.sources.retain(|root| used_sources.contains(&root.id));
-    if next.sources.len() >= MAX_AUDIO_EVENTS {
-        return Err(Invalid("grouped audio source limit reached"));
-    }
-    next.sources
-        .try_reserve(1)
-        .map_err(|_| Invalid("could not reserve grouped audio roots"))?;
-    next.sources.push(new_root);
-    next.validate(length)?;
-
-    finish_candidate(project, original, edit, next)
+    Ok(sub_clip)
 }
 
 fn try_coalesce_contiguous(
@@ -611,6 +623,74 @@ mod tests {
             panic!("fixture")
         };
         (editor, clip)
+    }
+
+    #[test]
+    fn normalized_read_bakes_the_event_level_once_and_keeps_shared_media_intact() {
+        let (mut editor, clip) = imported(96_000);
+        let command = |operation| Command::from(ClipCommand::EditAudioEvents { clip, operation });
+        editor
+            .execute(command(AudioEventEdit::Split { at: 24000 }))
+            .unwrap();
+        editor
+            .execute(command(AudioEventEdit::SetGain {
+                event: 1,
+                gain: ClipGain::new(-6000).unwrap(),
+            }))
+            .unwrap();
+        let before = editor.project().clone();
+        let original = before.clip(clip).unwrap().asset();
+        let isolated = before.isolated_normalization_event(clip, 1).unwrap();
+        assert_eq!(isolated.duration(), 24_000);
+        assert_eq!(isolated.audio_events().events[0].gain, ClipGain::UNITY);
+        editor
+            .execute(
+                ClipCommand::CommitNormalizedAudio(vec![crate::NormalizedSample {
+                    target: crate::NormalizeTarget {
+                        clip,
+                        event: Some(1),
+                    },
+                    path: "normalized.wav".into(),
+                    frames: 24000,
+                }])
+                .into(),
+            )
+            .unwrap();
+        let asset = editor
+            .project()
+            .assets()
+            .find(|a| a.id() != original)
+            .unwrap()
+            .id();
+        let after = editor.project().clip(clip).unwrap().audio_events();
+        let [first, second] = after.events.as_slice() else {
+            panic!("both reads")
+        };
+        assert_eq!(first.gain, ClipGain::UNITY);
+        assert_eq!(
+            after.retained_source(first.source).unwrap().clip.asset(),
+            asset
+        );
+        assert_eq!(
+            after.retained_source(second.source).unwrap().clip.asset(),
+            original
+        );
+        assert_eq!(
+            (second.start, second.end, second.source_start),
+            (24_000, 96_000, 24_000)
+        );
+        assert_eq!(
+            editor.project().asset(original).unwrap().path(),
+            std::path::Path::new("test.wav")
+        );
+        let normalized = editor.project().clone();
+        assert!(editor.undo());
+        // Undo preserves the allocator high-water mark to avoid reusing IDs.
+        let mut expected = before;
+        expected.next_id = normalized.next_id;
+        assert_eq!(editor.project(), &expected);
+        assert!(editor.redo());
+        assert_eq!(editor.project(), &normalized);
     }
 
     #[test]

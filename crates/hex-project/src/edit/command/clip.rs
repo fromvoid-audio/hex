@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ClipCommand {
+    /// Adopt rendered samples in caller order in one history entry.
+    CommitNormalizedAudio(Vec<crate::NormalizedSample>),
     /// Copy one active take over the half-open destination frame interval.
     /// The muted lane must still feed this target. Track automation stays put.
     PromoteTakeRange {

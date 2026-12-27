@@ -48,6 +48,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("duplicate_session_cell"; ["track" => track.value(), "scene" => scene.value(), "alias" => alias]; omitted="")
         }
+        ClipCommand::CommitNormalizedAudio(samples) => {
+            describe!("normalize_audio"; ["count" => samples.len()]; omitted="paths,media")
+        }
         ClipCommand::CommitArrangementBounce {
             in_place,
             adoption,

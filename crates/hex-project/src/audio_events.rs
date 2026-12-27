@@ -15,7 +15,7 @@ pub(crate) use transform::prepare as prepare_transform;
 mod tests;
 
 pub(crate) use apply::apply;
-pub(crate) use processing::prepare_reverse;
+pub(crate) use processing::{prepare_reverse, promote_sources};
 /// Ordinary event editor capacity. A full, ordered consolidation can
 /// retain multiple batches of independently faded sections.
 pub const MAX_AUDIO_EVENTS: usize = 1_024;

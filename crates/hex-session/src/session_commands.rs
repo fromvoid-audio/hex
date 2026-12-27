@@ -557,6 +557,14 @@ mod validate_command_media_tests {
     use hex_project::{Command, Created, Editor, Project};
 
     #[test]
+    fn normalized_media_requires_a_prepared_transaction() {
+        let command = Command::from(hex_project::ClipCommand::CommitNormalizedAudio(Vec::new()))
+            .with_auto_group_color(true)
+            .with_locked_automation(true);
+        assert!(validate_command_media(&command).is_err());
+    }
+
+    #[test]
     fn validate_command_media_rejects_freeze_track_and_unbacked_freeze_asset() {
         let mut session = Session::new(48_000, 8, 1024).unwrap();
         let Created::Track(track) = session
