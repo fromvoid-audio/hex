@@ -4,6 +4,35 @@
 use super::*;
 
 impl EditorView {
+    pub(in crate::editor) fn reverse_selected_events(&mut self) -> bool {
+        let detail = &self.audio_detail.event;
+        if !self.audio_detail.clip_view_open
+            || self.device_panel.active
+            || detail.source_view
+            || !self.event_context_current()
+        {
+            return false;
+        }
+        let operation = if let Some((start, end)) = detail.range.filter(|(a, b)| a < b) {
+            AudioEventEdit::ReverseRange { start, end }
+        } else if detail.selected.is_some() {
+            AudioEventEdit::Reverse {
+                events: detail.selected_ids().collect(),
+            }
+        } else {
+            return false;
+        };
+        if self.activation_gesture_blocked() || detail.pending.is_some() || detail.gesture.is_some()
+        {
+            self.error = Some("finish the current edit before reversing events".into());
+        } else if detail.retained_selection.is_some() || !detail.retained_ancestors.is_empty() {
+            self.error = Some("select the event header to reverse its complete source".into());
+        } else {
+            self.event_commit(operation);
+        }
+        true
+    }
+
     /// Toggle the active time selection or explicitly selected event; retained
     /// geometry and source stay intact.
     pub(in crate::editor) fn event_toggle_active(&mut self) -> bool {

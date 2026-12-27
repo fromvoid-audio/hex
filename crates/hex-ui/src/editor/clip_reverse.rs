@@ -13,19 +13,28 @@ impl EditorView {
         if event.keystroke.key != "r"
             || event.keystroke.modifiers != Modifiers::default()
             || event.is_held
-            || self.mode != EditorMode::Arrangement
-            || self.tracks.automation_view.enabled
-            || !self.focus.is_focused(window)
-            || window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains("hex_text_editing"))
+            || window.context_stack().iter().any(|context| {
+                context.contains("hex_text_editing") || context.contains("hex_text_input")
+            })
             || self.timeline_nav.sections.naming()
             || self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
             || self.has_blocking_overlay()
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
+        {
+            return false;
+        }
+        if self.audio_detail.focus.is_focused(window) {
+            let handled = self.reverse_selected_events();
+            if handled {
+                cx.notify();
+            }
+            return handled;
+        }
+        if self.mode != EditorMode::Arrangement
+            || self.tracks.automation_view.enabled
+            || !self.focus.is_focused(window)
         {
             return false;
         }

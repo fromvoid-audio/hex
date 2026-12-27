@@ -97,52 +97,7 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
             if !selected.contains(&clip.id) {
                 continue;
             }
-            let plain = clip.edit.is_none();
-            let mut edit = clip
-                .audio_edit()
-                .cloned()
-                .unwrap_or_else(|| AudioClipEdit::capture(clip));
-            if let Some(mut view) = edit.content_view {
-                view.window.reversed = !view.window.reversed;
-                let identity = !view.window.reversed
-                    && view.base_start_delta == 0
-                    && view.window.start == 0
-                    && view.window.end == view.base_length()?
-                    && view.base_view_start == edit.view_start
-                    && view.base_view_end == edit.view_end
-                    && view.base_placement == edit.placement;
-                edit.content_view = (!identity).then_some(view);
-                // An alias created after the first reversal now owns this
-                // shared domain even when the read window returns to identity.
-                if identity
-                    && view.restore_plain
-                    && project.clip_alias(clip.id).is_none()
-                    && edit == AudioClipEdit::capture(clip)
-                {
-                    clip.edit = None;
-                } else {
-                    clip.edit = Some(Arc::new(edit));
-                }
-            } else {
-                if edit.repeat_lead_in.is_some() {
-                    return Err(Invalid(
-                        "reversing a looped audio clip with a play-start lead-in is not yet supported",
-                    ));
-                }
-                let length = edit
-                    .placement
-                    .map_or(edit.view_end - edit.view_start, |p| p.outer_length.length());
-                edit.content_view = Some(AudioContentView {
-                    restore_plain: plain,
-                    base_view_start: edit.view_start,
-                    base_view_end: edit.view_end,
-                    base_placement: edit.placement,
-                    base_start_delta: 0,
-                    window: ContentWindow::new(0, length, true)?,
-                    read_resampler: crate::WarpResampler::default(),
-                });
-                clip.edit = Some(Arc::new(edit));
-            }
+            reverse_audio(clip, project.clip_alias(clip.id).is_some())?;
             crate::audio_edit::validate_clip(project, clip)?;
         }
         for clip in &mut track.content.midi_clips {
@@ -170,6 +125,52 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
         project.tracks[index] = row;
     }
     Ok(Created::None)
+}
+
+pub(crate) fn reverse_audio(clip: &mut crate::Clip, linked: bool) -> Result<(), Invalid> {
+    let plain = clip.edit.is_none();
+    let mut edit = clip
+        .audio_edit()
+        .cloned()
+        .unwrap_or_else(|| AudioClipEdit::capture(clip));
+    if let Some(mut view) = edit.content_view {
+        view.window.reversed = !view.window.reversed;
+        let identity = !view.window.reversed
+            && view.base_start_delta == 0
+            && view.window.start == 0
+            && view.window.end == view.base_length()?
+            && view.base_view_start == edit.view_start
+            && view.base_view_end == edit.view_end
+            && view.base_placement == edit.placement;
+        edit.content_view = (!identity).then_some(view);
+        // An alias created after the first reversal now owns this
+        // shared domain even when the read window returns to identity.
+        if identity && view.restore_plain && !linked && edit == AudioClipEdit::capture(clip) {
+            clip.edit = None;
+        } else {
+            clip.edit = Some(Arc::new(edit));
+        }
+    } else {
+        if edit.repeat_lead_in.is_some() {
+            return Err(Invalid(
+                "reversing a looped audio clip with a play-start lead-in is not yet supported",
+            ));
+        }
+        let length = edit
+            .placement
+            .map_or(edit.view_end - edit.view_start, |p| p.outer_length.length());
+        edit.content_view = Some(AudioContentView {
+            restore_plain: plain,
+            base_view_start: edit.view_start,
+            base_view_end: edit.view_end,
+            base_placement: edit.placement,
+            base_start_delta: 0,
+            window: ContentWindow::new(0, length, true)?,
+            read_resampler: crate::WarpResampler::default(),
+        });
+        clip.edit = Some(Arc::new(edit));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

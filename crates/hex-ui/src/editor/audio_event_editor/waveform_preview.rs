@@ -3,6 +3,7 @@
 //! into a pending paste's destination using the owning root-clock APIs.
 use super::*;
 use crate::editor::waveform::{aggregate_peaks, aggregate_ranges, timeline_source_ranges_at};
+use crate::editor::waveform_frame;
 use hex_project::TempoMap;
 use hex_session::{CachedWaveform, service::ViewState};
 use std::sync::Arc;
@@ -29,6 +30,54 @@ pub(super) struct Preview {
     pub(super) start: u64,
     pub(super) end: u64,
 }
+/// Freeze the selected peak ranges at key-down. A single time selection
+/// reflects across its whole span, while objects keep separate axes.
+pub(super) fn reversed(
+    clip: ClipId,
+    root: &AudioClipEdit,
+    state: &ViewState,
+    operation: &AudioEventEdit,
+) -> Vec<Preview> {
+    let ranges = match operation {
+        AudioEventEdit::ReverseRange { start, end } => vec![(*start, *end)],
+        AudioEventEdit::Reverse { events: ids } => {
+            let Some(events) = state
+                .project
+                .clip(clip)
+                .and_then(|clip| clip.editable_audio_events_view().ok())
+            else {
+                return Vec::new();
+            };
+            let selected = ids
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            events
+                .events
+                .iter()
+                .filter(|e| selected.contains(&e.id))
+                .map(|e| (e.start, e.end))
+                .collect()
+        }
+        _ => return Vec::new(),
+    };
+    let limit = MAX_BINS / ranges.len().max(1);
+    ranges
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let source = Source::capture_bins(clip, root, state, start, end, limit, true)?;
+            let first = source.frame_origin;
+            let last = first.checked_add(source.waveform.source_frames() as u64)?;
+            Some(Preview {
+                waveform: source.waveform,
+                frame_start: first,
+                start: first,
+                end: last,
+            })
+        })
+        .collect()
+}
+
 impl Source {
     pub(super) fn capture(
         clip: ClipId,
@@ -37,6 +86,17 @@ impl Source {
         first: u64,
         end: u64,
     ) -> Option<Self> {
+        Self::capture_bins(clip, root, state, first, end, MAX_BINS, false)
+    }
+    fn capture_bins(
+        clip: ClipId,
+        root: &AudioClipEdit,
+        state: &ViewState,
+        first: u64,
+        end: u64,
+        limit: usize,
+        reverse: bool,
+    ) -> Option<Self> {
         let tempo = state.project.tempo_map();
         let frame_origin = root.root_frame_at(first, tempo).ok()?;
         let frames = root
@@ -44,16 +104,34 @@ impl Source {
             .ok()?
             .checked_sub(frame_origin)?;
         let frame_count = usize::try_from(frames).ok()?;
-        let count = frame_count.min(MAX_BINS);
+        let count = frame_count.min(limit);
         if count == 0 {
             return None;
         }
         let clip_data = state.project.clip(clip)?;
         let prepared = state.audio_clip_waveforms.get(&clip);
         let original = state.waveforms.get(&clip_data.asset());
-        if prepared.is_none() && (clip_data.audio_edit().is_some() || original.is_none()) {
-            return None;
-        }
+        // An ordinary split often has only asset peaks. Resolve the event's
+        // actual read window before sampling those peaks in reverse order.
+        let projection = if prepared.is_none() && clip_data.audio_edit().is_some() {
+            if !reverse {
+                return None;
+            }
+            Some(waveform_frame::Projection::new(
+                &state.project,
+                clip_data,
+                original?,
+                None,
+                None,
+                Some(hex_project::ClipGain::UNITY),
+            )?)
+        } else {
+            None
+        };
+        let query = projection
+            .as_ref()
+            .and_then(|projection| projection.query());
+        let mut budget = waveform_frame::RANGE_BUDGET;
         // Clipboard coordinates are relative to the event root. A cropped,
         // phased, repeated, or directed Arrangement window can contain
         // different samples at the same offset.
@@ -64,10 +142,48 @@ impl Source {
         let boundary = bin_boundaries(frames, count);
         let mut bins = Vec::with_capacity(count);
         for i in 0..count {
-            let a = frame_origin.checked_add(boundary(i))?;
-            let b = frame_origin.checked_add(boundary(i + 1))?;
+            let (start, end) = if reverse {
+                (frames - boundary(i + 1), frames - boundary(i))
+            } else {
+                (boundary(i), boundary(i + 1))
+            };
+            let a = frame_origin.checked_add(start)?;
+            let b = frame_origin.checked_add(end)?;
             let peaks = if let Some(prepared) = prepared {
                 aggregate_peaks(prepared, usize::try_from(a).ok()?, usize::try_from(b).ok()?)
+            } else if let Some(projection) = &projection {
+                let query = query.as_ref()?;
+                let events = root.domain.events.as_deref()?;
+                let index = events.events.partition_point(|event| event.end <= a);
+                let (read, visible) = if let Some(event) = events.events.get(index)
+                    && let Some(visible) = waveform_frame::event_source_window(*event, a..b)
+                {
+                    (
+                        waveform_frame::Clock::Event(event.id).resolve(query)?,
+                        visible,
+                    )
+                } else if root.placement.is_none() && root.content_view.is_none() {
+                    let frame = |at: u64| {
+                        clip_data
+                            .start()
+                            .checked_add(at.checked_sub(root.view_start)?)
+                    };
+                    (
+                        waveform_frame::Read::Arrangement(query),
+                        frame(a)?..frame(b)?,
+                    )
+                } else {
+                    return None;
+                };
+                Some(waveform_frame::coarse(
+                    &read,
+                    original?,
+                    projection.source_window_start(),
+                    None,
+                    visible,
+                    32,
+                    &mut budget,
+                )?)
             } else {
                 let original = original?;
                 let a = clip_data.start().checked_add(a)?;

@@ -61,6 +61,9 @@ impl Project {
     ) -> Result<AudioEventPlacementPreview, Invalid> {
         let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
         let candidate = match *operation {
+            AudioEventEdit::Reverse { .. } | AudioEventEdit::ReverseRange { .. } => {
+                crate::audio_events::prepare_reverse(self, original, operation)?
+            }
             AudioEventEdit::GroupRange { start, end } => {
                 crate::audio_event_group::prepare(self, clip, start, end)?
             }
@@ -81,9 +84,25 @@ impl Project {
             .musical_event_source
             .map_or(0, |s| s.zero_in_destination);
         if root.domain.fade.is_neutral() && same_clock_kind {
-            if matches!(operation, AudioEventEdit::GroupRange { .. }) {
+            if matches!(
+                operation,
+                AudioEventEdit::GroupRange { .. }
+                    | AudioEventEdit::Reverse { .. }
+                    | AudioEventEdit::ReverseRange { .. }
+            ) {
                 let after = candidate.audio_events();
                 for target in &after.events {
+                    // A reversed read may keep the same source ID and even the same
+                    // offset. Its old forward peaks cannot represent the new read.
+                    if match operation {
+                        AudioEventEdit::Reverse { events } => events.contains(&target.id),
+                        AudioEventEdit::ReverseRange { start, end } => {
+                            target.start < *end && *start < target.end
+                        }
+                        _ => false,
+                    } {
+                        continue;
+                    }
                     waveform.push(WaveformInterval {
                         id: target.id,
                         start: target.start,

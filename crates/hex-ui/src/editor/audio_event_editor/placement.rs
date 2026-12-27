@@ -17,9 +17,11 @@ pub(super) struct Preview {
     candidate: Clip,
     waveform_map: AudioEventPlacementPreview,
     source: Option<Source>,
+    reversed: Vec<waveform_preview::Preview>,
     origin_shift: i64,
     frame_shift: i128,
     grouped_start: Option<u64>,
+    reversed_range: Option<(u64, u64)>,
     musical: Option<Arc<MusicalWaveformClock>>,
 }
 struct MusicalWaveformClock {
@@ -179,6 +181,7 @@ impl Preview {
         let original = state.project.clip(clip)?;
         let before = original.audio_event_root();
         let after = model.clip().audio_event_root();
+        let reversed = waveform_preview::reversed(clip, &before, state, operation);
         let prepared = state
             .audio_clip_waveforms
             .get(&clip)
@@ -215,6 +218,13 @@ impl Preview {
         let tempo = state.project.tempo_map();
         let frame_shift = i128::from(after.root_frame_at(after.view_start, tempo).ok()?)
             - i128::from(before.root_frame_at(before.view_start, tempo).ok()?);
+        let reversed_range = match *operation {
+            AudioEventEdit::ReverseRange { start, end } => Some((
+                before.root_frame_at(start, tempo).ok()?,
+                before.root_frame_at(end, tempo).ok()?,
+            )),
+            _ => None,
+        };
         let grouped_start = match *operation {
             AudioEventEdit::GroupRange { start, .. } => {
                 if matches!(before.domain.clock, AudioDomainClock::Beats(_))
@@ -271,12 +281,23 @@ impl Preview {
         Some(Self {
             candidate,
             waveform_map,
+            reversed,
             source,
             origin_shift,
             frame_shift,
             grouped_start,
+            reversed_range,
             musical,
         })
+    }
+    pub(super) fn reversed_waveform(
+        &self,
+        event: AudioEvent,
+    ) -> Option<&waveform_preview::Preview> {
+        let index = self.reversed.partition_point(|p| p.end <= event.start);
+        self.reversed
+            .get(index)
+            .filter(|p| p.start <= event.start && event.end <= p.end)
     }
     pub(super) fn origin_shift(&self) -> i64 {
         self.origin_shift
@@ -353,6 +374,9 @@ impl Preview {
     }
 
     pub(super) fn range(&self, operation: &AudioEventEdit) -> Option<(u64, u64)> {
+        if let Some(range) = self.reversed_range {
+            return Some(range);
+        }
         match self.rebased_operation(operation)? {
             AudioEventEdit::MoveRange {
                 start,
@@ -637,6 +661,8 @@ impl EditorView {
             operation,
             AudioEventEdit::Place { .. }
                 | AudioEventEdit::PlaceSelection { .. }
+                | AudioEventEdit::Reverse { .. }
+                | AudioEventEdit::ReverseRange { .. }
                 | AudioEventEdit::PlaceRange { .. }
                 | AudioEventEdit::Duplicate { .. }
                 | AudioEventEdit::DuplicateRange { .. }

@@ -614,6 +614,110 @@ mod tests {
     }
 
     #[test]
+    fn reverse_fork_preserves_warp_and_fade_without_touching_siblings() {
+        for warped in [false, true] {
+            let (mut editor, clip) = imported(96_000);
+            if warped {
+                let settings = editor
+                    .project()
+                    .audio_warp_settings_for_enable(clip)
+                    .unwrap();
+                editor
+                    .execute(
+                        ClipCommand::SetAudioClipWarp {
+                            clip,
+                            settings: Some(settings),
+                        }
+                        .into(),
+                    )
+                    .unwrap();
+            }
+            let command =
+                |operation| Command::from(ClipCommand::EditAudioEvents { clip, operation });
+            let unit = if warped { BeatTime::ONE.raw() } else { 24_000 };
+            editor
+                .execute(command(AudioEventEdit::Split { at: unit }))
+                .unwrap();
+            let shape = ClipFade::new(unit, 0, unit / 4, unit / 8).unwrap();
+            editor
+                .execute(command(AudioEventEdit::SetFade {
+                    event: 1,
+                    fade: Some(AudioEventFade::new(0, shape).unwrap()),
+                }))
+                .unwrap();
+            let before = editor.project().clone();
+            for ids in [vec![], vec![1, 1], vec![2, 99]] {
+                assert!(
+                    editor
+                        .execute(command(AudioEventEdit::Reverse { events: ids }))
+                        .is_err()
+                );
+                assert_eq!(editor.project(), &before);
+            }
+            let reverse = AudioEventEdit::Reverse { events: vec![1] };
+            let preview = before.preview_audio_event_edit(clip, &reverse).unwrap();
+            editor.execute(command(reverse.clone())).unwrap();
+            let reversed = editor.project().clip(clip).unwrap();
+            assert_eq!(preview.clip(), reversed);
+            assert!(preview.waveform_destination(1).is_none());
+            let events = reversed.audio_events();
+            let a = events.events[0];
+            let b = events.events[1];
+            assert_eq!(
+                (
+                    a.start,
+                    a.end,
+                    a.source_start,
+                    b.start,
+                    b.end,
+                    b.source_start
+                ),
+                (0, 24_000, 72_000, 24_000, 96_000, 24_000)
+            );
+            let fade = a.fade.unwrap();
+            assert_eq!(
+                (
+                    fade.source_start(),
+                    fade.shape().fade_in(),
+                    fade.shape().fade_out()
+                ),
+                (72_000, 6_000, 3_000)
+            );
+            let child = events
+                .retained_source(a.source)
+                .unwrap()
+                .clip
+                .audio_event_root();
+            assert_eq!(child.domain.warp_enabled, warped);
+            assert!(child.content_view.is_some_and(|view| view.window.reversed));
+            let sibling = events.retained_source(b.source).unwrap();
+            assert!(sibling.clip.audio_event_root().content_view.is_none());
+            editor.execute(command(reverse)).unwrap();
+            // Reversing the isolated read again keeps its ID. Its old
+            // waveform must still be excluded from forward peak mappings.
+            let twice = editor.project().clip(clip).unwrap().audio_events();
+            let preview = editor
+                .project()
+                .preview_audio_event_edit(clip, &AudioEventEdit::Reverse { events: vec![1, 2] })
+                .unwrap();
+            assert!(preview.waveform_destination(1).is_none());
+            assert!(preview.waveform_destination(2).is_none());
+            assert_eq!(twice.events[0].source_start, 0);
+            assert_eq!(twice.events[0].fade.unwrap().shape(), fade.shape());
+            assert_eq!(twice.retained_source(b.source), Some(sibling));
+            assert!(
+                twice
+                    .retained_source(twice.events[0].source)
+                    .unwrap()
+                    .clip
+                    .audio_event_root()
+                    .content_view
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn event_processing_isolates_frame_and_warped_splits_and_retains_history() {
         for warped in [false, true] {
             let (mut editor, clip) = imported(96_000);
