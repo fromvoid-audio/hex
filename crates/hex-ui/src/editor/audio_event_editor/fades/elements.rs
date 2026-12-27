@@ -189,7 +189,9 @@ impl EditorView {
             let bottom_min_y = (CONTENT_TOP + inset).min(height - inset - 2.0);
             let bottom_max_y = height - inset - 2.0;
             let (y, knot_offset_y) = match handle {
-                Handle::InTop | Handle::OutTop => (CONTENT_TOP + 4.0, -4.0),
+                // Keep the hit box below the trim strip, including its border.
+                // The painted knot still meets the top of the waveform.
+                Handle::InTop | Handle::OutTop => (CONTENT_TOP + 6.0, -6.0),
                 Handle::InBottom if gain > 0.0 => {
                     let target = bottom_knot_y.clamp(bottom_min_y, bottom_max_y);
                     (target, bottom_knot_y - target)
