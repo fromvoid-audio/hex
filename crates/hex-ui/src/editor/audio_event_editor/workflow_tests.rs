@@ -5026,3 +5026,96 @@ fn header_modifiers_and_y_keep_event_objects_distinct_from_time(cx: &mut TestApp
         assert!(v.audio_detail.event.range.is_some_and(|(a, b)| a < b));
     });
 }
+
+#[gpui::test]
+fn r_reverses_the_focused_event_objects_with_one_history_step_and_recall(cx: &mut TestAppContext) {
+    let fixture = crate::editor::clip_drag_ui_test::tone_owned_fixture(cx);
+    let (files, mut visual, editor, clip) = open_fixture(cx, fixture);
+    for at in [24_000, 48_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    for (id, mods) in [
+        ("audio-event-1", Modifiers::default()),
+        (
+            "audio-event-3",
+            Modifiers {
+                platform: true,
+                control: true,
+                ..Modifiers::default()
+            },
+        ),
+    ] {
+        let b = visual.debug_bounds(id).unwrap();
+        let p = point(b.center().x, b.top() + px(8.));
+        visual.simulate_mouse_down(p, MouseButton::Left, mods);
+        visual.simulate_mouse_up(p, MouseButton::Left, mods);
+        visual.run_until_parked();
+    }
+    let project = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| v.state.as_ref().unwrap().project.clone())
+    };
+    let before = project(&visual);
+    let mut expected = editor.read_with(&visual, |v, _| render_accepted_event(v, clip));
+    expected[..24_000].reverse();
+    expected[48_000..].reverse();
+    assert_ne!(expected[0], expected[24_000]);
+    editor.read_with(&visual, |view, _| {
+        let operation = AudioEventEdit::Reverse { events: vec![1, 3] };
+        let preview = view.placement_preview(&operation).unwrap();
+        let events = preview.clip().audio_events();
+        let first = preview
+            .reversed_waveform(events.events[0])
+            .expect("reversed waveform while the edit is pending");
+        assert!(first.waveform.peaks_for_frames(0, 1).unwrap()[0].min < 0.);
+        assert!(first.waveform.peaks_for_frames(23_999, 24_000).unwrap()[0].max > 0.);
+        assert!(preview.reversed_waveform(events.events[1]).is_none());
+        assert_eq!(
+            preview
+                .reversed_waveform(events.events[2])
+                .unwrap()
+                .frame_start,
+            48_000
+        );
+    });
+    visual.simulate_modifiers_change(Modifiers::default());
+    visual.simulate_keystrokes("r");
+    pump(&editor, &mut visual);
+    let reversed = project(&visual);
+    let actual = editor.read_with(&visual, |v, _| render_accepted_event(v, clip));
+    assert_eq!(actual.len(), expected.len());
+    assert_eq!(
+        actual.iter().zip(&expected).position(|(a, b)| a != b),
+        None,
+        "first mismatched output frame"
+    );
+    let changed = reversed.clip(clip).unwrap();
+    let events = changed.audio_events();
+    assert!(changed.audio_event_root().content_view.is_none());
+    assert_eq!(changed.duration(), before.clip(clip).unwrap().duration());
+    for e in &events.events {
+        let source = events
+            .retained_source(e.source)
+            .expect("each selected read has a private direction");
+        assert_eq!(
+            source
+                .clip
+                .audio_event_root()
+                .content_view
+                .is_some_and(|view| view.window.reversed),
+            e.id != 2
+        );
+    }
+    assert!(visual.debug_bounds("audio-event-waveform-1").is_some());
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    assert_eq!(project(&visual), before);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Redo)));
+    pump(&editor, &mut visual);
+    assert_eq!(project(&visual), reversed);
+    let path = files.root().join("event-reversal.hex");
+    for request in [Request::SaveNew(path.clone()), Request::Open(path)] {
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(request)));
+        pump(&editor, &mut visual);
+    }
+    assert_eq!(project(&visual).clip(clip).unwrap().audio_events(), events);
+}

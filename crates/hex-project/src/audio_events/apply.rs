@@ -80,6 +80,14 @@ pub(crate) fn apply(
         *project.clip_mut(clip)? = candidate;
         return Ok(());
     }
+    if matches!(
+        operation,
+        AudioEventEdit::Reverse { .. } | AudioEventEdit::ReverseRange { .. }
+    ) {
+        let candidate = super::prepare_reverse(project, original, &operation)?;
+        *project.clip_mut(clip)? = candidate;
+        return Ok(());
+    }
     if let AudioEventEdit::GroupRange { start, end } = operation {
         let candidate = crate::audio_event_group::prepare(project, clip, start, end)?;
         *project.clip_mut(clip)? = candidate;

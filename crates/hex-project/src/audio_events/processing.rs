@@ -34,19 +34,7 @@ fn prepare_path(
         .iter()
         .position(|item| item.id == event)
         .ok_or(Invalid("audio event no longer exists"))?;
-    if events.sources.is_empty() {
-        match edit.domain.clock {
-            AudioDomainClock::Frames(_) => audio_event_group::promote_direct_frame_root(
-                project,
-                original,
-                &mut edit,
-                &mut events,
-            )?,
-            AudioDomainClock::Beats(_) => {
-                promote_musical(project, original, &mut edit, &mut events)?
-            }
-        }
-    }
+    promote_sources(project, original, &mut edit, &mut events)?;
     let source = events.events[index].source;
     let source_index = events
         .sources
@@ -205,4 +193,130 @@ fn promote_musical(
     domain.source_phase = 0;
     domain.fade = ClipFade::neutral(frames)?;
     Ok(())
+}
+
+fn promote_sources(
+    project: &Project,
+    original: &Clip,
+    edit: &mut AudioClipEdit,
+    events: &mut AudioEvents,
+) -> Result<(), Invalid> {
+    if events.sources.is_empty() {
+        match edit.domain.clock {
+            AudioDomainClock::Frames(_) => {
+                audio_event_group::promote_direct_frame_root(project, original, edit, events)?
+            }
+            AudioDomainClock::Beats(_) => promote_musical(project, original, edit, events)?,
+        }
+    }
+    Ok(())
+}
+
+/// Reverse finite reads independently. A time range additionally reflects
+/// their destinations, including any silence, around the range midpoint.
+pub(crate) fn prepare_reverse(
+    project: &Project,
+    original: &Clip,
+    operation: &AudioEventEdit,
+) -> Result<Clip, Invalid> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut edit = original.audio_event_root();
+    let mut events = original.editable_audio_events()?;
+    let (selected, mirror) = match operation {
+        AudioEventEdit::Reverse { events: ids } => (events.selected_events(ids)?, None),
+        &AudioEventEdit::ReverseRange { start, end } => {
+            events = events.edited(
+                AudioEventEdit::SplitRange { start, end },
+                edit.domain.clock.length(),
+            )?;
+            let selected = events
+                .events
+                .iter()
+                .copied()
+                .filter(|e| e.start >= start && e.end <= end)
+                .collect();
+            let tempo = project.tempo_map();
+            (
+                selected,
+                Some((
+                    edit.root_frame_at(start, tempo)?,
+                    edit.root_frame_at(end, tempo)?,
+                )),
+            )
+        }
+        _ => return Err(Invalid("expected an audio event reversal")),
+    };
+    if selected.is_empty() {
+        return Err(Invalid("select audio events to reverse"));
+    }
+    let ids = selected.into_iter().map(|e| e.id).collect::<BTreeSet<_>>();
+    promote_sources(project, original, &mut edit, &mut events)?;
+    // Fork each shared source at most once. Neighbours may still need the old direction.
+    let mut reads = BTreeMap::<u64, Vec<usize>>::new();
+    let mut unchanged = BTreeSet::new();
+    for (index, event) in events.events.iter().enumerate() {
+        if ids.contains(&event.id) {
+            reads.entry(event.source).or_default().push(index);
+        } else {
+            unchanged.insert(event.source);
+        }
+    }
+    for (source, indices) in reads {
+        let source_index = events
+            .sources
+            .iter()
+            .position(|root| root.id == source)
+            .ok_or(Invalid("missing audio event source"))?;
+        let root = &events.sources[source_index];
+        let mut clip = root.clip.clone();
+        crate::clip_reverse::reverse_audio(&mut clip, false)?;
+        let duration = clip.duration();
+        project.restore_retained_audio_root(
+            root.id,
+            clip.retained_snapshot(),
+            Arc::clone(&root.tempo),
+        )?;
+        let target = if unchanged.contains(&source) {
+            let Some(&first) = indices.first() else {
+                continue;
+            };
+            events.install_source(first, source_index, clip)?;
+            events.events[first].source
+        } else {
+            events.sources[source_index].clip = clip;
+            source
+        };
+        for index in indices {
+            let item = &mut events.events[index];
+            let length = item.length();
+            let offset = duration
+                .checked_sub(item.source_start)
+                .and_then(|n| n.checked_sub(length))
+                .ok_or(Invalid("reversed event exceeds its source"))?;
+            if let Some(fade) = item.fade {
+                item.fade = fade
+                    .fit_to_corners(item.source_start, length)?
+                    .map(|fade| AudioEventFade::new(offset, fade.shape()))
+                    .transpose()?;
+            }
+            item.source_start = offset;
+            item.source = target;
+            if let Some((start, end)) = mirror {
+                item.start = start
+                    .checked_add(
+                        end.checked_sub(item.end)
+                            .ok_or(Invalid("invalid event reversal range"))?,
+                    )
+                    .ok_or(Invalid("event reversal position overflow"))?;
+                item.end = item
+                    .start
+                    .checked_add(length)
+                    .ok_or(Invalid("event reversal end overflow"))?;
+            }
+        }
+    }
+    if mirror.is_some() {
+        events.events.sort_unstable_by_key(|event| event.start);
+    }
+    audio_event_group::finish_candidate(project, original, edit, events)
 }

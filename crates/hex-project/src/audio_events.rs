@@ -11,6 +11,7 @@ mod processing;
 mod tests;
 
 pub(crate) use apply::apply;
+pub(crate) use processing::prepare_reverse;
 /// Ordinary event editor capacity. A full, ordered consolidation can
 /// retain multiple batches of independently faded sections.
 pub const MAX_AUDIO_EVENTS: usize = 1_024;
@@ -84,6 +85,15 @@ fn source_by_id<T>(sources: &[T], id: u64, key: impl Fn(&T) -> u64) -> Option<&T
 /// source-window one-shots have no such root and refuse these edits explicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioEventEdit {
+    /// Reverse each selected read in place, retaining its envelope and identity.
+    Reverse {
+        events: Vec<u64>,
+    },
+    /// Reverse the selected time, including gaps and partial events.
+    ReverseRange {
+        start: u64,
+        end: u64,
+    },
     SetGain {
         event: u64,
         gain: crate::ClipGain,

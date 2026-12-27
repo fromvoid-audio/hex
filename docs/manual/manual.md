@@ -1695,6 +1695,7 @@ click an event header to select it. use `command` to add or remove one event, `s
 | --- | --- |
 | select the whole event range | `command+a` |
 | split into events | `e` |
+| reverse each selected event in place, or mirror the selected time including gaps | `r` |
 | move the selected events earlier / later | `left` / `right` |
 | shorten / lengthen the selected event | `shift+left` / `shift+right` |
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |

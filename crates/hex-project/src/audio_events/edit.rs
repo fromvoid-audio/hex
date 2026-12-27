@@ -374,6 +374,8 @@ impl AudioEvents {
         match operation {
             AudioEventEdit::Place { .. }
             | AudioEventEdit::PlaceRange { .. }
+            | AudioEventEdit::Reverse { .. }
+            | AudioEventEdit::ReverseRange { .. }
             | AudioEventEdit::SetPitch { .. }
             | AudioEventEdit::SetWarpMode { .. }
             | AudioEventEdit::GroupRange { .. } => {

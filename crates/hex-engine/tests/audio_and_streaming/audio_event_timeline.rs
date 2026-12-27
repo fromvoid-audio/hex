@@ -470,3 +470,36 @@ fn finite_frame_placement_keeps_once_repeat_direction_and_processed_source_reads
         }
     }
 }
+
+#[test]
+fn reverse_objects_and_time_keep_trimmed_reads_and_gaps_distinct() {
+    let (mut editor, clip) = imported();
+    let command =
+        |operation| Command::from(hex_project::ClipCommand::EditAudioEvents { clip, operation });
+    for (start, end) in [(0, 9), (24, 30), (55, 68), (92, 100)] {
+        editor
+            .execute(command(AudioEventEdit::Delete { start, end }))
+            .unwrap();
+    }
+    let before = render(&editor, 100, 17);
+    let events = editor.project().clip(clip).unwrap().audio_events();
+    assert_eq!(events.events.len(), 3);
+    let reverse = AudioEventEdit::Reverse {
+        events: vec![events.events[2].id, events.events[0].id],
+    };
+    let mut expected = before.clone();
+    expected[9..24].reverse();
+    expected[68..92].reverse();
+    editor.execute(command(reverse.clone())).unwrap();
+    for block in [1, 7, 64, 100] {
+        assert_eq!(render(&editor, 100, block), expected);
+    }
+    editor.execute(command(reverse)).unwrap();
+    assert_eq!(render(&editor, 100, 13), before);
+    let mut range = before;
+    range[13..81].reverse();
+    editor
+        .execute(command(AudioEventEdit::ReverseRange { start: 13, end: 81 }))
+        .unwrap();
+    assert_eq!(render(&editor, 100, 5), range);
+}
