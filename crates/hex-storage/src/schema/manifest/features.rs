@@ -530,6 +530,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "full_note_snapshots",
+        crate::FULL_NOTE_SNAPSHOTS_SCHEMA_VERSION,
+        "older schema cannot save more than 24 notes per snapshot slot",
+        crate::schema::device_modulation::contains_full_note_snapshots,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 191 cannot carry full_note_snapshots",
+        },
+    ),
+    SchemaFeature::manifest(
         "groove_links",
         crate::GROOVE_LINKS_SCHEMA_VERSION,
         "older schema cannot save clip groove links",

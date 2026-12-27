@@ -1417,7 +1417,7 @@ moves one step with every note and then starts over.
 
 ![the note snapshots modulator.](devices/hex.modulator.note-snapshots.png){.device}
 
-give different keys their own sound. one slot stores up to 24 notes and shares up to eight controls across them.
+give different keys their own sound. one slot can store all 128 midi keys and shares up to eight controls across them.
 
 1. click a key, then move one or more controls that accept modulation. hex stores each change as an offset from the base sound. to use the computer keyboard, click **map notes** and hold a note while you move a control.
 2. use **−** and **+** to switch octaves. a mark on a key means it has a snapshot. click a marked key to adjust its offsets or **copy** them. select a different key and click **paste**. **clear** removes just the selected snapshot.

@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = GROOVE_LINKS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = FULL_NOTE_SNAPSHOTS_SCHEMA_VERSION;
+/// Only Note Snapshots with more than 24 keys require schema 191. Earlier
+/// projects keep their version 1 patches and need no extra key data.
+pub const FULL_NOTE_SNAPSHOTS_SCHEMA_VERSION: u32 = 191;
 /// Only live groove assignments require schema 190.
 pub const GROOVE_LINKS_SCHEMA_VERSION: u32 = 190;
 /// Only a nonempty groove pool requires schema 189.

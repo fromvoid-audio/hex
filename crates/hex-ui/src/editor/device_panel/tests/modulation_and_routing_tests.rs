@@ -1342,6 +1342,56 @@ fn snapshot_keyboard_fixture(
 }
 
 #[gpui::test]
+fn full_keyboard_shows_only_the_current_octave_and_edits_the_last_key(cx: &mut TestAppContext) {
+    use hex_devices::modulation::note_snapshots;
+    let (mut visual, editor, device, source, _) = snapshot_keyboard_fixture(cx);
+    let read = |view: &EditorView| {
+        let dev = view.state.as_ref().unwrap().project.device(device).unwrap();
+        note_snapshots::Settings::decode(&dev.modulation().sources()[0].state).unwrap()
+    };
+    let mut full = note_snapshots::Settings::default();
+    for pitch in 0u8..=127 {
+        full.set_offset(pitch, 0, (f32::from(pitch) - 64.) / 64.)
+            .unwrap();
+    }
+    editor.update(cx, |v, _| {
+        let dev = v.state.as_ref().unwrap().project.device(device).unwrap();
+        let mut sources = dev.modulation().sources().to_vec();
+        sources[0].state = full.encode().unwrap();
+        let modulation = hex_project::DeviceModulation::new(sources, vec![]).unwrap();
+        assert!(v.enqueue(Request::Edit(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation }.into()
+        )));
+    });
+    pump_until(&editor, cx, |view| read(view) == full);
+    visual.run_until_parked();
+    let key = |name: &str| format!("note snapshots-{}-{name}", source.value());
+    let chip = |pitch: u8| -> &'static str {
+        Box::leak(key(&format!("note-{pitch}-remove")).into_boxed_str())
+    };
+    let (middle, top) = (chip(60), chip(127));
+    assert!(visual.debug_bounds(middle).is_some());
+    assert!(visual.debug_bounds(top).is_none());
+    for _ in 0..5 {
+        click_modulator_control(&mut visual, key("octave-up"), true);
+    }
+    assert!(visual.debug_bounds(middle).is_none());
+    assert!(visual.debug_bounds(top).is_some());
+    click_modulator_control(&mut visual, key("key-127"), true);
+    click_modulator_control(&mut visual, key("clear-key"), true);
+    assert!(full.remove_note(127));
+    pump_until(&editor, cx, |view| read(view) == full);
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let recalled = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+        assert_eq!(
+            recalled.device(device).unwrap().modulation(),
+            project.device(device).unwrap().modulation()
+        );
+    });
+}
+
+#[gpui::test]
 fn note_snapshots_click_to_map_and_copy_two_offsets_between_octaves(cx: &mut TestAppContext) {
     use hex_devices::{modulation::note_snapshots, operator_state::parameter};
     use hex_lattice_contract::ParameterValue;

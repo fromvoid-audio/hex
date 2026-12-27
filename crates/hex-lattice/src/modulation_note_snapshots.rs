@@ -12,13 +12,15 @@ use crate::NativeInstrumentEvent;
 use hex_lattice_contract::DeviceContractError as Error;
 
 /// Maximum distinct MIDI pitches stored in one note-snapshot modulator.
-pub const MAX_NOTE_SNAPSHOT_NOTES: usize = 24;
+pub const MAX_NOTE_SNAPSHOT_NOTES: usize = 128;
+
+// Authored offsets range from -32767 to 32767, so zero remains a
+// distinct, mapped target. The table is built once on the control thread.
+const UNMAPPED: i16 = i16::MIN;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NoteSnapshotChannel {
-    pitches: [u8; MAX_NOTE_SNAPSHOT_NOTES],
     values: [i16; MAX_NOTE_SNAPSHOT_NOTES],
-    count: u8,
     glide_frames: u32,
     current: f32,
     start: f32,
@@ -33,22 +35,18 @@ impl NoteSnapshotChannel {
         if entries.len() > MAX_NOTE_SNAPSHOT_NOTES {
             return Err(Error::InvalidParameterValue);
         }
-        let mut pitches = [0u8; MAX_NOTE_SNAPSHOT_NOTES];
-        let mut values = [0i16; MAX_NOTE_SNAPSHOT_NOTES];
+        let mut values = [UNMAPPED; MAX_NOTE_SNAPSHOT_NOTES];
         for (index, &(pitch, value)) in entries.iter().enumerate() {
-            if pitch > 127 || value == i16::MIN {
+            if pitch > 127 || value == UNMAPPED {
                 return Err(Error::InvalidParameterValue);
             }
-            if index > 0 && pitches[index - 1] >= pitch {
+            if index > 0 && entries[index - 1].0 >= pitch {
                 return Err(Error::InvalidParameterValue);
             }
-            pitches[index] = pitch;
-            values[index] = value;
+            values[usize::from(pitch)] = value;
         }
         Ok(Self {
-            pitches,
             values,
-            count: entries.len() as u8,
             glide_frames,
             current: 0.0,
             start: 0.0,
@@ -60,9 +58,8 @@ impl NoteSnapshotChannel {
     }
 
     fn lookup(&self, pitch: u8) -> Option<f32> {
-        let active = &self.pitches[..usize::from(self.count)];
-        let index = active.binary_search(&pitch).ok()?;
-        Some(f32::from(self.values[index]) / f32::from(i16::MAX))
+        let value = *self.values.get(usize::from(pitch))?;
+        (value != UNMAPPED).then(|| f32::from(value) / f32::from(i16::MAX))
     }
 
     fn trigger(&mut self, pitch: u8) {
@@ -163,6 +160,39 @@ mod tests {
         NativeInstrumentEvent::NoteOff {
             frame_offset,
             occurrence_id,
+        }
+    }
+
+    #[test]
+    fn full_keyboard_recalls_every_pitch_and_glides_across_block_boundaries() {
+        let entries: Vec<_> = (0u8..=127)
+            .map(|p| (p, (i16::from(p) - 64) * 500))
+            .collect();
+        let play = |frames, glide| {
+            let mut channel = NoteSnapshotChannel::new(&entries, glide).unwrap();
+            let mut out = [0.0; 128];
+            for (pitches, samples) in entries.chunks(frames).zip(out.chunks_mut(frames)) {
+                let events: Vec<_> = pitches
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(pitch, _))| note_on(i, u64::from(pitch) + 1, pitch))
+                    .collect();
+                channel.render(&events, samples);
+            }
+            out
+        };
+        let instant = play(128, 0);
+        for &(pitch, value) in &entries {
+            assert_eq!(
+                instant[usize::from(pitch)],
+                f32::from(value) / f32::from(i16::MAX)
+            );
+        }
+        let gliding = play(128, 16);
+        assert_ne!(instant, gliding);
+        for chunk in [1, 7, 31, 64] {
+            assert_eq!(play(chunk, 0), instant);
+            assert_eq!(play(chunk, 16), gliding);
         }
     }
 
