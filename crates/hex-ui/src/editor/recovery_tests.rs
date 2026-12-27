@@ -1354,6 +1354,10 @@ fn restart_keeps_vst3_capture_open_until_worker_releases_the_output(cx: &mut gpu
         );
         view.recover_audio_at(120);
         assert!(view.audio_pub.pending_restart_request.is_some());
+        output.publication.close();
+        assert!(view.audio_output_closed());
+        assert!(!view.finish_audio_recovery_tick());
+        assert!(view.audio_pub.pending_restart_request.is_some());
         sender
             .send(EditorAudioEvent::OutputReleased {
                 project_generation: view.project_generation,
@@ -3456,7 +3460,7 @@ fn setup_degraded_device_recovery(
     (editor, track, device, old_guard, restarted)
 }
 
-fn finish_fresh_recovery_output(
+fn open_fresh_recovery_output(
     cx: &mut gpui::TestAppContext,
     editor: &gpui::Entity<EditorView>,
     restarted: &std::sync::mpsc::Receiver<(u64, u64)>,
@@ -3471,7 +3475,7 @@ fn finish_fresh_recovery_output(
         v.receive(restart);
         v.audio_pub.recovery.generation().expect("recovery active")
     });
-    let (mut fresh_guard, fresh_audio) = FixtureOutputGuard::open();
+    let (fresh_guard, fresh_audio) = FixtureOutputGuard::open();
     editor.update(cx, |v, _| {
         assert_eq!(v.audio_pub.pending_restart_request.take(), Some(request));
         v.audio = Some(fresh_audio);
@@ -3481,11 +3485,109 @@ fn finish_fresh_recovery_output(
         assert!(v.audio_pub.recovery.restored(recovery));
         let _ = v.finish_audio_recovery_tick();
     });
+    fresh_guard
+}
+
+fn finish_fresh_recovery_output(
+    cx: &mut gpui::TestAppContext,
+    editor: &gpui::Entity<EditorView>,
+    restarted: &std::sync::mpsc::Receiver<(u64, u64)>,
+    old_guard: FixtureOutputGuard,
+) -> FixtureOutputGuard {
+    let mut fresh_guard = open_fresh_recovery_output(cx, editor, restarted, old_guard);
     fresh_guard.render_block();
     editor.update(cx, |v, _| {
         assert!(v.finish_audio_recovery_tick());
     });
     fresh_guard
+}
+
+#[gpui::test]
+fn closed_replacement_releases_edits_save_and_restart(cx: &mut gpui::TestAppContext) {
+    let _output_serial = hex_audio::worker_fixture::serial_output();
+    let (editor, _, device, old_guard, restarted) = setup_degraded_device_recovery(cx);
+    let remove = || {
+        Request::Edit(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+    };
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(remove()));
+        assert!(view.audio_pub.recovery.deferred_edit.is_some());
+    });
+    let mut fresh = open_fresh_recovery_output(cx, &editor, &restarted, old_guard);
+    // The replacement closes after Opened but before its first cursor ACK.
+    fresh.output.as_mut().unwrap().publication.close();
+    let files = crate::test_temp::TestTempDir::new("closed-replacement");
+    let path = files.join("project.hex");
+    let preferences = files.join("audio-device.json");
+    editor.update(cx, |view, cx| {
+        assert!(view.audio_output_closed());
+        assert!(
+            view.finish_audio_recovery_tick(),
+            "still waiting on a closed output"
+        );
+        assert!(view.audio_pub.recovery.generation().is_none());
+        assert!(view.audio_pub.recovery.deferred_edit.is_none());
+        assert!(view.audio_pub.pending_seek_ticket.is_none());
+        assert!(view.audio.is_none());
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .is_some()
+        );
+
+        assert!(view.enqueue(remove()), "{:?}", view.error);
+        let removed = next_service_event(&view.service);
+        view.receive(removed);
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .is_none()
+        );
+        assert!(view.submit_project_save(Request::SaveNew(path.clone())));
+        let saved = next_service_event(&view.service);
+        assert!(saved.save_complete);
+        view.receive(saved);
+        assert_eq!(
+            hex_storage::load(&path).unwrap(),
+            *view.state.as_ref().unwrap().project
+        );
+
+        let settings = &mut view.settings.audio_device;
+        settings.path = Some(preferences.clone());
+        settings.loading = false;
+        settings.preferences.buffer_size_frames = Some(128);
+        settings.draft = settings.preferences.clone();
+        settings.draft.buffer_size_frames = Some(256);
+        assert!(settings.can_apply());
+        view.apply_audio_device_settings(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        hex_preferences::load_audio_device_preferences(&preferences)
+            .unwrap()
+            .buffer_size_frames,
+        Some(256)
+    );
+    editor.read_with(cx, |view, _| {
+        let retry = view
+            .audio_pub
+            .pending_restart_request
+            .expect("retry admitted");
+        assert_eq!(
+            restarted
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            retry
+        );
+    });
 }
 
 #[gpui::test]
