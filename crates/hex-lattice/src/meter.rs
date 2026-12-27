@@ -82,12 +82,46 @@ pub struct DeviceMeter {
     reduction: [AtomicU32; 2],
     multiband: [AtomicU64; 3],
     stereo_sweep: AtomicU64,
+    wave_bank: [AtomicU64; 4],
     clipped: AtomicU32,
     post_input_peak: AtomicU32,
     render_work: RenderWorkMeter,
     instrument_work: RenderWorkMeter,
 }
 impl DeviceMeter {
+    /// One audio writer. Each word carries four stereo pairs at seven-bit
+    /// resolution and the same nonzero frame tag. A reader racing a publish
+    /// can skip a torn frame without retrying or blocking the audio writer.
+    pub fn observe_wave_bank(&self, levels: Option<[f32; 32]>) {
+        let Some(levels) = levels else {
+            for word in &self.wave_bank {
+                word.store(0, Relaxed);
+            }
+            return;
+        };
+        let tag = ((self.wave_bank[0].load(Relaxed) >> 56) % 255 + 1) << 56;
+        for (word, group) in self.wave_bank.iter().zip(levels.chunks_exact(8)) {
+            let mut packed = tag;
+            for (i, &value) in group.iter().enumerate() {
+                let level = (value.clamp(0., 1.) * 127.).round() as u64;
+                packed |= level << (7 * i);
+            }
+            word.store(packed, Relaxed);
+        }
+    }
+
+    /// Retain the latest committed low-to-high stereo band gains across reads.
+    pub fn wave_bank(&self) -> Option<[f32; 32]> {
+        let words = self.wave_bank.each_ref().map(|w| w.load(Relaxed));
+        let tag = words[0] >> 56;
+        if tag == 0 || words.iter().any(|w| w >> 56 != tag) {
+            return None;
+        }
+        Some(std::array::from_fn(|i| {
+            ((words[i / 8] >> (7 * (i % 8))) & 127) as f32 / 127.
+        }))
+    }
+
     /// Last committed stereo center frequency (or comb spacing for zero notches).
     /// Both channels and the notch count travel together, even across a mode change.
     /// Two 28-bit, 1/256 Hz fields cover frequencies up to 1 MHz.
@@ -238,6 +272,7 @@ impl DeviceMeter {
             reduction: _,
             multiband: _,
             stereo_sweep: _,
+            wave_bank: _,
             clipped: _,
             post_input_peak: _,
             render_work: _,
@@ -419,6 +454,27 @@ impl DeviceMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wave_bank_keeps_all_stereo_pairs_rejects_torn_frames_and_wraps() {
+        let meter = DeviceMeter::default();
+        assert_eq!(meter.wave_bank(), None);
+        let levels = std::array::from_fn(|i| i as f32 / 31.);
+        for _ in 0..256 {
+            meter.observe_wave_bank(Some(levels));
+        }
+        let current = meter.wave_bank().unwrap();
+        assert_eq!(meter.wave_bank(), Some(current));
+        for (read, written) in current.into_iter().zip(levels) {
+            assert!((read - written).abs() <= 0.5 / 127.);
+        }
+        let old = meter.wave_bank[2].load(Relaxed);
+        meter.observe_wave_bank(Some([0.; 32]));
+        assert_eq!(meter.wave_bank(), Some([0.; 32]));
+        meter.wave_bank[2].store(old, Relaxed);
+        assert!(meter.wave_bank().is_none());
+        meter.observe_wave_bank(None);
+        assert!(meter.wave_bank().is_none());
+    }
     #[test]
     fn multiband_peaks_keep_each_gain_paired_with_its_own_detector_sample() {
         let meter = DeviceMeter::default();

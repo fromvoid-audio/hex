@@ -2,6 +2,12 @@ use super::*;
 use hex_project::{Command, Created};
 
 fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
+    fixture_with_state(hex_devices::eq::test_support::banded_state())
+}
+
+fn fixture_with_state(
+    state: hex_lattice_contract::NativeDeviceState,
+) -> (Session, DeviceId, Arc<PreparedRevision>) {
     let mut session = Session::new(48_000, 32, 0).unwrap();
     let (Created::Track(track), _) = session
         .command_prepared_revision(
@@ -14,7 +20,6 @@ fn fixture() -> (Session, DeviceId, Arc<PreparedRevision>) {
     else {
         panic!()
     };
-    let state = hex_devices::eq::test_support::banded_state();
     let (Created::Device(device), prepared) = session
         .command_prepared_revision(
             Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -579,4 +584,58 @@ fn actual_harmonic_stroke_is_one_history_edit_and_hidden_partials_survive_reopen
             .value,
         ParameterValue::Float(0.5)
     );
+}
+
+#[test]
+fn wave_bank_rhythm_and_oscillator_routes_survive_a_project_round_trip() {
+    let state = hex_engine::default_native_device_state(hex_devices::wave_bank::TYPE_ID).unwrap();
+    let (mut session, device, prepared) = fixture_with_state(state);
+    let original = session.project().clone();
+    let edits = [
+        (2, 7.),
+        (3, 3.),
+        (9, -74.),
+        (14, 150.),
+        (15, 6500.),
+        (25, 2.),
+        (33, 3.),
+        (41, 1.),
+        (44, 4.),
+        (48, 1.),
+    ];
+    let params =
+        edits.map(|(id, value)| (ParameterId::from_static(id), ParameterValue::Float(value)));
+    let snapshot = DeviceParameterSnapshot::new(&params).unwrap();
+    session
+        .commit_device_snapshot(device, &snapshot, Some(&prepared))
+        .unwrap();
+    let reopened = hex_storage::decode(&hex_storage::encode(session.project()).unwrap()).unwrap();
+    assert_eq!(&reopened, session.project());
+    assert!(session.undo());
+    assert_eq!(session.project(), &original);
+    assert!(session.redo());
+    assert_eq!(session.project(), &reopened);
+    let view = hex_engine::native_device_view_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        reopened.device(device).unwrap().state(),
+    )
+    .unwrap();
+    assert_eq!(view.parameters.len(), 48);
+    for p in &view.parameters {
+        assert!(hex_engine::project_device_modulation_target_supported(
+            &reopened,
+            device,
+            p.descriptor.id
+        ));
+    }
+    for (id, value) in params {
+        assert_eq!(
+            view.parameters
+                .iter()
+                .find(|p| p.descriptor.id == id)
+                .unwrap()
+                .value,
+            value
+        );
+    }
 }

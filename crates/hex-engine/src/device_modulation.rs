@@ -380,6 +380,7 @@ fn source_provider_mapping_supported(state: &NativeDeviceState, parameter: Param
                     | hex_devices::external_audio_effect::parameter::DRY_WET
             )
         || id == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID
+        || id == hex_devices::wave_bank::TYPE_ID
         || id == hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID
         || id == hex_devices::utility::UTILITY_TYPE_ID
             && hex_devices::utility::UtilityDefinition::supports_source_matrix_modulation(

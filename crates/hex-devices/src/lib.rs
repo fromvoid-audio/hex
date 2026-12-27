@@ -100,7 +100,7 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = [
     &utility::UTILITY_DEFINITION,
     &eq::EQ_DEFINITION,
     &eq_three::EQ_THREE_DEFINITION,
@@ -113,6 +113,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = 
     &clipper::DEFINITION,
     &drum_bus::DEFINITION,
     &transient_shaper::DEFINITION,
+    &wave_bank::DEFINITION,
     &auto_pan::AUTO_PAN_DEFINITION,
     &chorus::CHORUS_DEFINITION,
     &phaser_flanger::PHASER_FLANGER_DEFINITION,
@@ -757,6 +758,7 @@ mod tests {
             eq_three::EQ_THREE_TYPE_ID,
             drum_bus::TYPE_ID,
             transient_shaper::TYPE_ID,
+            wave_bank::TYPE_ID,
             phaser_flanger::PHASER_FLANGER_TYPE_ID,
             redux::REDUX_TYPE_ID,
             erosion::EROSION_TYPE_ID,

@@ -4,6 +4,15 @@ use hex_lattice::{EMPTY_DEVICE_RESOURCES, PreparedNativeProcessor};
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
 use std::{hint::black_box, time::Instant};
 
+struct PositionRamp([ParameterId; 1]);
+impl hex_lattice::NativeParameterAutomation for PositionRamp {
+    fn parameter_ids(&self) -> &[ParameterId] {
+        &self.0
+    }
+    fn value_at(&self, _: ParameterId, offset: usize) -> Option<ParameterValue> {
+        Some(ParameterValue::Float(offset as f32 * 100. / 256.))
+    }
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let input: [[f32; 2]; 256] = std::array::from_fn(|i| {
         [
@@ -11,10 +20,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (i as f32 * 0.04).cos() * 0.41,
         ]
     });
-    for (name, edits) in [
-        ("dry", &[(24, 0.)][..]),
-        ("default", &[]),
-        ("three routes", &[(25, 1.), (33, 2.), (41, 3.), (23, 1.)]),
+    let ramp = PositionRamp([ParameterId::from_static(6)]);
+    for (name, edits, automated) in [
+        ("dry", &[(24, 0.)][..], false),
+        ("default", &[], false),
+        (
+            "three routes",
+            &[(25, 1.), (33, 2.), (41, 3.), (23, 1.)],
+            false,
+        ),
+        ("position ramp", &[], true),
     ] {
         let mut state = DEFINITION.default_state()?;
         for &(id, value) in edits {
@@ -24,11 +39,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ParameterValue::Float(value),
             )?;
         }
-        let prepared = PreparedWaveBank::prepare_owned(&state, 48000, &[])?;
+        let prepared =
+            PreparedWaveBank::prepare_owned(&state, 48000, if automated { &ramp.0 } else { &[] })?;
         let mut runtime = prepared.create_runtime();
+        let meter = hex_lattice::DeviceMeter::default();
         let mut run = || {
             let mut out = input;
-            runtime.process_block(black_box(&mut out), &EMPTY_DEVICE_RESOURCES);
+            if automated {
+                runtime
+                    .process_block_with_automation(
+                        black_box(&mut out),
+                        None,
+                        &ramp,
+                        &EMPTY_DEVICE_RESOURCES,
+                    )
+                    .expect("valid ramp");
+            } else {
+                runtime.process_block(black_box(&mut out), &EMPTY_DEVICE_RESOURCES);
+            }
+            runtime.publish_meters(Some(black_box(&meter)));
             black_box(out)
         };
         for _ in 0..100 {

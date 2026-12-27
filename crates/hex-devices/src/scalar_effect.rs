@@ -44,6 +44,10 @@ pub trait PrepareScalars<const N: usize>:
     const SMOOTHING: ParameterSmoothing = ParameterSmoothing::DeviceManaged;
     const ZERO_LATENCY_SOURCE_EFFECT: bool = false;
 
+    fn semantics_for(_descriptor: ParameterDescriptor) -> ParameterSemantics {
+        scalar_semantics(Self::SMOOTHING)
+    }
+
     fn prepare_with_automation(
         values: [f32; N],
         rate: u32,
@@ -247,8 +251,7 @@ impl<P: PrepareScalars<N>, const N: usize> NativeDeviceMetadata for ScalarEffect
         id: ParameterId,
     ) -> Result<Option<ParameterSemantics>, Error> {
         Self::decode(state)?;
-        Self::index(id)?;
-        Ok(Some(scalar_semantics(P::SMOOTHING)))
+        Ok(Some(P::semantics_for(P::PARAMETERS[Self::index(id)?])))
     }
 
     fn default_state(&self) -> Result<NativeDeviceState, Error> {
