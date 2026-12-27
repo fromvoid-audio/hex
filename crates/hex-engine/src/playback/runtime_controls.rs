@@ -513,6 +513,13 @@ impl Playback {
                 .is_some_and(|runtime| !runtime.is_linear_arrangement_export())
     }
 
+    /// Update the monitor mix independently of the transport toggle and project.
+    pub fn set_metronome_settings(&mut self, settings: MetronomeSettings) {
+        if let Some(metronome) = self.metronome.as_mut() {
+            metronome.set_settings(settings);
+        }
+    }
+
     /// Last admitted transient click state, independent of project history.
     pub fn metronome_enabled(&self) -> bool {
         self.metronome

@@ -193,6 +193,12 @@ fn supported_rates_and_dense_fractional_meter_markers_terminate() {
         metronome.mix(&timing, &meter, 0, None, &mut output);
         assert_eq!(output[0], [0.16; 2]);
         assert!(output.iter().flatten().all(|sample| sample.is_finite()));
+        metronome.set_settings(MetronomeSettings::new(MetronomeSound::KickHat, 200));
+        metronome.reset();
+        output.fill([0.0; 2]);
+        metronome.mix(&timing, &meter, 0, None, &mut output);
+        assert_eq!(output[0], [0.36; 2]);
+        assert!(output.iter().flatten().all(|sample| sample.abs() <= 0.36));
     }
     assert!(Metronome::prepare(0, 0).is_err());
     assert!(Metronome::prepare(192_001, 0).is_err());
@@ -222,6 +228,7 @@ fn prepared_toggle_cannot_survive_demotion_to_legacy_or_linear_export() {
     let mut runtime = SessionPlayback::new_linear_arrangement_export(source).unwrap();
     runtime.apply(SessionPlaybackCommand::Play).unwrap();
     let mut export = Playback::from_arrangement_preroll(runtime).unwrap();
+    export.set_metronome_settings(MetronomeSettings::new(MetronomeSound::KickHat, 200));
     export.inherit_transport(&old).unwrap();
     assert!(!export.metronome_enabled());
     assert_eq!(
@@ -304,6 +311,98 @@ fn fractional_beat_clicks_stay_clock_locked_through_delayed_loop_wraps() {
                         .iter()
                         .all(|s| *s == [0.0; 2])
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn live_volume_slews_and_sound_switches_on_the_next_pulse_across_handoff() {
+    let source = revision(None);
+    let mut reference = playing(Arc::clone(&source));
+    let drums = MetronomeSettings::new(MetronomeSound::KickHat, 100);
+    reference.set_metronome_settings(drums);
+    let expected = render_partitioned(&mut reference, 4_001, 128);
+    let mut first = playing(Arc::clone(&source));
+    first.set_metronome_settings(drums);
+    render_partitioned(&mut first, 100, 64);
+    first.set_metronome_settings(MetronomeSettings::new(MetronomeSound::Click, 0));
+    let mut next = Playback::from_prepared(source);
+    next.try_inherit_runtime_from(&mut first).unwrap();
+    let fade = render_partitioned(&mut next, 200, 17);
+    assert!((fade[0][0] - expected[100][0] * 0.975).abs() < 1e-6);
+    assert!(fade[41..].iter().all(|f| *f == [0.0; 2]));
+    next.set_metronome_settings(MetronomeSettings::new(MetronomeSound::Click, u8::MAX));
+    let rest = render_partitioned(&mut next, 3_701, 23);
+    assert_eq!(rest[2_000 - 300], [0.0; 2]);
+    assert_eq!(rest[4_000 - 300], [0.24; 2]);
+}
+
+#[test]
+fn sound_and_level_follow_meter_and_tempo_through_main_delay() {
+    use MetronomeSound::{Click, KickHat, Wood};
+    let timing = PreparedTempoMap::prepare(
+        TempoMap::new(
+            8_000,
+            vec![
+                TempoPoint::new(BeatTime::ZERO, Tempo::DEFAULT),
+                TempoPoint::new(beat(2, 1), Tempo::new(60_000_000).unwrap()),
+            ],
+        )
+        .unwrap(),
+        8_000,
+    )
+    .unwrap();
+    let meter = MeterMap::new(vec![
+        MeterPoint::new(BeatTime::ZERO, Meter::COMMON_TIME),
+        MeterPoint::new(beat(3, 2), Meter::new(3, 8).unwrap()),
+    ])
+    .unwrap();
+    const DELAY: usize = 37;
+    let render = |sound, percent, block| {
+        let mut click = Metronome::prepare(8_000, DELAY as u32).unwrap();
+        click.set_settings(MetronomeSettings::new(sound, percent));
+        click.set_enabled(true);
+        let mut output = vec![[0.0; 2]; 17_000];
+        for (index, chunk) in output.chunks_mut(block).enumerate() {
+            click.mix(&timing, &meter, (index * block) as u64, None, chunk);
+        }
+        assert!(output[..DELAY].iter().all(|f| *f == [0.0; 2]));
+        output.split_off(DELAY)
+    };
+    let wood = render(Wood, 100, 128);
+    let click = render(Click, 100, 128);
+    let drums = render(KickHat, 100, 128);
+    assert_ne!(&click[..32], &wood[..32]);
+    assert!(click[..64].iter().any(|f| f[0] != 0.0));
+    assert!(click[80..4_000].iter().all(|f| *f == [0.0; 2]));
+    // At 120 bpm, quarter beats become eighths at frame 6000. At frame
+    // 8000 the tempo halves. Each hat must divide its local meter beat.
+    for frame in [0, 4_000, 6_000, 8_000, 12_000, 16_000] {
+        assert!(
+            drums[frame + 320..frame + 480]
+                .iter()
+                .any(|f| f[0].abs() > 0.01)
+        );
+    }
+    assert_eq!(
+        drums[5_000], [0.0; 2],
+        "no subdivision before the meter marker"
+    );
+    for frame in [2_000, 7_000, 10_000, 14_000] {
+        assert!(drums[frame - 1] == [0.0; 2] && drums[frame] != [0.0; 2]);
+        assert!(drums[frame + 640] == [0.0; 2]);
+        assert_eq!(wood[frame], [0.0; 2]);
+        assert_eq!(click[frame], [0.0; 2]);
+    }
+    assert!(drums[0][0].abs() > drums[4_000][0].abs());
+    for (sound, expected) in [(Wood, wood), (Click, click), (KickHat, drums)] {
+        assert_eq!(render(sound, 100, 17_000), expected);
+        for percent in [0, 50, 200] {
+            let actual = render(sound, percent, 63);
+            for (frame, original) in actual.iter().zip(&expected) {
+                assert_eq!(*frame, [original[0] * (f32::from(percent) / 100.0); 2]);
+                assert!(frame[0].abs() <= 0.4);
             }
         }
     }

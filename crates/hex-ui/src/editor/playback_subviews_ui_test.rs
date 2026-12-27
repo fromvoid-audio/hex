@@ -2790,49 +2790,55 @@ fn non_overlay_nested_cache_gesture_keeps_sibling_playback_overlay_isolated(
     );
 }
 
-#[gpui::test]
-fn metronome_toolbar_icon_blinks_on_beats_when_enabled_without_rerendering_editor(
-    cx: &mut TestAppContext,
-) {
-    let project = Project::new(48_000).unwrap();
-    let _output_serial = hex_audio::worker_fixture::serial_output();
+struct MetronomeOutput {
+    backend: hex_audio::worker_fixture::HeadlessBackend,
+    _output: hex_audio::WorkerPreparedOutput,
+}
+
+impl Drop for MetronomeOutput {
+    fn drop(&mut self) {
+        self.backend.close();
+    }
+}
+
+fn attach_metronome_output(
+    editor: &Entity<EditorView>,
+    visual: &mut VisualTestContext,
+) -> MetronomeOutput {
     let (mut output, backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
-    struct CloseBackendOnDrop {
-        backend: Option<hex_audio::worker_fixture::HeadlessBackend>,
-        output: Option<hex_audio::WorkerPreparedOutput>,
-    }
-    impl Drop for CloseBackendOnDrop {
-        fn drop(&mut self) {
-            if let Some(mut backend) = self.backend.take() {
-                backend.close();
-            }
-            drop(self.output.take());
-        }
-    }
     let client = output.take_client().unwrap();
-    let _audio_guard = CloseBackendOnDrop {
-        backend: Some(backend),
-        output: Some(output),
+    let guard = MetronomeOutput {
+        backend,
+        _output: output,
     };
-
-    let (handle, editor) = open_hosted_editor_window(cx, project);
-    let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1360.0), px(640.0)));
-    visual.run_until_parked();
-
-    let start = Instant::now();
-    editor.update(&mut visual, |view, cx| {
+    editor.update(visual, |view, cx| {
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
-            label: "metronome blink fixture".into(),
+            label: "metronome fixture".into(),
             spectrum_error: None,
             mode: hex_session::DocumentAudioMode::Resident,
         });
         cx.notify();
     });
     visual.run_until_parked();
+    guard
+}
+
+#[gpui::test]
+fn metronome_toolbar_icon_blinks_on_beats_when_enabled_without_rerendering_editor(
+    cx: &mut TestAppContext,
+) {
+    let project = Project::new(48_000).unwrap();
+    let _output_serial = hex_audio::worker_fixture::serial_output();
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1360.0), px(640.0)));
+    visual.run_until_parked();
+
+    let start = Instant::now();
+    let _audio_guard = attach_metronome_output(&editor, &mut visual);
 
     // Resting off state: left rect filled, right rect outline, 18x18 control bounds.
     let button = visual
@@ -3114,4 +3120,72 @@ fn automation_drag_reuses_other_tracks_during_playback_updates(cx: &mut TestAppC
         );
     }
     visual.simulate_mouse_up(at, MouseButton::Left, mods);
+}
+
+#[gpui::test]
+fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut TestAppContext) {
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (handle, editor) = open_hosted_editor_window(cx, Project::new(48_000).unwrap());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1360.0), px(640.0)));
+    visual.run_until_parked();
+    let _audio_guard = attach_metronome_output(&editor, &mut visual);
+    let button = visual.debug_bounds("toggle metronome").unwrap().center();
+    let open = |visual: &mut VisualTestContext| {
+        visual.simulate_mouse_down(button, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(button, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("context-menu-panel").is_some());
+    };
+    open(&mut visual);
+    assert!(visual.debug_bounds("context-menu-current-0").is_some());
+    let slider = visual.debug_bounds("metronome-volume-slider").unwrap();
+    let fill = |visual: &mut VisualTestContext| {
+        visual
+            .debug_bounds("metronome-volume-bar-fill")
+            .unwrap()
+            .size
+            .width
+    };
+    assert!((fill(&mut visual) - slider.size.width / 2.0).abs() <= px(1.0));
+    let end = slider.center() + point(px(0.0), px(30.0));
+    visual.simulate_mouse_down(slider.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.audio_status()
+                .unwrap()
+                .metronome_settings()
+                .volume_percent()
+                < 100
+        );
+    });
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let quieter = fill(&mut visual);
+    assert!(quieter < slider.size.width / 2.0);
+    visual.simulate_click(point(px(800.0), px(400.0)), Modifiers::default());
+    assert!(visual.debug_bounds("context-menu-panel").is_none());
+    open(&mut visual);
+    assert_eq!(fill(&mut visual), quieter);
+    visual.simulate_keystrokes("down down enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("context-menu-panel").is_none());
+    open(&mut visual);
+    assert!(visual.debug_bounds("context-menu-current-2").is_some());
+    assert_eq!(fill(&mut visual), quieter);
+    visual.simulate_keystrokes("escape");
+    assert!(visual.debug_bounds("context-menu-panel").is_none());
+    editor.read_with(&visual, |view, _| {
+        let settings = view.audio_status().unwrap().metronome_settings();
+        assert_eq!(
+            settings.sound,
+            hex_engine::playback::MetronomeSound::KickHat
+        );
+        assert!(settings.volume_percent() < 100);
+        assert!(!view.metronome_pending());
+        assert!(!view.metronome_enabled());
+        assert!(!view.state().unwrap().unsaved);
+    });
 }

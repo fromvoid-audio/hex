@@ -28,7 +28,7 @@ pub(in crate::editor) struct MetronomeVisualState {
 ///
 /// Matches `hex_engine::playback::metronome`'s click clock: denominator beats
 /// start at each meter marker (`ordinal = 0`, left filled) and alternate on
-/// every subsequent pulse while the metronome is enabled and playback is
+/// every subsequent beat, ignoring offbeat hats, while playback is
 /// running. Resets to [`MetronomeBeatPhase::Left`] when disabled or stopped.
 pub(in crate::editor) fn metronome_beat_phase(
     enabled: bool,
@@ -151,6 +151,7 @@ impl Render for MetronomeView {
         let right_filled = !left_filled;
         let icon_color = self.state.icon_color;
         let editor = self.editor.clone();
+        let menu_editor = self.editor.clone();
         let button = hex_widgets::action_surface(self.state.action_style)
             .id("toggle metronome")
             .debug_selector(|| "toggle metronome".into())
@@ -162,11 +163,22 @@ impl Render for MetronomeView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
-                    description: shortcut!("toggle metronome · ", cmd, "+k / §").into(),
+                    description: shortcut!(
+                        "toggle metronome · ",
+                        cmd,
+                        "+k / § · right-click for volume and sound"
+                    )
+                    .into(),
                 })
                 .into()
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                let _ = menu_editor.update(cx, |view, cx| {
+                    view.open_metronome_menu(event.position, window, cx);
+                });
+            })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 let _ = editor.update(cx, |view, cx| {

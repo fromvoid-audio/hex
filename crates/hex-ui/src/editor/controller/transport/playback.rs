@@ -211,10 +211,21 @@ impl EditorView {
         }
     }
 
+    /// Publish immediately on edit and restore the same preferences after
+    /// output recovery, even when the metronome is currently off.
+    pub(in crate::editor) fn sync_metronome_settings(&self) {
+        if let Some(status) = self.audio_status()
+            && status.metronome_settings() != self.audio_pub.metronome_settings
+        {
+            status.set_metronome_settings(self.audio_pub.metronome_settings);
+        }
+    }
+
     /// Re-apply the user's explicit metronome toggle if a fresh runtime
     /// replacement, priority stop, or output recovery brought the audio output
     /// up with a different metronome state.
     pub(in crate::editor) fn tick_desired_metronome(&mut self) -> bool {
+        self.sync_metronome_settings();
         let Some(desired) = self.audio_pub.desired_metronome else {
             return false;
         };

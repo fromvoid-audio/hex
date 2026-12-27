@@ -1,5 +1,7 @@
 //! Atomic status mirror published by the prepared callback for control readers.
 use super::*;
+use hex_engine::playback::{MetronomeSettings, MetronomeSound};
+use std::sync::atomic::AtomicU16;
 
 mod output_overloads;
 
@@ -29,6 +31,7 @@ pub struct Status {
 
     // --- Control-written atomics (isolated on their own 128-byte cache lines) ---
     pub(super) _pad_control: CacheLinePad,
+    metronome_settings: AtomicU16,
     pub(super) diagnostics_flags: AtomicU32,
     pub(super) pending_stop_marker: AtomicU64,
     pub(super) audition_stop_marker: AtomicU64,
@@ -160,7 +163,34 @@ impl Default for Status {
     }
 }
 
+fn pack_metronome(settings: MetronomeSettings) -> u16 {
+    let sound = match settings.sound {
+        MetronomeSound::Wood => 0,
+        MetronomeSound::Click => 1,
+        MetronomeSound::KickHat => 2,
+    };
+    u16::from_le_bytes([settings.volume_percent(), sound])
+}
+
 impl Status {
+    /// Output-wide monitor preferences, independent of graph and transport
+    /// ownership. One atomic word coalesces slider changes without queueing
+    /// commands. No other data is published with it.
+    pub fn set_metronome_settings(&self, settings: MetronomeSettings) {
+        self.metronome_settings
+            .store(pack_metronome(settings), Relaxed);
+    }
+
+    pub fn metronome_settings(&self) -> MetronomeSettings {
+        let [volume, sound] = self.metronome_settings.load(Relaxed).to_le_bytes();
+        let sound = match sound {
+            1 => MetronomeSound::Click,
+            2 => MetronomeSound::KickHat,
+            _ => MetronomeSound::Wood,
+        };
+        MetronomeSettings::new(sound, volume)
+    }
+
     /// Publish the optional audible bridge under the same queue prefix as
     /// the priority Stop. The marker still uses the full ticket range.
     pub(super) fn request_priority_stop(&self, ticket: u64, audition: bool) {
@@ -349,6 +379,7 @@ impl Status {
     }
     pub(super) fn with_route_slots(route_slots: Box<[AtomicRouteSlot]>) -> Self {
         Self {
+            metronome_settings: AtomicU16::new(pack_metronome(MetronomeSettings::default())),
             sampler_edit: Default::default(),
             sampler_keyboard: Default::default(),
             keyboard_activation: Arc::default(),
