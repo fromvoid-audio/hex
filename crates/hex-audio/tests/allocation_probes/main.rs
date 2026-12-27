@@ -76,3 +76,4 @@ mod track_tag_allocations;
 mod vector_fine_delivery;
 mod vector_global_allocations;
 mod warp_preview_metadata_cost;
+mod wave_bank;
