@@ -91,6 +91,10 @@ impl EditorView {
             items.extend(self.scene_recall_values_item(scene, position));
             let launch = hex_project::ConsolePadAction::LaunchScene(scene.id());
             items.extend(self.console_pad_items(launch));
+            items.push(self.scene_metronome_item(
+                hex_session::service::MetronomeScene::Console(scene.id()),
+                revision,
+            ));
         }
         let previous_focus = self
             .interaction

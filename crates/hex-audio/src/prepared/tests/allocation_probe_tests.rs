@@ -1207,3 +1207,75 @@ fn live_clip_fade_edits_bridge_the_audible_gain_without_allocations() {
     callback.begin_block();
     control.reclaim();
 }
+
+#[test]
+fn scene_metronome_follows_the_audible_loop_and_retires_off_callback() {
+    use hex_engine::playback::{MetronomeLoop, MetronomeSettings, MetronomeSound};
+    let project = hex_project::Project::new(8_000).unwrap();
+    let scene = |level| {
+        let mut frames = vec![[0.; 2]; 4000];
+        frames[..4].fill([level, -level]);
+        MetronomeLoop::new(
+            hex_engine::Audio::new(8_000, frames).unwrap(),
+            project.tempo_map(),
+            hex_project::BeatTime::ZERO,
+            hex_project::BeatTime::from_raw(1 << 32),
+        )
+        .unwrap()
+    };
+    let (mut control, mut callback) = channel(8_000).unwrap();
+    control.publish(metronome_graph()).unwrap();
+    let storage = callback
+        .scene_metronome
+        .constructor_channel_storage()
+        .unwrap();
+    assert_eq!(
+        Some(storage.data_bytes),
+        scene_metronome::constructor_storage_quote()
+    );
+    assert_eq!((storage.shared_groups, storage.shared_handles), (2, 4));
+    control.scene_metronome.install(scene(0.1)).unwrap();
+    assert!(control.scene_metronome.install(scene(0.02)).is_err());
+    let custom = MetronomeSettings::new(MetronomeSound::Custom, 50);
+    control.status.set_metronome_settings(custom);
+    control
+        .action_with_ticket(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut output = [[0.; 2]; 4051];
+    let stats = allocation_counter::measure(|| {
+        callback.begin_block();
+        for block in output.chunks_mut(127) {
+            callback.render(block).unwrap();
+        }
+    });
+    assert_eq!((stats.count_total, stats.count_current), (0, 0));
+    assert_eq!(output[0], [0.05, -0.05]);
+    assert_eq!(output[50], [0.; 2]);
+    assert_eq!(output[4000], output[0]);
+    assert_eq!(output[4050], output[0]);
+    control.scene_metronome.install(scene(0.06)).unwrap();
+    let stats = allocation_counter::measure(|| {
+        callback.begin_block();
+        callback.render(&mut output[..1]).unwrap();
+    });
+    assert_eq!((stats.count_total, stats.count_current), (0, 0));
+    assert_eq!(output[0], [0.03, -0.03]);
+    control.reclaim();
+    control.stop();
+    callback.begin_block();
+    callback.render(&mut output[..256]).unwrap();
+    callback.begin_block();
+    callback.render(&mut output[..256]).unwrap();
+    assert_eq!(&output[..256], &[[0.; 2]; 256]);
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::default());
+    control.command(PlaybackCommand::Play).unwrap();
+    callback.begin_block();
+    callback.render(&mut output[..128]).unwrap();
+    assert_eq!(output[0], [0.16; 2]);
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}

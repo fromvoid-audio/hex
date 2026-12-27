@@ -205,6 +205,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::SaveLibraryItem { .. }
         | Request::CollectBouncedSamples { .. }
         | Request::PreviewArrangementRange { .. }
+        | Request::RenderMetronomeScene { .. }
         | Request::ExportRange { .. } => false,
     }
 }

@@ -19,7 +19,19 @@ impl EditorView {
             self.dismiss_context_menu(window, cx);
         }
         match action {
+            EditorContextAction::SetSceneMetronome {
+                generation,
+                revision,
+                source,
+            } => {
+                self.set_scene_metronome(generation, revision, source);
+                cx.notify();
+            }
             EditorContextAction::Metronome { sound, .. } => {
+                if self.audio_pub.scene_metronome.pending() {
+                    self.audio_pub.scene_metronome.cancel();
+                    self.status = "metronome capture cancelled".into();
+                }
                 self.audio_pub.metronome_settings.sound = sound;
                 self.sync_metronome_settings();
             }
@@ -658,6 +670,17 @@ impl EditorView {
                 EditorContextAction::Tags(action) => action.stale(self),
                 EditorContextAction::Automation(action) => self.automation_action_stale(action),
                 EditorContextAction::ClipAlias(target) => !self.clip_alias_menu_current(target),
+                EditorContextAction::SetSceneMetronome {
+                    generation,
+                    revision,
+                    ..
+                } => {
+                    self.project_generation != *generation
+                        || self
+                            .state
+                            .as_ref()
+                            .is_none_or(|state| state.revision != *revision)
+                }
                 EditorContextAction::Section(action) => self.section_menu_stale(action),
                 EditorContextAction::LoadFirstSampler(target) => {
                     !self.first_sampler_target_current(target)
@@ -970,6 +993,11 @@ impl EditorView {
 
 pub(super) fn context_item_enabled(item: &MenuItem<EditorContextAction>) -> bool {
     match &item.action {
+        EditorContextAction::Metronome {
+            sound: hex_engine::playback::MetronomeSound::Custom,
+            custom_label,
+            ..
+        } => custom_label.is_some(),
         EditorContextAction::NoteChase(action) => action.enabled(),
         EditorContextAction::MoveTracksToGroup(MoveTracksToGroupAction::Move {
             enabled, ..
@@ -982,6 +1010,10 @@ pub(in super::super) fn context_item_label(
     item: &MenuItem<EditorContextAction>,
 ) -> gpui::SharedString {
     match &item.action {
+        EditorContextAction::Metronome {
+            custom_label: Some(label),
+            ..
+        } => label.clone(),
         EditorContextAction::Tags(action) => action.label(),
         EditorContextAction::SceneLeadIn(action) => {
             action.label().unwrap_or_else(|| item.label.into())

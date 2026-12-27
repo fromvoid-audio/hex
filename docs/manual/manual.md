@@ -211,6 +211,12 @@ right-click the play button for **note chase**, which plays notes that began bef
 
 click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose **wood**, **click** or **kick + hat**. 100% is the original level. **kick + hat** plays a kick on each beat and a hat halfway between beats. the metronome stays out of exports.
 
+to use your own rhythm, right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding anything to the project.
+
+right-click the metronome to switch back to **custom** after using another sound. the capture lasts for this editor session. it repeats from the song’s beat grid, changing speed and pitch with the tempo. editing the source leaves the capture alone. choose **set scene as metronome** again to refresh it.
+
+use a scene with resident audio and native devices. the capture holds up to 4,194,304 stereo frames (about 87 seconds at 48 khz). if the scene is silent or cannot be rendered, the previous metronome stays selected.
+
 ## selecting and moving clips
 
 - click a clip's header to select it. drag the header to move it.
