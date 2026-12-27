@@ -97,31 +97,18 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         let active = self.displayed_clip_active(clip.id(), clip.active());
         let flavor = self.displayed_clip_flavor(clip.id(), clip.flavor());
-        let header_fill = theme::clip_activity_fill(active_theme, identity, flavor, false, active);
-        let waveform_ink = theme::clip_waveform_ink(
+        let crate::editor::clip_boundary::AudioColors {
+            header_fill,
+            waveform_ink,
+            fill,
+            color,
+            hover,
+        } = crate::editor::clip_boundary::audio_colors(
             active_theme,
             identity,
-            theme::ClipWaveformBackground::Arrangement { flavor, selected },
+            flavor,
             active,
-        );
-        let fill = theme::arrangement_clip_activity_body_fill(header_fill, selected, active);
-        let color = theme::clip_activity_outline(
-            active_theme,
-            active,
-            if selected {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::ClipOutline
-            },
-        );
-        let hover = theme::clip_activity_outline(
-            active_theme,
-            active,
-            if selected {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Text
-            },
+            selected,
         );
         let detail_opacity = theme::clip_detail_opacity(active);
         let lane_width = self

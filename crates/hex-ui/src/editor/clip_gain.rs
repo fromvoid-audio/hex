@@ -20,6 +20,10 @@ use hex_project::{Clip, ClipCommand, ClipGain, ClipId, Command, TrackId};
 use hex_session::service::{ArrangementGainAudition, Event, GainEdit, Request};
 use std::rc::Rc;
 
+pub(super) const STRIP_MIN_WIDTH: f32 = 28.0;
+pub(super) const STRIP_INSET: f32 = 9.0;
+pub(super) const STRIP_HEIGHT: f32 = 4.0;
+
 #[derive(Default)]
 pub(super) struct State {
     held: Option<Drag>,
@@ -481,7 +485,7 @@ impl EditorView {
             .as_ref()
             .is_some_and(|d| d.clip.id() == clip_id && d.current(self));
         if !width.is_finite()
-            || width < 28.0
+            || width < STRIP_MIN_WIDTH
             || self.is_clip_locked_by_bounce(clip_id)
             || (!held && (self.interaction.fade_key_held || self.arrangement_range_override_held()))
             || self.track_height(track) <= super::track_layout::HEADER_ONLY_HEIGHT
@@ -502,9 +506,9 @@ impl EditorView {
                 .debug_selector(move || format!("clip-gain-handle-{}", clip_id.value()))
                 .absolute()
                 .top_0()
-                .left(px(9.0))
-                .right(px(9.0))
-                .h(px(4.0))
+                .left(px(STRIP_INSET))
+                .right(px(STRIP_INSET))
+                .h(px(STRIP_HEIGHT))
                 .when(self.interaction.option_held || held, |s| {
                     s.cursor(gpui::CursorStyle::ResizeUpDown).hover(move |s| {
                         s.bg(rgb(theme::color_in(

@@ -1,9 +1,7 @@
 //! Pointer hit-testing for audio event gestures and keyboard action bindings.
 
 use super::super::*;
-use super::{
-    EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, EVENT_TRIM_WIDTH, gain_strip_contains,
-};
+use super::{EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, gain_strip_contains};
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, Div, MouseButton, Stateful, prelude::*};
 use hex_widgets::{RangeSelectionTarget, RangeSelectionZones};
@@ -126,16 +124,19 @@ pub(super) fn attach_pointer_handlers(
                 let bounds_content = content_bounds(&root);
                 let visible_x_start = x(hit.start.max(bounds_content.0)).clamp(0.0, width);
                 let visible_x_end = x(hit.end.min(bounds_content.1)).clamp(0.0, width);
-                let leading = hit.start >= bounds_content.0
+                let trim_width = crate::editor::trim::handle_width(visible_x_end - visible_x_start);
+                let leading = trim_width > 0.
+                    && hit.start >= bounds_content.0
                     && root
                         .root_frame_at(hit.start, state.project.tempo_map())
                         .is_ok_and(|frame| i128::from(frame) >= local.start)
-                    && (offset - x(hit.start)).abs() <= EVENT_TRIM_WIDTH;
-                let trailing = hit.end <= bounds_content.1
+                    && (offset - x(hit.start)).abs() <= trim_width;
+                let trailing = trim_width > 0.
+                    && hit.end <= bounds_content.1
                     && root
                         .root_frame_at(hit.end, state.project.tempo_map())
                         .is_ok_and(|frame| local.end().is_some_and(|end| i128::from(frame) <= end))
-                    && (offset - x(hit.end)).abs() <= EVENT_TRIM_WIDTH;
+                    && (offset - x(hit.end)).abs() <= trim_width;
                 let gain = event.modifiers.alt
                     && !view.audio_detail.event.fade_key_held
                     && gain_strip_contains(local_y, offset, visible_x_start, visible_x_end);

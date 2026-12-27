@@ -507,20 +507,20 @@ mod top_edge_option_unit_tests {
     #[test]
     fn gain_strip_geometry_matches_visual_strip_and_excludes_margins() {
         // Event sits at EVENT_TOP (25.0) with a 1 px border and 4 px inner gain
-        // strip (26.0..30.0), inset 8 px from each outer edge, min width 20 px.
+        // strip (26.0..30.0), inset 10 px from each outer edge, min width 28 px.
         assert!(view::gain_strip_contains(25.0, 50.0, 0.0, 100.0));
         assert!(view::gain_strip_contains(26.0, 50.0, 0.0, 100.0));
         assert!(view::gain_strip_contains(29.5, 50.0, 0.0, 100.0));
         assert!(!view::gain_strip_contains(24.5, 50.0, 0.0, 100.0));
         assert!(!view::gain_strip_contains(30.0, 50.0, 0.0, 100.0));
-        // Horizontal insets match the rendered left/right 7 px inside the 1 px border.
-        assert!(!view::gain_strip_contains(28.0, 7.5, 0.0, 100.0));
-        assert!(view::gain_strip_contains(28.0, 8.0, 0.0, 100.0));
-        assert!(view::gain_strip_contains(28.0, 92.0, 0.0, 100.0));
-        assert!(!view::gain_strip_contains(28.0, 92.5, 0.0, 100.0));
+        // Horizontal insets match the rendered left/right 9 px inside the 1 px border.
+        assert!(!view::gain_strip_contains(28.0, 9.5, 0.0, 100.0));
+        assert!(view::gain_strip_contains(28.0, 10.0, 0.0, 100.0));
+        assert!(view::gain_strip_contains(28.0, 90.0, 0.0, 100.0));
+        assert!(!view::gain_strip_contains(28.0, 90.5, 0.0, 100.0));
         // Narrow events omit the gain strip so Option-drag duplicates cleanly.
-        assert!(!view::gain_strip_contains(28.0, 10.0, 0.0, 19.0));
-        assert!(view::gain_strip_contains(28.0, 10.0, 0.0, 20.0));
+        assert!(!view::gain_strip_contains(28.0, 14.0, 0.0, 27.0));
+        assert!(view::gain_strip_contains(28.0, 14.0, 0.0, 28.0));
         // Non-finite coordinates are rejected.
         assert!(!view::gain_strip_contains(f32::NAN, 50.0, 0.0, 100.0));
         assert!(!view::gain_strip_contains(28.0, f32::INFINITY, 0.0, 100.0));

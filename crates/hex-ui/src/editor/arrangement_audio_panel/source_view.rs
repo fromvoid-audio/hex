@@ -19,7 +19,7 @@ pub(super) struct WaveformPanelSpec<'a> {
     pub window: ClipWindow,
     pub display_gain: ClipGain,
     pub waveform_ink: u32,
-    pub event_ink: u32,
+    pub track: hex_project::TrackId,
     pub grouped_audio: bool,
 }
 
@@ -37,7 +37,7 @@ pub(super) fn waveform_panel(
         window,
         display_gain,
         waveform_ink,
-        event_ink,
+        track,
         grouped_audio,
     } = spec;
     let waveform_data = (!grouped_audio)
@@ -151,7 +151,7 @@ pub(super) fn waveform_panel(
             view,
             render_window,
             cx,
-            event_ink,
+            track,
             toolbar,
         )?);
         return Some(panel);

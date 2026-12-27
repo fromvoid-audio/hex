@@ -44,7 +44,8 @@ pub(in crate::editor) use header::TRACK_RETURN_SENDS_GLYPH;
 use clip_paint::midi_note_body;
 use clip_paint::{ClipDragContentSpec, ClipPaintSource, clip_fade_layer};
 pub(super) use clip_paint::{
-    aligned_clip_grid_layer, clip_grid_layer, midi_note_canvas, midi_trim_note_shapes,
+    aligned_clip_grid_layer, audio_fade_layer, clip_grid_layer, midi_note_canvas,
+    midi_trim_note_shapes,
 };
 pub(super) use drag_ghost::{ClipDragGhost, alias_drag_badge, clip_waveform_body};
 use drag_ghost::{

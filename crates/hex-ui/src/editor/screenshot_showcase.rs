@@ -36,6 +36,8 @@ const MAX_TIMEOUT_SECS: u64 = 300;
 pub enum ScreenshotShowcaseView {
     #[default]
     Arrangement,
+    /// Compare the same audio in both editors at the same frames per pixel.
+    AudioEvents,
     Console,
     /// One built-in device or modulator from the gallery project.
     Device,
@@ -45,10 +47,11 @@ impl ScreenshotShowcaseView {
     pub fn parse(value: &str) -> Result<Self, String> {
         match value {
             "arrangement" => Ok(Self::Arrangement),
+            "audio-events" => Ok(Self::AudioEvents),
             "console" => Ok(Self::Console),
             "device" => Ok(Self::Device),
             _ => Err(format!(
-                "unknown screenshot view '{value}' (expected 'arrangement', 'console' or 'device')"
+                "unknown screenshot view '{value}' (expected 'arrangement', 'audio-events', 'console' or 'device')"
             )),
         }
     }
@@ -56,6 +59,7 @@ impl ScreenshotShowcaseView {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Arrangement => "arrangement",
+            Self::AudioEvents => "audio-events",
             Self::Console => "console",
             Self::Device => "device",
         }
@@ -274,9 +278,9 @@ fn capture_populated_window(
                 view.error = None;
                 view.status = "ready".into();
                 view.mode = match view_mode {
-                    ScreenshotShowcaseView::Arrangement | ScreenshotShowcaseView::Device => {
-                        EditorMode::Arrangement
-                    }
+                    ScreenshotShowcaseView::Arrangement
+                    | ScreenshotShowcaseView::AudioEvents
+                    | ScreenshotShowcaseView::Device => EditorMode::Arrangement,
                     ScreenshotShowcaseView::Console => EditorMode::Session,
                 };
                 let track_id = view.state.as_ref().and_then(|state| {
@@ -296,6 +300,17 @@ fn capture_populated_window(
                 view.error = None;
                 view.status = "ready".into();
                 view.viewport = Some(super::viewport::Viewport::fit(total_frames));
+                if view_mode == ScreenshotShowcaseView::AudioEvents
+                    && let Some((track, clip)) = view.state.as_ref().and_then(|state| {
+                        state.project.tracks().iter().find_map(|track| {
+                            track.clips().first().map(|clip| (track.id(), clip.id()))
+                        })
+                    })
+                {
+                    view.select_track(track, window);
+                    view.set_detail_context(Some(clip));
+                    view.device_panel.active = false;
+                }
                 view.focus.focus(window);
                 view
             })
@@ -304,6 +319,29 @@ fn capture_populated_window(
 
     // Pass 1 warms layout/bounds caches (timeline lane bounds, device panel geometry);
     // Pass 2 renders the settled GPU scene directly to an offscreen RGBA8 buffer.
+    if view_mode == ScreenshotShowcaseView::AudioEvents {
+        cx.update_window(handle.into(), |_, window, cx| window.capture_frame_rgba(cx))
+            .map_err(|error| error.to_string())??;
+        handle
+            .update(cx, |view, _, cx| {
+                let (id, clip, start, ..) = view.detail_audio_clip_data()?;
+                let lane = view.timeline_caches.drag_lanes.get(&id)?;
+                let width = f32::from(view.audio_detail.event.bounds?.size.width);
+                let root = view.state.as_ref()?.project.clip(clip)?.audio_event_root();
+                let span = view.event_frame_window(&root).length;
+                if width <= 0. || lane.width <= 0. || span == 0 {
+                    return None;
+                }
+                view.viewport = Some(super::viewport::Viewport {
+                    start,
+                    length: (span as f64 * f64::from(lane.width) / f64::from(width)).round() as u64,
+                });
+                cx.notify();
+                Some(())
+            })
+            .map_err(|error| error.to_string())?
+            .ok_or("missing showcase audio lane geometry")?;
+    }
     let (width, height, rgba) = cx
         .update_window(handle.into(), |_, window, cx| {
             let _ = window.capture_frame_rgba(cx)?;
@@ -373,6 +411,10 @@ mod tests {
         assert_eq!(
             ScreenshotShowcaseView::parse("console"),
             Ok(ScreenshotShowcaseView::Console)
+        );
+        assert_eq!(
+            ScreenshotShowcaseView::parse("audio-events"),
+            Ok(ScreenshotShowcaseView::AudioEvents)
         );
         assert!(ScreenshotShowcaseView::parse("mixer").is_err());
     }

@@ -84,61 +84,14 @@ impl EditorView {
                 state.project.tempo_map(),
             );
             if samples.len() >= 2 {
-                let stroke_width = if active || hovered || held { 1.25 } else { 1.0 };
                 elements.push(
-                    div()
-                        .debug_selector(move || format!("audio-event-fade-shade-{event_id}"))
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |b, _, window, cx| {
-                                    let mut path = PathBuilder::stroke(px(stroke_width));
-                                    let mut shade = PathBuilder::fill();
-                                    if let Some(&(first_x, _)) = samples.first() {
-                                        shade.move_to(point(
-                                            b.left() + b.size.width * first_x,
-                                            b.top(),
-                                        ));
-                                    }
-                                    for (index, &(x, gain)) in samples.iter().enumerate() {
-                                        let p = point(
-                                            b.left() + b.size.width * x,
-                                            b.top() + b.size.height * (1.0 - gain),
-                                        );
-                                        shade.line_to(p);
-                                        if index == 0 {
-                                            path.move_to(p);
-                                        } else {
-                                            path.line_to(p);
-                                        }
-                                    }
-                                    if let Some(&(last_x, _)) = samples.last() {
-                                        shade.line_to(point(
-                                            b.left() + b.size.width * last_x,
-                                            b.top(),
-                                        ));
-                                    }
-                                    shade.close();
-                                    if let Ok(shade) = shade.build() {
-                                        window.paint_path(shade, rgba(theme::CLIP_FADE_SHADE));
-                                    }
-                                    if let Ok(path) = path.build() {
-                                        window.paint_path(
-                                            path,
-                                            rgb(theme::color_in(cx, theme::PaletteRole::Primary)),
-                                        );
-                                    }
-                                },
-                            )
-                            .absolute()
-                            .inset_0(),
-                        )
-                        .absolute()
-                        .top(px(CONTENT_TOP))
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .into_any_element(),
+                    crate::editor::tracks::audio_fade_layer(
+                        samples,
+                        active || hovered || held,
+                        clip_active && event.active,
+                    )
+                    .debug_selector(move || format!("audio-event-fade-shade-{event_id}"))
+                    .into_any_element(),
                 );
             }
         }
@@ -236,7 +189,9 @@ impl EditorView {
             let bottom_min_y = (CONTENT_TOP + inset).min(height - inset - 2.0);
             let bottom_max_y = height - inset - 2.0;
             let (y, knot_offset_y) = match handle {
-                Handle::InTop | Handle::OutTop => (20.0, -4.0),
+                // Keep the hit box below the trim strip, including its border.
+                // The painted knot still meets the top of the waveform.
+                Handle::InTop | Handle::OutTop => (CONTENT_TOP + 6.0, -6.0),
                 Handle::InBottom if gain > 0.0 => {
                     let target = bottom_knot_y.clamp(bottom_min_y, bottom_max_y);
                     (target, bottom_knot_y - target)
@@ -248,7 +203,13 @@ impl EditorView {
                 Handle::InBottom => (bottom_max_y, 4.0),
                 Handle::OutBottom if narrow => (height - inset - 10.0, 4.0),
                 Handle::OutBottom => (bottom_max_y, 4.0),
-                _ => (16.0 + (height - 16.0) * (1.0 - gain).clamp(0.1, 0.9), 0.0),
+                _ => (
+                    CONTENT_TOP
+                        + bottom_body_height
+                            * (1.0 - gain)
+                                .clamp(4.0 / bottom_body_height, 1.0 - 4.0 / bottom_body_height),
+                    0.0,
+                ),
             };
             let y = y.clamp(inset, height - inset - 2.0);
             let selector = format!("audio-event-{}-{}", handle.name(), event.id);

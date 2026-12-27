@@ -6,15 +6,12 @@ use crate::{
     editor::fade_handles::{self, Handle},
     theme,
 };
-use gpui::{
-    Context, IntoElement, MouseButton, PathBuilder, Point, Window, canvas, div, point, prelude::*,
-    px, rgb, rgba,
-};
+use gpui::{Context, IntoElement, MouseButton, Point, Window, div, prelude::*, px};
 use hex_project::{AudioEventFade, ClipFade, TempoMap};
 use std::ops::Range;
 
 mod elements;
-pub(super) const CONTENT_TOP: f32 = 16.0;
+pub(super) const CONTENT_TOP: f32 = crate::editor::clip_name::CLIP_NAME_HEIGHT;
 
 #[derive(Clone, Copy)]
 pub(super) struct FadeGesture {
