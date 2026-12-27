@@ -507,6 +507,39 @@ impl EditorView {
             + scrollbar_height;
         let pan_entity = cx.entity();
         let pinned_right_width = return_width + SCENE_HEADER_WIDTH;
+        // Share the scrolled page with the header, virtual rows and mixer. This
+        // layer has no input handlers and stops at the pinned banks and scrollbar.
+        let selection = gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme)));
+        let column_overlay = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right(px(pinned_right_width))
+            .bottom(px(scrollbar_height))
+            .overflow_hidden()
+            .children(
+                page.displayed_columns()
+                    .enumerate()
+                    .filter_map(|(index, column)| {
+                        let id = column?.id;
+                        self.tracks.selection.contains(id).then(|| {
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(px(index as f32 * column_width - scroll_sub_px))
+                                .w(px(column_width))
+                                .bg(selection.alpha(theme::TRACK_SELECTION_OPACITY))
+                                .border_l_1()
+                                .border_r_1()
+                                .border_b_1()
+                                .border_color(selection.alpha(0.65))
+                                .debug_selector(move || {
+                                    format!("selected-console-column-{}", id.value())
+                                })
+                        })
+                    }),
+            );
         let body = div()
             .relative()
             .flex_1()
@@ -668,6 +701,7 @@ impl EditorView {
                 timeline,
                 cx,
             ))
+            .child(column_overlay)
             .children(horizontal_scrollbar)
             .children(self.console_return_bank(
                 &return_page,
