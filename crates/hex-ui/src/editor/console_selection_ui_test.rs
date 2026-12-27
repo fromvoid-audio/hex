@@ -124,6 +124,47 @@ fn double_click_empty_console_cell_creates_and_opens_one_midi_clip(cx: &mut Test
 }
 
 #[gpui::test]
+fn selected_console_columns_span_the_grid_and_mixer_through_horizontal_scroll(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, ids) = live_tracks(cx, 16, false);
+    session(&mut visual, &editor);
+    let selection = |id: TrackId| -> &'static str {
+        Box::leak(format!("selected-console-column-{}", id.value()).into_boxed_str())
+    };
+    click(&mut visual, ids[0], Modifiers::default());
+    click(
+        &mut visual,
+        ids[1],
+        Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+    );
+    for offset in [0.0, 27.0] {
+        if offset > 0.0 {
+            editor.update(&mut visual, |view, cx| {
+                assert!(view.scroll_console_horizontal_by(offset, cx));
+            });
+            visual.run_until_parked();
+        }
+        let mixer = visual.debug_bounds("console-mixer-row").unwrap();
+        for id in &ids[..2] {
+            let column = visual.debug_bounds(selection(*id)).expect("full selection");
+            let track = header(&mut visual, *id);
+            assert_eq!(column.origin, track.origin);
+            assert_eq!(column.size.width, track.size.width);
+            assert_eq!(column.bottom(), mixer.bottom());
+        }
+        assert!(visual.debug_bounds(selection(ids[2])).is_none());
+    }
+    click(&mut visual, ids[2], Modifiers::default());
+    assert!(visual.debug_bounds(selection(ids[0])).is_none());
+    assert!(visual.debug_bounds(selection(ids[1])).is_none());
+    assert!(visual.debug_bounds(selection(ids[2])).is_some());
+}
+
+#[gpui::test]
 fn console_multi_selection_is_visible_and_drags_as_one_history_step(cx: &mut TestAppContext) {
     let (mut visual, editor, ids) = live_tracks(cx, 4, false);
     let group = group(&mut visual, &editor, &ids[..1]);
