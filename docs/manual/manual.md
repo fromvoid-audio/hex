@@ -242,6 +242,8 @@ drag below the clip headers to select time on a track. hold `2` to start anywher
 - drag below the scene headers on **main** to select scene time alone. hold `shift` to extend the selection.
 - click a beat ruler to move playback there. drag the row of seconds at the top to scrub.
 
+press `d` or `command+d` to duplicate a time selection on the selected tracks. the selection moves to the copy. undo returns it to the original range and redo moves it to the copy again.
+
 `command+shift` with `c`, `x`, `v`, `d` or `backspace` copies, cuts, inserts, duplicates or deletes time across the whole song. `command+i` inserts silence as long as the selection.
 
 ## pasting
