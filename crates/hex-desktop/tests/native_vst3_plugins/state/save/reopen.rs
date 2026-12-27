@@ -630,7 +630,9 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
     use hex_project::{
         AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, DeviceAutomationTarget,
     };
-    use hex_session::device_gesture::{GestureClient, PluginParameterOrigin, PluginParameterValue};
+    use hex_session::device_gesture::{
+        GestureClient, GesturePhase, PluginParameterOrigin, PluginParameterValue,
+    };
     use hex_session::service::PluginParameterQuery;
 
     const CHILD: &str = "HEX_DESKTOP_TEST_READING_VST3_DRAG";
@@ -791,10 +793,12 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
                 .control
                 .command(PlaybackCommand::Pause)
                 .unwrap();
+            // Include the pause fade and its worker completion in the baseline.
+            crate::plugins::instruments::render_completed_block(&h);
         } else {
             h.audio.as_ref().unwrap().control.stop();
+            h.render_plugin_block();
         }
-        h.render_plugin_block();
         assert!(
             !h.audio
                 .as_ref()
@@ -825,8 +829,16 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
                 Instant::now() < deadline,
                 "reading vst3 gesture {request:?}"
             );
-            std::thread::sleep(Duration::from_millis(5));
-            h.render_worker_step();
+            // Paused callbacks still render effect tails. Measure the idle
+            // gesture alone, then drive the callback for graph installation.
+            if matches!(transport, GestureTransport::Paused)
+                && request.phase() != GesturePhase::Commit
+            {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+                h.render_worker_step();
+            }
         }
     };
     // Stop renews the worker epoch. A page from before Play cannot
@@ -950,6 +962,15 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
         );
     } else {
         assert_eq!(h.plugin_completed.load(Acquire), completed_before);
+    }
+    if matches!(transport, GestureTransport::Paused) {
+        // A real callback while holding the preview can drain the tail,
+        // but must leave the transport paused at the same sample.
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        let paused_at = status.position.load(Acquire);
+        crate::plugins::instruments::render_completed_block(&h);
+        assert!(!status.playing.load(Acquire));
+        assert_eq!(status.position.load(Acquire), paused_at);
     }
     client.finish_plugin(manual).unwrap();
     let committed = send(&mut h, &mut client);
@@ -1217,6 +1238,9 @@ fn audio_restart_capture_refusal_keeps_original_output() {
     let _native = native_fixture();
     let (mut h, files, before) = fixture(Start::Unsaved);
     let old = h.audio.as_ref().unwrap().control.output_identity().unwrap();
+    // Preflight refusal reaches both the session and the audio client.
+    // Their events can arrive in either order.
+    h.allow_unavailable = true;
     h.service
         .submit(Request::RestartAudio {
             project_generation: before
@@ -1237,6 +1261,13 @@ fn audio_restart_capture_refusal_keeps_original_output() {
         "{:?}",
         refused.error
     );
+    wait(|| {
+        h.pump();
+        !h.unavailable.is_empty()
+    });
+    h.allow_unavailable = false;
+    assert_eq!(h.unavailable, [refused.error.as_deref().unwrap()]);
+    assert!(!h.released.iter().any(|&(_, output)| output == old));
     assert_eq!(
         h.audio.as_ref().unwrap().control.output_identity(),
         Some(old)

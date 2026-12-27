@@ -10,6 +10,8 @@ pub(super) use scene_lead_in::SceneLeadInMenuAction;
 pub(super) use scene_recall::SceneRecallMenuAction;
 mod dispatch;
 mod metronome;
+mod scene_metronome;
+pub(super) use scene_metronome::SceneMetronome;
 mod move_to_group;
 mod open;
 mod reveal_sample;
@@ -80,7 +82,13 @@ pub(super) enum EditorContextAction {
         revision: u64,
     },
     RestartAudioEngine,
+    SetSceneMetronome {
+        generation: u64,
+        revision: u64,
+        source: hex_session::service::MetronomeScene,
+    },
     Metronome {
+        custom_label: Option<gpui::SharedString>,
         sound: hex_engine::playback::MetronomeSound,
         volume: gpui::Entity<hex_widgets::NumericControl>,
     },
