@@ -23,6 +23,59 @@ pub struct MidiSourcePlayback {
 }
 
 impl MidiSourcePlayback {
+    /// One authored note can play many times. Use its first real onset, skipping
+    /// a gate chased at the trim boundary, without expanding repeated clips.
+    pub fn first_onset(
+        self,
+        start: BeatTime,
+        duration: BeatTime,
+    ) -> Result<Option<MidiNoteOccurrence>, Invalid> {
+        Ok(self
+            .note_occurrences(start, duration)?
+            .iter()
+            .take(2)
+            .find(|hit| !hit.starts_inside_gate()))
+    }
+
+    /// Return a source edit only if the onset stays in its iteration and the gate is preserved.
+    pub fn shifted_note_start(
+        self,
+        note: &crate::MidiNote,
+        onset: MidiNoteOccurrence,
+        delta: i128,
+    ) -> Result<Option<BeatTime>, Invalid> {
+        let source_delta = if self.playback_reversed() {
+            delta
+                .checked_neg()
+                .ok_or(Invalid("midi onset offset overflow"))?
+        } else {
+            delta
+        };
+        let Ok(raw) = u64::try_from(
+            i128::from(note.start().raw())
+                .checked_add(source_delta)
+                .ok_or(Invalid("midi onset offset overflow"))?,
+        ) else {
+            return Ok(None);
+        };
+        if raw
+            .checked_add(note.duration().raw())
+            .is_none_or(|end| end > self.source_length().raw())
+        {
+            return Ok(None);
+        }
+        let start = BeatTime::from_raw(raw);
+        let valid = self
+            .first_onset(start, note.duration())?
+            .is_some_and(|hit| {
+                hit.iteration() == onset.iteration()
+                    && hit.gate_duration() >= onset.gate_duration()
+                    && i128::from(hit.timeline_start().raw())
+                        == i128::from(onset.timeline_start().raw()) + delta
+            });
+        Ok(valid.then_some(start))
+    }
+
     pub fn new(
         source_length: BeatTime,
         source_start: BeatTime,
