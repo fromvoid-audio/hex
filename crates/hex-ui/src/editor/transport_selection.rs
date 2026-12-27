@@ -364,8 +364,8 @@ impl EditorView {
 
     /// A Stop reset supplies absolute frame zero until the next selection
     /// intent or project replacement. It leaves the edit cursor, ranges, clip
-    /// selection, play-start lock and loop intact. Only explicit scope follow
-    /// takes precedence over that reset.
+    /// selection, play-start lock and loop intact. Follow confines ordinary
+    /// starts to the scope and always honors a valid locked start.
     pub(super) fn playback_start_frame(&self) -> u64 {
         self.playback_start_frame_with_section_override(None)
     }
@@ -379,19 +379,27 @@ impl EditorView {
         section: Option<u64>,
         clip_cursor: Option<u64>,
     ) -> u64 {
-        if self.mode == EditorMode::Arrangement
-            && self.interaction.scope_follow.enabled()
-            && let Some(region) = self.state().and_then(|state| state.project.loop_region())
+        let scope =
+            if self.mode == EditorMode::Arrangement && self.interaction.scope_follow.enabled() {
+                self.state().and_then(|state| state.project.loop_region())
+            } else {
+                None
+            };
+        let reset = self.interaction.play_start_at_beginning;
+        if (!reset || scope.is_some())
+            && let Some(cursor) = self.valid_locked_play_start()
         {
-            return region.start();
-        }
-        if self.interaction.play_start_at_beginning {
-            return 0;
-        }
-        if let Some(cursor) = self.valid_locked_play_start() {
             return cursor.frame;
         }
-        self.unpinned_playback_start_frame(section, clip_cursor)
+        let start = if reset {
+            0
+        } else {
+            self.unpinned_playback_start_frame(section, clip_cursor)
+        };
+        match scope {
+            Some(region) if !(region.start()..region.end()).contains(&start) => region.start(),
+            _ => start,
+        }
     }
 
     /// Resolve the current Arrangement target independently of the pinned marker
