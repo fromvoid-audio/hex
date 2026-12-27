@@ -321,6 +321,7 @@ impl Preview {
     fn rebased_operation(&self, operation: &AudioEventEdit) -> Option<AudioEventEdit> {
         let placed = |start| u64::try_from(i128::from(start) + i128::from(self.origin_shift)).ok();
         match *operation {
+            AudioEventEdit::PlaceSelection { .. } => Some(operation.clone()),
             AudioEventEdit::Place { event, start } | AudioEventEdit::Duplicate { event, start } => {
                 Some(AudioEventEdit::Move {
                     event,
@@ -563,6 +564,18 @@ impl EditorView {
         let start = start.clamp(i128::from(first), i128::from(last)) as i64;
         let operation = match gesture.kind {
             Kind::Move {
+                event, duplicate, ..
+            } if self.audio_detail.event.multiple() => {
+                let Some(operation) =
+                    self.audio_detail
+                        .event
+                        .group_placement(event, i128::from(start), duplicate)
+                else {
+                    return;
+                };
+                operation
+            }
+            Kind::Move {
                 event,
                 duplicate: true,
                 ..
@@ -623,6 +636,7 @@ impl EditorView {
         if !matches!(
             operation,
             AudioEventEdit::Place { .. }
+                | AudioEventEdit::PlaceSelection { .. }
                 | AudioEventEdit::PlaceRange { .. }
                 | AudioEventEdit::Duplicate { .. }
                 | AudioEventEdit::DuplicateRange { .. }

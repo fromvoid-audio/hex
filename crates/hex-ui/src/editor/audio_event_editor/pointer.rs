@@ -9,6 +9,8 @@ impl Kind {
     pub(super) fn pointer_cursor(self) -> CursorStyle {
         match self {
             Self::Select => CursorStyle::Arrow,
+            Self::Header { modifiers, .. } if modifiers.shift => CursorStyle::Arrow,
+            Self::Header { .. } => CursorStyle::OpenHand,
             Self::PlayStart { .. } | Self::ClipEnd { .. } | Self::WarpMarker { .. } => {
                 CursorStyle::ResizeLeftRight
             }

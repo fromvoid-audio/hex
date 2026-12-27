@@ -346,7 +346,7 @@ impl EditorView {
                             {
                                 v.audio_detail.focus.focus(window);
                                 v.advance_audio_event_selection_intent();
-                                v.audio_detail.event.selected = Some(event.id);
+                                v.audio_detail.event.focus_event(event.id);
                                 v.audio_detail.event.range = None;
                                 if e.click_count >= 2 {
                                     if let Some(fade) = event.fade

@@ -88,6 +88,7 @@ pub(crate) fn apply(
     if matches!(
         operation,
         AudioEventEdit::Place { .. }
+            | AudioEventEdit::PlaceSelection { .. }
             | AudioEventEdit::PlaceRange { .. }
             | AudioEventEdit::Duplicate { .. }
             | AudioEventEdit::DuplicateRange { .. }

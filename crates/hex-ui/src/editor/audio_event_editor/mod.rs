@@ -21,6 +21,7 @@ mod playhead_tests;
 mod pointer;
 mod projection;
 mod random_gain;
+mod selection;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 mod transients;
@@ -236,6 +237,7 @@ pub(super) struct State {
     fit_back: Option<Option<Viewport>>,
     cursor: u64,
     selected: Option<u64>,
+    objects: selection::Selection,
     retained_selection: Option<(Vec<u64>, u64)>,
     retained_ancestors: Vec<u64>,
     range: Option<(u64, u64)>,
@@ -328,6 +330,13 @@ pub(super) struct Gesture {
 #[derive(Clone, Copy)]
 enum Kind {
     Select,
+    // Preserve the modifier click until movement distinguishes it from
+    // painting time with Shift or bypassing snap with Command.
+    Header {
+        event: AudioEvent,
+        modifiers: gpui::Modifiers,
+        limits: Option<(i64, i64)>,
+    },
     PlayStart {
         position: u64,
         recovery_attempted: bool,
@@ -393,6 +402,7 @@ impl EditorView {
             || editor.source_view
             || editor.owner != Some((self.selected_clip?, self.project_generation))
             || self.detail_clip_id() != self.selected_clip
+            || editor.multiple()
             || editor.retained_selection.is_some()
             || !editor.retained_ancestors.is_empty()
             || editor.pending.is_some()
@@ -635,8 +645,7 @@ impl EditorView {
                 return;
             }
             event.cursor = start;
-            event.selected = None;
-            event.retained_selection = None;
+            event.select_only(None);
             event.range = range;
             event.arranger_range = true;
         } else if self.audio_detail.event.arranger_range {

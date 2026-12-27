@@ -8,6 +8,39 @@ pub(super) fn replacement_spans(
     events: &AudioEvents,
     operation: &AudioEventEdit,
 ) -> Vec<(u64, u64)> {
+    if let AudioEventEdit::PlaceSelection {
+        events: ids, delta, ..
+    } = operation
+    {
+        let ids = ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut spans = Vec::new();
+        let mut others = events
+            .events
+            .iter()
+            .filter(|e| !ids.contains(&e.id))
+            .peekable();
+        for item in events.events.iter().filter(|e| ids.contains(&e.id)) {
+            let Some(start) = item.start.checked_add_signed(*delta) else {
+                continue;
+            };
+            let Some(end) = item.end.checked_add_signed(*delta) else {
+                continue;
+            };
+            while let Some(other) = others.peek().filter(|e| e.start < end) {
+                if other.end > start {
+                    spans.push((other.start.max(start), other.end.min(end)));
+                }
+                if other.end > end {
+                    break;
+                }
+                others.next();
+            }
+        }
+        return spans;
+    }
     let mut excluded_id = None;
     let mut excluded_range = None;
     let move_target = match *operation {

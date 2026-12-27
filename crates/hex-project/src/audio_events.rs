@@ -158,6 +158,13 @@ pub enum AudioEventEdit {
         event: u64,
         start: u64,
     },
+    /// Translate whole objects together in the root clock. Only their occupied
+    /// destinations overwrite audio. Copies receive independent identities.
+    PlaceSelection {
+        events: Vec<u64>,
+        delta: i64,
+        duplicate: bool,
+    },
     /// Copy one event to a signed root-clock position with a fresh identity.
     /// The destination may overwrite other events but must leave the source intact.
     Duplicate {
