@@ -225,6 +225,10 @@ pub struct PreparedMidiSourceTemplate {
 }
 
 impl PreparedMidiSourceTemplate {
+    pub(crate) fn playback(&self) -> MidiSourcePlayback {
+        self.source
+    }
+
     /// Prepare an ongoing source from a validated canonical clip and timing map.
     ///
     /// Admission bounds every closed beat interval that can map into one

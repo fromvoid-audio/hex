@@ -22,6 +22,18 @@ impl PreparedArrangementMidiSource {
             && self.playback_offset == old.playback_offset
     }
 
+    /// Edited notes in an unmoved placement. Growing the source to fit a
+    /// moved note may also extend the placement's length.
+    fn edits_notes_of(&self, old: &Self) -> bool {
+        self.active
+            && old.active
+            && self.source != old.source
+            && self.start == old.start
+            && self.loop_scope == old.loop_scope
+            && self.content_view == old.content_view
+            && self.playback_offset == old.playback_offset
+    }
+
     /// A right trim can shorten a gate but cannot expose a new onset.
     fn retains_onsets_from(&self, old: &Self) -> bool {
         self.same_active_source(old) && self.start == old.start && self.length <= old.length
@@ -295,6 +307,24 @@ impl PreparedRevision {
                     .zip(new.arrangement_clip(key.clip))
             })
             .is_some_and(|(old, new)| new.changed_loop_scope_from(old))
+    }
+
+    /// A live note edit changes future attacks only. Moving a note so that its
+    /// gate spans the cut must not replay the attack behind the playhead. This
+    /// authorizes skipping that attack, never carrying an unverified gate.
+    pub(crate) fn arrangement_notes_edited(
+        &self,
+        candidate: &Self,
+        key: crate::mutable_instrument::MutableOccurrenceKey,
+    ) -> bool {
+        self.source_track_revision(key.track)
+            .zip(candidate.source_track_revision(key.track))
+            .filter(|(old, new)| old.midi_source_track == new.midi_source_track)
+            .and_then(|(old, new)| {
+                old.arrangement_clip(key.clip)
+                    .zip(new.arrangement_clip(key.clip))
+            })
+            .is_some_and(|(old, new)| new.edits_notes_of(old))
     }
 
     /// Only for suppressing pre-cut onsets on a carried, already rendered

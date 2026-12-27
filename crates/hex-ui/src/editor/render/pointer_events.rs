@@ -699,6 +699,7 @@ impl EditorView {
             }
         }))
         .capture_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, window, cx| {
+            view.midi_nudge_key_up(&event.keystroke.key);
             if event.keystroke.key == "z" && view.interaction.momentary_zoom.take().is_some() {
                 cx.notify();
                 cx.stop_propagation();

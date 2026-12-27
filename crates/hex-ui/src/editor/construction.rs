@@ -633,6 +633,7 @@ impl EditorView {
         });
         let window_activation = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
+                view.cancel_midi_nudge();
                 view.reset_loop_run();
                 if view.interaction.momentary_zoom.take().is_some() {
                     cx.notify();

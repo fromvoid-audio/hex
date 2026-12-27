@@ -371,6 +371,25 @@ impl AudioWorkerPool {
         self.waves_executed
     }
 
+    /// Wait for every wave acknowledgement. Until they arrive, the next wave
+    /// runs inline by design, which a loaded machine makes likely.
+    #[cfg(test)]
+    pub(crate) fn wait_for_acknowledgements(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.drain_late_replies();
+            if self
+                .workers
+                .iter()
+                .all(|worker| worker.outstanding_waves == 0)
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "workers never acknowledged");
+            std::thread::yield_now();
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn set_live_worker_recovery_budget(&mut self, budget: Duration) {
         self.live_worker_recovery_budget = budget;

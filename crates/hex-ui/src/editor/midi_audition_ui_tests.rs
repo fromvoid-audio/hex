@@ -165,6 +165,91 @@ fn paint_drag_and_keyboard_move_audition_the_result_once(cx: &mut TestAppContext
     });
 }
 
+/// A held arrow repeats its action without a key-up. Only the first press and
+/// a changed final pitch sound; every separate press sounds.
+#[gpui::test]
+fn held_arrow_moves_audition_the_press_and_final_pitch_without_a_burst(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, _) = authored(cx);
+    let release = |visual: &mut VisualTestContext, key: &str| {
+        visual.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+        pump(&editor, visual);
+        pump(&editor, visual);
+    };
+    let press = |visual: &mut VisualTestContext, key: &str| {
+        visual.simulate_keystrokes(key);
+        pump(&editor, visual);
+        pump(&editor, visual);
+    };
+    toggle(&mut visual);
+    let note = position(&mut visual, &editor, 1.125, 60);
+    visual.simulate_click(note, Modifiers::default());
+    pump(&editor, &mut visual);
+    assert_audition_bank(&editor, &visual, &[(60, 37)]);
+
+    press(&mut visual, "up");
+    let first = assert_audition_bank(&editor, &visual, &[(61, 37)]);
+    let first_id = first.live_audition_id();
+    for _ in 0..5 {
+        press(&mut visual, "up");
+        let held = assert_audition_bank(&editor, &visual, &[(61, 37)]);
+        assert!(Arc::ptr_eq(&first, &held));
+        assert_eq!(held.live_audition_id(), first_id, "key repeat replayed");
+    }
+    release(&mut visual, "up");
+    let settled = assert_audition_bank(&editor, &visual, &[(66, 37)]);
+    let settled_id = settled.live_audition_id();
+
+    press(&mut visual, "right");
+    let moved = assert_audition_bank(&editor, &visual, &[(66, 37)]);
+    let moved_id = moved.live_audition_id();
+    assert!(!Arc::ptr_eq(&settled, &moved) || moved_id != settled_id);
+    for _ in 0..5 {
+        press(&mut visual, "right");
+        let held = assert_audition_bank(&editor, &visual, &[(66, 37)]);
+        assert!(Arc::ptr_eq(&moved, &held));
+        assert_eq!(held.live_audition_id(), moved_id, "key repeat replayed");
+    }
+    release(&mut visual, "right");
+    let still = assert_audition_bank(&editor, &visual, &[(66, 37)]);
+    assert!(Arc::ptr_eq(&moved, &still));
+    assert_eq!(
+        still.live_audition_id(),
+        moved_id,
+        "unchanged pitch replayed"
+    );
+
+    // Switching windows can swallow the key-up. The next press still sounds.
+    press(&mut visual, "down");
+    assert_audition_bank(&editor, &visual, &[(65, 37)]);
+    visual.deactivate_window();
+    pump(&editor, &mut visual);
+    visual.update(|window, _| window.activate_window());
+    pump(&editor, &mut visual);
+    press(&mut visual, "up");
+    assert_audition_bank(&editor, &visual, &[(66, 37)]);
+    release(&mut visual, "up");
+
+    toggle(&mut visual);
+    pump(&editor, &mut visual);
+    for key in ["up", "up", "right", "right"] {
+        press(&mut visual, key);
+        assert_audition_silent(&editor, &visual);
+    }
+    release(&mut visual, "right");
+    assert_audition_silent(&editor, &visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.midi_clip()
+                .unwrap()
+                .notes()
+                .iter()
+                .any(|note| note.pitch() == 68)
+        );
+    });
+}
+
 #[gpui::test]
 fn moving_a_selected_chord_auditions_all_of_its_new_pitches(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, _) = authored(cx);
