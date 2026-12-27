@@ -380,7 +380,7 @@ drag the divider beside the inspector to make more room for controls or for the 
 - the inspector follows a single event, a set of events or a time range. clip timing stays available beside it or below it in a narrow editor.
 - `option`-drag a selected event’s gain strip vertically to change the selected events together. the first gain limit stops the whole selection, keeping the balance intact. hold `shift` for fine changes.
 - **random gain** in the inspector varies each selected event by up to the amount you set. select separated events to leave everything between them untouched, or select time to include every event it touches.
-- **normalize** renders a new sample with its loudest peak at full scale, before the track mixer. the clip or event plays the new sample at unity gain. its timing and the original file stay intact. undo restores the previous edits.
+- **normalize** renders a new sample with its loudest peak at full scale, before the track mixer. the clip or event plays the new sample at unity gain. its timing and the original file stay intact. select several audio clip or event headers and right-click one of them to normalize each separately. gaps and unselected audio stay in place. undo restores the entire selection in one step.
 
 ## warping and pitch
 

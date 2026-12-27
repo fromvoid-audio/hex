@@ -6,6 +6,7 @@ fn normalize_item(
     revision: u64,
     clip: ClipId,
     event: Option<u64>,
+    intent: Option<(u64, u64)>,
 ) -> MenuItem<EditorContextAction> {
     MenuItem {
         label: "normalize",
@@ -16,6 +17,7 @@ fn normalize_item(
             revision,
             clip,
             event,
+            intent,
         },
     }
 }
@@ -573,7 +575,15 @@ impl EditorView {
             items: self
                 .audio_loop_time_selection()
                 .is_none()
-                .then(|| normalize_item(self.project_generation, state.revision, clip, Some(event)))
+                .then(|| {
+                    normalize_item(
+                        self.project_generation,
+                        state.revision,
+                        clip,
+                        Some(event),
+                        self.audio_event_selection_intent(),
+                    )
+                })
                 .into_iter()
                 .chain(
                     self.event_menu_actions()
@@ -704,6 +714,7 @@ impl EditorView {
                         }),
                     }));
             }
+            let intent = self.audio_event_selection_intent();
             if let Some(menu) = &mut self.interaction.context_menu
                 && (state.project.clip(clip).is_some()
                     || state.project.session_audio_clip(clip).is_some())
@@ -711,7 +722,7 @@ impl EditorView {
                 menu.items
                     .extend(reveal_sample::clip_item(state, clip, None));
                 menu.items
-                    .push(normalize_item(generation, revision, clip, None));
+                    .push(normalize_item(generation, revision, clip, None, intent));
                 menu.items.push(MenuItem {
                     label: "slice transients to sampler",
                     swatch: None,

@@ -15,7 +15,7 @@ impl State {
         self.selected == Some(id) || self.objects.additional.contains(&id)
     }
 
-    pub(super) fn selected_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub(in crate::editor) fn selected_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.selected
             .into_iter()
             .chain(self.objects.additional.iter().copied())

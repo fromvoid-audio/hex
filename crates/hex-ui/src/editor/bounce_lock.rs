@@ -427,9 +427,11 @@ impl BounceLock {
                     _ => None,
                 }
             }
-            Request::ConvertClip { clip, .. }
-            | Request::NormalizeAudio { clip, .. }
-            | Request::GroupAudioEvents { clip, .. } => {
+            Request::NormalizeAudio { targets, .. } => targets
+                .iter()
+                .any(|target| self.locks_clip(target.clip))
+                .then_some(BOUNCE_LOCKED_CLIP_ERROR),
+            Request::ConvertClip { clip, .. } | Request::GroupAudioEvents { clip, .. } => {
                 self.locks_clip(*clip).then_some(BOUNCE_LOCKED_CLIP_ERROR)
             }
             Request::RemoveClipSilence { clips, .. } => clips
@@ -1031,6 +1033,21 @@ mod tests {
         assert!(!lock.locks_clip(c1));
         assert!(lock.locks_track_structurally(t0));
         assert!(!lock.locks_track_structurally(t1));
+
+        // A locked member anywhere in a normalization batch refuses it all.
+        let normalize = |clips: &[ClipId]| Request::NormalizeAudio {
+            project_generation: 1,
+            revision: 0,
+            targets: clips
+                .iter()
+                .map(|&clip| hex_project::NormalizeTarget { clip, event: None })
+                .collect(),
+        };
+        assert_eq!(
+            lock.conflict_for_request(&project, &normalize(&[c1, c0])),
+            Some(BOUNCE_LOCKED_CLIP_ERROR)
+        );
+        assert_eq!(lock.conflict_for_request(&project, &normalize(&[c1])), None);
 
         // Removing or modifying the bouncing clip is blocked.
         assert_eq!(
