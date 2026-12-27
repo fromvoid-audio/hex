@@ -351,10 +351,15 @@ impl EditorView {
         {
             self.interaction.scope_selected = true;
             self.clear_automation_range();
-            self.place_locator_play_start(region.start());
             if event.click_count == 2 {
                 self.toggle_loop();
+                // The cursor placed below is a newer play start. Keep it when
+                // the worker confirms Loop, just like a later ruler click.
+                if let Some(pending) = self.interaction.pending_loop.as_mut() {
+                    pending.start_intent = self.interaction.selection_intent_epoch;
+                }
             }
+            self.place_locator_play_start(region.start());
             return true;
         }
         if matches!(gesture.mode, EditMode::Move { .. }) && !gesture.moved {
