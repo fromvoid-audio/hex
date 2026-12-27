@@ -886,13 +886,19 @@ fn clip_color_live_range_preview_cancels_or_commits_one_edit(cx: &mut TestAppCon
         (clips[0].id(), clips[1].id())
     });
     let headers = [f.audio, f.midi, inside, outside].map(|clip| selector("clip-name", clip));
+    let range = super::super::time_selection::TimeSelection {
+        anchor_track: Some(f.track),
+        end_track: Some(second),
+        anchor_frame: 24_000,
+        end_frame: 160_000,
+    };
     f.editor.update(&mut visual, |view, cx| {
-        view.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
-            anchor_track: Some(f.track),
-            end_track: Some(second),
-            anchor_frame: 24_000,
-            end_frame: 160_000,
-        });
+        view.interaction.edit_cursor = Some(super::super::edit_cursor::EditCursor::new(
+            Some(f.track),
+            range.anchor_frame,
+            view.project_generation,
+        ));
+        view.interaction.time_selection = Some(range);
         cx.notify();
     });
     visual.run_until_parked();
@@ -907,12 +913,23 @@ fn clip_color_live_range_preview_cancels_or_commits_one_edit(cx: &mut TestAppCon
         visual.simulate_mouse_down(p, MouseButton::Right, Modifiers::default());
         visual.simulate_mouse_up(p, MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
+        f.editor.update(&mut visual, |view, cx| {
+            view.tick_edit_cursor(std::time::Instant::now(), &*cx);
+            assert_eq!(view.interaction.time_selection, Some(range));
+        });
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
         let field = visual.debug_bounds("clip-color-field").unwrap();
         visual.simulate_mouse_down(field.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         let first = colors(&mut visual);
+        f.editor.read_with(&visual, |v, _| {
+            assert_eq!(v.interaction.time_selection, Some(range));
+            let project = &v.state().unwrap().project;
+            let preview = |clip| v.displayed_clip_flavor(clip, project.clip_flavor(clip).unwrap());
+            assert_eq!(preview(f.audio), preview(f.midi));
+            assert_eq!(preview(f.audio), preview(inside));
+        });
         assert_ne!(
             first, original,
             "the preview should reach the clips before release"
@@ -960,6 +977,9 @@ fn clip_color_live_range_preview_cancels_or_commits_one_edit(cx: &mut TestAppCon
         });
         if cancel {
             assert_eq!(colors(&mut visual), original);
+            f.editor.read_with(&visual, |v, _| {
+                assert_eq!(v.interaction.time_selection, Some(range));
+            });
         } else {
             assert_eq!(colors(&mut visual), picked);
             for (request, expected) in [(Request::Undo, original), (Request::Redo, picked)] {
