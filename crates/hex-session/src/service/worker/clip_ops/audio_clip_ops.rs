@@ -308,15 +308,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::NormalizeAudio {
             project_generation,
             revision,
-            clip,
-            event,
+            targets,
         } => {
-            if let Err(reason) = normalize::normalize(
-                ctx,
-                project_generation,
-                revision,
-                &[hex_project::NormalizeTarget { clip, event }],
-            ) {
+            if let Err(reason) = normalize::normalize(ctx, project_generation, revision, &targets) {
                 ctx.outcome.error = Some(reason);
             }
             ControlFlow::Continue(())

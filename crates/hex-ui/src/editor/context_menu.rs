@@ -108,6 +108,7 @@ pub(super) enum EditorContextAction {
         revision: u64,
         clip: ClipId,
         event: Option<u64>,
+        intent: Option<(u64, u64)>,
     },
     SliceSampler {
         generation: u64,

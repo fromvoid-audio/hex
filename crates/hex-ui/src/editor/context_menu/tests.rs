@@ -3523,3 +3523,70 @@ fn scene_metronome_follows_the_saved_document_and_never_leaks_into_another(
         });
     }
 }
+
+#[gpui::test]
+fn normalize_selected_clip_headers_keeps_gaps_and_unselected_audio(cx: &mut TestAppContext) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    let (files, handle, editor, ids) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    std::fs::write(files.root().join(".hex-project"), []).unwrap();
+    wait_audio_import_ready(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::SaveNew(files.root().join("batch.hex"))))
+    });
+    pump(&editor, &mut visual);
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+    let track = before.tracks()[0].id();
+    visual.update(|window, cx| {
+        editor.update(cx, |v, cx| {
+            v.select_clip_header(track, ids[0], Modifiers::default(), window, cx);
+            v.select_clip_header(
+                track,
+                ids[2],
+                Modifiers {
+                    platform: true,
+                    ..Modifiers::default()
+                },
+                window,
+                cx,
+            );
+            v.open_clip_context_menu(point(px(430.), px(120.)), track, ids[2], window, cx);
+            let action = v
+                .interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|i| i.label == "normalize")
+                .unwrap()
+                .action
+                .clone();
+            v.select_context_item(action, window, cx);
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let mut files = std::collections::BTreeSet::new();
+        for id in [ids[0], ids[2]] {
+            let original = before.clip(id).unwrap();
+            let changed = p.clip(id).unwrap();
+            assert_ne!(original.asset(), changed.asset());
+            assert_eq!(
+                (original.start(), original.duration()),
+                (changed.start(), changed.duration())
+            );
+            assert_eq!(changed.gain().millidb(), 0);
+            let path = p.asset(changed.asset()).unwrap().path();
+            assert!(path.is_file());
+            assert!(files.insert(path));
+        }
+        assert_eq!(p.clip(ids[1]), before.clip(ids[1]));
+    });
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.tracks(), before.tracks())
+    });
+}

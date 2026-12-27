@@ -155,12 +155,11 @@ pub enum Request {
         range: hex_project::TimeRange,
         mode: hex_project::TimeRangeGrouping,
     },
-    /// Peak-normalize one audio clip, or one local event within it.
+    /// Render each selected clip or local event independently, then adopt once.
     NormalizeAudio {
         project_generation: u64,
         revision: u64,
-        clip: hex_project::ClipId,
-        event: Option<u64>,
+        targets: Vec<hex_project::NormalizeTarget>,
     },
     /// Captured range in the focused lower audio-event editor.
     GroupAudioEvents {

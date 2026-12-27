@@ -3,6 +3,40 @@ use super::*;
 use gpui::prelude::*;
 
 impl EditorView {
+    // Right-clicking outside the selection owns only the clicked audio.
+    // The menu's revision and selection intent are checked before dispatch.
+    fn normalization_targets(
+        &self,
+        clip: ClipId,
+        event: Option<u64>,
+    ) -> Vec<hex_project::NormalizeTarget> {
+        use hex_project::NormalizeTarget;
+        if let Some(id) = event {
+            let selected = &self.audio_detail.event;
+            if selected.selected_ids().any(|e| e == id) {
+                return selected
+                    .selected_ids()
+                    .map(|id| NormalizeTarget {
+                        clip,
+                        event: Some(id),
+                    })
+                    .collect();
+            }
+        } else if let Some(state) = &self.state
+            && state.project.clip(clip).is_some()
+        {
+            let selected = self.selected_clip_ids();
+            if selected.contains(&clip) {
+                return selected
+                    .into_iter()
+                    .filter(|&id| state.project.clip(id).is_some())
+                    .map(|clip| NormalizeTarget { clip, event: None })
+                    .collect();
+            }
+        }
+        vec![NormalizeTarget { clip, event }]
+    }
+
     pub(super) fn select_context_item(
         &mut self,
         action: EditorContextAction,
@@ -112,18 +146,20 @@ impl EditorView {
                 revision,
                 clip,
                 event,
+                intent,
             } => {
                 if !self.edit_pending()
+                    && intent == self.audio_event_selection_intent()
                     && !self.active_edit_blocks_context_command()
                     && self.project_generation == generation
                     && self.state.as_ref().is_some_and(|s| s.revision == revision)
                     && (event.is_none() || self.detail_clip_id() == Some(clip))
                 {
+                    let targets = self.normalization_targets(clip, event);
                     self.enqueue(Request::NormalizeAudio {
                         project_generation: generation,
                         revision,
-                        clip,
-                        event,
+                        targets,
                     });
                 }
                 cx.notify();
@@ -744,8 +780,10 @@ impl EditorView {
                     revision,
                     clip,
                     event,
+                    intent,
                 } => {
                     *generation != self.project_generation
+                        || *intent != self.audio_event_selection_intent()
                         || self.state.as_ref().is_none_or(|s| s.revision != *revision)
                         || (event.is_some() && self.detail_clip_id() != Some(*clip))
                 }

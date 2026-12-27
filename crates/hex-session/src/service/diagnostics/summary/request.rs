@@ -159,10 +159,9 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::NormalizeAudio {
             project_generation,
             revision,
-            clip,
-            event,
+            targets,
         } => {
-            describe!("normalize_audio"; ["project_generation" => project_generation, "revision" => revision, "clip" => clip.value(), "event" => event]; omitted="")
+            describe!("normalize_audio"; ["project_generation" => project_generation, "revision" => revision, "count" => targets.len()]; omitted="targets")
         }
         Request::GroupAudioEvents {
             project_generation,

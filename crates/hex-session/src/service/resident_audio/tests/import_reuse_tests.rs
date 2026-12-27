@@ -192,8 +192,10 @@ fn normalize_publishes_to_the_resident_sink_once_and_preserves_history() {
     let request = || Request::NormalizeAudio {
         project_generation: 0,
         revision: original.state.revision,
-        clip: before.id(),
-        event: None,
+        targets: vec![hex_project::NormalizeTarget {
+            clip: before.id(),
+            event: None,
+        }],
     };
     let rendered = run(request());
     assert_eq!(rendered.state.revision, original.state.revision + 1);

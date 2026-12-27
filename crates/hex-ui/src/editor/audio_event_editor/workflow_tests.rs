@@ -5848,3 +5848,84 @@ fn event_menu_cannot_delete_a_later_selection(cx: &mut TestAppContext) {
         )
     });
 }
+
+#[gpui::test]
+fn normalize_separated_events_creates_independent_files_and_reopens_as_one_edit(
+    cx: &mut TestAppContext,
+) {
+    let (files, mut visual, editor, clip) = open(cx);
+    std::fs::write(files.root().join(".hex-project"), []).unwrap();
+    let run = |visual: &mut VisualTestContext, request| {
+        editor.update(&mut *visual, |v, _| assert!(v.enqueue(request)));
+        pump(&editor, visual);
+    };
+    run(
+        &mut visual,
+        Request::SaveNew(files.root().join("before.hex")),
+    );
+    for at in [24000, 48000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.select_events([1, 3])
+    });
+    let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let at = point(body.left() + body.size.width * 0.125, body.top() + px(42.0));
+    visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    visual.simulate_keystrokes("enter");
+    pump(&editor, &mut visual);
+    let verify = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            let parent = p.clip(clip).unwrap();
+            let events = parent.audio_events();
+            let asset = |index: usize| {
+                events
+                    .retained_source(events.events[index].source)
+                    .unwrap()
+                    .clip
+                    .asset()
+            };
+            assert_ne!(asset(0), parent.asset());
+            assert_eq!(asset(1), parent.asset());
+            assert_ne!(asset(2), parent.asset());
+            assert_ne!(asset(2), asset(0));
+            for (i, len) in [(0, 24000), (2, 48000)] {
+                let item = p.asset(asset(i)).unwrap();
+                assert!(item.path().is_file());
+                assert_eq!(item.playback_frames(), len);
+            }
+            assert_eq!(
+                events
+                    .events
+                    .iter()
+                    .map(|e| (e.start, e.end, e.gain.millidb()))
+                    .collect::<Vec<_>>(),
+                [(0, 24000, 0), (24000, 48000, 0), (48000, 96000, 0)]
+            );
+        })
+    };
+    verify(&visual);
+    run(&mut visual, Request::Undo);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .audio_events()
+                .sources
+                .is_empty()
+        )
+    });
+    run(&mut visual, Request::Redo);
+    verify(&visual);
+    let path = files.root().join("after.hex");
+    run(&mut visual, Request::SaveNew(path.clone()));
+    run(&mut visual, Request::Open(path));
+    verify(&visual);
+}
