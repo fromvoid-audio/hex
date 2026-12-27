@@ -1234,14 +1234,17 @@ fn endpoint_exchange_has_zero_total_and_signed_net_allocation() {
 
 #[test]
 fn fresh_continuation_channels_prime_two_quanta_at_the_actual_absolute_prefix() {
-    for quantum in [1_u16, 8, MAX_FRAMES as u16] {
+    for quantum in [1_u16, 8, 128, MAX_FRAMES as u16] {
         for origin in [0, 3, u64::from(u32::MAX)] {
             let (_control, mut callback, mut worker) =
                 channel_from_completed_prefix(BINDING, quantum, origin).unwrap();
             let q = usize::from(quantum);
             let input = [[0.5; 2]; MAX_FRAMES];
             let mut output = [[9.0; 2]; MAX_FRAMES];
-            for n in 0..4 {
+            assert!(worker.receive().unwrap().is_none());
+            // Cross the first wrap in both directions. Preparing the backing
+            // must not publish a request, a reply or an extra pipeline block.
+            for n in 0..QUEUE_CAPACITY as u64 + 3 {
                 callback.stage(&input[..q], &[], &mut output[..q]).unwrap();
                 callback.finish(true).unwrap();
                 let mut block = worker.receive().unwrap().unwrap();
