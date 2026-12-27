@@ -39,13 +39,16 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = SCENE_RECALL_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = SCENE_MORPH_SCHEMA_VERSION;
 /// Schema 185 stores the MIDI pads that trigger console actions. Projects
 /// without one keep their previous schema.
 pub const CONSOLE_PADS_SCHEMA_VERSION: u32 = 185;
 /// Schema 186 stores the values console scenes set. Projects without one keep
 /// their previous schema.
 pub const SCENE_RECALL_SCHEMA_VERSION: u32 = 186;
+/// Schema 187 stores the bars console scenes take to reach their values.
+/// Projects without such a scene keep their previous schema.
+pub const SCENE_MORPH_SCHEMA_VERSION: u32 = 187;
 /// Schema 182 stores what console clips start after a number of passes, by clip.
 /// Projects without such a rule keep their previous schema.
 pub const CLIP_FOLLOW_ACTION_SCHEMA_VERSION: u32 = 182;

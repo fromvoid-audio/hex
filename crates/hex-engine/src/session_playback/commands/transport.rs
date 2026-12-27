@@ -23,6 +23,7 @@ impl SessionPlayback {
         }
         self.clocks.performance_frame = 0;
         self.clocks.run = self.clocks.run.wrapping_add(1);
+        self.route_state.recall.relocated();
         self.clocks.arrangement_frame = 0;
         self.clocks.arrangement_loop_pass = 0;
         self.clocks.anchor = None;
@@ -252,6 +253,7 @@ impl SessionPlayback {
         if let Some(input) = &mut self.handoff_policy.stopped_input {
             input.rendered = false;
         }
+        self.route_state.recall.relocated();
         let mut changed = self.clocks.performance_frame != frame;
         for route in &self.route_state.routes {
             changed |= route.pending.is_some();

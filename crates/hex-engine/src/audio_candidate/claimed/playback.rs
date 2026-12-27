@@ -68,6 +68,9 @@ impl ClaimedAudioCandidateRuntime {
     pub fn session_clock_anchor(&self) -> Option<crate::SessionClockAnchor> {
         self.current_playback()?.session_clock_anchor()
     }
+    pub fn scene_morph(&self) -> Option<(hex_project::SceneId, f32)> {
+        self.current_playback()?.scene_morph()
+    }
     pub fn session_route_status(&self, index: usize) -> Option<crate::SessionRouteStatus> {
         self.current_playback()?.session_route_status(index)
     }

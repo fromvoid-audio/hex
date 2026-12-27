@@ -530,6 +530,7 @@ impl EditorView {
         };
         let scene_column = div()
             .id(("session-scene", scene_id.value()))
+            .relative()
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -625,6 +626,20 @@ impl EditorView {
                     .child(theme::text(format!("↓{after_bars}"))),
             ),
         };
+        let morph = self.session_grid.routes.morph(scene_id);
+        let scene_column = scene_column.children(morph.map(|percent| {
+            div()
+                .debug_selector(move || format!("console-scene-morph-{}", scene_id.value()))
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .h(px(2.0))
+                .w(gpui::relative(f32::from(percent) / 100.0))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                )))
+        }));
         let scene_column = self.console_scene_drop_surface(scene_column, Some(scene_id), cx);
         let scene_column = self.scene_reorder_target(scene_column, Some(index), cx);
         #[cfg(feature = "ui-test-support")]

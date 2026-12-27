@@ -243,6 +243,16 @@ impl RuntimeRef<'_> {
             Self::Eligible(runtime) => runtime.device_insert_held(),
         }
     }
+    /// The console scene that is morphing and how far it is. An eligible
+    /// runtime admits no scene recall.
+    pub(super) fn scene_morph(&self) -> Option<(u64, f32)> {
+        match self {
+            Self::Ordinary(playback) => playback
+                .scene_morph()
+                .map(|(scene, progress)| (scene.value(), progress)),
+            Self::Eligible(_) => None,
+        }
+    }
     pub(super) fn metronome_enabled(&self) -> bool {
         self.status().is_some_and(|s| s.metronome_enabled)
     }

@@ -4966,6 +4966,7 @@ fn schema186_scene_values_round_trip_and_refuse_a_downgrade() {
     run(Command::from(ClipCommand::SetSceneRecall {
         scene,
         values: values.into(),
+        morph_bars: 0,
     }));
     let project = editor.project();
     let encoded = crate::encode(project).unwrap();
@@ -4976,5 +4977,23 @@ fn schema186_scene_values_round_trip_and_refuse_a_downgrade() {
     json["version"] = (crate::SCENE_RECALL_SCHEMA_VERSION - 1).into();
     let capabilities = json["capabilities"].as_array_mut().unwrap();
     capabilities.retain(|capability| capability != "scene_recall");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // Schema 187 adds the bars the values take to arrive.
+    editor
+        .execute(Command::from(ClipCommand::SetSceneRecall {
+            scene,
+            values: values.into(),
+            morph_bars: 4,
+        }))
+        .unwrap();
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::SCENE_MORPH_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+    json["version"] = (crate::SCENE_MORPH_SCHEMA_VERSION - 1).into();
+    let capabilities = json["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "scene_morph");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }

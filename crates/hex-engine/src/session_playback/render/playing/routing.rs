@@ -329,6 +329,14 @@ impl SessionPlayback {
             .min()
     }
 
+    /// [`Self::next_route_change`], or the next step of a running scene morph.
+    pub(in crate::session_playback) fn next_render_change(&self, frame: u64) -> Option<u64> {
+        self.next_route_change(frame, self.clocks.anchor)
+            .into_iter()
+            .chain(self.scratch.recall.next_step())
+            .min()
+    }
+
     pub(in crate::session_playback) fn retained_scene_follow(
         &self,
         pending: Option<PendingSceneFollow>,
@@ -437,7 +445,9 @@ impl SessionPlayback {
                 });
             }
         }
-        self.scratch.recall.start(Some(follow.next_scene));
+        self.scratch
+            .recall
+            .start(Some(follow.next_scene), Some(follow.trigger_beat));
         self.scratch.pending_scene_follow =
             self.plan_scene_follow(follow.next_scene, follow.trigger_beat, follow.note_chase);
     }
@@ -643,7 +653,7 @@ impl SessionPlayback {
                 }
             }
         }
-        self.sync_scene_recall();
+        self.sync_scene_recall(performance_frame, arrangement_frame);
         Ok((captured_release, applied_route))
     }
 }

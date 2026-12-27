@@ -199,11 +199,12 @@ pub struct PreparedRevision {
 
 impl PreparedRevision {
     /// The values `scene` sets when it starts.
-    pub(crate) fn scene_recall(&self, scene: SceneId) -> &[crate::scene_recall::PreparedRecall] {
+    pub(crate) fn scene_recall(
+        &self,
+        scene: SceneId,
+    ) -> Option<&crate::scene_recall::PreparedSceneRecall> {
         let mut recalls = self.scene_recalls.iter();
-        recalls
-            .find(|recall| recall.scene == scene)
-            .map_or(&[], |recall| &recall.values)
+        recalls.find(|recall| recall.scene == scene)
     }
 
     pub(crate) fn refresh_wave_precompute(&mut self) {
