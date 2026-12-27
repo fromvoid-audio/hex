@@ -631,3 +631,74 @@ fn midi_and_audio_share_the_inspector_boundary_and_keep_lanes_aligned(cx: &mut T
         });
     }
 }
+
+#[gpui::test]
+fn switching_editor_content_keeps_height_and_shows_low_notes_on_first_open(
+    cx: &mut TestAppContext,
+) {
+    use hex_project::{BeatTime, Command, Created, Editor, MidiCommand};
+    let (project, track, target, audio) = audio_project();
+    let mut model = Editor::new(project, 8).unwrap();
+    let Created::Clip(midi) = model
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track: target,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("MIDI clip")
+    };
+    model
+        .execute(Command::from(MidiCommand::AddMidiNote {
+            clip: midi,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 36,
+            velocity: 100,
+            channel: 0,
+        }))
+        .unwrap();
+    let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(860.)));
+    let mut heights = vec![];
+    for (owner, clip) in [(track, audio), (target, midi), (track, audio)] {
+        editor.update(&mut visual, |v, cx| {
+            v.selected_track = Some(owner);
+            v.selected_clip = Some(clip);
+            v.set_detail_context(Some(clip));
+            v.audio_detail.clip_view_open = true;
+            v.device_panel.active = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        heights.push(
+            visual
+                .debug_bounds("workspace-editor-panel")
+                .unwrap()
+                .size
+                .height,
+        );
+        if clip == midi {
+            editor.read_with(&visual, |v, _| {
+                assert!(
+                    v.midi_editor.piano_pitch.contains(36),
+                    "the clip must open on its notes"
+                )
+            });
+            editor.update(&mut visual, |v, cx| {
+                v.midi_editor.piano_pitch = crate::editor::PitchViewport::from_rows(60, 8).unwrap();
+                cx.notify()
+            });
+            visual.run_until_parked();
+            editor.read_with(&visual, |v, _| {
+                assert!(
+                    !v.midi_editor.piano_pitch.contains(36),
+                    "keep manual navigation"
+                )
+            });
+        }
+    }
+    assert_eq!(heights, [heights[0]; 3]);
+}

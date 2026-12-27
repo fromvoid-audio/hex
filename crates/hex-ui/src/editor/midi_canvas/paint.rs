@@ -138,6 +138,27 @@ impl EditorView {
             });
             self.midi_editor.piano_beat_start = i128::from(start);
             self.midi_editor.piano_beat_span = BeatTime::from_raw(end - start);
+            // Keep the familiar row scale if it shows material. On first open
+            // only, bring an entirely offscreen phrase into the same time view.
+            let mut range: Option<(u8, u8)> = None;
+            for note in source.notes().iter().filter(|note| {
+                note.start().raw() < end
+                    && note.start().raw().saturating_add(note.duration().raw()) > start
+            }) {
+                let pitch = note.pitch();
+                if self.midi_editor.piano_pitch.contains(pitch) {
+                    range = None;
+                    break;
+                }
+                let (low, high) = range.unwrap_or((pitch, pitch));
+                range = Some((low.min(pitch), high.max(pitch)));
+            }
+            if let Some((low, high)) = range
+                && let Some(viewport) = crate::editor::zoom_fit::note_rows(low, high)
+            {
+                self.midi_editor.piano_pitch = viewport;
+                self.midi_editor.piano_pitch_note_fit = true;
+            }
         } else if self.midi_editor.piano_pitch_grid_height != grid_height
             && !self.midi_editor.piano_pitch_note_fit
         {

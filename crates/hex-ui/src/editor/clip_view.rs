@@ -3,7 +3,9 @@ use super::{EditorMode, EditorView};
 use crate::theme;
 use gpui::{Context, Div, canvas, div, prelude::*, px, rgb};
 
-pub(super) const CLIP_DETAIL_BODY_HEIGHT: f32 = 228.0;
+// Fit the velocity lane, ruler, toolbar and at least three 48 px piano
+// rows at maximum zoom without moving the divider when switching clips.
+pub(super) const CLIP_DETAIL_BODY_HEIGHT: f32 = 288.0;
 
 fn cancel_eq_audition(view: &mut EditorView) {
     if let Some(audio) = view.audio.as_mut() {
@@ -332,8 +334,6 @@ impl EditorView {
                 });
         let natural = if has_session_audio {
             super::session_audio_panel::DETAIL_HEIGHT
-        } else if selected_midi {
-            CLIP_DETAIL_BODY_HEIGHT + self.midi_editor.velocity.visible_height()
         } else {
             CLIP_DETAIL_BODY_HEIGHT
         };
