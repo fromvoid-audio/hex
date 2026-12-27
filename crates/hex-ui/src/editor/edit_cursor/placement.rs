@@ -331,7 +331,17 @@ impl EditorView {
         {
             structural_changed |= self.cancel_locked_play_start_drag();
         }
-        if self.has_blocking_overlay()
+        // Clip menu actions can target a completed range. Retire only a
+        // live drag while the menu and its picker own pointer input.
+        let overlay = self.active_overlay_kind();
+        if overlay == Some(crate::editor::overlays::ActiveOverlayKind::ContextMenu) {
+            return EditCursorTick {
+                structural_changed: self.cancel_active_time_selection_gesture()
+                    || structural_changed,
+                pulse_changed: false,
+            };
+        }
+        if overlay.is_some()
             || self.persistence.close_prompt_open
             // Drawing a selection needs Arrange lanes. A grabbed range
             // keeps its valid source while Tab exposes Console drop targets.
