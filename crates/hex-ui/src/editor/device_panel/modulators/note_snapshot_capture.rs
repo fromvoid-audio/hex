@@ -1,14 +1,96 @@
 //! Live keyboard Note Mapping Mode capture for `hex.modulator.note-snapshots`.
 //!
 //! While Note Mapping Mode is armed for a device's `NoteSnapshots` modulator and
-//! a keyboard note is held, moving a reachable native or plug-in parameter
+//! a note is selected or held, moving a reachable native or plug-in parameter
 //! captures that parameter's relative normalized offset from its canonical base
-//! value into the held note's snapshot via a single atomic undoable
+//! value into that note's snapshot via a single atomic undoable
 //! `ReplaceDeviceModulation` edit — without overwriting the underlying base preset.
 use super::*;
 use hex_lattice_contract::{
     ParameterDescriptor, ParameterKind, ParameterNormalization, ParameterSemantics, ParameterValue,
 };
+
+type Owner = (DeviceId, ModulationSourceId);
+
+#[derive(Default)]
+pub(in crate::editor::device_panel) struct Board {
+    owner: Option<Owner>,
+    base: u8,
+    selected: Option<u8>,
+    clipboard: Option<SnapshotCopy>,
+}
+
+struct SnapshotCopy {
+    note: note_snapshots::NoteSnapshot,
+    routes: Vec<DeviceModulationRoute>,
+}
+
+impl Board {
+    pub(super) fn base(&self, owner: Owner) -> u8 {
+        if self.owner == Some(owner) {
+            self.base
+        } else {
+            60
+        }
+    }
+    pub(super) fn select(&mut self, owner: Owner, base: u8, selected: Option<u8>) {
+        if self.owner != Some(owner) {
+            self.clipboard = None;
+        }
+        self.owner = Some(owner);
+        self.base = base;
+        self.selected = selected;
+    }
+    pub(super) fn copy(
+        &mut self,
+        owner: Owner,
+        note: note_snapshots::NoteSnapshot,
+        bank: &DeviceModulation,
+    ) {
+        self.select(
+            owner,
+            self.base(owner),
+            self.selected.filter(|_| self.owner == Some(owner)),
+        );
+        self.clipboard = Some(SnapshotCopy {
+            note,
+            routes: bank
+                .routes()
+                .iter()
+                .filter(|r| r.source == owner.1)
+                .copied()
+                .collect(),
+        });
+    }
+    // Never reinterpret copied channels after a route changes.
+    pub(super) fn paste(
+        &self,
+        owner: Owner,
+        pitch: u8,
+        bank: &DeviceModulation,
+    ) -> Option<note_snapshots::NoteSnapshot> {
+        let saved = self.clipboard.as_ref()?;
+        (self.owner == Some(owner)
+            && saved.note.pitch != pitch
+            && saved
+                .routes
+                .iter()
+                .eq(bank.routes().iter().filter(|r| r.source == owner.1)))
+        .then_some(note_snapshots::NoteSnapshot {
+            pitch,
+            ..saved.note
+        })
+    }
+}
+
+pub(super) fn mapping_pitch(view: &EditorView) -> Option<u8> {
+    let owner = view.device_panel.note_snapshot_mapping?;
+    let board = &view.device_panel.note_keyboard;
+    board
+        .selected
+        .filter(|_| board.owner == Some(owner))
+        .or_else(|| held_note_pitch(view))
+}
 
 const NOTE_NAMES: [&str; 12] = [
     "c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b",
@@ -28,7 +110,7 @@ pub(in crate::editor) fn is_active_for(view: &EditorView, device: DeviceId) -> b
     let Some((mapped_device, source_id)) = view.device_panel.note_snapshot_mapping else {
         return false;
     };
-    if mapped_device != device || held_note_pitch(view).is_none() {
+    if mapped_device != device || mapping_pitch(view).is_none() {
         return false;
     }
     view.state.as_ref().is_some_and(|state| {
@@ -145,10 +227,10 @@ fn capture_offset_for_destination(
     .map_err(|err| err.0)
 }
 
-/// Capture a native device parameter adjustment into the held keyboard note's
+/// Capture a native device parameter adjustment into the chosen note's
 /// snapshot when Note Mapping Mode is active. Returns `Ok(true)` if captured
 /// (leaving the underlying base parameter untouched), or `Ok(false)` when Note
-/// Mapping Mode is inactive or no note is held.
+/// Mapping Mode is inactive or no note is selected or held.
 pub(in crate::editor) fn capture_native_parameter(
     view: &mut EditorView,
     device: DeviceId,
@@ -161,7 +243,7 @@ pub(in crate::editor) fn capture_native_parameter(
     if mapped_device != device {
         return Ok(false);
     }
-    let Some(pitch) = held_note_pitch(view) else {
+    let Some(pitch) = mapping_pitch(view) else {
         return Ok(false);
     };
     let Some(state) = view.state.as_ref() else {
@@ -177,9 +259,7 @@ pub(in crate::editor) fn capture_native_parameter(
     let class = match location.class {
         hex_project::DeviceUnitClass::Instrument => hex_engine::NativeDeviceClass::Instrument,
         hex_project::DeviceUnitClass::Effect => hex_engine::NativeDeviceClass::Effect,
-        hex_project::DeviceUnitClass::MidiProcessor => {
-            return Err("midi processors do not support note snapshots");
-        }
+        hex_project::DeviceUnitClass::MidiProcessor => hex_engine::NativeDeviceClass::MidiProcessor,
     };
     let device_view = hex_engine::native_device_view_for_class(class, location.device.state())
         .map_err(|_| "device view is unavailable")?;
@@ -212,11 +292,13 @@ pub(in crate::editor) fn capture_native_parameter(
     )?;
     let generation = view.project_generation;
     let revision = state.revision;
-    view.enqueue(Request::ReplaceDeviceModulation {
+    if !view.enqueue(Request::ReplaceDeviceModulation {
         project_generation: generation,
         revision,
         device,
         modulation,
-    });
+    }) {
+        return Err("could not queue note snapshot edit");
+    }
     Ok(true)
 }

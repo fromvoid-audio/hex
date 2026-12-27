@@ -378,6 +378,8 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.operator_pages.clear();
     view.device_panel.operator_navigation_focus.clear();
     view.device_panel.operator_section_focus.clear();
+    view.device_panel.note_snapshot_mapping = None;
+    view.device_panel.note_keyboard = Default::default();
     view.device_panel.modulator_slot_focus.clear();
     view.device_panel.eq_panels.clear();
     view.device_panel.saturator_previews.clear();

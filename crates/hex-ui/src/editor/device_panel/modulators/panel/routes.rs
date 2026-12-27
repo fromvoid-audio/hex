@@ -13,6 +13,14 @@ pub(super) fn append_source_route_rows(
     kind: SourceKind,
 ) -> gpui::Div {
     let source_id = source.id;
+    let selected = if matches!(kind, SourceKind::NoteSnapshots)
+        && view.device_panel.note_snapshot_mapping == Some((ctx.device_id, source_id))
+    {
+        note_snapshot_capture::mapping_pitch(view)
+            .zip(note_snapshots::Settings::decode(&source.state).ok())
+    } else {
+        None
+    };
     for route in ctx
         .bank
         .routes()
@@ -53,6 +61,32 @@ pub(super) fn append_source_route_rows(
                         .child(theme::text(label))
                         .children(live),
                 )
+                .when_some(selected.as_ref(), |row, (pitch, settings)| {
+                    let pitch = *pitch;
+                    let output = route.output;
+                    let Some(index) = note_snapshots::index_for_output(output) else {
+                        return row;
+                    };
+                    let value = settings.offset_for(pitch, index).unwrap_or_default();
+                    row.child(theme::text(note_snapshot_capture::note_name(pitch)))
+                        .child(ctx.field(
+                            cx,
+                            key("key-offset"),
+                            Domain::Percent { signed: true },
+                            f64::from(value) * 100.,
+                            move |v| {
+                                Edit::NoteSnapshots(
+                                    source_id,
+                                    NoteSnapshotsEdit::Offset {
+                                        pitch,
+                                        output,
+                                        amount: (v / 100.) as f32,
+                                    },
+                                )
+                            },
+                        ))
+                        .child(theme::text("depth"))
+                })
                 .child(depth_field(ctx, cx, key("depth"), route))
                 .children(
                     (!manual_button::uses_identity_range(source.state.type_id())

@@ -2,6 +2,7 @@
 mod browser;
 pub(in crate::editor) use browser::BrowserRemap;
 mod field;
+mod keyboard;
 mod macro_strip;
 mod routes;
 mod slots;

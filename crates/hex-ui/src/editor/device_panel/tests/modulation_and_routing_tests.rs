@@ -1250,16 +1250,19 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
     editor.read_with(cx, |view, _| assert_eq!(sources(view), 2));
 }
 
-#[gpui::test]
-fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base_and_roundtrips(
+fn snapshot_keyboard_fixture(
     cx: &mut TestAppContext,
+) -> (
+    VisualTestContext,
+    gpui::Entity<EditorView>,
+    DeviceId,
+    hex_project::ModulationSourceId,
+    hex_lattice_contract::NativeDeviceState,
 ) {
-    cx.update(hex_widgets::bind_numeric_control_keys);
-    use hex_devices::modulation::note_snapshots;
     use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
-    use hex_project::{DeviceAutomationTarget, ModulationDestination, TrackDeviceSlot};
-
+    use hex_project::TrackDeviceSlot;
+    cx.update(hex_widgets::bind_numeric_control_keys);
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     receive_service_event(&service);
     let base_state = OPERATOR_METADATA
@@ -1334,6 +1337,121 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     visual.run_until_parked();
 
     let source_id = editor.read_with(cx, |view, _| bank(view).sources()[0].id);
+
+    (visual, editor, device, source_id, base_state)
+}
+
+#[gpui::test]
+fn note_snapshots_click_to_map_and_copy_two_offsets_between_octaves(cx: &mut TestAppContext) {
+    use hex_devices::{modulation::note_snapshots, operator_state::parameter};
+    use hex_lattice_contract::ParameterValue;
+    let (mut visual, editor, device, source, base) = snapshot_keyboard_fixture(cx);
+    let click = |v: &mut VisualTestContext, name: &str| {
+        click_modulator_control(v, format!("note snapshots-{}-{name}", source.value()), true)
+    };
+    let read = |view: &EditorView| {
+        let dev = view.state.as_ref().unwrap().project.device(device).unwrap();
+        assert_eq!(dev.state(), &base);
+        note_snapshots::Settings::decode(&dev.modulation().sources()[0].state).unwrap()
+    };
+    click(&mut visual, "key-61");
+    for i in [1, 2] {
+        editor.update(cx, |v, _| {
+            super::super::gesture_adapter::dispatch_bound_numeric_gesture(
+                v,
+                hex_session::device_gesture::GestureTarget::DeviceParameter {
+                    device,
+                    parameter: parameter::oscillator_level(i),
+                },
+                &Default::default(),
+                hex_widgets::NumericEventPhase::Commit,
+                ParameterValue::Float(4.0),
+            )
+            .unwrap();
+        });
+        pump_until(&editor, cx, |v| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .modulation()
+                .routes()
+                .len()
+                == i as usize
+        });
+        visual.run_until_parked();
+    }
+    let first = editor.read_with(cx, |v, _| read(v));
+    assert_eq!(first.snapshots[0].pitch, 61);
+    assert!((first.offset_for(61, 0).unwrap() - 0.25).abs() < 0.001);
+    click(&mut visual, "copy-key");
+    click(&mut visual, "octave-up");
+    click(&mut visual, "key-72");
+    click(&mut visual, "paste-key");
+    pump_until(&editor, cx, |v| read(v).snapshots.len() == 2);
+    visual.run_until_parked();
+    let both = editor.read_with(cx, |v, _| read(v));
+    assert_eq!(both.snapshots[1].pitch, 72);
+    assert_eq!(both.snapshots[1].offsets, first.snapshots[0].offsets);
+    click(&mut visual, "clear-key");
+    pump_until(&editor, cx, |v| read(v) == first);
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| read(v) == both);
+    visual.run_until_parked();
+    click(&mut visual, "map-notes");
+    editor.read_with(cx, |v, _| {
+        assert!(v.device_panel.note_snapshot_mapping.is_none())
+    });
+}
+
+#[gpui::test]
+fn note_snapshots_escape_and_folding_the_keyboard_end_mapping(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, source, _) = snapshot_keyboard_fixture(cx);
+    let active = |cx: &mut TestAppContext| {
+        editor.read_with(cx, |v, _| {
+            super::super::modulators::note_snapshot_capture::is_active_for(v, device)
+        })
+    };
+    let select = |visual: &mut VisualTestContext| {
+        click_modulator_control(
+            visual,
+            format!("note snapshots-{}-key-63", source.value()),
+            true,
+        )
+    };
+    select(&mut visual);
+    assert!(active(cx));
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(!active(cx));
+    select(&mut visual);
+    assert!(active(cx));
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    visual.run_until_parked();
+    assert!(!active(cx));
+}
+
+#[gpui::test]
+fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base_and_roundtrips(
+    cx: &mut TestAppContext,
+) {
+    use hex_devices::modulation::note_snapshots;
+    use hex_devices::operator_state::parameter;
+    use hex_lattice_contract::ParameterValue;
+    use hex_project::{DeviceAutomationTarget, ModulationDestination};
+    let (mut visual, editor, device, source_id, base_state) = snapshot_keyboard_fixture(cx);
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
 
     // Enter Note Mapping Mode via the UI button.
     click_modulator_control(

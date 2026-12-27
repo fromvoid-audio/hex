@@ -105,6 +105,29 @@ pub(in crate::editor) fn apply(
                 note_snapshots::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
                 NoteSnapshotsEdit::Glide(micros) => settings.glide_micros = micros,
+                NoteSnapshotsEdit::Paste(note) => {
+                    match settings
+                        .snapshots
+                        .binary_search_by_key(&note.pitch, |n| n.pitch)
+                    {
+                        Ok(i) => settings.snapshots[i] = note,
+                        Err(i) if settings.snapshots.len() < note_snapshots::MAX_NOTES => {
+                            settings.snapshots.insert(i, note)
+                        }
+                        Err(_) => return Err(Invalid("note snapshot table is full")),
+                    }
+                }
+                NoteSnapshotsEdit::Offset {
+                    pitch,
+                    output,
+                    amount,
+                } => {
+                    let index = note_snapshots::index_for_output(output)
+                        .ok_or(Invalid("invalid note snapshot output"))?;
+                    settings
+                        .set_offset(pitch, index, amount)
+                        .map_err(|_| Invalid("note snapshot table is full or offset is invalid"))?;
+                }
                 NoteSnapshotsEdit::RemoveNote(pitch) => {
                     settings.remove_note(pitch);
                 }
