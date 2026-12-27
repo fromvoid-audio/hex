@@ -390,6 +390,21 @@ impl EditorView {
                     fade_ms: self.settings.track_defaults.auto_split_fade_ms(),
                 });
             }
+            Kind::Move { .. } if platform && modifiers.alt => {
+                let ticks = self.state.as_ref().and_then(|state| {
+                    let tempo = state.project.tempo_map();
+                    let from = root.root_frame_at(gesture.anchor, tempo).ok()?;
+                    let to = root.root_frame_at(raw, tempo).ok()?;
+                    i64::try_from(i128::from(from) - i128::from(to)).ok()
+                });
+                gesture.operation = ticks.filter(|&ticks| ticks != 0).map(|ticks| {
+                    AudioEventEdit::Transform(AudioEventTransform::Slide {
+                        events: self.audio_detail.event.selected_ids().collect(),
+                        ticks,
+                    })
+                });
+                gesture.placement = None;
+            }
             Kind::FreeRangeMove { .. }
             | Kind::Move {
                 limits: Some(_), ..
@@ -399,6 +414,7 @@ impl EditorView {
                 limits: None,
                 duplicate,
             } => {
+                gesture.placement = None;
                 let candidate =
                     (i128::from(event.start) + i128::from(raw) - i128::from(gesture.anchor)).clamp(
                         i128::from(content_bounds(&root).0),
@@ -437,26 +453,51 @@ impl EditorView {
                     })
                 };
             }
-            Kind::Leading(event) => {
-                let start =
-                    position.clamp(content_bounds(&root).0.min(event.end - 1), event.end - 1);
-                gesture.operation = Some(AudioEventEdit::Trim {
-                    event: event.id,
-                    start,
-                    end: event.end,
-                });
+            Kind::Leading(event) | Kind::Trailing(event) => {
+                let (lo, hi) = content_bounds(&root);
+                let (start, end) = if matches!(gesture.kind, Kind::Leading(_)) {
+                    (
+                        position.clamp(lo.min(event.end - 1), event.end - 1),
+                        event.end,
+                    )
+                } else {
+                    (
+                        event.start,
+                        position.clamp(event.start + 1, hi.max(event.start + 1)),
+                    )
+                };
+                let id = event.id;
+                gesture.placement = None;
+                gesture.operation =
+                    ((start, end) != (event.start, event.end)).then_some(if modifiers.alt {
+                        AudioEventEdit::Transform(AudioEventTransform::Loop {
+                            event: id,
+                            start,
+                            end,
+                        })
+                    } else if modifiers.shift {
+                        AudioEventEdit::Transform(AudioEventTransform::Stretch {
+                            event: id,
+                            start,
+                            end,
+                        })
+                    } else {
+                        AudioEventEdit::Trim {
+                            event: id,
+                            start,
+                            end,
+                        }
+                    });
             }
             Kind::Header { .. } | Kind::Fade(_) | Kind::Gain { .. } => return,
-            Kind::Trailing(event) => {
-                let end = position.clamp(
-                    event.start + 1,
-                    content_bounds(&root).1.max(event.start + 1),
-                );
-                gesture.operation = Some(AudioEventEdit::Trim {
-                    event: event.id,
-                    start: event.start,
-                    end,
-                });
+        }
+        if let Some(operation @ AudioEventEdit::Transform(_)) = &gesture.operation {
+            match self.placement_preview_result(operation) {
+                Ok(placement) => gesture.placement = placement,
+                Err(error) => {
+                    gesture.operation = None;
+                    self.error = Some(error.0.into());
+                }
             }
         }
         if gesture.placement.is_some() && self.audio_detail.event.viewport.is_none() {

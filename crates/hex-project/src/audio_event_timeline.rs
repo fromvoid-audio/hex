@@ -229,7 +229,7 @@ pub(crate) fn prepend_slide_silence(
     Ok(())
 }
 
-fn extend_timeline(
+pub(crate) fn extend_timeline(
     edit: &mut AudioClipEdit,
     events: &mut AudioEvents,
     lead: u64,

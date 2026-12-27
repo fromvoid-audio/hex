@@ -429,6 +429,7 @@ impl AudioEvents {
         match operation {
             AudioEventEdit::Place { .. }
             | AudioEventEdit::PlaceRange { .. }
+            | AudioEventEdit::Transform(_)
             | AudioEventEdit::Reverse { .. }
             | AudioEventEdit::ReverseRange { .. }
             | AudioEventEdit::SetPitch { .. }

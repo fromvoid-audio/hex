@@ -7,6 +7,10 @@ use std::sync::Arc;
 mod apply;
 mod edit;
 mod processing;
+mod transform;
+
+pub use transform::AudioEventTransform;
+pub(crate) use transform::prepare as prepare_transform;
 #[cfg(test)]
 mod tests;
 
@@ -85,6 +89,7 @@ fn source_by_id<T>(sources: &[T], id: u64, key: impl Fn(&T) -> u64) -> Option<&T
 /// source-window one-shots have no such root and refuse these edits explicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AudioEventEdit {
+    Transform(AudioEventTransform),
     /// Reverse each selected read in place, retaining its envelope and identity.
     Reverse {
         events: Vec<u64>,

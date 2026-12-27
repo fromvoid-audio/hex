@@ -34,7 +34,7 @@ use super::{
     viewport::Viewport,
 };
 use gpui::{Bounds, Pixels};
-use hex_project::{AudioClipEdit, AudioEvent, AudioEventEdit, ClipId};
+use hex_project::{AudioClipEdit, AudioEvent, AudioEventEdit, AudioEventTransform, ClipId};
 #[cfg(all(test, feature = "ui-test-support"))]
 use hex_session::service::Request;
 pub(super) use placement::MusicalEventWaveform;

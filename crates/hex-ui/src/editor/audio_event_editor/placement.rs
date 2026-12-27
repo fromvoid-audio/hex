@@ -17,7 +17,7 @@ pub(super) struct Preview {
     candidate: Clip,
     waveform_map: AudioEventPlacementPreview,
     source: Option<Source>,
-    reversed: Vec<waveform_preview::Preview>,
+    transformed: Vec<waveform_preview::Preview>,
     origin_shift: i64,
     frame_shift: i128,
     grouped_start: Option<u64>,
@@ -181,7 +181,8 @@ impl Preview {
         let original = state.project.clip(clip)?;
         let before = original.audio_event_root();
         let after = model.clip().audio_event_root();
-        let reversed = waveform_preview::reversed(clip, &before, state, operation);
+        let transformed =
+            waveform_preview::transformed(clip, &before, state, operation, model.clip());
         let prepared = state
             .audio_clip_waveforms
             .get(&clip)
@@ -226,7 +227,8 @@ impl Preview {
             _ => None,
         };
         let grouped_start = match *operation {
-            AudioEventEdit::GroupRange { start, .. } => {
+            AudioEventEdit::GroupRange { start, .. }
+            | AudioEventEdit::Transform(AudioEventTransform::LoopRange { start, .. }) => {
                 if matches!(before.domain.clock, AudioDomainClock::Beats(_))
                     && matches!(after.domain.clock, AudioDomainClock::Frames(_))
                 {
@@ -281,7 +283,7 @@ impl Preview {
         Some(Self {
             candidate,
             waveform_map,
-            reversed,
+            transformed,
             source,
             origin_shift,
             frame_shift,
@@ -290,12 +292,12 @@ impl Preview {
             musical,
         })
     }
-    pub(super) fn reversed_waveform(
+    pub(super) fn transformed_waveform(
         &self,
         event: AudioEvent,
     ) -> Option<&waveform_preview::Preview> {
-        let index = self.reversed.partition_point(|p| p.end <= event.start);
-        self.reversed
+        let index = self.transformed.partition_point(|p| p.end <= event.start);
+        self.transformed
             .get(index)
             .filter(|p| p.start <= event.start && event.end <= p.end)
     }
@@ -661,6 +663,7 @@ impl EditorView {
             operation,
             AudioEventEdit::Place { .. }
                 | AudioEventEdit::PlaceSelection { .. }
+                | AudioEventEdit::Transform(_)
                 | AudioEventEdit::Reverse { .. }
                 | AudioEventEdit::ReverseRange { .. }
                 | AudioEventEdit::PlaceRange { .. }

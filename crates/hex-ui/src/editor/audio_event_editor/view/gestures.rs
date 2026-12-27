@@ -88,16 +88,11 @@ pub(super) fn attach_pointer_handlers(
                 .filter(|(a, b)| raw.is_some_and(|raw| *a <= raw && raw < *b));
             let kind = if view.interaction.time_selection_key_held {
                 Kind::Select
-            } else if let Some(hit) = header {
-                Kind::Header {
-                    event: hit,
-                    modifiers: event.modifiers,
-                    limits: state
-                        .project
-                        .audio_event_drag_bounds(clip_id, hit.start, hit.end)
-                        .ok(),
-                }
-            } else if target == RangeSelectionTarget::Move && range_hit.is_some() {
+            } else if target == RangeSelectionTarget::Move
+                && range_hit.is_some()
+                && header.is_none()
+                && !(event.modifiers.alt && event.modifiers.secondary())
+            {
                 if let Some((start, end)) = range_hit {
                     if let Ok(limits) = state.project.audio_event_drag_bounds(clip_id, start, end) {
                         Kind::FreeRangeMove { start, end, limits }
@@ -140,7 +135,8 @@ pub(super) fn attach_pointer_handlers(
                 let gain = event.modifiers.alt
                     && !view.audio_detail.event.fade_key_held
                     && gain_strip_contains(local_y, offset, visible_x_start, visible_x_end);
-                if event.modifiers.shift && !gain {
+                // Shift+Option still paints time outside the fine gain strip.
+                if event.modifiers.shift && event.modifiers.alt && !gain {
                     Kind::Select
                 } else if leading || trailing {
                     if !(EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y) {
@@ -149,6 +145,23 @@ pub(super) fn attach_pointer_handlers(
                         Kind::Leading(hit)
                     } else {
                         Kind::Trailing(hit)
+                    }
+                } else if let Some(hit) = header {
+                    Kind::Header {
+                        event: hit,
+                        modifiers: event.modifiers,
+                        limits: state
+                            .project
+                            .audio_event_drag_bounds(clip_id, hit.start, hit.end)
+                            .ok(),
+                    }
+                } else if event.modifiers.shift && !gain {
+                    Kind::Select
+                } else if event.modifiers.alt && event.modifiers.secondary() {
+                    Kind::Move {
+                        event: hit,
+                        limits: None,
+                        duplicate: false,
                     }
                 } else if gain {
                     let gain_target = if let Some((path, id)) = view
@@ -289,6 +302,13 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
         cx.stop_propagation();
         cx.notify();
     }))
+    .on_action(cx.trace(
+        |view, _: &crate::editor::DuplicateTracksWithoutClips, _, cx| {
+            view.loop_selected_events();
+            cx.stop_propagation();
+            cx.notify();
+        },
+    ))
     .on_action(
         cx.trace(|view, _: &crate::editor::DuplicateAudioEvent, _, cx| {
             view.duplicate_selected_event();
