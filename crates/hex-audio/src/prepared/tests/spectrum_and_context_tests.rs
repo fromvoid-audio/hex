@@ -290,6 +290,8 @@ fn prepared_eq_spectrum_filters_owner_with_worker_pool_and_zero_allocations() {
     let mut actual = [[0.0; 2]; 256];
     let mut expected = [[0.0; 2]; 256];
     oracle.render(&mut expected).unwrap();
+    // An unacknowledged first wave would make the second run inline.
+    callback.wait_for_wave_acknowledgements();
     let mut render = || {
         callback.begin_block();
         callback.render(&mut actual).unwrap();
