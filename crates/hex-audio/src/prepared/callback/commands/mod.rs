@@ -48,6 +48,7 @@ impl Callback {
             self.revoke_output_transport_for_stop();
         }
         let closing = self.transport.status().closing.load(Acquire);
+        self.scene_metronome.begin_block(closing);
         self.capture.sample_preview_mut().begin_block(closing);
         self.capture.reference_player_mut().begin_block(closing);
         if self.transport.status().closing.load(Acquire) {
@@ -208,6 +209,7 @@ impl Callback {
                 && self.custody.publications().is_empty()
                 && self.custody.held_retirement().is_none()
                 && native_endpoints_drained
+                && self.scene_metronome.is_empty()
                 && self.capture.sample_preview().is_empty()
                 && self.capture.reference_player().is_empty()
             {

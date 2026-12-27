@@ -168,6 +168,7 @@ fn pack_metronome(settings: MetronomeSettings) -> u16 {
         MetronomeSound::Wood => 0,
         MetronomeSound::Click => 1,
         MetronomeSound::KickHat => 2,
+        MetronomeSound::Custom => 3,
     };
     u16::from_le_bytes([settings.volume_percent(), sound])
 }
@@ -186,6 +187,7 @@ impl Status {
         let sound = match sound {
             1 => MetronomeSound::Click,
             2 => MetronomeSound::KickHat,
+            3 => MetronomeSound::Custom,
             _ => MetronomeSound::Wood,
         };
         MetronomeSettings::new(sound, volume)

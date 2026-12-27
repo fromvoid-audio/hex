@@ -3344,3 +3344,84 @@ fn track_menu_default_devices_survive_reload_and_clear(cx: &mut TestAppContext) 
         assert!(rows[3].instrument().is_none());
     });
 }
+
+#[gpui::test]
+fn scene_metronome_capture_selects_custom_and_survives_switching_sounds(cx: &mut TestAppContext) {
+    use hex_engine::playback::{MetronomeSettings, MetronomeSound};
+    let (_files, handle, editor, _) = super::super::drag::group_drag_ui_test::fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let before = editor.update_in(&mut visual, |view, window, cx| {
+        let state = view.state.as_ref().unwrap().clone();
+        let section = state.project.arrangement_sections()[0].id();
+        view.audio_pub.metronome_settings = MetronomeSettings::new(MetronomeSound::Click, 60);
+        view.open_metronome_menu(window.mouse_position(), window, cx);
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        assert!(!dispatch::context_item_enabled(&menu.items[3]));
+        view.dismiss_context_menu(window, cx);
+        view.section_menu(section, window.mouse_position(), window, cx);
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        let action = menu
+            .items
+            .iter()
+            .find(|item| item.label == "set scene as metronome")
+            .unwrap()
+            .action
+            .clone();
+        view.select_context_item(action, window, cx);
+        assert!(view.audio_pub.scene_metronome.pending());
+        state
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    while editor.update(&mut visual, |view, cx| {
+        view.tick(cx);
+        view.audio_pub.scene_metronome.pending()
+    }) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    editor.update_in(&mut visual, |view, window, cx| {
+        assert_eq!(
+            view.audio_pub.metronome_settings,
+            MetronomeSettings::new(MetronomeSound::Custom, 60),
+            "{}",
+            view.status
+        );
+        for (index, expected) in [(0, MetronomeSound::Wood), (3, MetronomeSound::Custom)] {
+            view.open_metronome_menu(window.mouse_position(), window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(dispatch::context_item_enabled(&menu.items[3]));
+            assert!(
+                context_item_label(&menu.items[3])
+                    .contains(before.project.arrangement_sections()[0].name())
+            );
+            view.select_context_item(menu.items[index].action.clone(), window, cx);
+            assert_eq!(
+                view.audio_pub.metronome_settings,
+                MetronomeSettings::new(expected, 60)
+            );
+        }
+        // A superseded worker result must not undo an explicit sound choice.
+        let id = before.project.arrangement_sections()[0].id();
+        view.set_scene_metronome(
+            view.project_generation,
+            before.revision,
+            hex_session::service::MetronomeScene::Arrangement(id),
+        );
+        assert!(view.audio_pub.scene_metronome.pending());
+        view.open_metronome_menu(window.mouse_position(), window, cx);
+        let action = view.interaction.context_menu.as_ref().unwrap().items[1]
+            .action
+            .clone();
+        view.select_context_item(action, window, cx);
+        assert!(!view.audio_pub.scene_metronome.pending());
+        assert_eq!(
+            view.audio_pub.metronome_settings.sound,
+            MetronomeSound::Click
+        );
+        let after = view.state.as_ref().unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.project.snapshot(), before.project.snapshot());
+        assert!(!view.metronome_enabled());
+    });
+}
