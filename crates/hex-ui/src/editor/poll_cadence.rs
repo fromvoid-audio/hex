@@ -412,6 +412,7 @@ impl EditorView {
                 .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
         });
         actual_playing
+            || self.audio_pub.scene_metronome.pending()
             || self.transition.is_some()
             || self.matched.as_ref().is_some_and(|c| c.busy())
             || self

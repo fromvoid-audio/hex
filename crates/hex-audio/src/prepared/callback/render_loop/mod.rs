@@ -31,6 +31,8 @@ impl Callback {
             pool.begin_render(entry.unwrap_or_else(Instant::now));
         }
         let block = self.scheduled_transport();
+        // Latch once for the graph and the independent monitor across all cuts.
+        self.scene_metronome.settings = self.transport.status().metronome_settings();
         let result = self.render_inner(output, block);
         if matches!(
             &result,
@@ -84,9 +86,13 @@ impl Callback {
             self.record_audible_run(outcome.start, output.len());
         }
         if result.is_ok() {
-            if self.capture.sample_preview().requires_sync()
-                && !self.transport.status().closing.load(Acquire)
-            {
+            let preview = self.capture.sample_preview().requires_sync();
+            let settings = self.scene_metronome.settings;
+            let custom = settings.sound == hex_engine::playback::MetronomeSound::Custom
+                && !self.transport.status().device_fault.load(Acquire)
+                && !self.transport.status().render_fault.load(Acquire)
+                && !self.native_effects_revoked();
+            if (preview || custom) && !self.transport.status().closing.load(Acquire) {
                 let runtime = self
                     .custody
                     .active()
@@ -95,16 +101,28 @@ impl Callback {
                     .filter(|p| p.playing());
                 let (end, latency) =
                     runtime.map_or((0, 0), |p| (p.performance_frame(), p.audible_timing().0));
-                let positions =
+                let frames = output.len();
+                let beats = || {
                     self.transport
                         .audible_clock()
-                        .output_frames(end, output.len(), latency);
-                self.capture.sample_preview_mut().mix_synced(
-                    output,
-                    runtime.is_some(),
-                    positions
-                        .map(|frame| frame.and_then(|at| runtime?.arrangement_beat_q32_at(at))),
-                );
+                        .output_frames(end, frames, latency)
+                        .map(|frame| frame.and_then(|at| runtime?.arrangement_beat_q32_at(at)))
+                };
+                if preview {
+                    self.capture.sample_preview_mut().mix_synced(
+                        output,
+                        runtime.is_some(),
+                        beats(),
+                    );
+                }
+                // Outside the project graph, its recording taps and Main latency.
+                if custom && runtime.is_some_and(|p| p.metronome_enabled()) {
+                    self.scene_metronome.mix(output, beats(), settings.gain());
+                } else {
+                    self.scene_metronome.reset_gain();
+                }
+            } else {
+                self.scene_metronome.reset_gain();
             }
             self.flush_session_route_transitions();
         }

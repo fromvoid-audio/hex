@@ -257,6 +257,23 @@ impl WorkerLoop {
             let observe_new_insert = ctx.worker.devices.pending_device_insert.is_none()
                 && ctx.worker.io.events.observing_request();
             let flow = match request {
+                Request::RenderMetronomeScene {
+                    project_generation,
+                    revision,
+                    source,
+                    cancel,
+                    reply,
+                } => {
+                    let result = range_preview::render_scene(
+                        &mut ctx.worker,
+                        project_generation,
+                        revision,
+                        source,
+                        &cancel,
+                    );
+                    let _ = reply.try_send(result);
+                    ControlFlow::Continue(())
+                }
                 Request::PreviewArrangementRange {
                     project_generation,
                     revision,
@@ -566,6 +583,9 @@ pub(super) fn refuse_request(
             }));
     }
     if let Request::SaveCommittedParameterCopy { reply, .. } = request {
+        let _ = reply.try_send(Err(reason.clone()));
+    }
+    if let Request::RenderMetronomeScene { reply, .. } = request {
         let _ = reply.try_send(Err(reason.clone()));
     }
     if let Request::PreviewArrangementRange { reply, .. } = request {

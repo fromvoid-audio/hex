@@ -1,4 +1,4 @@
-//! One short pass on a private transient section runtime. Synchronous worker
+//! One bounded pass on a private section runtime. Synchronous worker
 //! ownership keeps borrowed device resources within the existing admission.
 //! No audio-graph installation, project edits, playback commands or file writes.
 use super::WorkerState;
@@ -7,6 +7,52 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+pub(super) fn render_scene(
+    worker: &mut WorkerState<'_>,
+    generation: u64,
+    revision: u64,
+    source: crate::service::MetronomeScene,
+    cancel: &AtomicBool,
+) -> Result<hex_engine::playback::MetronomeLoop, String> {
+    use crate::service::MetronomeScene;
+    use hex_engine::playback::MetronomeLoop;
+    use hex_project::BeatTime;
+
+    if worker.doc.project_generation != generation || worker.doc.revision != revision {
+        return Err("project changed · choose the scene again".into());
+    }
+    let project = worker.doc.session.project();
+    let (start, end, console) = match source {
+        MetronomeScene::Arrangement(id) => {
+            let section = project
+                .arrangement_section(id)
+                .ok_or("scene no longer exists")?;
+            (section.start(), section.end(), None)
+        }
+        MetronomeScene::Console(id) => {
+            let end = project
+                .console_scene_copy_end(id, BeatTime::ZERO)
+                .map_err(|e| e.to_string())?;
+            (BeatTime::ZERO, end, Some(id))
+        }
+    };
+    let map = project.shared_tempo_map();
+    let first = map.beat_to_frame(start).map_err(|e| e.to_string())?;
+    let last = map.beat_to_frame(end).map_err(|e| e.to_string())?;
+    let frames = last
+        .checked_sub(first)
+        .filter(|n| *n > 0)
+        .ok_or("empty metronome scene")?;
+    if frames > MetronomeLoop::MAX_FRAMES as u64 {
+        return Err(format!(
+            "scene too long · use up to {} seconds at this sample rate",
+            MetronomeLoop::MAX_FRAMES / map.sample_rate() as usize
+        ));
+    }
+    let pcm = render_pass(worker, revision, first, frames as usize, console, cancel)?;
+    MetronomeLoop::new(pcm, &map, start, end).map_err(|e| e.to_string())
+}
 
 pub(super) fn render(
     worker: &mut WorkerState<'_>,
@@ -20,11 +66,7 @@ pub(super) fn render(
     if doc.project_generation != generation || doc.revision != revision {
         return Err("project changed · reopen audition".into());
     }
-    if cancel.load(Ordering::Acquire) {
-        return Err("audition cancelled".into());
-    }
-    let session = &doc.session;
-    let rate = session.project().sample_rate();
+    let rate = doc.session.project().sample_rate();
     let length = end
         .checked_sub(start)
         .filter(|n| *n > 0)
@@ -33,6 +75,24 @@ pub(super) fn render(
         .ok()
         .filter(|n| *n <= rate as usize * 4 && *n <= 768_000)
         .ok_or("audition exceeds four seconds or 768000 frames")?;
+    render_pass(worker, revision, start, frames, None, cancel)
+}
+
+fn render_pass(
+    worker: &mut WorkerState<'_>,
+    revision: u64,
+    start: u64,
+    frames: usize,
+    console: Option<hex_project::SceneId>,
+    cancel: &AtomicBool,
+) -> Result<Audio, String> {
+    let doc = &worker.doc;
+    let session = &doc.session;
+    let rate = session.project().sample_rate();
+    let end = start + frames as u64;
+    if cancel.load(Ordering::Acquire) {
+        return Err("audition cancelled".into());
+    }
     if session.audio_mode() != crate::DocumentAudioMode::Resident {
         return Err("audition requires resident audio".into());
     }
@@ -97,6 +157,27 @@ pub(super) fn render(
         cancel,
     )
     .map_err(|e| format!("cannot prepare arrangement audition · {e:?}").to_lowercase())?;
+    if let Some(scene) = console {
+        use hex_engine::{LaunchQuantization, SessionPlaybackCommand as Command};
+        // Only this fresh renderer changes routes. Empty slots must not inherit
+        // Arrangement audio, and a follow action must not change the print.
+        let quantization = LaunchQuantization::Immediate;
+        for command in [
+            // Configure routes while stopped, bypassing live launch lead-ins.
+            Command::Stop,
+            Command::StopAllClips { quantization },
+            Command::LaunchScene {
+                scene,
+                quantization,
+            },
+            Command::CancelPending { track: None },
+            Command::Play,
+        ] {
+            runtime
+                .apply(command)
+                .map_err(|e| format!("cannot render console scene · {e}"))?;
+        }
+    }
     let mut scratch = [[0.; 2]; 256];
     while latency > 0 {
         if cancel.load(Ordering::Acquire) {
@@ -108,7 +189,10 @@ pub(super) fn render(
             .map_err(|e| e.to_string())?;
         latency -= n;
     }
-    let mut pcm = vec![[0.; 2]; frames];
+    let mut pcm = Vec::new();
+    pcm.try_reserve_exact(frames)
+        .map_err(|_| "not enough memory for audition")?;
+    pcm.resize(frames, [0.; 2]);
     for block in pcm.chunks_mut(256) {
         if cancel.load(Ordering::Acquire) {
             return Err("audition cancelled".into());
@@ -132,6 +216,168 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn scene_metronome_prints_only_the_chosen_scene_without_edits() {
+        use crate::service::MetronomeScene;
+        use hex_project::ClipCommand;
+        let dir = crate::test_temp::TempDir::new("private-scene");
+        let service = Service::new(48000, 8, 1_000_000).unwrap();
+        next(&service);
+        for (name, sample) in [("beat", [0.09, 0.]), ("other", [0., 0.08])] {
+            let path = dir.path().join(format!("{name}.wav"));
+            hex_export::write_float_wav_new(
+                &path,
+                48000,
+                24000,
+                &AtomicBool::new(false),
+                |block| {
+                    block.fill(sample);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            service.submit(Request::Import(path)).unwrap();
+            next(&service);
+        }
+        service
+            .submit(Request::Edit(
+                ClipCommand::AddScene {
+                    name: "beat".into(),
+                }
+                .into(),
+            ))
+            .unwrap();
+        let state = next(&service).state;
+        let scene = state.project.scenes().last().unwrap().id();
+        let track = state.project.tracks()[0].id();
+        let asset = state.project.assets().next().unwrap().id();
+        service
+            .submit(Request::Edit(
+                ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "beat".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 24000,
+                }
+                .into(),
+            ))
+            .unwrap();
+        let before = next(&service).state;
+        let section = before.project.arrangement_sections()[0].id();
+        let render = |source, revision, cancelled| {
+            let (reply, rx) = std::sync::mpsc::sync_channel(1);
+            let request = Request::RenderMetronomeScene {
+                project_generation: 0,
+                revision,
+                source,
+                cancel: Arc::new(AtomicBool::new(cancelled)),
+                reply,
+            };
+            assert!(request.is_read_only_observation());
+            service.submit(request).unwrap();
+            let result = rx.recv_timeout(crate::test_wait::HANG_BOUND).unwrap();
+            let after = next(&service).state;
+            assert_eq!(before.revision, after.revision);
+            assert_eq!(before.project.snapshot(), after.project.snapshot());
+            result
+        };
+        let arrangement =
+            render(MetronomeScene::Arrangement(section), before.revision, false).unwrap();
+        let row = MetronomeScene::Console(scene);
+        let console = render(row, before.revision, false).unwrap();
+        let beat = 1 << 31;
+        assert!(arrangement.sample(beat)[0] > 0.02);
+        assert!(arrangement.sample(beat)[1] > 0.02);
+        assert!(console.sample(beat)[0] > 0.02);
+        assert_eq!(console.sample(beat)[1], 0.);
+        assert!(render(row, before.revision - 1, false).is_err());
+        assert!(render(row, before.revision, true).is_err());
+        service.submit(Request::Undo).unwrap();
+        assert!(next(&service).state.project.session_cells().is_empty());
+        assert!(console.sample(beat)[0] > 0.02);
+    }
+
+    #[test]
+    fn scene_metronome_renders_a_console_instrument_for_one_cycle() {
+        use hex_project::{
+            BeatTime, ClipCommand, Created, MidiCommand, TrackCommand, TrackDeviceSlot,
+        };
+        let service = Service::new(48000, 8, 1_000_000).unwrap();
+        next(&service);
+        let edit = |command| {
+            service.submit(Request::Edit(command)).unwrap();
+            next(&service)
+        };
+        let Some(Created::Track(track)) = edit(
+            TrackCommand::InsertTrackWithDevice {
+                name: "beat".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::test_instrument_state().unwrap(),
+            }
+            .into(),
+        )
+        .created
+        else {
+            panic!("track")
+        };
+        let Some(Created::Scene(scene)) = edit(
+            ClipCommand::AddScene {
+                name: "pulse".into(),
+            }
+            .into(),
+        )
+        .created
+        else {
+            panic!("scene")
+        };
+        let Some(Created::SessionClip(clip)) = edit(
+            ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "pulse".into(),
+                source_length: BeatTime::ONE,
+            }
+            .into(),
+        )
+        .created
+        else {
+            panic!("clip")
+        };
+        let event = edit(
+            MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_raw(1 << 31),
+                pitch: 60,
+                channel: 0,
+                velocity: 110,
+            }
+            .into(),
+        );
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        service
+            .submit(Request::RenderMetronomeScene {
+                project_generation: 0,
+                revision: event.state.revision,
+                source: crate::service::MetronomeScene::Console(scene),
+                cancel: Default::default(),
+                reply,
+            })
+            .unwrap();
+        let audio = rx
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+            .unwrap();
+        let at = (1..128)
+            .map(|i| i << 22)
+            .find(|&at| audio.sample(at)[0].abs() > 0.001)
+            .unwrap();
+        assert_eq!(audio.sample(at), audio.sample(BeatTime::ONE.raw() + at));
     }
 
     #[test]

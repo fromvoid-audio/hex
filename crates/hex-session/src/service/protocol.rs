@@ -26,7 +26,7 @@ pub use events::{
     SaveCorrelation, TrackSwitchState, TrackSwitchViewObservation, TuningPreview,
     TuningPreviewIdentity,
 };
-pub use request::{BuildTarget, Request};
+pub use request::{BuildTarget, MetronomeScene, Request};
 pub(super) use request_methods::ControlledExport;
 pub use sampler::{
     SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,

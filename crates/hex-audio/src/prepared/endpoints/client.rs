@@ -416,9 +416,23 @@ impl Client {
     /// this client becomes visible and can never place owning PCM here.
     pub fn reclaim_preview(&mut self) {
         if let Some(e) = self.endpoints.owner_mut() {
+            e.scene_metronome.reclaim();
             e.sample_preview.reclaim();
             e.reference_player.reclaim();
         }
+    }
+
+    /// Replace the independent monitor loop at the next block boundary.
+    pub fn set_metronome_loop(
+        &mut self,
+        scene: hex_engine::playback::MetronomeLoop,
+    ) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_mut()
+            .filter(|e| !e.status.closing.load(Acquire))
+            .ok_or(Invalid("audio client is closed"))?
+            .scene_metronome
+            .install(scene)
     }
 
     /// Load decoded output-rate reference track audio onto the reference player.

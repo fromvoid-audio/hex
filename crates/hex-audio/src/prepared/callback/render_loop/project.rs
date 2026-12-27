@@ -33,7 +33,7 @@ impl Callback {
         {
             active
                 .playback
-                .set_metronome_settings(self.transport.status().metronome_settings());
+                .set_metronome_settings(self.scene_metronome.settings);
         }
         self.read_sampler_keyboard();
         if !output.is_empty() {

@@ -346,3 +346,37 @@ fn add_to_console_reads_command_when_choosing_the_menu_item(cx: &mut TestAppCont
         });
     }
 }
+
+#[gpui::test]
+fn scene_metronome_is_available_from_both_headers_without_launching(cx: &mut TestAppContext) {
+    let (handle, editor, chorus, [standalone, _, _]) = linked_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().clone());
+    for mode in [EditorMode::Arrangement, EditorMode::Session] {
+        editor.update_in(&mut visual, |view, window, cx| {
+            view.mode = mode;
+            if mode == EditorMode::Session {
+                view.open_console_scene_context_menu(
+                    window.mouse_position(),
+                    Some(chorus),
+                    window,
+                    cx,
+                );
+            } else {
+                view.section_menu(standalone, window.mouse_position(), window, cx);
+            }
+            let menu = view.interaction.context_menu.as_ref().expect("scene menu");
+            assert!(
+                menu.items
+                    .iter()
+                    .any(|item| item.label == "set scene as metronome")
+            );
+            view.dismiss_context_menu(window, cx);
+            assert!(!view.metronome_enabled());
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(state.revision, before.revision);
+            assert_eq!(state.project.snapshot(), before.project.snapshot());
+        });
+    }
+}
