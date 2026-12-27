@@ -92,6 +92,7 @@ impl Project {
             master_gain,
             target_gain_db,
             automation_write_style,
+            groove_pool,
             scene_metronome,
             main_devices,
             main_out_device_count,
@@ -130,6 +131,7 @@ impl Project {
             || master_gain != &target.master_gain
             || target_gain_db != &target.target_gain_db
             || automation_write_style != &target.automation_write_style
+            || groove_pool != &target.groove_pool
             || scene_metronome != &target.scene_metronome
             || main_devices != &target.main_devices
             || main_out_device_count != &target.main_out_device_count

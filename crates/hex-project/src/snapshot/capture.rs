@@ -618,6 +618,7 @@ impl Project {
             master_gain: self.master_gain,
             target_gain_db: self.target_gain_db,
             automation_write_style: self.automation_write_style,
+            groove_pool: self.groove_pool.clone(),
             scene_metronome: self.scene_metronome.clone(),
             tempo_points: self.tempo_map.points().to_vec(),
             meter_points: self.meter_map.points().to_vec(),

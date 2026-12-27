@@ -106,6 +106,7 @@ impl Action {
                 Track::Mute { .. } => "change mute",
                 Track::SetProjectTempo { .. } | Track::SetTempoPoint { .. } => "change tempo",
                 Track::SetMeterPoint { .. } => "change time signature",
+                Track::EditGroove(_) => "edit groove pool",
                 Track::SetTuning(_) => "change tuning",
                 Track::RetrospectiveCapture { commands, .. }
                     if commands.iter().any(|command| {

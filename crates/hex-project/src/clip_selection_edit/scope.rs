@@ -376,6 +376,7 @@ impl Command {
                 | TrackCommand::UngroupTrack(..)
                 | TrackCommand::ReparentTracks { .. }
                 | TrackCommand::DuplicateTracks { .. }
+                | TrackCommand::EditGroove(..)
                 | TrackCommand::SetTuning(..)
                 | TrackCommand::SetTrackColor { .. }
                 | TrackCommand::ApplyGroupColorToTracks(..)

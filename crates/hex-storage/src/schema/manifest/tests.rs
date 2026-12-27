@@ -5128,3 +5128,90 @@ fn metronome_print_upgrades_only_its_own_file_and_tracks_no_history_steps() {
     );
     assert_eq!(std::fs::read(old).unwrap(), historical);
 }
+
+#[test]
+fn groove_pool_preserves_named_performances_and_rejects_malformed_entries() {
+    let source = Project::new(48000).unwrap();
+    let mut json: Value = serde_json::from_slice(&encode(&source).unwrap()).unwrap();
+    let old = json.clone();
+    json["version"] = 189.into();
+    let caps = json["capabilities"].as_array_mut().unwrap();
+    caps.push("groove_pool".into());
+    caps.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    json["project"]["groove_pool"] = serde_json::json!([
+        {"name":"push", "cycle": BeatTime::ONE.raw(), "hits":[[0,104],[1200000056_u64,63]],"base":16,"quantize":15,"timing":90,"accent":32,"random":0},
+        {"name":"hats", "cycle": BeatTime::ONE.raw()*2, "hits":[[8,110]],"base":8,"quantize":0,"timing":100,"accent":100,"random":12}
+    ]);
+    let decode_json = |j: &Value| crate::decode(&serde_json::to_vec(j).unwrap());
+    let saved = decode_json(&json).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&encode(&saved).unwrap()).unwrap(),
+        json
+    );
+    assert_eq!(decode_json(&old).unwrap(), source);
+    let mut downgrade = json.clone();
+    downgrade["version"] = 188.into();
+    downgrade["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "groove_pool");
+    assert!(decode_json(&downgrade).is_err());
+    let mut missing = json.clone();
+    missing["project"]
+        .as_object_mut()
+        .unwrap()
+        .remove("groove_pool");
+    assert!(decode_json(&missing).is_err());
+    for (field, invalid) in [
+        ("hits", serde_json::json!([])),
+        ("hits", serde_json::json!([[0, 1], [0, 2]])),
+        ("hits", serde_json::json!([[0, 128]])),
+        ("hits", serde_json::json!([[0, 0]])),
+        ("hits", serde_json::json!([[BeatTime::ONE.raw(), 24]])),
+        ("cycle", 0.into()),
+        ("name", "".into()),
+        ("name", "hats".into()),
+        ("base", 3.into()),
+        ("timing", 101.into()),
+        ("quantize", 101.into()),
+        ("accent", 101.into()),
+        ("random", 101.into()),
+    ] {
+        let mut malformed = json.clone();
+        malformed["project"]["groove_pool"][0][field] = invalid;
+        assert!(decode_json(&malformed).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn groove_pool_upgrades_only_a_saved_copy_and_newer_edits_do_not_change_it() {
+    use hex_project::{Groove, GrooveEdit, TrackCommand};
+    let historical = include_bytes!("../../../tests/fixtures/track-name-origin/schema62.json");
+    let dir = crate::test_temp::TempDir::new("performance-grooves");
+    let old = dir.join("old.hex");
+    std::fs::write(&old, historical).unwrap();
+    let (original, token) = crate::load_with_token(&old).unwrap();
+    assert!(original.grooves().is_empty());
+    let mut editor = Editor::new(original, 8).unwrap();
+    let pattern = Groove {
+        name: "late".into(),
+        cycle: BeatTime::ONE,
+        hits: vec![(BeatTime::from_raw(101), 92)].into(),
+        settings: Default::default(),
+    };
+    editor
+        .execute(TrackCommand::EditGroove(GrooveEdit::Add(pattern.clone())).into())
+        .unwrap();
+    assert!(token.requires_schema_upgrade_for(editor.project()));
+    assert!(crate::encode_schema22(editor.project()).is_err());
+    let saved = dir.join("rhythm.hex");
+    crate::save_new(&saved, editor.project()).unwrap();
+    let recalled = crate::load(&saved).unwrap();
+    assert_eq!(&recalled, editor.project());
+    editor
+        .execute(TrackCommand::EditGroove(GrooveEdit::Remove(pattern)).into())
+        .unwrap();
+    assert!(editor.project().grooves().is_empty());
+    assert_eq!(crate::load(&saved).unwrap(), recalled);
+    assert_eq!(std::fs::read(old).unwrap(), historical);
+}

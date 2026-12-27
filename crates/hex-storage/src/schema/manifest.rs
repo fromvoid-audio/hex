@@ -18,6 +18,7 @@ mod codec;
 mod devices;
 mod dto;
 mod features;
+mod groove;
 mod scene_metronome;
 #[cfg(test)]
 mod tests;

@@ -37,6 +37,7 @@ pub enum TrackCommand {
     },
     /// Replace validated project tuning and audition settings in one history step.
     SetTuning(hex_tuning::ProjectTuning),
+    EditGroove(crate::GrooveEdit),
     SetTrackColor {
         track: TrackId,
         color: crate::ElementColor,

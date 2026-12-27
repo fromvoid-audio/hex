@@ -146,6 +146,10 @@ impl Project {
             | TrackCommand::ToggleReturnMute(_)
             | TrackCommand::ReturnMute { .. }
             | TrackCommand::SetReturnSend { .. }) => crate::returns::apply_track(self, return_cmd),
+            TrackCommand::EditGroove(edit) => {
+                self.edit_groove(edit)?;
+                Ok(Created::None)
+            }
             TrackCommand::SetTuning(tuning) => {
                 self.tuning = tuning;
                 Ok(Created::None)
