@@ -279,6 +279,13 @@ impl Callback {
             .map_or(0, crate::worker_pool::AudioWorkerPool::waves_executed)
     }
 
+    #[cfg(test)]
+    pub(crate) fn wait_for_wave_acknowledgements(&mut self) {
+        if let Some(pool) = self.transport.wave_pool_mut() {
+            pool.wait_for_acknowledgements();
+        }
+    }
+
     pub(in crate::prepared) fn reject_paused_monitors(
         &mut self,
         reason: input_monitor::MonitorStatus,
