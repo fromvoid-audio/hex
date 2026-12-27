@@ -718,13 +718,14 @@ impl BladeRenderer {
             let tiles = self.picture_cache.picture_fingerprints()?;
             scene.window_fingerprints(content, tiles, self.stats.frames)
         });
-        let changes = shown
-            .as_ref()
-            .zip(window.shown.as_ref())
-            .and_then(|(after, before)| after.damage_since(before));
+        let changed = window.acquire(&self.gpu, shown.as_ref());
+        let known = shown.is_some() && window.shown.is_some();
         window.shown = shown;
+        let changes: Option<Vec<_>> = match &changed {
+            Ok(changed) if known => Some(changed.iter().map(|tile| tile.change).collect()),
+            _ => None,
+        };
         self.encode_window(scene, retained, window.picture.1, changes.as_deref());
-        let changed = window.acquire(&self.gpu, changes.as_deref());
         for tile in changed.iter().flatten() {
             self.stats.updated_pixels += tile.area.pixels();
             self.encode_tile(tile, window.picture.1);
@@ -1789,6 +1790,14 @@ impl crate::TestAppContext {
                 content_mask: mask.clone(),
                 color: hsla(0.0, 0.0, 0.0, 0.5),
             }));
+            // More separate changes than the retained picture redraws in parts.
+            for meter in 0..12 {
+                let height = 10.0 + ((frame * 7 + meter * 13) % 50) as f32;
+                scene.insert_primitive(quad(
+                    area(20.0 + 160.0 * meter as f32, HEIGHT - height, 6.0, height),
+                    hsla(0.4, 0.9, 0.5, 0.9),
+                ));
+            }
             // One curve stays and one moves, both see-through.
             scene.insert_primitive(curve(100.0, 500.0)?);
             scene.insert_primitive(quad(

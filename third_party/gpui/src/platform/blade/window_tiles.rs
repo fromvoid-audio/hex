@@ -16,6 +16,7 @@ use std::ffi::c_void;
 
 /// Playheads, meters and faders are taller than wide, and so are the tiles. A
 /// tile costs a render pass and a layer, so there should not be many.
+/// The size is a multiple of the squares that are compared for changes.
 const TILE_SIZE: [u32; 2] = [256, 512];
 /// One buffer is on screen, one waits for the display and one is drawn. The
 /// last is for a display server that is late.
@@ -80,6 +81,8 @@ pub(super) struct ChangedTile {
     index: usize,
     buffer: usize,
     pub(super) area: PixelArea,
+    /// The part of the area that changed.
+    pub(super) change: PixelArea,
     pub(super) view: gpu::TextureView,
 }
 
@@ -125,30 +128,33 @@ impl WindowTiles {
         self.size
     }
 
-    /// The tiles that `changes` touch, or all of them, with buffers that the
-    /// display does not read.
+    /// Tiles that differ between what the window shows and `next`, with buffers
+    /// that the display does not read. Without knowing both, that is all tiles.
     pub(super) fn acquire(
         &mut self,
         gpu: &gpu::Context,
-        changes: Option<&[PixelArea]>,
+        next: Option<&TileFingerprints>,
     ) -> Result<Vec<ChangedTile>> {
-        let changed = |area: &PixelArea| {
-            changes.is_none_or(|changes| changes.iter().any(|change| !change.is_disjoint(area)))
-        };
-        self.tiles
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, tile)| changed(&tile.area))
-            .map(|(index, tile)| {
-                let (buffer, view) = tile.acquire(gpu)?;
-                Ok(ChangedTile {
-                    index,
-                    buffer,
-                    area: tile.area,
-                    view,
-                })
-            })
-            .collect()
+        let known = next.zip(self.shown.as_ref());
+        let mut changed = Vec::new();
+        for (index, tile) in self.tiles.iter_mut().enumerate() {
+            let change = match known {
+                Some((next, shown)) => next.change_within(shown, &tile.area),
+                None => Some(tile.area),
+            };
+            let Some(change) = change else {
+                continue;
+            };
+            let (buffer, view) = tile.acquire(gpu)?;
+            changed.push(ChangedTile {
+                index,
+                buffer,
+                area: tile.area,
+                change,
+                view,
+            });
+        }
+        Ok(changed)
     }
 
     /// Shows the changed tiles together, above the content of `parent` and below

@@ -193,7 +193,8 @@ impl Scene {
         self.end_ordered_primitive_group();
         let [first, second] = paths.each_ref().map(Path::clipped_bounds);
         let gap = ScaledPixels::from(1.0);
-        let separated = first.bottom() + gap <= second.top() || second.bottom() + gap <= first.top();
+        let separated =
+            first.bottom() + gap <= second.top() || second.bottom() + gap <= first.top();
         let union = first.union(&second);
         // Reconstructing right and bottom from a floating-point origin and
         // size can round an outer edge inward. Keep the ordinary insertion
@@ -1020,9 +1021,44 @@ impl TileFingerprints {
         Some(())
     }
 
+    /// The smallest area inside `within` that covers every difference from
+    /// `before`, if there is any. The edges of `within` must lie on tile edges or
+    /// on the edge of the window, and both must be of the same window size.
+    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+    pub(crate) fn change_within(&self, before: &Self, within: &PixelArea) -> Option<PixelArea> {
+        let tile = |edge: f32| (edge / DAMAGE_TILE_SIZE as f32).ceil() as usize;
+        let columns = tile(within.left)..tile(within.right);
+        let mut changed: Option<(Range<usize>, Range<usize>)> = None;
+        for row in tile(within.top)..tile(within.bottom) {
+            for column in columns.clone() {
+                let index = row * self.columns + column;
+                if self.tiles.get(index) == before.tiles.get(index) {
+                    continue;
+                }
+                let here = (column..column + 1, row..row + 1);
+                changed = Some(match changed {
+                    Some((columns, rows)) => (join(&columns, &here.0), join(&rows, &here.1)),
+                    None => here,
+                });
+            }
+        }
+        changed.map(|(columns, rows)| self.pixels_of(&columns, &rows))
+    }
+
+    fn pixels_of(&self, columns: &Range<usize>, rows: &Range<usize>) -> PixelArea {
+        let edge =
+            |tile: usize, limit: u32| (tile as f32 * DAMAGE_TILE_SIZE as f32).min(limit as f32);
+        PixelArea {
+            left: edge(columns.start, self.width),
+            top: edge(rows.start, self.height),
+            right: edge(columns.end, self.width),
+            bottom: edge(rows.end, self.height),
+        }
+    }
+
     /// Separate areas that cover every tile that differs from `picture`, or
     /// `None` if redrawing them would not be worth it.
-    pub(crate) fn damage_since(&self, picture: &Self) -> Option<Vec<PixelArea>> {
+    fn damage_since(&self, picture: &Self) -> Option<Vec<PixelArea>> {
         if (self.width, self.height) != (picture.width, picture.height) {
             return None;
         }
@@ -1084,17 +1120,10 @@ impl TileFingerprints {
         if damaged * 2 > self.tiles.len() {
             return None;
         }
-        let edge =
-            |tile: usize, limit: u32| (tile as f32 * DAMAGE_TILE_SIZE as f32).min(limit as f32);
         Some(
             areas
-                .into_iter()
-                .map(|(columns, rows)| PixelArea {
-                    left: edge(columns.start, self.width),
-                    top: edge(rows.start, self.height),
-                    right: edge(columns.end, self.width),
-                    bottom: edge(rows.end, self.height),
-                })
+                .iter()
+                .map(|(columns, rows)| self.pixels_of(columns, rows))
                 .collect(),
         )
     }
@@ -2039,8 +2068,12 @@ impl Path<Pixels> {
             order: self.order,
             bounds: self.bounds.scale(factor),
             content_mask: self.content_mask.scale(factor),
-            vertices: PathVertices::Shared(Arc::new(self.vertices.iter()
-                .map(|vertex| vertex.scale(factor)).collect())),
+            vertices: PathVertices::Shared(Arc::new(
+                self.vertices
+                    .iter()
+                    .map(|vertex| vertex.scale(factor))
+                    .collect(),
+            )),
             start: self.start.map(|start| start.scale(factor)),
             current: self.current.scale(factor),
             contour_count: self.contour_count,
@@ -2546,8 +2579,10 @@ mod replay_verification {
         shared_edit.vertices = PathVertices::Shared(Arc::new(shared_edit.vertices.to_vec()));
         let shared_before = shared_edit.clone();
         shared_edit.line_to(point(Pixels(77.0), Pixels(88.0)));
-        require(bits(&shared_before.vertices, |v| v.0) == before,
-                "shared path mutation changed retained mesh")?;
+        require(
+            bits(&shared_before.vertices, |v| v.0) == before,
+            "shared path mutation changed retained mesh",
+        )?;
         let retained = original.clone();
         original.line_to(point(Pixels(-70.0), Pixels(-80.0)));
         require(
@@ -2607,23 +2642,17 @@ mod replay_verification {
         // One conservative union order must respect neighbors overlapping
         // either member while retaining two separate path operations/IDs.
         let mut ordered = Scene::default();
-        ordered.insert_primitive(primitive(
-            1,
-            22,
-            bounds(1.0, 2.0, 4.0, 4.0, 1.0),
-            mask,
-        ));
+        ordered.insert_primitive(primitive(1, 22, bounds(1.0, 2.0, 4.0, 4.0, 1.0), mask));
         ordered.insert_disjoint_path_pair([upper.clone(), lower.clone()]);
-        ordered.insert_primitive(primitive(
-            1,
-            23,
-            bounds(1.0, 14.0, 4.0, 4.0, 1.0),
-            mask,
-        ));
-        require(ordered.len() == 4, "pair did not preserve separate paint records")?;
+        ordered.insert_primitive(primitive(1, 23, bounds(1.0, 14.0, 4.0, 4.0, 1.0), mask));
+        require(
+            ordered.len() == 4,
+            "pair did not preserve separate paint records",
+        )?;
         let pair_order = operation_order(&ordered, 1)?;
         require(
-            operation_order(&ordered, 0)? < pair_order && pair_order == operation_order(&ordered, 2)?,
+            operation_order(&ordered, 0)? < pair_order
+                && pair_order == operation_order(&ordered, 2)?,
             "pair order did not follow the earlier overlapping neighbor",
         )?;
         require(
@@ -2641,7 +2670,10 @@ mod replay_verification {
             upper.clone(),
             path(24, bounds(0.0, 9.5, 12.0, 10.0, 1.0), mask)?,
         ]);
-        require(overlapping.len() == 2, "overlapping fallback dropped a path")?;
+        require(
+            overlapping.len() == 2,
+            "overlapping fallback dropped a path",
+        )?;
         require(
             operation_order(&overlapping, 0)? < operation_order(&overlapping, 1)?,
             "overlapping pair incorrectly shared an order",
@@ -2693,7 +2725,10 @@ mod replay_verification {
         layered.push_layer(layer_bounds);
         layered.insert_disjoint_path_pair([upper.clone(), lower.clone()]);
         layered.pop_layer();
-        require(layered.len() == 4, "pair added layer records inside its owner layer")?;
+        require(
+            layered.len() == 4,
+            "pair added layer records inside its owner layer",
+        )?;
         require(
             operation_order(&layered, 1)? == operation_order(&layered, 2)?,
             "pair did not inherit the containing layer order",
@@ -3722,8 +3757,12 @@ impl Path<Pixels> {
                 size: self.bounds.size.scale(factor),
             },
             content_mask: content_mask.scale(factor),
-            vertices: PathVertices::Shared(Arc::new(self.vertices.iter()
-                .map(|vertex| vertex.scale_with_offset(factor, offset)).collect())),
+            vertices: PathVertices::Shared(Arc::new(
+                self.vertices
+                    .iter()
+                    .map(|vertex| vertex.scale_with_offset(factor, offset))
+                    .collect(),
+            )),
             start: (self.start + offset).scale(factor),
             current: (self.current + offset).scale(factor),
             contour_count: self.contour_count,
