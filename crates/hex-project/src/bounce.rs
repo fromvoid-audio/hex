@@ -54,18 +54,8 @@ pub enum BounceMergeSource {
 }
 /// Captured Arrangement clipboard material rendered into one stereo bounced
 /// audio clip and pasted onto an existing ordinary target track (`Shift+V`).
-#[derive(Clone, Debug)]
-pub enum BouncePasteSource {
-    Clips(std::sync::Arc<crate::ClipClipboard>),
-    Range(std::sync::Arc<crate::RangeClipboard>),
-}
+pub use crate::ArrangementClipboard as BouncePasteSource;
 impl BouncePasteSource {
-    pub fn source_tracks(&self) -> &[TrackId] {
-        match self {
-            Self::Clips(clipboard) => clipboard.source_tracks(),
-            Self::Range(clipboard) => clipboard.source_tracks(),
-        }
-    }
     pub fn bounce_span(&self, project: &Project, start: u64) -> Result<u64, Invalid> {
         match self {
             Self::Clips(clipboard) => clipboard.bounce_span(project, start),

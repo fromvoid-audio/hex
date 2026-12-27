@@ -145,6 +145,7 @@ pub(super) enum Mode<'a> {
     Move(&'a BTreeSet<ClipId>),
     Copy { fade_frames: Option<u64> },
     ReplaceRenderedRange,
+    ReplaceSelected(&'a BTreeSet<ClipId>),
     LinkedCopy(&'a BTreeSet<ClipId>),
 }
 
@@ -170,9 +171,10 @@ pub(super) fn apply_with_cuts(
     clears: &[(crate::TrackId, u64, u64)],
 ) -> Result<Placement, Invalid> {
     let empty = BTreeSet::new();
-    let independent = matches!(mode, Mode::Copy { .. });
+    let independent = matches!(mode, Mode::Copy { .. } | Mode::ReplaceSelected(_));
     let (copy, selected, protected) = match mode {
         Mode::Move(ids) => (false, ids, &empty),
+        Mode::ReplaceSelected(ids) => (true, ids, &empty),
         Mode::Copy { .. } | Mode::ReplaceRenderedRange => (true, &empty, &empty),
         Mode::LinkedCopy(ids) => (true, &empty, ids),
     };
@@ -275,6 +277,11 @@ pub(super) fn apply_with_cuts(
                 )
             }
         };
+        // For a direct selection the IDs determine removal, even when a
+        // neighbor overlaps a fade or MIDI boundaries share a rounded frame.
+        if matches!(mode, Mode::ReplaceSelected(_)) {
+            continue;
+        }
         if frames.0 < frames.1 {
             push(&mut row.frames, frames)?;
         }
@@ -287,7 +294,6 @@ pub(super) fn apply_with_cuts(
     }
     for (original_row, row) in project.tracks.iter().zip(&mut rows) {
         if !row.touched
-            && !copy
             && !selected.is_empty()
             && (original_row
                 .clips()
@@ -318,7 +324,7 @@ pub(super) fn apply_with_cuts(
         row.frame_cut_starts.sort_unstable();
         row.frame_cut_starts.dedup();
         for original in original_row.clips() {
-            if !copy && selected.contains(&original.id()) {
+            if selected.contains(&original.id()) {
                 continue;
             }
             let end = original
@@ -371,7 +377,7 @@ pub(super) fn apply_with_cuts(
             }
         }
         for original in original_row.midi_clips() {
-            if !copy && selected.contains(&original.id()) {
+            if selected.contains(&original.id()) {
                 continue;
             }
             let end = original

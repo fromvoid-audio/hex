@@ -195,75 +195,23 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             audition_timing: Some(timing),
         } => handle_paste(ctx, track, frame, Some((track, frame, timing))),
 
-        Request::PasteTimeRangeInto(target) => {
-            let locked = ctx.worker.doc.automation_locked.load(Ordering::Acquire);
-            if let Some(clipboard) = &ctx.worker.doc.range_clipboard {
-                match resident_audio::execute_command(
-                    &mut ctx.worker.doc.session,
-                    match clipboard {
-                        ArrangementClipboard::Range(clipboard) => {
-                            Command::from(hex_project::ClipCommand::PasteTimeRangeInto {
-                                clipboard: Arc::clone(clipboard),
-                                target,
-                            })
-                            .with_locked_automation(locked)
-                        }
-                        ArrangementClipboard::Clips(clipboard) => {
-                            Command::from(hex_project::ClipCommand::PasteClipsInto {
-                                clipboard: Arc::clone(clipboard),
-                                target,
-                            })
-                            .with_locked_automation(locked)
-                        }
-                    },
-                    ctx.worker
-                        .media
-                        .compiled
-                        .as_ref()
-                        .map(|(_, artifact)| artifact.as_ref()),
-                    hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.doc.project_generation,
-                        editor_revision: ctx.worker.doc.revision.saturating_add(1),
-                    },
-                    ctx.worker.io.events,
-                    &mut ctx.worker.media.resident_snapshot,
-                    ctx.worker.io.export_lane.admission_with_resident_owners(
-                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                            hex_engine::native_device_resources::ControlSamplerSelection {
-                                sources: ctx.worker.media.current_sources.as_ref(),
-                                prepared: Some(prepared),
-                            }
-                        }),
-                        ctx.worker.media.resident_seek.as_ref(),
-                        ctx.worker.media.resident_preview.as_ref(),
-                    ),
-                ) {
-                    Ok((result, prepared)) => {
-                        if !Arc::ptr_eq(
-                            &ctx.worker.doc.session.project_arc(),
-                            &ctx.worker.doc.state.project,
-                        ) {
-                            ctx.worker.doc.unsaved = true;
-                            ctx.outcome.canonical.replacement_revision = Some(prepared);
-                            if matches!(clipboard, ArrangementClipboard::Clips(_))
-                                && result != hex_project::Created::None
-                            {
-                                ctx.outcome.canonical.created = Some(result);
-                            }
-                            ctx.outcome.status = Some(
-                                match clipboard {
-                                    ArrangementClipboard::Range(_) => "time selection pasted",
-                                    ArrangementClipboard::Clips(_) => "clips pasted",
-                                }
-                                .into(),
-                            );
-                        }
-                    }
-                    Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+        Request::PasteTimeRangeInto(target) => handle_fill(ctx, |clipboard| match clipboard {
+            ArrangementClipboard::Range(clipboard) => {
+                hex_project::ClipCommand::PasteTimeRangeInto {
+                    clipboard: Arc::clone(clipboard),
+                    target,
                 }
-            } else {
-                ctx.outcome.error = Some(EMPTY_CLIPBOARD.into());
             }
+            ArrangementClipboard::Clips(clipboard) => hex_project::ClipCommand::PasteClipsInto {
+                clipboard: Arc::clone(clipboard),
+                target,
+            },
+        }),
+        Request::PasteOverClips(clips) => {
+            handle_fill(ctx, |clipboard| hex_project::ClipCommand::PasteOverClips {
+                clipboard: clipboard.clone(),
+                clips,
+            })
         }
 
         Request::InsertTimeRange { track, frame } => {
@@ -337,6 +285,65 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
     }
     ControlFlow::Continue(())
+}
+
+fn handle_fill(
+    ctx: &mut WorkerDispatch<'_>,
+    command: impl FnOnce(&ArrangementClipboard) -> hex_project::ClipCommand,
+) {
+    let locked = ctx.worker.doc.automation_locked.load(Ordering::Acquire);
+    if let Some(clipboard) = &ctx.worker.doc.range_clipboard {
+        match resident_audio::execute_command(
+            &mut ctx.worker.doc.session,
+            Command::from(command(clipboard)).with_locked_automation(locked),
+            ctx.worker
+                .media
+                .compiled
+                .as_ref()
+                .map(|(_, artifact)| artifact.as_ref()),
+            hex_engine::AudioSourceContext {
+                project_generation: ctx.worker.doc.project_generation,
+                editor_revision: ctx.worker.doc.revision.saturating_add(1),
+            },
+            ctx.worker.io.events,
+            &mut ctx.worker.media.resident_snapshot,
+            ctx.worker.io.export_lane.admission_with_resident_owners(
+                ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.media.current_sources.as_ref(),
+                        prepared: Some(prepared),
+                    }
+                }),
+                ctx.worker.media.resident_seek.as_ref(),
+                ctx.worker.media.resident_preview.as_ref(),
+            ),
+        ) {
+            Ok((result, prepared)) => {
+                if !Arc::ptr_eq(
+                    &ctx.worker.doc.session.project_arc(),
+                    &ctx.worker.doc.state.project,
+                ) {
+                    ctx.worker.doc.unsaved = true;
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    if matches!(clipboard, ArrangementClipboard::Clips(_))
+                        && result != hex_project::Created::None
+                    {
+                        ctx.outcome.canonical.created = Some(result);
+                    }
+                    ctx.outcome.status = Some(
+                        match clipboard {
+                            ArrangementClipboard::Range(_) => "time selection pasted",
+                            ArrangementClipboard::Clips(_) => "clips pasted",
+                        }
+                        .into(),
+                    );
+                }
+            }
+            Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+        }
+    } else {
+        ctx.outcome.error = Some(EMPTY_CLIPBOARD.into());
+    }
 }
 
 fn handle_paste(

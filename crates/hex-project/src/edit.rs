@@ -122,6 +122,9 @@ impl Project {
                 } => crate::time_range::paste_on_source_tracks_with_policy(
                     self, &clipboard, track, frame, locked,
                 ),
+                ClipCommand::PasteOverClips { clipboard, clips } => {
+                    crate::time_range::paste_over_clips(self, &clipboard, &clips, locked)
+                }
                 ClipCommand::PasteTimeRangeInto { clipboard, target } => {
                     crate::time_range::paste_into_with_policy(self, &clipboard, &target, locked)
                 }

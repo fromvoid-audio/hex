@@ -260,7 +260,7 @@ press `d` or `command+d` to duplicate a time selection on the selected tracks. t
 
 - `command+v` pastes at the cursor. with a time range selected, it repeats the copy until the range is full.
 - tap `v` during playback to paste at the position you hear. **in** on the toolbar sets how the placement snaps.
-- `command+y` pastes over the whole selection, gaps included.
+- `command+y` starts the copy again at the left edge of each selected clip and fills just that clip. gaps and unselected clips stay in place. to fill across gaps, select time first with `y`, then press `command+y`.
 - `shift+v` pastes as audio.
 
 ## brushes

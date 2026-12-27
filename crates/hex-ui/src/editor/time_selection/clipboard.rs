@@ -59,8 +59,8 @@ impl EditorView {
         self.paste_or_insert_time_selection(false, window);
     }
 
-    /// Cmd+Y uses only the forward half of Y. Never fall back to a cursor
-    /// paste when conversion fails or there is no selection.
+    /// Directly selected clips keep their own boundaries. Explicit time
+    /// and section selections still fill one continuous range.
     pub(in super::super) fn paste_over_selection(&mut self, window: &Window, cx: &Context<Self>) {
         if !self.focus.is_focused(window)
             || !self.paste_shortcut_allowed(window, cx, false)
@@ -68,7 +68,15 @@ impl EditorView {
         {
             return;
         }
-        let range = self.content_time_selection().or_else(|| {
+        let range = self.content_time_selection();
+        if range.is_none()
+            && self.selected_clip_count() > 1
+            && matches!(self.section_loop_bounds(), Ok(None))
+        {
+            self.enqueue_arrangement_paste(Request::PasteOverClips(self.selected_clip_ids()));
+            return;
+        }
+        let range = range.or_else(|| {
             self.convert_arrangement_selection_to_time();
             self.content_time_selection()
         });
@@ -348,7 +356,9 @@ impl EditorView {
         let intent = super::super::group_copy::Pending::capture_paste(self, &request);
         let ordinary = matches!(
             request,
-            Request::PasteTimeRange { .. } | Request::PasteTimeRangeInto(_)
+            Request::PasteTimeRange { .. }
+                | Request::PasteTimeRangeInto(_)
+                | Request::PasteOverClips(_)
         );
         let before_pending = self.worker_requests_pending;
         if !self.enqueue(request) {
