@@ -135,7 +135,10 @@ pub(super) fn attach_pointer_handlers(
                 let gain = event.modifiers.alt
                     && !view.audio_detail.event.fade_key_held
                     && gain_strip_contains(local_y, offset, visible_x_start, visible_x_end);
-                if leading || trailing {
+                // Shift+Option still paints time outside the fine gain strip.
+                if event.modifiers.shift && event.modifiers.alt && !gain {
+                    Kind::Select
+                } else if leading || trailing {
                     if !(EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y) {
                         Kind::Select
                     } else if leading {
