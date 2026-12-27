@@ -1261,6 +1261,23 @@ fn scene_metronome_follows_the_audible_loop_and_retires_off_callback() {
     });
     assert_eq!((stats.count_total, stats.count_current), (0, 0));
     assert_eq!(output[0], [0.03, -0.03]);
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::new(MetronomeSound::Custom, 400));
+    let stats = allocation_counter::measure(|| {
+        callback.begin_block();
+        callback.render(&mut output).unwrap();
+    });
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.count_current,
+            stats.bytes_total,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(output[3998], [0.24, -0.24]);
     control.reclaim();
     control.stop();
     callback.begin_block();

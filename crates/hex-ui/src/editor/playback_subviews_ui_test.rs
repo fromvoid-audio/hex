@@ -3147,7 +3147,7 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
             .size
             .width
     };
-    assert!((fill(&mut visual) - slider.size.width / 2.0).abs() <= px(1.0));
+    assert!((fill(&mut visual) - slider.size.width / 4.0).abs() <= px(1.0));
     let end = slider.center() + point(px(0.0), px(30.0));
     visual.simulate_mouse_down(slider.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
@@ -3164,7 +3164,7 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     let quieter = fill(&mut visual);
-    assert!(quieter < slider.size.width / 2.0);
+    assert!(quieter < slider.size.width / 4.0);
     visual.simulate_click(point(px(800.0), px(400.0)), Modifiers::default());
     assert!(visual.debug_bounds("context-menu-panel").is_none());
     open(&mut visual);
@@ -3185,6 +3185,25 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
         );
         assert!(settings.volume_percent() < 100);
         assert!(!view.metronome_pending());
+        assert!(!view.metronome_enabled());
+        assert!(!view.state().unwrap().unsaved);
+    });
+    open(&mut visual);
+    let loudest = slider.center() - point(px(0.0), px(900.0));
+    visual.simulate_mouse_down(slider.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(loudest, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(loudest, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("escape");
+    open(&mut visual);
+    assert!((fill(&mut visual) - slider.size.width).abs() <= px(1.0));
+    editor.read_with(&visual, |view, _| {
+        let settings = view.audio_status().unwrap().metronome_settings();
+        assert_eq!(settings.volume_percent(), 400);
+        assert_eq!(
+            settings.sound,
+            hex_engine::playback::MetronomeSound::KickHat
+        );
         assert!(!view.metronome_enabled());
         assert!(!view.state().unwrap().unsaved);
     });

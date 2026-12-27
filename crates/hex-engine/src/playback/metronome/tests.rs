@@ -332,10 +332,10 @@ fn live_volume_slews_and_sound_switches_on_the_next_pulse_across_handoff() {
     let fade = render_partitioned(&mut next, 200, 17);
     assert!((fade[0][0] - expected[100][0] * 0.975).abs() < 1e-6);
     assert!(fade[41..].iter().all(|f| *f == [0.0; 2]));
-    next.set_metronome_settings(MetronomeSettings::new(MetronomeSound::Click, u8::MAX));
+    next.set_metronome_settings(MetronomeSettings::new(MetronomeSound::Click, u16::MAX));
     let rest = render_partitioned(&mut next, 3_701, 23);
     assert_eq!(rest[2_000 - 300], [0.0; 2]);
-    assert_eq!(rest[4_000 - 300], [0.24; 2]);
+    assert_eq!(rest[4_000 - 300], [0.48; 2]);
 }
 
 #[test]
@@ -398,11 +398,11 @@ fn sound_and_level_follow_meter_and_tempo_through_main_delay() {
     assert!(drums[0][0].abs() > drums[4_000][0].abs());
     for (sound, expected) in [(Wood, wood), (Click, click), (KickHat, drums)] {
         assert_eq!(render(sound, 100, 17_000), expected);
-        for percent in [0, 50, 200] {
+        for percent in [0, 50, 200, 255, 256, 400] {
             let actual = render(sound, percent, 63);
             for (frame, original) in actual.iter().zip(&expected) {
                 assert_eq!(*frame, [original[0] * (f32::from(percent) / 100.0); 2]);
-                assert!(frame[0].abs() <= 0.4);
+                assert!(frame[0].abs() <= 0.2 * (f32::from(percent) / 100.0));
             }
         }
     }
