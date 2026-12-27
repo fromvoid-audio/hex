@@ -162,7 +162,7 @@ mod clip_group;
 mod clip_group_preview;
 mod clip_reverse;
 mod clip_silence;
-pub use clip_clipboard::ClipClipboard;
+pub use clip_clipboard::{ArrangementClipboard, ClipClipboard};
 pub use clip_group::{ClipGroupContent, ClipGroupPosition, ClipGroupPreview, RepeatEdge};
 pub use clip_group_preview::ClipGroupMovePreview;
 pub use clip_silence::ClipSilencePlan;

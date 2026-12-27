@@ -4,6 +4,29 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+/// Immutable material held by the Arrangement clipboard.
+#[derive(Clone, Debug)]
+pub enum ArrangementClipboard {
+    Clips(std::sync::Arc<ClipClipboard>),
+    Range(std::sync::Arc<crate::RangeClipboard>),
+}
+
+impl ArrangementClipboard {
+    pub fn source_tracks(&self) -> &[TrackId] {
+        match self {
+            Self::Clips(clipboard) => clipboard.source_tracks(),
+            Self::Range(clipboard) => clipboard.source_tracks(),
+        }
+    }
+
+    pub fn contains_midi(&self) -> bool {
+        match self {
+            Self::Clips(clipboard) => clipboard.contains_midi(),
+            Self::Range(clipboard) => clipboard.contains_midi(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Content {
     Audio(Clip),
@@ -464,6 +487,33 @@ pub(crate) fn paste_into(
     clipboard: &ClipClipboard,
     target: &crate::TimeRange,
 ) -> Result<Created, Invalid> {
+    validate_fill(project, clipboard)?;
+    target.validate_canonical_subset(project)?;
+
+    let matched = crate::time_range::match_target_tracks(&clipboard.tracks, target.tracks());
+    if matched.is_empty() {
+        return Ok(Created::None);
+    }
+
+    let incoming = build_fill(project, clipboard, target, &matched)?;
+    let mut cuts = Vec::new();
+    cuts.try_reserve_exact(matched.len())
+        .map_err(|_| Invalid("could not reserve clip fill cuts"))?;
+    cuts.extend(
+        matched
+            .iter()
+            .map(|&(_, dst)| (dst, target.start(), target.end())),
+    );
+
+    let created = crate::clip_group::place_batch(project, incoming, &cuts)?;
+    crate::clip_group::validate_replacement(project)?;
+    Ok(match created {
+        Created::Clips { first, last } if first == last => Created::Clip(first),
+        other => other,
+    })
+}
+
+pub(crate) fn validate_fill(project: &Project, clipboard: &ClipClipboard) -> Result<(), Invalid> {
     if clipboard.clock.sample_rate() != project.sample_rate() {
         return Err(Invalid("clip clipboard belongs to another sample rate"));
     }
@@ -472,13 +522,15 @@ pub(crate) fn paste_into(
             return Err(Invalid("copied media no longer matches the project"));
         }
     }
-    target.validate_canonical_subset(project)?;
+    Ok(())
+}
 
-    let matched = crate::time_range::match_target_tracks(&clipboard.tracks, target.tracks());
-    if matched.is_empty() {
-        return Ok(Created::None);
-    }
-
+pub(crate) fn build_fill(
+    project: &Project,
+    clipboard: &ClipClipboard,
+    target: &crate::TimeRange,
+    matched: &[(usize, TrackId)],
+) -> Result<Vec<crate::ClipGroupPreview>, Invalid> {
     let mut matched_clips: Vec<(TrackId, &Captured)> = Vec::new();
     for captured in &clipboard.clips {
         if let Some((_, dst)) = matched
@@ -492,30 +544,14 @@ pub(crate) fn paste_into(
         }
     }
     if matched_clips.is_empty() {
-        return Ok(Created::None);
+        return Ok(Vec::new());
     }
 
-    let mut cuts = Vec::new();
-    cuts.try_reserve_exact(matched.len())
-        .map_err(|_| Invalid("could not reserve clip fill cuts"))?;
-    cuts.extend(
-        matched
-            .iter()
-            .map(|&(_, dst)| (dst, target.start(), target.end())),
-    );
-
-    let incoming = if can_extend_clips_as_looped(project, target, &matched_clips)? {
-        build_looped_clip_fill(project, clipboard, target, &matched_clips)?
+    if can_extend_clips_as_looped(project, target, &matched_clips)? {
+        build_looped_clip_fill(project, clipboard, target, &matched_clips)
     } else {
-        build_tiled_clip_fill(project, clipboard, target, &matched_clips)?
-    };
-
-    let created = crate::clip_group::place_batch(project, incoming, &cuts)?;
-    crate::clip_group::validate_replacement(project)?;
-    Ok(match created {
-        Created::Clips { first, last } if first == last => Created::Clip(first),
-        other => other,
-    })
+        build_tiled_clip_fill(project, clipboard, target, &matched_clips)
+    }
 }
 
 fn is_captured_looping(captured: &Captured) -> bool {

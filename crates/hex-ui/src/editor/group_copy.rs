@@ -35,6 +35,7 @@ enum Kind {
         insert: bool,
     },
     PasteInto(hex_project::TimeRange),
+    PasteOverClips(Vec<ClipId>),
 }
 
 pub(super) struct Pending {
@@ -135,6 +136,7 @@ impl Pending {
                 insert: false,
             },
             Request::PasteTimeRangeInto(range) => Kind::PasteInto(range.clone()),
+            Request::PasteOverClips(clips) => Kind::PasteOverClips(clips.clone()),
             Request::InsertTimeRange { track, frame } => Kind::Paste {
                 track: *track,
                 frame: *frame,
@@ -152,8 +154,8 @@ impl Pending {
         match &self.kind {
             Kind::Move { count, .. } | Kind::NewTracks { count, .. } => *count,
             Kind::NewTrack { .. } => 1,
-            Kind::Paste { .. } | Kind::PasteInto(_) if first == last => 1,
-            Kind::Paste { .. } | Kind::PasteInto(_) => project
+            Kind::Paste { .. } | Kind::PasteInto(_) | Kind::PasteOverClips(_) if first == last => 1,
+            Kind::Paste { .. } | Kind::PasteInto(_) | Kind::PasteOverClips(_) => project
                 .tracks()
                 .iter()
                 .flat_map(|track| {
@@ -187,6 +189,9 @@ impl Pending {
                     }
                     _ => false,
                 };
+            }
+            Kind::PasteOverClips(targets) => {
+                return matches!(request, Request::PasteOverClips(clips) if clips == targets);
             }
             Kind::PasteInto(target) => {
                 return matches!(request, Request::PasteTimeRangeInto(range) if range == target);
@@ -290,7 +295,7 @@ impl Pending {
                     }) if *a == anchor && *b == before_track && *p == position && clips.len() == count
                 )
             }
-            Kind::Paste { .. } | Kind::PasteInto(_) => false,
+            Kind::Paste { .. } | Kind::PasteInto(_) | Kind::PasteOverClips(_) => false,
         }
     }
     pub(super) fn is_current(&self, view: &EditorView) -> bool {

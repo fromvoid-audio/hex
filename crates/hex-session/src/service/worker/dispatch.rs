@@ -332,6 +332,7 @@ impl WorkerLoop {
                 | Request::PasteTimeRange { .. }
                 | Request::PasteInPlace { .. }
                 | Request::PasteTimeRangeInto(_)
+                | Request::PasteOverClips(_)
                 | Request::ReorderTracks { .. }
                 | Request::ReparentTracks { .. }
                 | Request::TrackClipboard { .. }) => clip_ops::handle(&mut ctx, req),

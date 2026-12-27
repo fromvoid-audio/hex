@@ -4,7 +4,7 @@ use super::*;
 impl Service {
     /// Lock or unlock track and device automation during worker-assembled
     /// Arrangement time-range clipboard edits (`CutTimeRange`, `PasteTimeRange`,
-    /// `PasteTimeRangeInto`, `InsertTimeRange`).
+    /// `PasteTimeRangeInto`, `PasteOverClips`, `InsertTimeRange`).
     pub fn set_automation_locked(&self, locked: bool) {
         self.automation_locked.store(locked, Ordering::Release);
     }

@@ -667,6 +667,7 @@ pub(in crate::service) fn execute_command_timed(
                     | ClipCommand::PasteTimeRangeInto { .. }
                     | ClipCommand::PasteClips { insert: false, .. }
                     | ClipCommand::PasteClipsInto { .. }
+                    | ClipCommand::PasteOverClips { .. }
             )
         ))
     .then(super::diagnostics::SectionPhases::default);

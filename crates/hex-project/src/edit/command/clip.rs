@@ -154,6 +154,11 @@ pub enum ClipCommand {
         frame: u64,
         insert: bool,
     },
+    /// Restart the clipboard at each selected Arrangement clip, in one edit.
+    PasteOverClips {
+        clipboard: crate::ArrangementClipboard,
+        clips: Vec<ClipId>,
+    },
     /// Fill a target time selection with copied complete clips, aligning
     /// multi-track sources to their original tracks (single-track sources may
     /// paste onto another single track) and extending looped-only single-clip

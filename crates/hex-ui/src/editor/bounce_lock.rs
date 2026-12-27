@@ -387,7 +387,9 @@ impl BounceLock {
             Request::Edit(command) | Request::MoveExistingClips { command, .. } => {
                 self.conflict_for_command(project, command)
             }
-            Request::CutClips(clips) | Request::GroupClips { clips, .. } => clips
+            Request::CutClips(clips)
+            | Request::PasteOverClips(clips)
+            | Request::GroupClips { clips, .. } => clips
                 .iter()
                 .any(|id| self.locks_clip(*id))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
@@ -580,7 +582,8 @@ impl BounceLock {
                 .whole_tracks
                 .contains(track)
                 .then_some(BOUNCE_LOCKED_TRACK_ERROR),
-            ClipCommand::EditClips { clips, .. }
+            ClipCommand::PasteOverClips { clips, .. }
+            | ClipCommand::EditClips { clips, .. }
             | ClipCommand::MakeClipsUnique(clips)
             | ClipCommand::GroupClips(clips)
             | ClipCommand::FadeUnfadedClips { clips, .. }

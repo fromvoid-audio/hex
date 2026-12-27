@@ -162,17 +162,7 @@ pub(crate) fn paste_into_with_policy(
     target: &TimeRange,
     policy: super::AutomationPolicy,
 ) -> Result<Created, Invalid> {
-    if project.sample_rate() != clipboard.clock.sample_rate() {
-        return Err(Invalid("time clipboard belongs to another sample rate"));
-    }
-    for (id, expected) in &clipboard.assets {
-        if project.asset(*id) != Some(expected) {
-            return Err(Invalid("copied media no longer matches the project"));
-        }
-    }
-    if clipboard.source_tracks.len() != clipboard.rows {
-        return Err(Invalid("copied source track mapping is invalid"));
-    }
+    validate_range_fill(project, clipboard)?;
     target.validate_canonical_subset(project)?;
 
     let matched = match_target_tracks(&clipboard.source_tracks, target.tracks());
@@ -188,29 +178,7 @@ pub(crate) fn paste_into_with_policy(
             .map(|&(_, dst)| (dst, target.start(), target.end())),
     );
 
-    // Capture appends fragments in source-row order. Empty rows still cut
-    // their destinations, but need no work per repetition.
-    let mut rows = Vec::new();
-    reserve(&mut rows, matched.len())?;
-    for &(row, dst) in &matched {
-        let audio = &clipboard.audio;
-        let midi = &clipboard.midi;
-        let audio = &audio
-            [audio.partition_point(|(r, _)| *r < row)..audio.partition_point(|(r, _)| *r <= row)];
-        let midi =
-            &midi[midi.partition_point(|f| f.row < row)..midi.partition_point(|f| f.row <= row)];
-        if !audio.is_empty() || !midi.is_empty() {
-            rows.push(FillRow { dst, audio, midi });
-        }
-    }
-    let incoming = if rows.is_empty() {
-        Vec::new()
-    } else if rows.iter().all(|row| row.full_loop(clipboard.duration)) {
-        build_looped_fill(project, clipboard, target, &rows)?
-    } else {
-        build_tiled_fill(project, clipboard, target, &rows)?
-    };
-
+    let incoming = build_range_fill(project, clipboard, target, &matched)?;
     crate::clip_group::place_batch(project, incoming, &cuts)?;
     if policy == super::AutomationPolicy::Follow {
         super::automation::overwrite_tiled_range_automation(
@@ -224,6 +192,147 @@ pub(crate) fn paste_into_with_policy(
     }
     crate::clip_group::validate_replacement(project)?;
     Ok(Created::None)
+}
+
+fn validate_range_fill(project: &Project, clipboard: &RangeClipboard) -> Result<(), Invalid> {
+    if project.sample_rate() != clipboard.clock.sample_rate() {
+        return Err(Invalid("time clipboard belongs to another sample rate"));
+    }
+    for (id, expected) in &clipboard.assets {
+        if project.asset(*id) != Some(expected) {
+            return Err(Invalid("copied media no longer matches the project"));
+        }
+    }
+    if clipboard.source_tracks.len() != clipboard.rows {
+        return Err(Invalid("copied source track mapping is invalid"));
+    }
+    Ok(())
+}
+
+fn build_range_fill(
+    project: &Project,
+    clipboard: &RangeClipboard,
+    target: &TimeRange,
+    matched: &[(usize, TrackId)],
+) -> Result<Vec<ClipGroupPreview>, Invalid> {
+    // Capture appends fragments in source-row order. Empty rows still cut
+    // their destinations, but need no work per repetition.
+    let mut rows = Vec::new();
+    reserve(&mut rows, matched.len())?;
+    for &(row, dst) in matched {
+        let audio = &clipboard.audio;
+        let midi = &clipboard.midi;
+        let audio = &audio
+            [audio.partition_point(|(r, _)| *r < row)..audio.partition_point(|(r, _)| *r <= row)];
+        let midi =
+            &midi[midi.partition_point(|f| f.row < row)..midi.partition_point(|f| f.row <= row)];
+        if !audio.is_empty() || !midi.is_empty() {
+            rows.push(FillRow { dst, audio, midi });
+        }
+    }
+    if rows.is_empty() {
+        Ok(Vec::new())
+    } else if rows.iter().all(|row| row.full_loop(clipboard.duration)) {
+        build_looped_fill(project, clipboard, target, &rows)
+    } else {
+        build_tiled_fill(project, clipboard, target, &rows)
+    }
+}
+
+/// Plan all destinations against the same project. Keep even adjacent clips
+/// separate so a cropped tile or loop never supplies the next clip's phase.
+pub(crate) fn paste_over_clips(
+    project: &mut Project,
+    clipboard: &crate::ArrangementClipboard,
+    clips: &[ClipId],
+    policy: super::AutomationPolicy,
+) -> Result<Created, Invalid> {
+    use crate::ArrangementClipboard;
+    let mut remaining = crate::clip_selection_edit::selection_ids(clips)?;
+    match clipboard {
+        ArrangementClipboard::Clips(c) => crate::clip_clipboard::validate_fill(project, c)?,
+        ArrangementClipboard::Range(c) => validate_range_fill(project, c)?,
+    }
+    let mut replaced = std::collections::BTreeSet::new();
+    let mut incoming = Vec::new();
+    let mut automation = Vec::new();
+    for track in project.tracks() {
+        let matched = match_target_tracks(clipboard.source_tracks(), &[track.id()]);
+        let mut fill = |id, start, end| -> Result<(), Invalid> {
+            let Some(&row) = matched.first() else {
+                return Ok(());
+            };
+            let target = TimeRange::new(vec![track.id()], start, end)?;
+            let members = match clipboard {
+                ArrangementClipboard::Clips(c) => {
+                    crate::clip_clipboard::build_fill(project, c, &target, &matched)?
+                }
+                ArrangementClipboard::Range(c) => {
+                    if policy == super::AutomationPolicy::Follow {
+                        reserve(&mut automation, 1)?;
+                        automation.push((row, start, end));
+                    }
+                    build_range_fill(project, c, &target, &matched)?
+                }
+            };
+            if members.len() > MAX_CLIPS - incoming.len() {
+                return Err(Invalid("clip limit reached"));
+            }
+            reserve(&mut incoming, members.len())?;
+            incoming.extend(members);
+            replaced.insert(id);
+            Ok(())
+        };
+        for clip in track.clips() {
+            if remaining.remove(&clip.id()) {
+                let end = clip
+                    .start()
+                    .checked_add(clip.duration())
+                    .ok_or(Invalid("clip end overflow"))?;
+                fill(clip.id(), clip.start(), end)?;
+            }
+        }
+        for clip in track.midi_clips() {
+            if remaining.remove(&clip.id()) {
+                let end = clip
+                    .start()
+                    .raw()
+                    .checked_add(clip.length().raw())
+                    .ok_or(Invalid("midi clip end overflow"))?;
+                let tempo = project.tempo_map();
+                fill(
+                    clip.id(),
+                    tempo.beat_to_frame(clip.start())?,
+                    tempo.beat_to_frame(BeatTime::from_raw(end))?,
+                )?;
+            }
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(Invalid("selected arrangement clip no longer exists"));
+    }
+    if replaced.is_empty() {
+        return Ok(Created::None);
+    }
+    let created = crate::clip_group::replace_selected(project, incoming, &replaced)?;
+    if let ArrangementClipboard::Range(c) = clipboard {
+        for (row, start, end) in automation {
+            super::automation::overwrite_tiled_range_automation(
+                project,
+                &c.automation,
+                &[row],
+                c.duration,
+                start,
+                end,
+            )?;
+        }
+    }
+    crate::clip_group::validate_replacement(project)?;
+    Ok(match (clipboard, created) {
+        (ArrangementClipboard::Range(_), _) => Created::None,
+        (_, Created::Clips { first, last }) if first == last => Created::Clip(first),
+        (_, other) => other,
+    })
 }
 
 struct FillRow<'a> {
@@ -554,6 +663,77 @@ mod tests {
             }))
             .unwrap();
         id
+    }
+
+    #[test]
+    fn paste_over_clips_restarts_each_span_and_preserves_surrounding_material() {
+        for range in [false, true] {
+            let (mut editor, a, b, c, asset) = setup_three_tracks();
+            let src = place_audio(&mut editor, a, asset, 0, 24_000, false);
+            let first = place_audio(&mut editor, b, asset, 0, 36_000, false);
+            let next = place_audio(&mut editor, b, asset, 36_000, 12_000, false);
+            let keep = place_audio(&mut editor, b, asset, 60_000, 12_000, false);
+            let unchanged = editor.project().clip(keep).unwrap().clone();
+            let last = place_audio(&mut editor, b, asset, 96_000, 24_000, false);
+            let midi = place_midi(&mut editor, c, beat(1), beat(2), false, 67);
+            let before = editor.project().snapshot();
+            let clipboard = if range {
+                let time = TimeRange::new(vec![a], 0, 24_000).unwrap();
+                crate::ArrangementClipboard::Range(Arc::new(
+                    editor.project().capture_time_range(&time).unwrap(),
+                ))
+            } else {
+                crate::ArrangementClipboard::Clips(Arc::new(
+                    editor.project().capture_clips(&[src]).unwrap(),
+                ))
+            };
+            let command = |clips| {
+                Command::from(crate::ClipCommand::PasteOverClips {
+                    clipboard: clipboard.clone(),
+                    clips,
+                })
+            };
+            assert!(editor.execute(command(vec![first, first])).is_err());
+            assert_eq!(editor.project().snapshot(), before);
+            editor
+                .execute(command(vec![midi, last, first, next]))
+                .unwrap();
+            let track = editor.project().track(b).unwrap();
+            let mut spans: Vec<_> = track
+                .clips()
+                .iter()
+                .map(|clip| (clip.start(), clip.duration(), clip.source_offset()))
+                .collect();
+            spans.sort_unstable();
+            assert_eq!(
+                spans,
+                [
+                    (0, 24_000, 0),
+                    (24_000, 12_000, 0),
+                    (36_000, 12_000, 0),
+                    (60_000, 12_000, 0),
+                    (96_000, 24_000, 0)
+                ]
+            );
+            assert_eq!(editor.project().clip(keep), Some(&unchanged));
+            let other = editor.project().track(c).unwrap();
+            assert!(other.midi_clips().is_empty());
+            assert_eq!(
+                other
+                    .clips()
+                    .iter()
+                    .map(|clip| (clip.start(), clip.duration()))
+                    .collect::<Vec<_>>(),
+                [(24_000, 24_000), (48_000, 24_000)]
+            );
+            let after = editor.project().snapshot();
+            assert!(editor.undo());
+            let mut expected = before;
+            expected.next_id = editor.project().snapshot().next_id;
+            assert_eq!(editor.project().snapshot(), expected);
+            assert!(editor.redo());
+            assert_eq!(editor.project().snapshot(), after);
+        }
     }
 
     #[test]
