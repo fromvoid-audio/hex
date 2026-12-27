@@ -46,6 +46,7 @@ mod operator_fixed_allocations;
 mod overdrive_sealed_allocations;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod parallel_render_profile;
+mod phaser_sweep;
 mod pitch_multiplier_allocations;
 mod rattle_modulation_allocations;
 mod retarget_release_deadline_allocations;
