@@ -454,6 +454,7 @@ impl EditorView {
         let title = self
             .clip_editor_title(kind, fill, active, cx)
             .child(div().min_w_0().flex_1().truncate().child(theme::text(name)))
+            .children(self.clip_groove_button(clip_id, cx))
             .child(div().flex_shrink_0().child(theme::text("midi")));
         let target = chrome::MidiClipTarget {
             clip_id,

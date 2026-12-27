@@ -174,6 +174,7 @@ pub(super) fn view(
                     .into()
                 }),
         )
+        .children(view.clip_groove_button(clip_id, cx))
         .when(wide && !grouped_audio, |bar| {
             bar.child(div().flex_shrink_0().child(theme::text(format!(
                 "{} khz",

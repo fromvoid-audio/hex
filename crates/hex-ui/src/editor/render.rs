@@ -148,6 +148,8 @@ impl Render for EditorView {
         });
         let key_context = if self.update_preparing() {
             "hex_update_preparing"
+        } else if self.midi_editor.groove.panel.is_some() {
+            "hex_groove_pool hex_text_editing"
         } else if self.variation.is_some() {
             "hex_variations"
         } else if self.project_search.is_some() {
@@ -352,6 +354,7 @@ impl Render for EditorView {
                         || device_confirmation_active
                         || self.project_search.is_some()
                         || self.command_palette.is_some()
+                        || self.midi_editor.groove.panel.is_some()
                         || self.export_modal.is_some()
                         || self.settings.silence_removal.preview.is_some(),
                 );
@@ -364,6 +367,7 @@ impl Render for EditorView {
             .children(self.undo_history_overlay(cx))
             .children(self.silence_preview_overlay(window, cx))
             .children(self.variation_overlay(window, cx))
+            .children(self.groove_pool_overlay(window, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
             .when(self.project_loading(), |root| {
                 let detail = self.persistence.open_progress.map_or_else(

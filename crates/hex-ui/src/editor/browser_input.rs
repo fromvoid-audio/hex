@@ -75,6 +75,15 @@ pub(super) fn taxonomy_tag_input(
     }
     input
 }
+pub(super) fn groove_name_input(name: &str, cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "groove-name".into();
+    settings.placeholder = theme::text("groove name");
+    settings.max_bytes = 128;
+    let mut input = TextInput::new(cx, settings);
+    input.set_text(name, cx);
+    input
+}
 pub(super) fn file_name_input(initial: &str, cx: &mut Context<TextInput>) -> TextInput {
     let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
     settings.id = "browser-file-name".into();
