@@ -9,9 +9,12 @@
 //! - In an Arrangement loop, later passes replace earlier ones.
 //! - Stopped tracks clear the Arrangement while recording. Tracks that play
 //!   the Arrangement leave it alone.
+//! - Control moves are written as they were heard: a moved control holds its
+//!   value until its next move or the end of the take, also over loop passes.
 //! - A lost observation refuses the take, since a launch could be missing.
 
 mod capture;
+mod moves;
 #[cfg(test)]
 mod tests;
 mod timeline;

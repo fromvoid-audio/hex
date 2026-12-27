@@ -211,7 +211,11 @@ impl Project {
                         | MidiCommand::ExtendMidiClipWithExpressiveNotes { .. }
                 ),
                 Command::Clip(c) => {
-                    matches!(c.as_ref(), ClipCommand::CreateSessionMidiClip { .. })
+                    matches!(
+                        c.as_ref(),
+                        ClipCommand::CreateSessionMidiClip { .. }
+                            | ClipCommand::PlaceConsolePerformance(..)
+                    )
                 }
                 Command::Automation(c) => matches!(
                     c.as_ref(),

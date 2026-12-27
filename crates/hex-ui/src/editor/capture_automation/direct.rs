@@ -32,6 +32,12 @@ pub(super) struct DirectQueue {
     pending: VecDeque<(usize, DirectCapture)>,
 }
 
+impl DirectQueue {
+    pub(super) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
+
 impl EditorView {
     pub(in crate::editor) fn prepare_direct_capture(
         &self,
