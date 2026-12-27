@@ -410,14 +410,30 @@ impl EditorView {
             .absolute()
             .inset_0()])
             .children([self.piano_roll_playhead_element(cx)]);
-        let mut panel = div()
-            .h(px(self.piano_panel_height()))
-            .flex_shrink_0()
-            .flex()
-            .flex_row()
-            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
-            .border_t_1()
-            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)));
+        let width = self
+            .audio_detail
+            .detail_resize
+            .inspector_width(self.workspace_body_width(window));
+        let kind = crate::editor::clip_chrome::Content::Midi;
+        let (name, flavor, active) = if let Some(clip) = arrangement {
+            (clip.name(), clip.flavor(), clip.active())
+        } else {
+            let clip = state.project.session_midi_clip(clip_id)?;
+            (clip.name(), clip.flavor(), clip.active())
+        };
+        let owner = state.project.track(self.detail_midi_clip_owner_track()?)?;
+        let active = self.displayed_clip_active(clip_id, active);
+        let fill = theme::clip_activity_fill(
+            active_theme,
+            owner.color(),
+            self.displayed_clip_flavor(clip_id, flavor),
+            false,
+            active,
+        );
+        let title = self
+            .clip_editor_title(kind, fill, active, cx)
+            .child(div().min_w_0().flex_1().truncate().child(theme::text(name)))
+            .child(div().flex_shrink_0().child(theme::text("midi")));
         let target = chrome::MidiClipTarget {
             clip_id,
             revision,
@@ -445,18 +461,25 @@ impl EditorView {
             .children([self.piano_keys(key_width, cx)])
             .children([roll.children(self.time_selection_cursor_layer())]);
         let source_ruler = self.midi_source_ruler(window, key_width, cx);
-        panel = panel.child(source_column).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(toolbar)
-                .children([source_ruler])
-                .child(roll_area),
+        let inspector = self
+            .clip_editor_inspector(kind, width, cx)
+            .child(title)
+            .child(source_column);
+        let timeline = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .children([source_ruler])
+            .child(roll_area);
+        let panel =
+            self.clip_editor_frame(kind, self.piano_panel_height(), inspector, timeline, cx);
+        let velocity = self.velocity_lane(
+            width + crate::editor::clip_detail_resize::DIVIDER + key_width,
+            cx,
         );
-        let velocity = self.velocity_lane(key_width, cx);
         Some(
             div()
                 .flex()

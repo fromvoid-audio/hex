@@ -558,3 +558,76 @@ fn editor_picker_fits_bottom_right_and_closed_pane_has_no_header(cx: &mut TestAp
         }
     }
 }
+
+#[gpui::test]
+fn midi_and_audio_share_the_inspector_boundary_and_keep_lanes_aligned(cx: &mut TestAppContext) {
+    for midi in [true, false] {
+        let cx = &mut cx.new_app();
+        cx.update(crate::editor::bind_editor_keys);
+        let (project, track, _, clip) = if midi {
+            midi_project()
+        } else {
+            audio_project()
+        };
+        let (handle, editor) = editor_window(cx, project, Arc::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui::size(px(1500.), px(860.)));
+        editor.update(&mut visual, |v, cx| {
+            v.selected_track = Some(track);
+            v.selected_clip = Some(clip);
+            v.audio_detail.clip_view_open = true;
+            v.device_panel.active = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+        let (title, toolbar, grip) = if midi {
+            (
+                "midi-clip-title",
+                "midi-editor-toolbar",
+                "midi-inspector-resize",
+            )
+        } else {
+            (
+                "audio-clip-title",
+                "audio-editor-toolbar",
+                "audio-inspector-resize",
+            )
+        };
+        let check = |visual: &mut VisualTestContext, width: f32| {
+            let title = visual.debug_bounds(title).expect("clip title");
+            let toolbar = visual.debug_bounds(toolbar).unwrap();
+            let divider = visual.debug_bounds(grip).unwrap();
+            assert_eq!(title.top(), toolbar.top());
+            assert_eq!(title.size.height, toolbar.size.height);
+            assert_eq!(title.size.width, px(width));
+            assert_eq!(divider.left(), title.right());
+            assert_eq!(divider.right(), toolbar.left());
+            if midi {
+                let roll = visual.debug_bounds("midi-note-roll").unwrap();
+                let lane = visual.debug_bounds("midi-velocity-lane").unwrap();
+                assert_eq!(lane.left(), roll.left());
+                assert_eq!(lane.right(), roll.right());
+            }
+        };
+        check(&mut visual, 390.);
+        for cancel in [true, false] {
+            let down = visual.debug_bounds(grip).unwrap().center();
+            let up = down - point(px(110.), px(0.));
+            visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            check(&mut visual, 280.);
+            if cancel {
+                visual.simulate_keystrokes("escape");
+            }
+            visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            check(&mut visual, if cancel { 390. } else { 280. });
+        }
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.detail_clip_id(), Some(clip));
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        });
+    }
+}

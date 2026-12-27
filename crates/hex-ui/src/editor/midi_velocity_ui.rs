@@ -127,7 +127,7 @@ impl EditorView {
     }
     pub(super) fn velocity_lane(
         &mut self,
-        key_width: f32,
+        gutter_width: f32,
         cx: &mut ViewContext<Self>,
     ) -> Option<Div> {
         let state = Arc::clone(self.state.as_ref()?);
@@ -328,7 +328,7 @@ impl EditorView {
                 )
             });
         let left = div()
-            .w(px(super::midi_canvas::MIDI_SOURCE_COLUMN_WIDTH + key_width))
+            .w(px(gutter_width))
             .flex_shrink_0()
             .flex()
             .flex_col()

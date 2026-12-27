@@ -50,7 +50,7 @@ pub(super) fn waveform_panel(
         .h_full()
         .flex()
         .flex_col()
-        .px(px(4.0))
+        .pr(px(4.0))
         .pb(px(4.0))
         .gap(px(2.0))
         .debug_selector(|| "arrangement-audio-waveform-panel".into());
@@ -99,7 +99,7 @@ pub(super) fn waveform_panel(
             cx.notify();
         }))
     };
-    let toolbar = clip_chrome::toolbar("audio-editor-toolbar", 28.)
+    let toolbar = clip_chrome::toolbar("audio-editor-toolbar", clip_chrome::TOOLBAR_HEIGHT)
         .gap(px(2.))
         .border_b_1()
         .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
