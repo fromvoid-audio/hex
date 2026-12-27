@@ -1321,6 +1321,67 @@ fn repeated_live_note_moves_in_a_launched_clip_do_not_replay_past_attacks() {
     }
 }
 
+/// A revision can carry a note edit together with a change that the smooth
+/// handoff refuses, such as a new effect delay. It must still reach audio
+/// through the restart instead of leaving the old revision playing.
+#[test]
+fn live_note_edit_with_a_new_effect_delay_restarts_instead_of_refusing() {
+    use hex_devices::compressor::COMPRESSOR_DEFINITION;
+    use hex_lattice_contract::NativeDeviceMetadata;
+
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let source = with_test_instrument(&project(1.0, 0, 1 << 32), id, 0);
+    let mut editor = Editor::new(source, 8).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let state = COMPRESSOR_DEFINITION.default_state().unwrap();
+    let delayed = COMPRESSOR_DEFINITION
+        .patch_parameter(
+            &state,
+            hex_lattice_contract::ParameterId::from_static(13),
+            hex_lattice_contract::ParameterValue::Choice(2),
+        )
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))
+        .unwrap();
+    let device = editor.project().tracks()[0].devices()[0].id();
+    let note = editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
+    let mut playback = ordinary_mutable_playback(editor.project(), &registry);
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback.render(&mut [[0.0; 2]; 1_024]).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: delayed,
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+            note,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_raw(1 << 32),
+            pitch: 61,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    let mut next = ordinary_mutable_playback(editor.project(), &registry);
+    let report = next.try_inherit_state_live_from(&mut playback).unwrap();
+    assert!(report.running_audio_restart());
+    let mut output = [[0.0; 2]; 1_024];
+    next.render(&mut output).unwrap();
+    assert_ne!(output[1_023], [0.0; 2]);
+}
+
 /// Field report (Pulse #3770): an edit the planner cannot prove refused
 /// publication with `MutableInstrumentChase`, so audio stayed on the old
 /// revision. The strict planner still refuses. The live publication path

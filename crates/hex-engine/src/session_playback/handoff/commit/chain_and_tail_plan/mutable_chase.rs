@@ -46,6 +46,9 @@ fn same_past_gates(
 pub(in super::super) struct MutableChasePlan {
     pub(in super::super) suppress_past_onsets: [bool; MAX_TRACKS],
     pub(in super::super) newly_authored_notes: [bool; MAX_TRACKS],
+    /// This plan skips the chase of a live note edit. If a later stage refuses,
+    /// the edit still needs the restart that the chase refusal would select.
+    pub(in super::super) skips_note_chase: bool,
     pub(in super::super) pending_shared_chase: Option<PendingSharedChase>,
     pub(in super::super) pending_shared_live: Option<PendingSharedLive>,
 }
@@ -55,6 +58,7 @@ impl MutableChasePlan {
         Self {
             suppress_past_onsets: [false; MAX_TRACKS],
             newly_authored_notes: [false; MAX_TRACKS],
+            skips_note_chase: false,
             pending_shared_chase: None,
             pending_shared_live: None,
         }
@@ -503,6 +507,11 @@ impl SessionPlayback {
                             .flatten()
                             .filter(|span| span.source_frame < source_frame)
                             .all(past_onset_edited)));
+            out.skips_note_chase |= edited_notes
+                && candidates[..candidate_count]
+                    .iter()
+                    .flatten()
+                    .any(|span| span.source_frame < source_frame);
             suppress_past_onsets[new_index] =
                 fresh_install || suppressible_input || retained_gates || edited_notes;
             let pending_start = source_carried

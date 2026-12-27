@@ -62,6 +62,15 @@ impl SessionPlayback {
                     ..report
                 });
         }
+        // An unrelated change in the same revision, such as a new delay, can
+        // still refuse. Report the skipped chase so the owner restarts instead
+        // of leaving audio on the old revision.
+        if result.is_err()
+            && self.handoff_policy.candidate_admission_open
+            && scratch.chase.skips_note_chase
+        {
+            result = Err(SessionPlaybackError::MutableInstrumentChase);
+        }
         self.handoff_policy.handoff_scratch = Some(scratch);
         result
     }
@@ -82,6 +91,7 @@ impl SessionPlayback {
             continuation,
             anchor,
         } = options;
+        scratch.chase.skips_note_chase = false;
         // Before looking ahead, so the same random follows are found.
         self.clocks.run = previous.clocks.run;
         let mut preflight = self.preflight_handoff(
