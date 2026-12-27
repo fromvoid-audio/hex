@@ -605,6 +605,14 @@ fn split_auto_fades_new_edges_and_preserves_outer_shapes_in_one_undo() {
     let left = editor.project().clip(clip).unwrap().fade();
     let right_fade = editor.project().clip(right).unwrap().fade();
     assert_eq!(
+        left.curve_laws(),
+        [outer.curve_laws()[0], ClipFade::DEFAULT_S_CURVE]
+    );
+    assert_eq!(
+        right_fade.curve_laws(),
+        [ClipFade::DEFAULT_S_CURVE, outer.curve_laws()[1]]
+    );
+    assert_eq!(
         (left.fade_in(), left.fade_out(), left.in_curve()),
         (100, 240, 300)
     );
@@ -622,6 +630,26 @@ fn split_auto_fades_new_edges_and_preserves_outer_shapes_in_one_undo() {
 }
 
 #[test]
+fn default_clip_fades_ease_at_both_ends_and_survive_history() {
+    let (mut editor, clip) = imported(2_000, ClipFade::neutral(2_000).unwrap());
+    editor
+        .execute(Command::from(crate::ClipCommand::FadeUnfadedClips {
+            clips: vec![clip],
+            milliseconds: 5,
+        }))
+        .unwrap();
+    let fade = editor.project().clip(clip).unwrap().fade();
+    assert_eq!(fade.curve_laws(), [ClipFade::DEFAULT_S_CURVE; 2]);
+    // The quarter point distinguishes a smooth ramp from a straight one.
+    assert!((fade.gain_at(60) - 0.15625).abs() < 0.003);
+    assert_eq!(fade.gain_at(60), fade.gain_at(1_939));
+    assert!(editor.undo());
+    assert!(editor.project().clip(clip).unwrap().fade().is_neutral());
+    assert!(editor.redo());
+    assert_eq!(editor.project().clip(clip).unwrap().fade(), fade);
+}
+
+#[test]
 fn range_auto_fades_both_corners_of_short_middle_and_manual_skips_existing_fades() {
     let (mut editor, clip) = imported(2_000, ClipFade::neutral(2_000).unwrap());
     let track = editor.project().tracks()[0].id();
@@ -634,6 +662,7 @@ fn range_auto_fades_both_corners_of_short_middle_and_manual_skips_existing_fades
         .unwrap();
     let clips = editor.project().track(track).unwrap().clips();
     let middle = clips.iter().find(|c| c.start() == 800).unwrap();
+    assert_eq!(middle.fade().curve_laws(), [ClipFade::DEFAULT_S_CURVE; 2]);
     assert_eq!(
         (middle.fade().fade_in(), middle.fade().fade_out()),
         (50, 50)
@@ -692,6 +721,10 @@ fn event_range_auto_fades_only_new_edges_and_keeps_manual_corners() {
             (incoming, outgoing)
         );
     }
+    let laws = |i: usize| events.events[i].fade.unwrap().shape().curve_laws();
+    assert_eq!(laws(0), [shape.curve_laws()[0], ClipFade::DEFAULT_S_CURVE]);
+    assert_eq!(laws(1), [ClipFade::DEFAULT_S_CURVE; 2]);
+    assert_eq!(laws(2), [ClipFade::DEFAULT_S_CURVE, shape.curve_laws()[1]]);
     assert_eq!(events.events[0].fade.unwrap().shape().in_curve(), -300);
     assert_eq!(events.events[2].fade.unwrap().shape().out_curve(), 400);
     assert!(editor.undo());
@@ -1060,6 +1093,7 @@ fn automatic_cut_fades_yield_to_a_cropped_fade_unless_it_is_shorter() {
     // fade replaces a sliver that could not protect the cut.
     let (left, _) = auto_split(28_100);
     assert_eq!((left.fade_out(), left.out_floor()), (240, 0));
+    assert_eq!(left.curve_laws()[1], ClipFade::DEFAULT_S_CURVE);
 }
 
 /// Gain at a timeline frame, through whichever clock the clip's fade uses.
