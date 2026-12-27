@@ -1451,7 +1451,7 @@ pub struct DrawStats {
     pub redrawn_pixels: u64,
     /// Pixels of the window in the latest frame.
     pub window_pixels: u64,
-    /// Pixels drawn or copied into the window's own buffers.
+    /// Pixels of the window tiles that were shown again.
     pub updated_pixels: u64,
     /// Boxes, glyphs, shapes and other primitives submitted.
     pub primitives: u64,

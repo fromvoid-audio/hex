@@ -1362,7 +1362,7 @@ impl PixelArea {
     }
 
     /// Non-finite edges compare false, so such areas never share a pass.
-    fn is_disjoint(&self, other: &Self) -> bool {
+    pub(crate) fn is_disjoint(&self, other: &Self) -> bool {
         self.right <= other.left
             || other.right <= self.left
             || self.bottom <= other.top

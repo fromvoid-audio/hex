@@ -4,7 +4,7 @@ mod blade_atlas;
 mod blade_context;
 mod blade_renderer;
 #[cfg(target_os = "macos")]
-mod window_buffers;
+mod window_tiles;
 
 #[cfg(target_os = "macos")]
 pub(crate) use apple_compat::*;
