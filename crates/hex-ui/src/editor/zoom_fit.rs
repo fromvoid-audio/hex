@@ -318,8 +318,10 @@ impl EditorView {
                     .and_then(audio_range)
                     .or_else(|| project.midi_clip(id).and_then(midi_range))
             };
-            let range = self
-                .selected_time_span()
+            let automation = self.automation_zoom_range();
+            let range = automation
+                .map(|(start, end, _)| (start, end))
+                .or_else(|| self.selected_time_span())
                 .or_else(|| self.selected_clip.and_then(clip_range))
                 .or_else(|| {
                     self.timeline_nav.sections.selected.and_then(|id| {
@@ -359,9 +361,12 @@ impl EditorView {
             let Some(next) = interval(a, b, target_horizon, 1) else {
                 return false;
             };
-            let members = self
-                .normalized_time_selection()
-                .map(|range| range.tracks().to_vec())
+            let members = automation
+                .map(|(_, _, track)| track.into_iter().collect())
+                .or_else(|| {
+                    self.normalized_time_selection()
+                        .map(|range| range.tracks().to_vec())
+                })
                 .unwrap_or_else(|| {
                     let clips: std::collections::BTreeSet<_> =
                         self.selected_clip_ids().into_iter().collect();

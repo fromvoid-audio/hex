@@ -99,6 +99,28 @@ impl EditorView {
         self.tracks.automation_view.devices.range.is_some()
     }
 
+    /// Fit the lane's time bounds even when there are no points between them.
+    /// Main and Return lanes are pinned and have no scrolling track to resize.
+    pub(in crate::editor) fn automation_zoom_range(
+        &self,
+    ) -> Option<(u64, u64, Option<hex_project::TrackId>)> {
+        let automation = &self.tracks.automation_view;
+        if !automation.enabled {
+            return None;
+        }
+        let range = automation.devices.range?;
+        let project = &self.state.as_ref()?.project;
+        automation.devices.entry(range.target)?;
+        range.target.current(project, self.project_generation)?;
+        let start = project.tempo_map().beat_to_frame(range.start).ok()?;
+        let end = project.tempo_map().beat_to_frame(range.end).ok()?;
+        let track = match range.target.owner {
+            Owner::Track(id) => Some(id),
+            Owner::Main | Owner::Return(_) => None,
+        };
+        (start < end).then_some((start, end, track))
+    }
+
     pub(in crate::editor) fn clear_automation_range(&mut self) {
         let lanes = &mut self.tracks.automation_view.devices;
         if lanes.range.take().is_some() {
