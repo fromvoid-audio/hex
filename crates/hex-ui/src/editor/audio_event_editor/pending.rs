@@ -187,7 +187,9 @@ impl EditorView {
             });
         let gain_audition = matches!(
             operation,
-            AudioEventEdit::SetGain { .. } | AudioEventEdit::SetRetainedGain { .. }
+            AudioEventEdit::SetGain { .. }
+                | AudioEventEdit::SetGains { .. }
+                | AudioEventEdit::SetRetainedGain { .. }
         ) || self
             .audio_detail
             .event

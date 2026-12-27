@@ -275,7 +275,7 @@ new clip and event fades start with an s-curve, including automatic fades at cut
 hold `f` to show fade handles on audio clips. drag a corner for the length and the diamond for the curve.
 
 - select time over a clip edge and press `option+f` to fit a fade to the range. select across a join for a crossfade.
-- with clips or an audio event selected and no time range, `option+f` adds short default fades.
+- with clips or events selected and no time range, `option+f` adds short default fades and keeps existing fades.
 - `command+option+f` fits fades only when a time range is selected.
 
 when a split or overlap cuts through a fade, the remaining part keeps its shape.
@@ -378,6 +378,7 @@ drag the divider beside the inspector to make more room for controls or for the 
 - `shift+d` adds a cycle to each selected event. with time selected, it repeats that section, including gaps. the outer clip keeps its position and length.
 - `/` mutes an event or the selected time.
 - the inspector follows a single event, a set of events or a time range. clip timing stays available beside it or below it in a narrow editor.
+- `option`-drag a selected event’s gain strip vertically to change the selected events together. the first gain limit stops the whole selection, keeping the balance intact. hold `shift` for fine changes.
 - **random gain** in the inspector varies each selected event by up to the amount you set. select separated events to leave everything between them untouched, or select time to include every event it touches.
 - **normalize** in the context menu raises the clip or event to full level. the file stays unchanged.
 

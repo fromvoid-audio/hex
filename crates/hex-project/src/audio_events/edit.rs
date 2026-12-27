@@ -206,6 +206,27 @@ impl AudioEvents {
     ) -> Result<Self, Invalid> {
         let length = root.domain.clock.length();
         match operation {
+            AudioEventEdit::DefaultFades {
+                events,
+                milliseconds,
+            } => {
+                let frames = crate::clip_fade_split::milliseconds_to_frames(
+                    milliseconds,
+                    tempo.sample_rate(),
+                )?;
+                let selected = self.selected_events(&events)?;
+                let mut selected = selected.iter().peekable();
+                let mut next = self.clone();
+                for event in &mut next.events {
+                    if selected.next_if(|item| item.id == event.id).is_some()
+                        && event.fade.is_none()
+                    {
+                        event.fade_cut_edges(root, tempo, frames, true, true)?;
+                    }
+                }
+                next.validate(length)?;
+                Ok(next)
+            }
             AudioEventEdit::SplitWithAutoFade {
                 start,
                 end,
@@ -591,6 +612,7 @@ impl AudioEvents {
                     .fade = fade.filter(|fade| !fade.shape().is_neutral());
             }
             AudioEventEdit::SplitWithAutoFade { .. }
+            | AudioEventEdit::DefaultFades { .. }
             | AudioEventEdit::MoveRange {
                 fade_ms: Some(_), ..
             } => {

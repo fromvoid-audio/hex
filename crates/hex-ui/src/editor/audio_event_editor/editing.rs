@@ -298,6 +298,25 @@ impl EditorView {
         let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
             return;
         };
+        if selection.multiple() {
+            let needs_fades = match clip.editable_audio_events_view() {
+                Ok(source) => source
+                    .events
+                    .iter()
+                    .any(|e| selection.contains_event(e.id) && e.fade.is_none()),
+                Err(error) => {
+                    self.error = Some(error.0.into());
+                    return;
+                }
+            };
+            if needs_fades {
+                self.event_commit(AudioEventEdit::DefaultFades {
+                    events: selection.selected_ids().collect(),
+                    milliseconds: self.settings.track_defaults.split_fade_ms(),
+                });
+            }
+            return;
+        }
         match clip.default_event_fade(
             event,
             self.settings.track_defaults.split_fade_ms(),

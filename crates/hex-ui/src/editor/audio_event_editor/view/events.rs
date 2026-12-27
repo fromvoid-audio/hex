@@ -540,6 +540,8 @@ pub(super) fn add_event_elements(
             .map(|inner| inner.gain);
         let display_gain = retained_gain.unwrap_or(event.gain);
         let showing_gain_value = matches!(frame.operation, Some(AudioEventEdit::SetGain { event: id, .. }) if *id == event_id)
+            || (matches!(frame.operation, Some(AudioEventEdit::SetGains { .. }))
+                && view.audio_detail.event.contains_event(event_id))
             || (retained_gain.is_some()
                 && matches!(
                     frame.operation,

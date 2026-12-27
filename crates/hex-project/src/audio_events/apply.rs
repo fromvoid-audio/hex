@@ -69,7 +69,11 @@ pub(crate) fn apply(
             Invalid("clip no longer exists")
         }
     })?;
-    if matches!(operation, AudioEventEdit::SetFade { .. }) && !original.active() {
+    if matches!(
+        operation,
+        AudioEventEdit::SetFade { .. } | AudioEventEdit::DefaultFades { .. }
+    ) && !original.active()
+    {
         return Err(Invalid("fade edits are disabled for muted clips"));
     }
     if matches!(
