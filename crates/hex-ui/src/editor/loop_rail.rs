@@ -350,8 +350,11 @@ impl EditorView {
             && !gesture.toggle_on_click
             && !modifiers.modified()
             && !matches!(gesture.mode, EditMode::Paint { .. })
+            && let Some(region) = gesture.loop_region
         {
             self.interaction.scope_selected = true;
+            self.clear_automation_range();
+            self.place_locator_play_start(region.start());
             return true;
         }
         if matches!(gesture.mode, EditMode::Move { .. }) && !gesture.moved {
@@ -846,7 +849,7 @@ fn loop_region_bar(
         )?
         .debug_selector(|| "loop-rail-range".into())
         .when(following, |bar| {
-            let mut fill = rgb(active_theme.color(theme::PaletteRole::Success));
+            let mut fill = rgb(active_theme.color(theme::PaletteRole::Secondary));
             if hovered || selected {
                 let mut highlight = rgb(active_theme.color(theme::PaletteRole::Text));
                 highlight.a = 0.28;
