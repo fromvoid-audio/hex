@@ -1,8 +1,8 @@
-//! One snapped outer edge supplies a common frame displacement. Keep the
-//! picked MIDI beat exact even when several beats round to the same frame.
+//! Repeat a selection in one overwrite plan. Edge drags share a displacement,
+//! while loop duplication preserves each original frame or beat length.
 use super::{ClipGroupContent, ClipGroupPreview, batch, translated};
 use crate::{
-    AudioViewResizeOperation, BeatTime, Clip, ClipId, Created, Invalid, MidiClip,
+    AudioViewResizeOperation, BeatTime, Clip, ClipId, Created, Invalid, LoopStep, MidiClip,
     MidiClipLoopResize, MidiViewResizeOperation, Project, TempoMap, TrimEdge,
 };
 use std::collections::BTreeSet;
@@ -112,32 +112,95 @@ impl RepeatEdge {
                 return Err(Invalid("repeat anchor changed"));
             }
         }
-        let mut incoming = Vec::new();
-        incoming
-            .try_reserve_exact(selected.len())
-            .map_err(|_| Invalid("could not reserve repeat selection"))?;
-        for track in project.tracks() {
-            for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
-                incoming.push(ClipGroupPreview {
-                    track: track.id(),
-                    content: ClipGroupContent::Audio(self.preview_audio(project, clip)?),
-                });
-            }
-            for clip in track
-                .midi_clips()
-                .iter()
-                .filter(|c| selected.contains(&c.id()))
-            {
-                let next = self.preview_midi(project.tempo_map(), clip)?;
-                incoming.push(ClipGroupPreview {
-                    track: track.id(),
-                    content: ClipGroupContent::Midi(crate::midi_loop_resize::materialize(
-                        clip, next,
-                    )),
-                });
-            }
-        }
-        // Exclude every original before applying overwrite to any destination.
-        Ok(batch::apply(project, incoming, selected, false)?.created)
+        apply_selection(
+            project,
+            selected,
+            |p, c| self.preview_audio(p, c),
+            |tempo, c| self.preview_midi(tempo, c),
+        )
     }
+}
+
+pub(crate) fn duplicate_loops(
+    project: &mut Project,
+    selected: &BTreeSet<ClipId>,
+    mut steps: Vec<LoopStep>,
+) -> Result<Created, Invalid> {
+    if steps.len() != selected.len() {
+        return Err(Invalid("loop steps do not match the selection"));
+    }
+    steps.sort_unstable_by_key(|step| step.clip());
+    if !steps
+        .iter()
+        .map(|step| step.clip())
+        .eq(selected.iter().copied())
+    {
+        return Err(Invalid("loop steps do not match the selection"));
+    }
+    let step = |id| {
+        steps
+            .binary_search_by_key(&id, |s| s.clip())
+            .ok()
+            .map(|i| steps[i])
+    };
+    apply_selection(
+        project,
+        selected,
+        |project, clip| {
+            let Some(LoopStep::Audio { frames, .. }) = step(clip.id()) else {
+                return Err(Invalid("expected an audio loop step"));
+            };
+            let frames = i64::try_from(frames)
+                .ok()
+                .filter(|frames| *frames > 0)
+                .ok_or(Invalid("invalid audio loop step"))?;
+            RepeatEdge::frames(TrimEdge::Right, frames).preview_audio(project, clip)
+        },
+        |_, clip| {
+            let Some(LoopStep::Midi { length, .. }) = step(clip.id()) else {
+                return Err(Invalid("expected a midi loop step"));
+            };
+            let end = midi_edge(clip, TrimEdge::Right)?;
+            let beat = end
+                .raw()
+                .checked_add(length.raw())
+                .filter(|raw| *raw > end.raw())
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("invalid midi loop step"))?;
+            clip.preview_loop_resize(MidiViewResizeOperation::RepeatOuterEnd { beat })
+        },
+    )
+}
+
+fn apply_selection(
+    project: &mut Project,
+    selected: &BTreeSet<ClipId>,
+    audio: impl Fn(&Project, &Clip) -> Result<Clip, Invalid>,
+    midi: impl Fn(&TempoMap, &MidiClip) -> Result<MidiClipLoopResize, Invalid>,
+) -> Result<Created, Invalid> {
+    let mut incoming = Vec::new();
+    incoming
+        .try_reserve_exact(selected.len())
+        .map_err(|_| Invalid("could not reserve repeat selection"))?;
+    for track in project.tracks() {
+        for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
+            incoming.push(ClipGroupPreview {
+                track: track.id(),
+                content: ClipGroupContent::Audio(audio(project, clip)?),
+            });
+        }
+        for clip in track
+            .midi_clips()
+            .iter()
+            .filter(|c| selected.contains(&c.id()))
+        {
+            let next = midi(project.tempo_map(), clip)?;
+            incoming.push(ClipGroupPreview {
+                track: track.id(),
+                content: ClipGroupContent::Midi(crate::midi_loop_resize::materialize(clip, next)),
+            });
+        }
+    }
+    // Exclude every original before applying overwrite to any destination.
+    Ok(batch::apply(project, incoming, selected, false)?.created)
 }

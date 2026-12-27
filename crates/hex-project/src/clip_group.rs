@@ -664,6 +664,7 @@ mod tests;
 #[path = "clip_group_repeat.rs"]
 mod repeat;
 pub use repeat::RepeatEdge;
+pub(crate) use repeat::duplicate_loops;
 
 #[path = "clip_group_batch.rs"]
 mod batch;
