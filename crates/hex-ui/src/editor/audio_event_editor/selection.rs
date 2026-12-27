@@ -32,6 +32,13 @@ impl State {
         self.retained_selection = None;
     }
 
+    pub(super) fn select_events(&mut self, ids: impl IntoIterator<Item = u64>) {
+        let mut ids = ids.into_iter();
+        self.select_only(ids.next());
+        self.objects.additional.extend(ids);
+        self.range = None;
+    }
+
     pub(super) fn focus_event(&mut self, id: u64) {
         if self.objects.additional.remove(&id) {
             self.objects.additional.extend(self.selected);

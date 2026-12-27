@@ -306,6 +306,7 @@ struct Clipboard {
     root: AudioClipEdit,
     length: u64,
     events: Vec<AudioEvent>,
+    sparse: bool,
     waveform: Option<waveform_preview::Source>,
 }
 

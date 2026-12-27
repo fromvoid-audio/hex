@@ -1,6 +1,61 @@
 //! Audio event editing, retained-root warp updates, and range placement/copy.
 use super::*;
 
+impl AudioEventEdit {
+    /// Restart the clipboard at every target edge, including the clipboard's
+    /// silent lead-in and tail. Bound expansion before allocating more events.
+    pub fn fill_windows(
+        windows: Vec<(u64, u64)>,
+        span: u64,
+        pattern: &[AudioEvent],
+    ) -> Result<Self, Invalid> {
+        if span == 0
+            || pattern.is_empty()
+            || pattern.len() > MAX_AUDIO_EVENTS
+            || windows.len() > MAX_AUDIO_EVENTS
+        {
+            return Err(Invalid("invalid audio event fill"));
+        }
+        let mut previous = 0;
+        for event in pattern {
+            if event.start < previous || event.start >= event.end || event.end > span {
+                return Err(Invalid("invalid audio event clipboard"));
+            }
+            previous = event.end;
+        }
+        let mut events = Vec::new();
+        for &(start, end) in &windows {
+            let mut cursor = start;
+            while cursor < end {
+                let remaining = end - cursor;
+                for &event in pattern.iter().take_while(|event| event.start < remaining) {
+                    if events.len() >= MAX_AUDIO_EVENTS {
+                        return Err(Invalid("audio event fill exceeds the event limit"));
+                    }
+                    let mut read = event;
+                    if event.end > remaining {
+                        if let Some(fade) = event.fade {
+                            read.fade = fade
+                                .split_at_corners(
+                                    event.source_start,
+                                    event.length(),
+                                    remaining - event.start,
+                                )?
+                                .0;
+                        }
+                        read.end = remaining;
+                    }
+                    read.start += cursor;
+                    read.end += cursor;
+                    events.push(read);
+                }
+                cursor += span.min(remaining);
+            }
+        }
+        Ok(Self::ReplaceWindows { windows, events })
+    }
+}
+
 impl Clip {
     /// Build the same source-anchored ramps as a split, on both corners of
     /// an explicitly selected event. Existing fades belong to the user.
@@ -752,6 +807,33 @@ impl AudioEvents {
                     return Err(Invalid("invalid audio event time range"));
                 }
                 next.carve(start, end)?;
+            }
+            AudioEventEdit::ReplaceWindows { windows, events } => {
+                if windows.is_empty()
+                    || windows.len() > MAX_AUDIO_EVENTS
+                    || events.len() > MAX_AUDIO_EVENTS
+                {
+                    return Err(Invalid("invalid audio event replacement size"));
+                }
+                let mut previous = 0;
+                for &(start, end) in &windows {
+                    if start < previous || start >= end || end > length {
+                        return Err(Invalid("invalid audio event replacement range"));
+                    }
+                    next.carve(start, end)?;
+                    previous = end;
+                }
+                for mut event in events {
+                    let i = windows.partition_point(|&(_, end)| end <= event.start);
+                    if !windows
+                        .get(i)
+                        .is_some_and(|&(start, end)| start <= event.start && event.end <= end)
+                    {
+                        return Err(Invalid("audio event outside replacement range"));
+                    }
+                    event.id = next.id()?;
+                    next.events.push(event);
+                }
             }
             AudioEventEdit::Paste {
                 at,

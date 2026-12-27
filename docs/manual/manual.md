@@ -1691,6 +1691,8 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 
 click an event header to select it. use `command` to add or remove one event, `shift` to extend from the anchor, or `command+shift` to add that span. drag any selected header or use the arrow keys to move the events together. only their occupied destinations replace audio. drag below the headers to select time instead. press `y` to switch between events and the time they span.
 
+copy, cut, paste and delete work on the selected events only. paste a set of events into the same clip to keep the audio between them intact. select time to include the gaps. `command+y` starts the copied pattern again at each selected event and trims the last repeat at its edge.
+
 | action | shortcut |
 | --- | --- |
 | select the whole event range | `command+a` |
@@ -1700,8 +1702,8 @@ click an event header to select it. use `command` to add or remove one event, `s
 | shorten / lengthen the selected event | `shift+left` / `shift+right` |
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |
 | insert copied events | `command+shift+v` |
-| duplicate a selected event | `d` |
-| duplicate the selected range | `command+d` |
+| duplicate selected events with their spacing, or duplicate the selected time | `d` or `command+d` |
+| repeat copied material inside each selected event or throughout the selected time | `command+y` |
 | delete | `x`, `backspace` or `delete` |
 | mute an event or selected time | `/` |
 | add fades to the selected event | `option+f` |

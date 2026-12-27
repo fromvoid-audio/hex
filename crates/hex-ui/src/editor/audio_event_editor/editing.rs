@@ -243,8 +243,16 @@ impl EditorView {
     }
 
     pub(super) fn event_delete(&mut self) {
-        if let Some((start, end)) = self.event_range() {
+        let Some(windows) = self.event_windows() else {
+            return;
+        };
+        if let &[(start, end)] = windows.as_slice() {
             self.event_commit(AudioEventEdit::Delete { start, end });
+        } else {
+            self.event_commit(AudioEventEdit::ReplaceWindows {
+                windows,
+                events: Vec::new(),
+            });
         }
     }
 

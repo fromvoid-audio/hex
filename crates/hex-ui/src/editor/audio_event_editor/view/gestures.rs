@@ -336,6 +336,13 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
             cx.notify();
         }),
     )
+    .on_action(
+        cx.trace(|view, _: &crate::editor::PasteOverSelection, _, cx| {
+            view.event_fill();
+            cx.stop_propagation();
+            cx.notify();
+        }),
+    )
     .on_action(cx.trace(|view, _: &crate::editor::DeleteClip, _, cx| {
         if !view.selection_delete_blocked() {
             view.event_delete();

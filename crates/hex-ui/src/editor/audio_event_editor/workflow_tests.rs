@@ -5119,3 +5119,152 @@ fn r_reverses_the_focused_event_objects_with_one_history_step_and_recall(cx: &mu
     }
     assert_eq!(project(&visual).clip(clip).unwrap().audio_events(), events);
 }
+
+#[gpui::test]
+fn separated_events_copy_cut_paste_and_duplicate_only_occupied_spans(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [8_000, 16_000, 24_000, 32_000, 40_000, 48_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    let current = |v: &VisualTestContext| {
+        editor.read_with(v, |view, _| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .audio_events()
+        })
+    };
+    let original = current(&visual);
+    let select_separated = |visual: &mut VisualTestContext| {
+        for (label, toggle) in [("audio-event-1", false), ("audio-event-3", true)] {
+            let b = visual.debug_bounds(label).unwrap();
+            let at = point(b.center().x, b.top() + px(8.));
+            let mods = Modifiers {
+                platform: toggle,
+                control: toggle,
+                ..Modifiers::default()
+            };
+            visual.simulate_mouse_down(at, MouseButton::Left, mods);
+            visual.simulate_mouse_up(at, MouseButton::Left, mods);
+            visual.run_until_parked();
+        }
+        visual.simulate_modifiers_change(Modifiers::default());
+    };
+    select_separated(&mut visual);
+    visual.simulate_keystrokes("cmd-x");
+    pump(&editor, &mut visual);
+    let cut = current(&visual);
+    assert_eq!(
+        cut.events.iter().map(|e| e.id).collect::<Vec<_>>(),
+        [2, 4, 5, 6, 7]
+    );
+    editor.update(&mut visual, |v, _| v.audio_detail.event.cursor = 24_000);
+    visual.simulate_keystrokes("cmd-v");
+    pump(&editor, &mut visual);
+    let pasted = current(&visual);
+    assert_eq!(pasted.events[2], original.events[4]);
+    assert_eq!(
+        (pasted.events[1].source_start, pasted.events[3].source_start),
+        (0, 16_000)
+    );
+    for _ in 0..2 {
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+    }
+    assert_eq!(current(&visual), original);
+    select_separated(&mut visual);
+    visual.simulate_keystrokes("d");
+    pump(&editor, &mut visual);
+    let copied = current(&visual);
+    assert_eq!(
+        (copied.events[3].source_start, copied.events[5].source_start),
+        (0, 16_000)
+    );
+    assert_eq!(copied.events[4].id, original.events[4].id);
+    editor.read_with(&visual, |v, _| {
+        let s = &v.audio_detail.event;
+        assert!(s.contains_event(copied.events[3].id) && s.contains_event(copied.events[5].id));
+        assert_eq!(s.selected_ids().count(), 2);
+    });
+    visual.simulate_keystrokes("cmd-d");
+    pump(&editor, &mut visual);
+    let again = current(&visual);
+    assert_eq!(
+        (again.events[6].source_start, again.events[8].source_start),
+        (0, 16_000)
+    );
+    visual.simulate_keystrokes("backspace");
+    pump(&editor, &mut visual);
+    let deleted = current(&visual);
+    assert_eq!(&deleted.events[6..], &[again.events[7], again.events[9]]);
+}
+
+#[gpui::test]
+fn command_y_restarts_at_each_event_and_shortens_the_last_read(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [10_000, 35_000, 56_000, 80_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        let s = &mut v.audio_detail.event;
+        s.range = None;
+        s.select_only(Some(1));
+    });
+    visual.simulate_keystrokes("cmd-c");
+    editor.update(&mut visual, |v, _| {
+        let events = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        let s = &mut v.audio_detail.event;
+        s.select_only(Some(2));
+        s.select_header(
+            4,
+            &events.events,
+            Modifiers {
+                platform: true,
+                control: true,
+                ..Modifiers::default()
+            },
+        );
+    });
+    visual.simulate_keystrokes("cmd-y");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let events = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        let reads: Vec<_> = events
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect();
+        assert_eq!(
+            reads,
+            [
+                (0, 10_000, 0),
+                (10_000, 20_000, 0),
+                (20_000, 30_000, 0),
+                (30_000, 35_000, 0),
+                (35_000, 56_000, 35_000),
+                (56_000, 66_000, 0),
+                (66_000, 76_000, 0),
+                (76_000, 80_000, 0),
+                (80_000, 96_000, 80_000)
+            ]
+        );
+    });
+}

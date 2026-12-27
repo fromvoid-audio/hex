@@ -223,6 +223,12 @@ pub enum AudioEventEdit {
         length: u64,
         events: Vec<AudioEvent>,
     },
+    /// Replace disjoint, ordered intervals in one operation. Read positions
+    /// are absolute in the root clock. Empty reads delete only these windows.
+    ReplaceWindows {
+        windows: Vec<(u64, u64)>,
+        events: Vec<AudioEvent>,
+    },
     Paste {
         at: u64,
         length: u64,
