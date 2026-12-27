@@ -163,6 +163,7 @@ pub(super) enum TimedEdit {
     TrackSwitch,
     Gesture,
     Paste,
+    Group,
     Duplicate,
     DeviceInsert(super::ResidentGraphSubmission),
 }
@@ -404,6 +405,13 @@ impl Hooks {
                     ("paste_publish_us", phases.publish),
                     ("paste_finish_us", phases.finish),
                     ("paste_view_us", phases.view),
+                ],
+                TimedEdit::Group => &[
+                    ("group_edit_us", phases.edit),
+                    ("group_prepare_us", phases.prepare),
+                    ("group_publish_us", phases.publish),
+                    ("group_finish_us", phases.finish),
+                    ("group_view_us", phases.view),
                 ],
                 TimedEdit::Duplicate => &[
                     ("duplicate_edit_us", phases.edit),
