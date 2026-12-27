@@ -15,6 +15,13 @@ pub(super) struct Reopen {
 
 #[cfg(test)]
 impl Reopen {
+    pub(super) fn restoring_for_test(context: AudioSourceContext, output: u64) -> Self {
+        Self {
+            output: Some(output),
+            ..Self::pending_for_test(context)
+        }
+    }
+
     pub(super) fn pending_for_test(context: AudioSourceContext) -> Self {
         Self {
             context,
@@ -179,12 +186,17 @@ impl Plugins {
                 });
     }
 
-    /// An unopened output can never drive poll_reopen. Retire the old capture
-    /// bindings while keeping restart_states for Save and retry. Original
-    /// editor leases still own their retirement receipts.
-    pub(in crate::native_audio) fn abandon_unopened_restore(&mut self, generation: u64) {
+    /// Once the output fails to open or is relinquished it can no longer
+    /// drive poll_reopen. A plan may still be waiting for its first poll.
+    /// Keep restart_states for Save and retry, and retain editor receipts.
+    pub(in crate::native_audio) fn abandon_restore(
+        &mut self,
+        generation: u64,
+        output: Option<u64>,
+    ) {
         if self.reopen.as_ref().is_some_and(|restore| {
-            restore.context.project_generation == generation && restore.output.is_none()
+            restore.context.project_generation == generation
+                && (restore.output.is_none() || restore.output == output)
         }) {
             self.reopen = None;
             self.retire_document_sources(generation);
@@ -535,11 +547,15 @@ mod tests {
             reopen: Some(Reopen::pending_for_test(context)),
             ..Default::default()
         };
-        plugins.abandon_unopened_restore(2);
+        plugins.abandon_restore(2, None);
         assert!(plugins.hold_reopen(context));
 
-        plugins.reopen.as_mut().unwrap().output = Some(7);
-        plugins.abandon_unopened_restore(3);
+        plugins.reopen = Some(Reopen::restoring_for_test(context, 7));
+        plugins.abandon_restore(3, None);
+        assert!(plugins.hold_reopen(context));
+        plugins.abandon_restore(3, Some(8));
+        assert!(plugins.hold_reopen(context));
+        plugins.abandon_restore(2, Some(7));
         assert!(plugins.hold_reopen(context));
     }
 }

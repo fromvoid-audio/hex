@@ -183,6 +183,7 @@ impl Control {
     /// Resident compatibility reclamation; Verified clients never own preview PCM.
     pub fn reclaim(&mut self) -> usize {
         self.sample_preview.reclaim();
+        self.scene_metronome.reclaim();
         self.reference_player.reclaim();
         self.publication.reclaim()
     }

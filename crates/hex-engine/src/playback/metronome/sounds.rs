@@ -8,6 +8,8 @@ pub enum MetronomeSound {
     Wood,
     Click,
     KickHat,
+    /// An independent scene print mixed on the audible output clock.
+    Custom,
 }
 
 /// Transient monitor choices. A volume of 100 preserves the original knock.
@@ -31,7 +33,7 @@ impl MetronomeSettings {
         self.volume_percent
     }
 
-    pub(super) fn gain(self) -> f32 {
+    pub fn gain(self) -> f32 {
         f32::from(self.volume_percent) / 100.0
     }
 }
@@ -62,6 +64,7 @@ impl MetronomeSound {
     pub(super) fn hit(self, pulse: Pulse) -> (Hit, f32) {
         let accent = matches!(pulse, Pulse::Downbeat);
         match self {
+            Self::Custom => (Hit::Wood, 0.0),
             Self::Wood => (if accent { Hit::Accent } else { Hit::Wood }, 1.0),
             Self::Click => (Hit::Click, if accent { 0.18 } else { 0.12 }),
             Self::KickHat if matches!(pulse, Pulse::Offbeat) => (Hit::Hat, 0.105),
