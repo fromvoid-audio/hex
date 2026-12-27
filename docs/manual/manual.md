@@ -207,6 +207,10 @@ tracks run from top to bottom and time runs from left to right.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
 - `w` loops the selection. `command+l` switches an existing loop on or off. `[` and `]` set its start and end.
 
+right-click the scope bar above the tracks and choose **follow scope bar**. a play arrow marks the start. each time you press play, playback starts there, even if you've locked a different start. with loop off, playback continues past the end of the bar.
+
+move the bar during playback to restart at its new start when you release it. if loop is on and the playhead stays inside the moved bar, playback continues to the new end and wraps to the new start. choose **follow scope bar** again to return to your usual play start.
+
 right-click the play button for **note chase**, which plays notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
 
 click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose **wood**, **click** or **kick + hat**. 100% is the original level. **kick + hat** plays a kick on each beat and a hat halfway between beats. the metronome stays out of exports.

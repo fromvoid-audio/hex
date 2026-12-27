@@ -563,6 +563,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) loop_rail_gesture: Option<super::loop_rail::LoopRailGesture>,
     pub(in crate::editor) loop_rail_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(in crate::editor) pending_loop: Option<super::loop_rail::PendingLoop>,
+    pub(in crate::editor) scope_follow: super::loop_rail::ScopeFollow,
     pub(in crate::editor) section_launch_after_loop:
         Option<super::section_launch::SectionLaunchAfterLoop>,
     pub(in crate::editor) loop_rail_cursor: gpui::CursorStyle,
@@ -650,6 +651,7 @@ impl ArrangementInteractionState {
             loop_rail_gesture: None,
             loop_rail_bounds: None,
             pending_loop: None,
+            scope_follow: Default::default(),
             section_launch_after_loop: None,
             loop_rail_cursor: gpui::CursorStyle::Crosshair,
             loop_rail_hovered: false,

@@ -275,6 +275,7 @@ impl EditorView {
         visible_change |= self.tick_desired_metronome();
         visible_change |= self.tick_record_pause(now);
         visible_change |= self.tick_deferred_play();
+        visible_change |= self.tick_scope_follow();
         visible_change |= self.tick_deferred_toggle_play_and_metadata_seek();
         // Reading a frame takes its latched peaks, so leave them for the next
         // refresh unless the editor redraws now.

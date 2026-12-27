@@ -164,6 +164,9 @@ pub(super) enum EditorContextAction {
     WaveformZoomToggle {
         generation: u64,
     },
+    FollowScopeBar {
+        generation: u64,
+    },
     InputQuantization {
         generation: u64,
         policy: hex_project::InputQuantization,
@@ -233,6 +236,30 @@ pub(super) enum EditorContextAction {
         target_db: Option<f32>,
         open_settings: bool,
     },
+}
+
+impl EditorView {
+    pub(super) fn open_scope_bar_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_context_menu(
+            position,
+            vec![MenuItem {
+                label: "follow scope bar",
+                swatch: None,
+                checked: self.interaction.scope_follow.enabled(),
+                action: EditorContextAction::FollowScopeBar {
+                    generation: self.project_generation,
+                },
+            }],
+            window,
+            cx,
+        );
+        cx.notify();
+    }
 }
 
 pub(super) fn silence_items(
