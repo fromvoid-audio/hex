@@ -38,7 +38,7 @@ impl EditorView {
             self.retain_session_track_proposal_page(proposal);
         }
         if let Some(intent) = self.audio_pub.deferred_toggle_play.as_mut()
-            && let TogglePlayTarget::DeviceProposal { output } = intent.target
+            && let TogglePlayTarget::DeviceProposal { output, .. } = intent.target
             && terminal.accepted
             && !event.project_replaced
             && event.device_insert_complete.as_ref().is_none_or(|done| {
@@ -108,11 +108,21 @@ impl EditorView {
             error,
         );
         if settled
-            && self.audio_pub.deferred_toggle_play.is_some_and(|intent| {
-                matches!(intent.target, TogglePlayTarget::DeviceProposal { .. })
-            })
+            && let Some(intent) = self.audio_pub.deferred_toggle_play.as_mut()
+            && let TogglePlayTarget::DeviceProposal {
+                output,
+                resume_revision,
+            } = intent.target
         {
-            self.audio_pub.deferred_toggle_play = None;
+            if let Some(revision) = resume_revision {
+                intent.target = TogglePlayTarget::CommittedDevice {
+                    output,
+                    revision,
+                    audio_revision: None,
+                };
+            } else {
+                self.audio_pub.deferred_toggle_play = None;
+            }
         }
         settled
     }
@@ -344,37 +354,14 @@ impl EditorView {
                 || type_id.as_str().unwrap_or("device").to_owned(),
                 |entry| entry.name,
             );
-        let waiting = if let Request::LoadTrackCatalogDevice {
-            class: hex_engine::NativeDeviceClass::Effect,
-            revision,
-            project_generation,
-            ..
-        } = &request
-            && let Some(crate::editor::audio_admission::PausedRepublish::WaitingForPause {
-                project,
-                output,
-                ..
-            }) = self.audio_pub.paused_republish
-            && self.paused_republish_matches_current(project, output)
-            && project.generation == *project_generation
-            && project.revision == *revision
-        {
-            Some(WaitingEffect {
-                project,
-                output,
-                request: Box::new(request),
-            })
-        } else {
-            if !self.enqueue_device_barrier(request) {
-                return false;
-            }
-            None
+        let Ok(waiting) = self.submit_or_wait_for_device(request) else {
+            return false;
         };
         if let Some(device) = super::super::recent_devices::native_recent_device(type_id) {
             self.track_pending_recent_device(Arc::clone(&control), device);
         }
         let loading = if waiting.is_some() {
-            "pause or stop to load"
+            "refreshing audio"
         } else {
             "loading device"
         };
@@ -395,6 +382,44 @@ impl EditorView {
         self.device_panel.failed_plugin_proposal = None;
         self.error = None;
         true
+    }
+
+    /// Only a captured proposal for the exact refused revision can wait.
+    /// All other requests still pass through the normal admission checks.
+    fn submit_or_wait_for_device(&mut self, request: Request) -> Result<Option<WaitingEffect>, ()> {
+        if let Some(audio_admission::PausedRepublish::WaitingForPause {
+            project, output, ..
+        }) = self.audio_pub.paused_republish
+            && crate::editor::device_gesture::catalog_stamps(&request)
+                == Some((project.generation, project.revision))
+            && self.paused_republish_matches_current(project, output)
+        {
+            return Ok(Some(WaitingEffect {
+                project,
+                output,
+                request: Box::new(request),
+            }));
+        }
+        if !self.enqueue_device_barrier(request) {
+            return Err(());
+        }
+        Ok(None)
+    }
+
+    pub(in crate::editor) fn device_waits_for_audio(
+        &self,
+        project: audio_admission::ProjectRevision,
+        output: u64,
+    ) -> bool {
+        self.device_panel
+            .pending_plugin_effect
+            .as_ref()
+            .is_some_and(|pending| {
+                !pending.control.is_cancelled()
+                    && pending.waiting.as_ref().is_some_and(|waiting| {
+                        waiting.project == project && waiting.output == output
+                    })
+            })
     }
 
     /// Re-enter normal gesture and submission handling only after the sound
@@ -444,6 +469,13 @@ impl EditorView {
         if !self.enqueue_device_barrier(*waiting.request) {
             let error = self.error.clone();
             self.retire_plugin_effect(&control, false, error.as_deref());
+        } else if let Some(trace) = self
+            .device_panel
+            .pending_plugin_effect
+            .as_ref()
+            .and_then(|pending| pending.trace.as_ref())
+        {
+            trace.submitted();
         }
         true
     }
@@ -641,14 +673,18 @@ impl EditorView {
             destination,
             state.project.sample_rate(),
         );
-        if self.enqueue_device_barrier(Request::InsertPluginEffect(request)) {
+        if let Ok(waiting) = self.submit_or_wait_for_device(Request::InsertPluginEffect(request)) {
             if let Some(recent) = recent {
                 self.track_pending_recent_device(Arc::clone(&control), recent);
             }
-            if let Some(trace) = &trace {
+            if waiting.is_none()
+                && let Some(trace) = &trace
+            {
                 trace.submitted();
             }
-            let loading = if matches!(
+            let loading = if waiting.is_some() {
+                "refreshing audio"
+            } else if matches!(
                 destination,
                 PluginEffectDestination::ReplaceTrackEffect { .. }
                     | PluginEffectDestination::ReplaceMainEffect { .. }
@@ -664,7 +700,7 @@ impl EditorView {
             self.status.clone_from(&status);
             self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
                 control,
-                waiting: None,
+                waiting,
                 trace: trace.map(Rc::new),
                 status,
                 proposal: PluginProposal {

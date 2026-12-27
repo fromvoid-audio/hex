@@ -252,6 +252,17 @@ impl EditorView {
                     cx.notify();
                 }
             }
+            EditorContextAction::FollowScopeBar { generation } => {
+                if generation == self.project_generation
+                    && self.mode == super::super::EditorMode::Arrangement
+                    && self
+                        .state()
+                        .is_some_and(|s| s.project.loop_region().is_some())
+                {
+                    self.interaction.scope_follow.toggle();
+                    cx.notify();
+                }
+            }
             EditorContextAction::DeviceComparison(target) => {
                 self.perform_device_comparison(target, cx)
             }
@@ -849,6 +860,7 @@ impl EditorView {
                     *generation != self.project_generation
                 }
                 EditorContextAction::AdaptiveGrid { generation, .. }
+                | EditorContextAction::FollowScopeBar { generation }
                 | EditorContextAction::WaveformDecibels { generation, .. }
                 | EditorContextAction::WaveformZoomToggle { generation }
                 | EditorContextAction::LaunchQuantization { generation, .. }
