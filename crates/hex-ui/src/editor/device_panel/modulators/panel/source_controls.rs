@@ -86,6 +86,7 @@ impl PanelRowCtx<'_> {
                     return;
                 }
                 view.focus.focus(window);
+                view.device_panel.note_snapshot_mapping = None;
                 view.device_panel.mapping_source = (!mapping).then_some((id, source));
                 cx.notify();
             },
@@ -369,17 +370,25 @@ fn append_note_snapshots_controls(
                 view.device_panel.note_snapshot_mapping = None;
             } else {
                 view.device_panel.mapping_source = None;
-                view.device_panel.note_snapshot_mapping = Some((device_id, source_id));
+                let owner = (device_id, source_id);
+                let board = &mut view.device_panel.note_keyboard;
+                board.select(owner, board.base(owner), None);
+                view.device_panel.note_snapshot_mapping = Some(owner);
             }
             cx.notify();
         })),
     );
+    row = row.child(super::keyboard::controls(
+        ctx, view, cx, source, &settings, source_key,
+    ));
     if mapping_active {
-        let status = match note_snapshot_capture::held_note_pitch(view) {
-            Some(pitch) => format!("holding {}", note_snapshot_capture::note_name(pitch)),
-            None => "hold key + move param".to_owned(),
-        };
-        row = row.child(theme::text(status));
+        row = row.child(theme::text(
+            if note_snapshot_capture::mapping_pitch(view).is_some() {
+                "move a control"
+            } else {
+                "hold or pick a key"
+            },
+        ));
     }
     row = row.child(theme::text("glide")).child(ctx.field(
         cx,

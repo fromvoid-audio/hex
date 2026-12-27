@@ -333,6 +333,12 @@ enum CounterEdit {
 enum NoteSnapshotsEdit {
     Glide(u32),
     RemoveNote(u8),
+    Paste(note_snapshots::NoteSnapshot),
+    Offset {
+        pitch: u8,
+        output: ModulationOutputId,
+        amount: f32,
+    },
 }
 
 #[derive(Clone, Copy)]
