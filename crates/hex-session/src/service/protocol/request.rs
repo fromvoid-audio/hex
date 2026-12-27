@@ -8,6 +8,13 @@ pub struct BuildTarget {
     pub include_bpm: bool,
 }
 
+/// The clicked scene in the revision named by the request.
+#[derive(Clone, Copy, Debug)]
+pub enum MetronomeScene {
+    Arrangement(hex_project::SectionId),
+    Console(hex_project::SceneId),
+}
+
 /// Bounded requests accepted by the control worker.
 #[derive(Debug)]
 pub enum Request {
@@ -623,6 +630,14 @@ pub enum Request {
         revision: u64,
         clip: hex_project::ClipId,
         to_audio: bool,
+    },
+    /// Print one isolated cycle for the output monitor without publishing it.
+    RenderMetronomeScene {
+        project_generation: u64,
+        revision: u64,
+        source: MetronomeScene,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        reply: std::sync::mpsc::SyncSender<Result<hex_engine::playback::MetronomeLoop, String>>,
     },
     /// Read one short Arrangement pass through a private runtime. The caller
     /// owns a capacity-one response channel and cancels superseded requests.

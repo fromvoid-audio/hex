@@ -17,6 +17,7 @@ pub struct Callback {
     pub(in crate::prepared) plugins: NativePluginBank,
     pub(in crate::prepared) capture: CaptureAndPreview,
     pub(in crate::prepared) transport: TransportAndDiagnostics,
+    pub(in crate::prepared) scene_metronome: scene_metronome::Callback,
     pub(in crate::prepared) audition_stop: transport_fade::AuditionStop,
     #[cfg(test)]
     pub(in crate::prepared) test_hooks: CallbackTestHooks,
@@ -81,6 +82,7 @@ pub(crate) fn channel_with_interface_and_buffer(
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let (paused_notes, callback_paused_notes) = input_monitor::channel(rate);
     let (mut sample_preview, callback_preview) = crate::sample_preview::channel(rate);
+    let (scene_metronome, callback_scene) = scene_metronome::channel(rate);
     let (mut reference_player, callback_reference_player) = crate::reference_player::channel(rate);
     let (sample_recording, callback_recording) = crate::sample_recording::channel(rate);
     let (rolling_recorder, callback_rolling_recorder) = crate::rolling_recorder::channel(rate);
@@ -145,6 +147,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             diagnostics: trace_reader,
             action_admission: None,
             sample_preview,
+            scene_metronome,
             reference_player,
             sample_recording,
             rolling_recorder,
@@ -193,6 +196,7 @@ pub(crate) fn channel_with_interface_and_buffer(
         Callback {
             taps: live_taps,
             return_tap,
+            scene_metronome: callback_scene,
             audition_stop: transport_fade::AuditionStop::default(),
             custody: PublicationCustody::new(incoming, returning, candidate_root),
             plugins: NativePluginBank::new(
@@ -476,6 +480,7 @@ impl Callback {
             .plus(crate::rolling_recorder::Control::callback_storage(
                 self.capture.rolling_recorder(),
             )?)?
+            .plus(self.scene_metronome.constructor_channel_storage()?)?
             .plus(self.capture.input_monitor().constructor_channel_storage()?)?
             .plus(
                 self.capture

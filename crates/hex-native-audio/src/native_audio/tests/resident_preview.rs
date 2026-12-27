@@ -8374,6 +8374,55 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
 }
 
 #[test]
+fn scene_metronome_prints_the_applied_graph_and_mixes_only_on_output() {
+    use hex_engine::playback::{MetronomeSettings, MetronomeSound};
+    use hex_session::service::MetronomeScene;
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::new();
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.wav(48000, 8192)));
+    let (applied, metadata) = h.applied(initial);
+    let (reply, rx) = std::sync::mpsc::sync_channel(1);
+    let observed = h.run(Request::RenderMetronomeScene {
+        project_generation: metadata.context.project_generation,
+        revision: imported.state.revision,
+        source: MetronomeScene::Arrangement(imported.state.project.arrangement_sections()[0].id()),
+        cancel: Default::default(),
+        reply,
+    });
+    let scene = rx.try_recv().unwrap().unwrap();
+    assert_eq!(observed.state.revision, imported.state.revision);
+    let audio = h.audio.as_mut().unwrap();
+    audio.control.set_metronome_loop(scene).unwrap();
+    audio
+        .status()
+        .unwrap()
+        .set_metronome_settings(MetronomeSettings::new(MetronomeSound::Custom, 50));
+    audio
+        .control
+        .action_with_ticket(hex_engine::PlaybackAction::SetMetronome(true))
+        .unwrap();
+    assert_eq!(h.render(), [[0.; 2]; 64]);
+    let status = h.audio.as_ref().unwrap().status().unwrap();
+    assert_eq!(status.applied_revision.load(Acquire), applied);
+    assert!(!status.playing.load(Acquire));
+    assert_eq!(status.position.load(Acquire), 0);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    for _ in 0..8 {
+        h.render();
+    }
+    let block = h.render();
+    assert!((block[0][0] - 0.33).abs() < 0.0001, "{:?}", block[0]);
+}
+
+#[test]
 fn arrangement_range_preview_renders_without_replacing_the_applied_graph() {
     let _native = native_fixture();
     let files = Files::new();

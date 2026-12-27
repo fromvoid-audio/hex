@@ -62,6 +62,7 @@ impl EditorView {
             (MetronomeSound::Wood, "wood"),
             (MetronomeSound::Click, "click"),
             (MetronomeSound::KickHat, "kick + hat"),
+            (MetronomeSound::Custom, "custom · set from a scene"),
         ];
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
@@ -84,6 +85,11 @@ impl EditorView {
                     checked: sound == settings.sound,
                     action: EditorContextAction::Metronome {
                         sound,
+                        custom_label: if sound == MetronomeSound::Custom {
+                            self.audio_pub.scene_metronome.custom_label()
+                        } else {
+                            None
+                        },
                         volume: volume.clone(),
                     },
                 })
