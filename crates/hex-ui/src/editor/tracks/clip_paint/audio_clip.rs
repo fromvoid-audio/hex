@@ -251,7 +251,7 @@ impl EditorView {
                 WaveformMapping::Loop(std::sync::Arc::new(projection)),
             ));
         }
-        let fallback = if let Some(prepared) = prepared {
+        let mut fallback = if let Some(prepared) = prepared {
             // Prepared peaks belong to the accepted placement. A lower fade
             // handle crops that output, even when the processing domain repeats.
             let timeline_origin = if trim.is_some() {
@@ -349,21 +349,41 @@ impl EditorView {
             } else {
                 None
             };
-            crate::editor::waveform_frame::Projection::for_display_with_detail(
-                &state.project,
-                clip,
-                crate::editor::waveform_frame::DisplaySources {
-                    original: waveform,
-                    detail: frame_detail
-                        .as_ref()
-                        .map(|(window_start, waveform)| (*window_start, waveform)),
-                    prepared,
-                },
-                crate::editor::waveform_frame::DisplayOverrides {
-                    fade,
-                    events: events.map(std::borrow::Cow::Owned),
-                    gain,
-                },
+            let project_frames = |detail| {
+                crate::editor::waveform_frame::Projection::for_display_with_detail(
+                    &state.project,
+                    clip,
+                    crate::editor::waveform_frame::DisplaySources {
+                        original: waveform,
+                        detail,
+                        prepared,
+                    },
+                    crate::editor::waveform_frame::DisplayOverrides {
+                        fade,
+                        events: events.as_ref().map(std::borrow::Cow::Borrowed),
+                        gain,
+                    },
+                )
+            };
+            // A detail window can end inside the columns painted beside the
+            // view. An edited clip then needs the whole-file overview, since
+            // its raw peaks cannot stand in for the projected events.
+            if frame_detail.is_some() && fallback.is_none() {
+                fallback = project_frames(None).map(|(waveform, projection)| {
+                    (
+                        waveform,
+                        WaveformMapping::Frame {
+                            projection,
+                            clock: crate::editor::waveform_frame::Clock::Arrangement,
+                            fallback: None,
+                        },
+                    )
+                });
+            }
+            project_frames(
+                frame_detail
+                    .as_ref()
+                    .map(|(window_start, waveform)| (*window_start, waveform)),
             )
         } else {
             None
