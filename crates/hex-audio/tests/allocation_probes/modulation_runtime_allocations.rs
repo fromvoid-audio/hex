@@ -384,13 +384,21 @@ fn adsr_and_held_note_gate_render_without_allocating_or_freeing() {
 
 #[test]
 fn note_snapshots_render_and_glide_without_allocating_or_freeing() {
+    assert_snapshot_render(&[(60, i16::MAX), (64, -i16::MAX / 2), (67, i16::MAX / 2)]);
+    let full: Vec<_> = (0u8..=127)
+        .map(|p| (p, (i16::from(p) - 64) * 500))
+        .collect();
+    assert_snapshot_render(&full);
+}
+
+fn assert_snapshot_render(entries: &[(u8, i16)]) {
     use hex_lattice::{NativeInstrumentEvent, PreparedModulationState};
 
     let source = PreparedModulationSource::note_snapshots(
         ModulationSourceId::new(1).unwrap(),
         48_000,
         16,
-        &[(60, i16::MAX), (64, -i16::MAX / 2), (67, i16::MAX / 2)],
+        entries,
     )
     .unwrap();
     let target = gain_target();
@@ -423,7 +431,7 @@ fn note_snapshots_render_and_glide_without_allocating_or_freeing() {
         NativeInstrumentEvent::NoteOn {
             frame_offset: 8,
             occurrence_id: 2,
-            pitch: 62, // unmapped
+            pitch: 62, // unmapped in the sparse keyboard
             velocity: 90,
         },
         NativeInstrumentEvent::NoteOn {

@@ -489,6 +489,15 @@ pub(crate) fn contains_note_snapshots(project: &Project) -> bool {
     contains_source(project, hex_lattice_contract::modulator::NOTE_SNAPSHOTS)
 }
 
+pub(crate) fn contains_full_note_snapshots(project: &Project) -> bool {
+    project.devices().any(|device| {
+        device.modulation().sources().iter().any(|source| {
+            source.state.type_id() == hex_lattice_contract::modulator::NOTE_SNAPSHOTS
+                && source.state.state_version() >= 2
+        })
+    })
+}
+
 pub(crate) fn contains_mix(project: &Project) -> bool {
     contains_source(project, hex_lattice_contract::modulator::MIX)
 }

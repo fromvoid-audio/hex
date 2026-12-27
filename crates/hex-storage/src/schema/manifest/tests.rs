@@ -1926,8 +1926,7 @@ fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downg
     );
 }
 
-#[test]
-fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
+fn note_snapshot_editor() -> Editor {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -1985,6 +1984,65 @@ fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
         ))
         .unwrap();
 
+    editor
+}
+
+#[test]
+fn full_keyboard_requires_schema_191_only_beyond_the_legacy_limit() {
+    let dir = crate::test_temp::TempDir::new("note-keyboard");
+    let original = dir.join("sparse.hex");
+    let expanded = dir.join("full.hex");
+    let mut editor = note_snapshot_editor();
+    crate::save_new(&original, editor.project()).unwrap();
+    let (legacy, token) = crate::load_with_token(&original).unwrap();
+    let instrument = legacy.devices().next().unwrap();
+    let mut sources = instrument.modulation().sources().to_vec();
+    let mut payload = 25_000u32.to_le_bytes().to_vec();
+    payload.push(128);
+    for pitch in 0u8..=127 {
+        payload.push(pitch);
+        for offset in 0i16..8 {
+            payload.extend_from_slice(&(i16::from(pitch) * 8 + offset).to_le_bytes());
+        }
+    }
+    sources[0].state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::modulator::NOTE_SNAPSHOTS,
+        2,
+        payload,
+    )
+    .unwrap();
+    editor
+        .execute(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument.id(),
+                modulation: hex_project::DeviceModulation::new(sources, vec![]).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap();
+    let full = editor.project().clone();
+    assert_eq!(crate::schema_version_for(&full), 191);
+    assert!(token.requires_schema_upgrade_for(&full));
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &legacy);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &full);
+    crate::save_new(&expanded, editor.project()).unwrap();
+    assert_eq!(crate::load(&expanded).unwrap(), full);
+    assert_eq!(crate::load(&original).unwrap(), legacy);
+
+    let mut json: Value = serde_json::from_slice(&std::fs::read(expanded).unwrap()).unwrap();
+    let caps = json["capabilities"].as_array_mut().unwrap();
+    assert!(caps.iter().any(|c| c == "full_note_snapshots"));
+    caps.retain(|c| c != "full_note_snapshots");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+    json["version"] = serde_json::json!(190);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
+    let editor = note_snapshot_editor();
     let project = editor.project().clone();
     assert_eq!(
         crate::schema_version_for(&project),

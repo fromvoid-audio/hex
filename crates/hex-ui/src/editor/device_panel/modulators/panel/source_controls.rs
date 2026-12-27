@@ -405,7 +405,13 @@ fn append_note_snapshots_controls(
             )
         },
     ));
-    for snapshot in &settings.snapshots {
+    let base = view.device_panel.note_keyboard.base((device_id, source_id));
+    let octave = base..base + 12;
+    for snapshot in settings
+        .snapshots
+        .iter()
+        .filter(|s| octave.contains(&s.pitch))
+    {
         let name = note_snapshot_capture::note_name(snapshot.pitch);
         row = row.child(ctx.button(
             cx,

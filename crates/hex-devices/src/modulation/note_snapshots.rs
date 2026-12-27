@@ -4,6 +4,8 @@
 //! followed by `note_count` strictly sorted unique pitch records, each holding
 //! `pitch: u8` (`0..=127`) and `OUTPUT_COUNT` signed normalized offsets as
 //! little-endian `i16` values in `-i16::MAX..=i16::MAX` (`-1.0..=1.0`).
+//! Version 2 uses the same records for 25..=128 pitches. Both decode into
+//! the same settings. Sparse patches retain their original v1 representation.
 //!
 //! Each output channel (`ModulationOutputId(1..=8)`) prepares one independent
 //! `NoteSnapshotChannel` using identity range transfer so routed destinations
@@ -18,8 +20,18 @@ pub const OUTPUT_COUNT: usize = 8;
 pub const MAX_NOTES: usize = MAX_NOTE_SNAPSHOT_NOTES;
 pub const MAX_GLIDE_MICROS: u32 = 2_000_000;
 const VERSION: u32 = 1;
+const FULL_KEYBOARD_VERSION: u32 = 2;
+const LEGACY_MAX_NOTES: usize = 24;
 const RECORD_BYTES: usize = 1 + OUTPUT_COUNT * 2;
 const HEADER_BYTES: usize = 5;
+
+fn version_for_count(count: usize) -> u32 {
+    if count <= LEGACY_MAX_NOTES {
+        VERSION
+    } else {
+        FULL_KEYBOARD_VERSION
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoteSnapshot {
@@ -156,7 +168,7 @@ impl Settings {
                 payload.extend_from_slice(&offset.to_le_bytes());
             }
         }
-        NativeDeviceState::new(TYPE_ID, VERSION, payload)
+        NativeDeviceState::new(TYPE_ID, version_for_count(self.snapshots.len()), payload)
     }
 
     pub fn decode(state: &NativeDeviceState) -> Result<Self, Error> {
@@ -164,10 +176,7 @@ impl Settings {
             return Err(Error::WrongDeviceType);
         }
         state.require_asset_free_processing()?;
-        if state.state_version() != VERSION
-            || state.input_gain_millidb() != 0
-            || state.output_gain_millidb() != 0
-        {
+        if state.input_gain_millidb() != 0 || state.output_gain_millidb() != 0 {
             return Err(Error::MalformedState);
         }
         let payload = state.payload();
@@ -177,7 +186,7 @@ impl Settings {
         let glide_micros = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
         let count = usize::from(payload[4]);
         let expected_len = HEADER_BYTES + count * RECORD_BYTES;
-        if payload.len() != expected_len {
+        if payload.len() != expected_len || state.state_version() != version_for_count(count) {
             return Err(Error::MalformedState);
         }
         if count > MAX_NOTES {
@@ -236,6 +245,54 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_keyboard_preserves_all_eight_offsets_and_legacy_patch_bytes() {
+        let mut settings = Settings {
+            glide_micros: 42_000,
+            ..Settings::default()
+        };
+        for pitch in 0u8..24 {
+            settings.set_offset(pitch, 0, -0.5).unwrap();
+        }
+        let legacy = settings.encode().unwrap();
+        assert_eq!(legacy.state_version(), 1);
+        assert_eq!(Settings::decode(&legacy).unwrap(), settings);
+        for pitch in 24u8..=127 {
+            for channel in 0..OUTPUT_COUNT {
+                let value = (f32::from(pitch) - 64.0 + channel as f32) / 72.0;
+                settings.set_offset(pitch, channel, value).unwrap();
+            }
+        }
+        let full = settings.encode().unwrap();
+        assert_eq!(full.state_version(), 2);
+        let decoded = Settings::decode(&full).unwrap();
+        assert_eq!(decoded, settings);
+        assert_eq!(decoded.snapshots.len(), 128);
+        for channel in 0..OUTPUT_COUNT {
+            decoded
+                .prepare(
+                    ModulationSourceId::new(1).unwrap(),
+                    48_000,
+                    output_for_index(channel).unwrap(),
+                )
+                .unwrap();
+        }
+        for (version, payload) in [
+            (1, full.payload()),
+            (2, legacy.payload()),
+            (3, full.payload()),
+        ] {
+            let invalid = NativeDeviceState::new(TYPE_ID, version, payload.to_vec()).unwrap();
+            assert!(Settings::decode(&invalid).is_err());
+        }
+        for pitch in 25u8..=127 {
+            assert!(settings.remove_note(pitch));
+        }
+        assert_eq!(settings.encode().unwrap().state_version(), 2);
+        assert!(settings.remove_note(24));
+        assert_eq!(settings.encode().unwrap(), legacy);
+    }
 
     #[test]
     fn note_snapshots_roundtrip_quantize_and_reject_malformed_payloads() {
