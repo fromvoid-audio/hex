@@ -125,20 +125,16 @@ impl EditorView {
                     let title = clip.name().to_lowercase();
                     let route_markers =
                         cell_route_markers(route, clip_id.value(), transport_playing);
+                    let flavor = self.displayed_clip_flavor(clip_id, clip.flavor());
                     let fill = theme::clip_activity_fill(
                         active_theme,
                         track.color(),
-                        clip.flavor(),
+                        flavor,
                         selected_cell,
                         clip.active(),
                     );
-                    let text = session_clip_text(
-                        active_theme,
-                        track.color(),
-                        clip.flavor(),
-                        fill,
-                        clip.active(),
-                    );
+                    let text =
+                        session_clip_text(active_theme, track.color(), flavor, fill, clip.active());
                     cell = cell
                         .gap(px(4.0))
                         .px(px(6.0))
@@ -165,19 +161,8 @@ impl EditorView {
                         )
                         .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
                         .children(
-                            self.clip_alias_indicator(
-                                clip_id,
-                                theme::clip_activity_fill(
-                                    active_theme,
-                                    track.color(),
-                                    clip.flavor(),
-                                    selected_cell,
-                                    clip.active(),
-                                ),
-                                clip.active(),
-                                active_theme,
-                            )
-                            .map(|badge| badge.right(px(8.0))),
+                            self.clip_alias_indicator(clip_id, fill, clip.active(), active_theme)
+                                .map(|badge| badge.right(px(8.0))),
                         )
                         .child(
                             self.session_icon(
@@ -271,20 +256,16 @@ impl EditorView {
                     );
                     let route_markers =
                         cell_route_markers(route, clip_id.value(), transport_playing);
+                    let flavor = self.displayed_clip_flavor(clip_id, clip.flavor());
                     let fill = theme::clip_activity_fill(
                         active_theme,
                         track.color(),
-                        clip.flavor(),
+                        flavor,
                         selected_cell,
                         clip.active(),
                     );
-                    let text = session_clip_text(
-                        active_theme,
-                        track.color(),
-                        clip.flavor(),
-                        fill,
-                        clip.active(),
-                    );
+                    let text =
+                        session_clip_text(active_theme, track.color(), flavor, fill, clip.active());
                     cell = cell
                         .gap(px(4.0))
                         .px(px(6.0))
@@ -311,19 +292,8 @@ impl EditorView {
                         )
                         .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
                         .children(
-                            self.clip_alias_indicator(
-                                clip_id,
-                                theme::clip_activity_fill(
-                                    active_theme,
-                                    track.color(),
-                                    clip.flavor(),
-                                    selected_cell,
-                                    clip.active(),
-                                ),
-                                clip.active(),
-                                active_theme,
-                            )
-                            .map(|badge| badge.right(px(8.0))),
+                            self.clip_alias_indicator(clip_id, fill, clip.active(), active_theme)
+                                .map(|badge| badge.right(px(8.0))),
                         )
                         .child(
                             self.session_icon(

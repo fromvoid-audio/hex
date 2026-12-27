@@ -232,6 +232,10 @@ use a scene with resident audio and native devices. the capture holds up to 4,19
 - `r` reverses, `c` or `/` switches a clip off and on, and `x` deletes it.
 - `g` groups clips into one. `command+g` or `option+g` renders them into one plain clip.
 
+right-click a clip and choose **clip color**. the clips change color as you drag in the picker. click outside to keep the color, or press `escape` to cancel. choose **use track color** to follow the track again.
+
+to color several clips at once, drag a time selection across the tracks and right-click a clip in it. the color applies to every clip that overlaps the selection, including clips that cross either edge. undo once to restore all their previous colors.
+
 ### splitting clips
 
 tap `e` to split at the cursor. hold `e` and click to cut clips along the line under the pointer. hold `command` to ignore the grid. release `e` to finish.
@@ -245,6 +249,8 @@ drag below the clip headers to select time on a track. hold `2` to start anywher
 - drag across either beat ruler, above the tracks or below **main**, to select time on every track, including hidden tracks.
 - drag below the scene headers on **main** to select scene time alone. hold `shift` to extend the selection.
 - click a beat ruler to move playback there. drag the row of seconds at the top to scrub.
+
+press `d` or `command+d` to duplicate a time selection on the selected tracks. the selection moves to the copy. undo returns it to the original range and redo moves it to the copy again.
 
 `command+shift` with `c`, `x`, `v`, `d` or `backspace` copies, cuts, inserts, duplicates or deletes time across the whole song. `command+i` inserts silence as long as the selection.
 

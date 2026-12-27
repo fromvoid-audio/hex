@@ -250,10 +250,28 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let Some((track, clip, members)) = self.clips_overlapping_time_range(range) else {
+            return false;
+        };
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        let project = &state.project;
+        let revision = state.revision;
+        if !self.set_selected_clip(track, clip, window, cx) {
+            return false;
+        }
+        self.replace_whole_clip_selection((track, clip), members, revision);
+        self.interaction.suppress_cursor_click = false;
+        self.fit_clip_editor_to_selected_clip();
+        true
+    }
+
+    /// Resolve whole clips without converting or clearing the time selection.
+    pub(super) fn clips_overlapping_time_range(
+        &self,
+        range: &hex_project::TimeRange,
+    ) -> Option<(TrackId, ClipId, BTreeSet<ClipId>)> {
+        let project = &self.state.as_ref()?.project;
         let mut members = BTreeSet::new();
         let mut primary = None;
         for &track_id in range.tracks() {
@@ -288,17 +306,8 @@ impl EditorView {
                 primary.get_or_insert((track_id, id));
             }
         }
-        let Some((track, clip)) = primary else {
-            return false;
-        };
-        let revision = state.revision;
-        if !self.set_selected_clip(track, clip, window, cx) {
-            return false;
-        }
-        self.replace_whole_clip_selection((track, clip), members, revision);
-        self.interaction.suppress_cursor_click = false;
-        self.fit_clip_editor_to_selected_clip();
-        true
+        let (track, clip) = primary?;
+        Some((track, clip, members))
     }
 
     fn replace_whole_clip_selection(

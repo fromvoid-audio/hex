@@ -622,6 +622,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) clip_paint_gesture: Option<super::clip_paint::ClipPaintGesture>,
     pub(in crate::editor) time_selection: Option<super::time_selection::TimeSelection>,
     pub(in crate::editor) time_selection_project_scope: bool,
+    pub(in crate::editor) time_duplicates: Vec<super::time_selection::TimeDuplicate>,
     pub(in crate::editor) selection_intent_epoch: Option<u64>,
     pub(in crate::editor) time_selection_gesture:
         Option<super::time_selection::TimeSelectionGesture>,
@@ -697,6 +698,7 @@ impl ArrangementInteractionState {
             clip_paint_gesture: None,
             time_selection: None,
             time_selection_project_scope: false,
+            time_duplicates: Vec::new(),
             selection_intent_epoch: Some(0),
             time_selection_gesture: None,
             time_range_move_gesture: None,

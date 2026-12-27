@@ -1,5 +1,6 @@
 //! Context-menu item dispatch, navigation, overlay rendering, and target predicates.
 use super::*;
+use gpui::prelude::*;
 
 impl EditorView {
     pub(super) fn select_context_item(
@@ -365,28 +366,12 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|s| clip_belongs_to_track(&s.project, track, clip))
                 {
-                    let flavor = match choice {
-                        ClipColorChoice::Open => {
-                            return self.open_clip_color_picker(track, clip, cx);
+                    match choice {
+                        ClipColorChoice::Open => self.open_clip_color_picker(track, clip, cx),
+                        ClipColorChoice::UseTrack(draft) => {
+                            self.commit_clip_color(&draft, ClipFlavor::Muted, cx);
                         }
-                        ClipColorChoice::Track => ClipFlavor::Muted,
-                        ClipColorChoice::Apply(picker) => {
-                            let rgb = picker.read(cx).color();
-                            ClipFlavor::Rgb([rgb.red, rgb.green, rgb.blue])
-                        }
-                    };
-                    if self
-                        .state
-                        .as_ref()
-                        .and_then(|s| s.project.clip_flavor(clip))
-                        == Some(flavor)
-                    {
-                        return;
                     }
-                    self.enqueue(Request::Edit(Command::from(
-                        hex_project::ClipCommand::SetClipFlavor { clip, flavor },
-                    )));
-                    cx.notify();
                 }
             }
             EditorContextAction::ProjectTargetGain {
@@ -934,16 +919,13 @@ impl EditorView {
                             .is_none_or(|s| s.project.track(*track).is_none())
                 }
                 EditorContextAction::ClipColor {
-                    generation,
-                    track,
-                    clip,
-                    ..
+                    generation, track, clip, choice,
                 } => {
                     *generation != self.project_generation
-                        || !self
-                            .state
-                            .as_ref()
-                            .is_some_and(|s| clip_belongs_to_track(&s.project, *track, *clip))
+                        || self.state.as_ref().is_none_or(|s| {
+                            !clip_belongs_to_track(&s.project, *track, *clip)
+                                || matches!(choice, ClipColorChoice::UseTrack(draft) if draft.revision != s.revision)
+                        })
                 }
                 EditorContextAction::UtilityMode(action) => {
                     let owner_matches = self.device_panel.owner == Some(action.owner);
@@ -990,15 +972,23 @@ impl EditorView {
                     Self::navigate_context_menu,
                 );
             }
+            let picking_color = clip_color::draft(menu).is_some();
             crate::context_menu::popup_with_item_state(
                 menu,
                 window,
                 cx,
                 Self::select_context_item,
-                Self::dismiss_context_menu,
+                if picking_color {
+                    Self::finish_clip_color_picker
+                } else {
+                    Self::dismiss_context_menu
+                },
                 Self::navigate_context_menu,
                 (context_item_label, context_item_enabled, header),
             )
+            .when(picking_color, |popup| {
+                popup.capture_key_down(cx.listener(Self::clip_color_key))
+            })
         })
     }
 }

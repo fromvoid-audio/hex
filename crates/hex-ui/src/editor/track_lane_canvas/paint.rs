@@ -179,6 +179,7 @@ impl TrackLaneCanvas {
                         (clip.flavor(), active, true, i, clip.looping())
                     }
                 };
+                let flavor = view.displayed_clip_flavor(entry.id, flavor);
                 let header_fill =
                     theme::clip_activity_fill(active_theme, track_color, flavor, false, active);
                 let body_fill =

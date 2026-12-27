@@ -47,7 +47,10 @@ fn command_d_duplicates_bounded_audio_midi_gaps_and_advances_scope_atomically(
     let files = crate::editor::external_audio_drop_ui_test::BatchFiles::new();
     let wav = files.wav("duplicate.wav", 48_000, 48_000);
     for scope in 0..3 {
-        let service = Service::new(48_000, 32, 8_000_000).unwrap();
+        // A one-entry project-wide history also exercises repeated copies
+        // whose descriptions and stack depth stay identical at capacity.
+        let history_capacity = if scope == 2 { 1 } else { 32 };
+        let service = Service::new(48_000, history_capacity, 8_000_000).unwrap();
         next(&service);
         service.submit(Request::Import(wav.clone())).unwrap();
         let audio_event = next(&service);
@@ -121,8 +124,21 @@ fn command_d_duplicates_bounded_audio_midi_gaps_and_advances_scope_atomically(
             .unwrap();
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
+        let selection = |visual: &VisualTestContext| {
+            editor.read_with(visual, |view, _| {
+                let cursor = view.interaction.edit_cursor.unwrap();
+                (
+                    view.interaction.time_selection,
+                    view.interaction.time_selection_project_scope,
+                    cursor.track,
+                    cursor.frame,
+                )
+            })
+        };
+        let source = selection(&visual);
         visual.simulate_keystrokes("cmd-d");
         pump(&editor, &mut visual);
+        let destination = selection(&visual);
         let after = editor.read_with(&visual, |view, _| {
             let p = &view.state.as_ref().unwrap().project;
             let copied = p
@@ -190,8 +206,14 @@ fn command_d_duplicates_bounded_audio_midi_gaps_and_advances_scope_atomically(
                 "single Undo restores all source/destination rows"
             );
         });
+        assert_eq!(
+            selection(&visual),
+            source,
+            "Undo also restores the source range"
+        );
         visual.simulate_keystrokes("cmd-shift-z");
         pump(&editor, &mut visual);
+        assert_eq!(selection(&visual), destination, "Redo reselects the copy");
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after)
         });
@@ -212,6 +234,9 @@ fn command_d_duplicates_bounded_audio_midi_gaps_and_advances_scope_atomically(
                     .any(|c| c.start() == 132_000 && c.duration() == 36_000)
             );
         });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        assert_eq!(selection(&visual), destination, "Undo the second copy");
         visual.update(|window, cx| {
             editor.read_with(cx, |view, _| view.browser.search.read(cx).focus(window))
         });

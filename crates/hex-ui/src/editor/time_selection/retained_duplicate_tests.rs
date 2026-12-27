@@ -595,15 +595,57 @@ fn repeated_time_duplicates_queue_before_first_receipt(cx: &mut TestAppContext) 
         assert_eq!(range.start(), source.start() + 3 * source.duration());
         assert_eq!(range.duration(), source.duration());
     });
-    for _ in 0..3 {
+    for copies in (0..3).rev() {
         visual.simulate_keystrokes("cmd-z");
         pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let range = view.normalized_time_selection().unwrap();
+            assert_eq!(range.start(), source.start() + copies * source.duration());
+            assert_eq!(range.tracks(), source.tracks());
+        });
     }
     editor.read_with(&visual, |view, _| {
         let restored = view.state.as_ref().unwrap().project.snapshot();
         original.next_id = restored.next_id;
         assert_eq!(restored, original);
     });
+}
+
+#[gpui::test]
+fn time_duplicate_history_respects_intervening_edits_and_later_selection(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, tracks, _) = fixture(cx);
+    let source = pointer_range(&mut visual, &editor, &tracks);
+    let range = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| view.normalized_time_selection().unwrap())
+    };
+    visual.simulate_keystrokes("d");
+    pump(&editor, &mut visual);
+    let copy = range(&visual);
+    assert_eq!(copy.start(), source.end());
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.75 }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    assert_eq!(
+        range(&visual),
+        copy,
+        "undoing gain leaves the copy selected"
+    );
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    assert_eq!(range(&visual), source);
+    visual.simulate_keystrokes("cmd-shift-z");
+    pump(&editor, &mut visual);
+    assert_eq!(range(&visual), copy);
+    // A user can deliberately reselect the same coordinates.
+    editor.update(&mut visual, |view, _| view.advance_selection_intent());
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    assert_eq!(range(&visual), copy);
 }
 
 fn keyboard_copies(cx: &mut TestAppContext, recovery_failure: bool) {
