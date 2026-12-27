@@ -20,6 +20,7 @@ pub enum GraphEditOperation {
     /// A sidechain routing edit confirmed by its exact graph receipt.
     RouteSidechain,
     RemoveTrack,
+    RestoreTrack,
 }
 
 /// A one-shot decision for a staged graph edit. It grants no direct audio access.
@@ -117,6 +118,7 @@ impl Operation {
             Self::Device(GraphEditOperation::PowerDevice) => "device power changed",
             Self::Device(GraphEditOperation::RouteSidechain) => "sidechain updated",
             Self::Device(GraphEditOperation::RemoveTrack) => "track removed",
+            Self::Device(GraphEditOperation::RestoreTrack) => "track restored",
             Self::HostedHistory(_) | Self::ResidentMoveHistory | Self::VerifiedGroupHistory => {
                 "history committed"
             }
