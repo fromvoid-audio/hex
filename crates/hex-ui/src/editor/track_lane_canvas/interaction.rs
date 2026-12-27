@@ -112,10 +112,10 @@ impl EditorView {
             let is_midi = matches!(entry.kind, IndexedClipKind::Midi(_));
 
             // 1. Trim & loop handles in the top rail when admitted and wide enough.
-            // Only option-repeat claims a selected group edge. Ordinary group
-            // moves can still start anywhere on the header.
+            // Each header keeps its own inside trim strips, even when both
+            // sides of a seam are selected. The middle moves the selection.
             let group_member = self.selected_clip_count() > 1 && self.clip_is_selected(entry.id);
-            let hw = if trim_admitted && (!group_member || option) {
+            let hw = if trim_admitted {
                 trim::handle_width(clip_width)
             } else {
                 0.0

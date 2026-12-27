@@ -2905,3 +2905,127 @@ fn check_faded_slide(cx: &mut TestAppContext, looping: bool) {
         pump_move(&editor, &mut visual);
     }
 }
+
+#[gpui::test]
+fn touching_clips_keep_both_resize_cursors_and_the_pressed_edge_after_selection(
+    cx: &mut TestAppContext,
+) {
+    for midi in [false, true] {
+        let cx = &mut cx.new_app();
+        cx.update(super::bind_editor_keys);
+        let (project, track, _, first) = if midi {
+            midi_project()
+        } else {
+            audio_project()
+        };
+        let mut model = Editor::new(project, 16).unwrap();
+        model
+            .execute(
+                hex_project::ClipCommand::SplitTracksAtFrame {
+                    tracks: vec![track],
+                    frame: 72_000,
+                }
+                .into(),
+            )
+            .unwrap();
+        let row = model.project().track(track).unwrap();
+        let second = if midi {
+            row.midi_clips()[1].id()
+        } else {
+            row.clips()[1].id()
+        };
+        let preview = if midi {
+            let (_, preview) = hex_engine::compile::project_with_midi_preview(
+                model.project(),
+                &Default::default(),
+            )
+            .unwrap();
+            Arc::new(preview)
+        } else {
+            Arc::default()
+        };
+        let (handle, editor) = editor_window(cx, model.project().clone(), preview);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let prefix = if midi { "midi-clip" } else { "clip" };
+        let left: &'static str =
+            Box::leak(format!("{prefix}-trim-left-{}", second.value()).into_boxed_str());
+        let right: &'static str =
+            Box::leak(format!("{prefix}-trim-right-{}", first.value()).into_boxed_str());
+        for (start, length, add) in [
+            (0, 192_000, false),
+            (337, 225_000, false),
+            (337, 225_000, true),
+        ] {
+            visual.update(|window, cx| {
+                editor.update(cx, |v, cx| {
+                    v.viewport = Some(super::viewport::Viewport { start, length });
+                    v.select_clip_header(track, first, Modifiers::default(), window, cx);
+                    if add {
+                        v.select_clip_header(
+                            track,
+                            second,
+                            Modifiers {
+                                shift: true,
+                                ..Modifiers::default()
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+            let leading = trim_grab_point(visual.debug_bounds(left).unwrap());
+            let trailing = trim_grab_point(visual.debug_bounds(right).unwrap());
+            for (pos, cursor) in [
+                (leading, CursorStyle::ResizeLeftBracket),
+                (trailing, CursorStyle::ResizeRightBracket),
+                (leading, CursorStyle::ResizeLeftBracket),
+            ] {
+                visual.simulate_mouse_move(pos, None, Modifiers::default());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.rendered_cursor_style(),
+                    Some(cursor),
+                    "midi={midi}, multiple={add}, start={start}"
+                );
+            }
+        }
+        let down = trim_grab_point(visual.debug_bounds(left).unwrap());
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        for dx in [12., 36.] {
+            visual.simulate_mouse_move(
+                down + point(px(dx), px(0.)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            visual.run_until_parked();
+        }
+        editor.read_with(&visual, |v, _| {
+            if midi {
+                let drag = v.midi_editor.active_trim_drag.as_ref().unwrap();
+                assert_eq!(drag.clip.id(), second);
+                let preview = drag.preview.borrow().expect("MIDI trim preview");
+                assert!(preview.start() > drag.clip.start());
+            } else {
+                let drag = v.interaction.active_trim_drag.as_ref().unwrap();
+                assert_eq!(drag.clip.id(), second);
+                assert!(drag.preview.borrow().as_ref().unwrap().clip.start() > drag.clip.start());
+            }
+        });
+        visual.simulate_keystrokes("escape");
+        visual.simulate_mouse_up(
+            down + point(px(36.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.tracks(),
+                model.project().tracks()
+            )
+        });
+    }
+}
