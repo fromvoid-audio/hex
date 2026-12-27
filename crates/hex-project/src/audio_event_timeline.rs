@@ -83,10 +83,36 @@ pub(crate) fn prepare(
             return finish_candidate(project, original, edit, next);
         }
     }
-    let (mut edit, mut events) = placement_timeline(project, original, edit, events)?;
     let length = edit.domain.clock.length();
-
     let (old_start, span, start) = match *operation {
+        AudioEventEdit::PlaceSelection {
+            events: ref ids,
+            delta,
+            ..
+        } => {
+            let items = events.selected_events(ids)?;
+            let first = items
+                .first()
+                .ok_or(Invalid("empty audio event selection"))?
+                .start;
+            let end = items
+                .last()
+                .ok_or(Invalid("empty audio event selection"))?
+                .end;
+            let start = i64::try_from(i128::from(first) + i128::from(delta))
+                .map_err(|_| Invalid("audio event placement overflow"))?;
+            if first
+                .checked_add_signed(delta)
+                .is_some_and(|pos| pos >= direct_bounds.0)
+                && end
+                    .checked_add_signed(delta)
+                    .is_some_and(|pos| pos <= direct_bounds.1)
+            {
+                let next = events.edited(operation.clone(), length)?;
+                return finish_candidate(project, original, edit, next);
+            }
+            (first, end - first, start)
+        }
         AudioEventEdit::Place { event, start } | AudioEventEdit::Duplicate { event, start } => {
             let moved = events
                 .events
@@ -115,6 +141,7 @@ pub(crate) fn prepare(
     {
         return Ok(original.clone());
     }
+    let (mut edit, mut events) = placement_timeline(project, original, edit, events)?;
     let lead = if start < 0 { start.unsigned_abs() } else { 0 };
     // Linked peers share events but keep independent view and loop origins.
     if lead > 0 && project.clip_alias(clip).is_some() {
@@ -134,6 +161,9 @@ pub(crate) fn prepare(
     };
     let timeline = extend_timeline(&mut edit, &mut events, lead, end, limit)?;
     let mut next = match *operation {
+        // Extending to the left shifts all members and their destinations
+        // equally, so the signed translation is invariant under rebasing.
+        AudioEventEdit::PlaceSelection { .. } => events.edited(operation.clone(), timeline)?,
         AudioEventEdit::Place { event, .. } => events.edited(
             AudioEventEdit::Move {
                 event,

@@ -71,6 +71,28 @@ impl AudioEvent {
 }
 
 impl AudioEvents {
+    /// Resolve a bounded set once in timeline order, rejecting stale and
+    /// duplicate IDs before a placement can consume another member's source.
+    pub(crate) fn selected_events(&self, ids: &[u64]) -> Result<Vec<AudioEvent>, Invalid> {
+        if ids.is_empty() || ids.len() > MAX_AUDIO_EVENTS {
+            return Err(Invalid("invalid audio event selection size"));
+        }
+        let selection = ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        let events: Vec<_> = self
+            .events
+            .iter()
+            .copied()
+            .filter(|e| selection.contains(&e.id))
+            .collect();
+        if events.len() != ids.len() || selection.len() != ids.len() {
+            return Err(Invalid("audio event selection changed"));
+        }
+        Ok(events)
+    }
+
     pub fn edited(&self, operation: AudioEventEdit, length: u64) -> Result<Self, Invalid> {
         // Cropped views may add two virtual boundary fragments. Only the final
         // canonical result consumes the event limit, so reducing edits stay usable.
@@ -598,6 +620,45 @@ impl AudioEvents {
                     return Err(Invalid("selected range contains no audio events"));
                 }
                 next.paste(destination, span, copied, length)?;
+            }
+            AudioEventEdit::PlaceSelection {
+                events,
+                delta,
+                duplicate,
+            } => {
+                let mut moved = next.selected_events(&events)?;
+                if !duplicate {
+                    let mut selected = moved.iter().peekable();
+                    next.events
+                        .retain(|e| selected.next_if(|item| item.id == e.id).is_none());
+                }
+                for item in &mut moved {
+                    item.start = item
+                        .start
+                        .checked_add_signed(delta)
+                        .ok_or(Invalid("audio event move precedes its container"))?;
+                    item.end = item
+                        .end
+                        .checked_add_signed(delta)
+                        .filter(|&end| end <= length)
+                        .ok_or(Invalid("audio event move exceeds its container"))?;
+                }
+                if duplicate {
+                    let mut copies = moved.iter().peekable();
+                    for original in next.selected_events(&events)? {
+                        while copies.next_if(|copy| copy.end <= original.start).is_some() {}
+                        if copies.peek().is_some_and(|copy| copy.start < original.end) {
+                            return Err(Invalid("audio event duplicate overlaps its source"));
+                        }
+                    }
+                }
+                for item in &mut moved {
+                    next.carve(item.start, item.end)?;
+                    if duplicate {
+                        item.id = next.id()?;
+                    }
+                }
+                next.events.extend(moved);
             }
             AudioEventEdit::Move { event, start } => {
                 let index = next

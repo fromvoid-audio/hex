@@ -4869,3 +4869,160 @@ fn g_falls_back_to_consolidation_only_inside_selected_warped_event_range(cx: &mu
         assert_eq!(restored, before);
     });
 }
+
+#[gpui::test]
+fn separated_headers_move_and_nudge_together_without_moving_the_middle(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for (start, end) in [(16_000, 32_000), (48_000, 64_000)] {
+        edit(
+            &mut visual,
+            &editor,
+            clip,
+            AudioEventEdit::Delete { start, end },
+        );
+    }
+    // Establish the free timeline before comparing retained source identities.
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Place {
+            event: 2,
+            start: 32_001,
+        },
+    );
+    let before = editor.update(&mut visual, |v, cx| {
+        v.audio_detail.event.grid = SnapGrid::Off;
+        cx.notify();
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+    });
+    visual.run_until_parked();
+    assert_eq!(before.events.len(), 3);
+    let at = |id, visual: &mut VisualTestContext| {
+        let b = visual
+            .debug_bounds(match id {
+                1 => "audio-event-1",
+                2 => "audio-event-2",
+                _ => "audio-event-3",
+            })
+            .unwrap();
+        point(b.center().x, b.top() + px(8.))
+    };
+    let plain = Modifiers::default();
+    let shift = Modifiers {
+        shift: true,
+        ..plain
+    };
+    let toggle = Modifiers {
+        platform: true,
+        control: true,
+        ..plain
+    };
+    for (id, mods) in [(1, plain), (3, shift), (2, toggle)] {
+        let p = at(id, &mut visual);
+        visual.simulate_mouse_down(p, MouseButton::Left, mods);
+        visual.simulate_mouse_up(p, MouseButton::Left, mods);
+        visual.run_until_parked();
+    }
+    let down = at(1, &mut visual);
+    let up = down + point(px(34.), px(0.));
+    visual.simulate_mouse_down(down, MouseButton::Left, plain);
+    visual.simulate_mouse_move(up, MouseButton::Left, plain);
+    visual.simulate_mouse_up(up, MouseButton::Left, plain);
+    pump(&editor, &mut visual);
+    let current = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .audio_events()
+        })
+    };
+    let moved = current(&visual);
+    let delta = moved.events[0].start;
+    assert!(delta > 0);
+    assert_eq!(moved.events[1], before.events[1]);
+    assert_eq!(moved.events[2].start, before.events[2].start + delta);
+    assert_eq!(moved.events[2].source_start, before.events[2].source_start);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    assert_eq!(current(&visual), before);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Redo)));
+    pump(&editor, &mut visual);
+    assert_eq!(current(&visual), moved);
+    visual.simulate_keystrokes("right");
+    pump(&editor, &mut visual);
+    let nudged = current(&visual);
+    assert!(nudged.events[0].start > moved.events[0].start);
+    assert_eq!(nudged.events[1], before.events[1]);
+    assert_eq!(
+        nudged.events[2].start - nudged.events[0].start,
+        before.events[2].start
+    );
+}
+
+#[gpui::test]
+fn header_modifiers_and_y_keep_event_objects_distinct_from_time(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [24_000, 48_000, 72_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    let plain = Modifiers::default();
+    let toggle = Modifiers {
+        platform: true,
+        control: true,
+        ..plain
+    };
+    let click = |visual: &mut VisualTestContext, id, mods| {
+        let b = visual.debug_bounds(id).unwrap();
+        let p = point(b.center().x, b.top() + px(8.));
+        visual.simulate_mouse_down(p, MouseButton::Left, mods);
+        visual.simulate_mouse_up(p, MouseButton::Left, mods);
+        visual.run_until_parked();
+    };
+    let check = |visual: &VisualTestContext, expected: &[u64], range| {
+        editor.read_with(visual, |v, _| {
+            let state = &v.audio_detail.event;
+            let ids = (1..=4)
+                .filter(|id| state.contains_event(*id))
+                .collect::<Vec<_>>();
+            assert_eq!(ids, expected);
+            assert_eq!(state.range, range);
+        });
+    };
+    click(&mut visual, "audio-event-1", plain);
+    click(&mut visual, "audio-event-3", toggle);
+    check(&visual, &[1, 3], None);
+    click(
+        &mut visual,
+        "audio-event-4",
+        Modifiers {
+            shift: true,
+            ..toggle
+        },
+    );
+    check(&visual, &[1, 3, 4], None);
+    click(&mut visual, "audio-event-4", toggle);
+    check(&visual, &[1, 3], None);
+    visual.simulate_keystrokes("y");
+    check(&visual, &[], Some((0, 72_000)));
+    visual.simulate_keystrokes("y");
+    check(&visual, &[1, 2, 3], None);
+    visual.simulate_keystrokes("escape");
+    check(&visual, &[], None);
+    click(&mut visual, "audio-event-4", plain);
+    select(&mut visual, 0.1, 0.4);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.audio_detail.event.selected, None);
+        assert!(v.audio_detail.event.range.is_some_and(|(a, b)| a < b));
+    });
+}

@@ -110,14 +110,9 @@ pub(in crate::editor) fn view(
             );
         }
     };
-    if view.audio_detail.event.selected.is_some_and(|id| {
-        !events.events.iter().any(|e| {
-            e.id == id && e.start >= content_bounds(&root).0 && e.end <= content_bounds(&root).1
-        })
-    }) {
-        view.audio_detail.event.selected = None;
-        view.audio_detail.event.retained_selection = None;
-    }
+    view.audio_detail
+        .event
+        .reconcile_objects(&events.events, content_bounds(&root));
     let pending = view
         .audio_detail
         .event

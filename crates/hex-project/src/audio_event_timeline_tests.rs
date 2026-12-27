@@ -941,3 +941,70 @@ fn linked_moves_cannot_shift_the_shared_origin_under_peer_windows() {
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
 }
+
+#[test]
+fn separated_events_share_one_signed_translation_and_leave_gap_occupants_alone() {
+    let (mut editor, clip) = imported(100);
+    let command =
+        |operation| Command::from(crate::ClipCommand::EditAudioEvents { clip, operation });
+    for (start, end) in [(10, 30), (40, 60), (70, 100)] {
+        editor
+            .execute(command(AudioEventEdit::Delete { start, end }))
+            .unwrap();
+    }
+    let before = editor.project().clone();
+    let place = |events, delta, duplicate| AudioEventEdit::PlaceSelection {
+        events,
+        delta,
+        duplicate,
+    };
+    for bad in [vec![], vec![1, 1], vec![1, 999]] {
+        assert!(editor.execute(command(place(bad, 4, false))).is_err());
+        assert_eq!(editor.project(), &before);
+    }
+    // Move the first event into the old position of the last. No selected
+    // source may be carved before every selected event has been lifted.
+    let op = place(vec![3, 1], 60, false);
+    let preview = before.preview_audio_event_edit(clip, &op).unwrap();
+    editor.execute(command(op)).unwrap();
+    assert_eq!(editor.project().clip(clip).unwrap(), preview.clip());
+    assert_eq!(
+        song_events(&editor, clip),
+        [(30, 40, 30), (60, 70, 0), (120, 130, 60)]
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    editor
+        .execute(command(place(vec![1, 3], -5, false)))
+        .unwrap();
+    let moved = editor.project().clip(clip).unwrap();
+    assert_eq!(moved.audio_edit().unwrap().view_start, 5);
+    assert_eq!(
+        moved
+            .audio_events()
+            .events
+            .iter()
+            .map(|e| (e.id, e.start, e.source_start))
+            .collect::<Vec<_>>(),
+        [(1, 0, 0), (2, 35, 30), (3, 60, 60)]
+    );
+    assert!(editor.undo());
+    assert!(
+        editor
+            .execute(command(place(vec![1, 3], 60, true)))
+            .is_err()
+    );
+    editor
+        .execute(command(place(vec![1, 3], 15, true)))
+        .unwrap();
+    assert_eq!(
+        song_events(&editor, clip),
+        [
+            (0, 10, 0),
+            (15, 25, 0),
+            (30, 40, 30),
+            (60, 70, 60),
+            (75, 85, 60)
+        ]
+    );
+}

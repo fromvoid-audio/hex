@@ -71,6 +71,23 @@ impl EditorView {
                         self.finish_event_warp_drag(source_frame, beat);
                     }
                 }
+            } else if let Kind::Header {
+                event, modifiers, ..
+            } = gesture.kind
+            {
+                if let Some(clip) = self
+                    .detail_clip_id()
+                    .and_then(|id| self.state.as_ref()?.project.clip(id))
+                    && let Ok(events) = clip.editable_audio_events_view()
+                {
+                    self.audio_detail
+                        .event
+                        .select_header(event.id, &events.events, modifiers);
+                }
+            } else if let Kind::Move { event, .. } = gesture.kind
+                && !gesture.moved
+            {
+                self.audio_detail.event.select_only(Some(event.id));
             } else if let Some(operation) = gesture.operation {
                 self.event_commit(operation);
             }
@@ -272,6 +289,24 @@ impl EditorView {
                 return;
             }
             gesture.moved = true;
+            if let Kind::Header {
+                event,
+                modifiers,
+                limits,
+            } = gesture.kind
+            {
+                if modifiers.shift {
+                    self.audio_detail.event.select_only(None);
+                    gesture.kind = Kind::Select;
+                } else {
+                    self.audio_detail.event.focus_event(event.id);
+                    gesture.kind = Kind::Move {
+                        event,
+                        limits,
+                        duplicate: false,
+                    };
+                }
+            }
         }
 
         let Some((_, root, _)) = self.event_context() else {
@@ -384,7 +419,11 @@ impl EditorView {
                             .saturating_sub(event.length())
                             .max(content_bounds(&root).0),
                     );
-                gesture.operation = if duplicate {
+                gesture.operation = if self.audio_detail.event.multiple() {
+                    self.audio_detail
+                        .event
+                        .group_placement(event, i128::from(start), duplicate)
+                } else if duplicate {
                     i64::try_from(start)
                         .ok()
                         .map(|start| AudioEventEdit::Duplicate {
@@ -407,7 +446,7 @@ impl EditorView {
                     end: event.end,
                 });
             }
-            Kind::Fade(_) | Kind::Gain { .. } => return,
+            Kind::Header { .. } | Kind::Fade(_) | Kind::Gain { .. } => return,
             Kind::Trailing(event) => {
                 let end = position.clamp(
                     event.start + 1,

@@ -153,7 +153,7 @@ pub(super) fn add_event_elements(
         };
         let event_id = event.id;
         let event_active = parent_active && event.active;
-        let selected = view.audio_detail.event.selected == Some(event.id);
+        let selected = view.audio_detail.event.contains_event(event.id);
         let width_fraction =
             (visible_end - visible_start) as f32 / frame.local.length.max(1) as f32;
         let event_pixel_width = width_fraction * frame.width;
@@ -193,8 +193,7 @@ pub(super) fn add_event_elements(
                     view.advance_audio_event_selection_intent();
                     view.audio_detail.focus.focus(window);
                     let selection = &mut view.audio_detail.event;
-                    selection.selected = Some(event_id);
-                    selection.range = None;
+                    selection.focus_event(event_id);
                     selection.retained_selection = None;
                     view.open_audio_event_menu(mouse.position, event_id, window, cx);
                     cx.stop_propagation();
