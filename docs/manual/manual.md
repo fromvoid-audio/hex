@@ -230,7 +230,7 @@ use a scene with resident audio and native devices. the capture holds up to 4,19
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
 - hold `command+option` and drag to slide the contents without moving the clip.
 - `d` makes an independent copy. `command+d` makes a [linked copy](#linked-copies).
-- `shift+d` extends a clip or time selection as a loop.
+- `shift+d` extends each selected clip as a loop. keep `shift` held and tap `d` again to add each clip’s original length. if the selected clips would collide, the whole edit stops. with time selected, `shift+d` loops that range.
 - `r` reverses, `c` or `/` switches a clip off and on, and `x` deletes it.
 - `g` groups clips into one. `command+g` or `option+g` renders them into one plain clip.
 

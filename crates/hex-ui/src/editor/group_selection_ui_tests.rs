@@ -915,6 +915,78 @@ fn shift_d_starts_a_fresh_cycle_inside_an_existing_loop(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn shift_d_extends_each_selected_clip_in_one_undo_and_refuses_a_collision(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let targets = &clips[1..];
+    click(&mut visual, targets[0], false);
+    click(&mut visual, targets[1], true);
+    let check = |visual: &VisualTestContext, length, conflict| {
+        editor.read_with(visual, |v, _| {
+            assert_eq!(v.error.is_some(), conflict, "{:?}", v.error);
+            let project = &v.state.as_ref().unwrap().project;
+            for (id, start) in targets.iter().zip([96_000, 144_000]) {
+                let clip = project.clip(*id).unwrap();
+                assert_eq!((clip.start(), clip.duration()), (start, length));
+            }
+            assert_eq!(project.clip(clips[0]).unwrap().duration(), 24_000);
+        });
+    };
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    check(&visual, 48_000, false);
+    editor.read_with(&visual, |v, _| assert_eq!(v.selected_clip_ids(), targets));
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    check(&visual, 48_000, true);
+    visual.simulate_keystrokes("secondary-z");
+    pump(&editor, &mut visual);
+    check(&visual, 24_000, false);
+    visual.simulate_keystrokes("secondary-shift-z");
+    pump(&editor, &mut visual);
+    check(&visual, 48_000, false);
+}
+
+#[gpui::test]
+fn shift_d_repeats_a_group_in_initial_steps_while_held(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    click(&mut visual, clips[0], false);
+    click(&mut visual, clips[2], true);
+    visual.simulate_keystrokes("shift-d shift-d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        assert_eq!(v.selected_clip_ids(), [clips[0], clips[2]]);
+        for id in [clips[0], clips[2]] {
+            let clip = v.state.as_ref().unwrap().project.clip(id).unwrap();
+            assert_eq!(clip.duration(), 72_000);
+        }
+    });
+    // Another 24,000 frames would fit. A fresh 72,000-frame step after
+    // release would cross the second selected clip, so both must stay put.
+    visual.simulate_event(gpui::ModifiersChangedEvent::default());
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_some());
+        assert_eq!(v.selected_clip_ids(), [clips[0], clips[2]]);
+        for id in [clips[0], clips[2]] {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(id)
+                    .unwrap()
+                    .duration(),
+                72_000
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn shift_d_adds_the_initial_length_until_shift_release(cx: &mut TestAppContext) {
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);

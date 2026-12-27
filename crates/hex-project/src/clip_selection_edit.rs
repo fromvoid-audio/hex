@@ -59,6 +59,8 @@ pub enum ClipEdit {
     },
     /// Repeat-resize every selected audio and MIDI placement in one overwrite plan.
     RepeatEdge(crate::RepeatEdge),
+    /// Extend each placement by its own length from the start of the key hold.
+    LoopDuplicate(Vec<crate::LoopStep>),
     Looping {
         looping: bool,
     },
@@ -353,6 +355,7 @@ impl ClipEdit {
         !matches!(
             self,
             Self::RepeatEdge(_)
+                | Self::LoopDuplicate(_)
                 | Self::Active { .. }
                 | Self::Flavor { .. }
                 | Self::Rename { .. }
@@ -450,6 +453,7 @@ impl ClipEdit {
                 Command::from(crate::ClipCommand::SetClipFadeEnvelope { clip, fade })
             }
             Self::RepeatEdge(_)
+            | Self::LoopDuplicate(_)
             | Self::Active { .. }
             | Self::Flavor { .. }
             | Self::Rename { .. }
@@ -544,6 +548,9 @@ pub(crate) fn apply(
 
     match edit {
         ClipEdit::RepeatEdge(repeat) => return repeat.apply(project, &selected),
+        ClipEdit::LoopDuplicate(steps) => {
+            return crate::clip_group::duplicate_loops(project, &selected, steps);
+        }
         ClipEdit::Gain { millidb } | ClipEdit::GainBy { millidb } => {
             // Resolve relative bounds for every placement before touching any row.
             let mut gains = Vec::new();

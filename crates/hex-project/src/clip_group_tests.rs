@@ -272,6 +272,53 @@ fn retained_root_nesting_has_a_bounded_depth() {
     assert_eq!(root.clip.audio_events(), before);
 }
 #[test]
+fn duplicate_loops_match_individual_audio_and_midi_steps_with_one_history_edge() {
+    let mut f = fixture();
+    let before = f.editor.project().clone();
+    let ids = [f.midi, f.audio];
+    let steps = before.loop_steps(&ids).unwrap();
+    let duplicate = |steps| {
+        Command::from(crate::ClipCommand::EditClips {
+            clips: ids.to_vec(),
+            edit: crate::ClipEdit::LoopDuplicate(steps),
+        })
+    };
+    let mut invalid = steps.clone();
+    invalid[1] = invalid[0];
+    assert!(f.editor.execute(duplicate(invalid)).is_err());
+    assert_eq!(f.editor.project(), &before);
+    // Compare each repeated edit with two ordinary single-clip loop edits
+    // on independent tracks, including the already looping, phased audio.
+    let mut individual = Editor::new(before.clone(), 8).unwrap();
+    let single = ids.map(|id| before.loop_step(id).unwrap());
+    for cycles in [2, 3] {
+        let previous = f.editor.project().clone();
+        for step in single {
+            individual
+                .execute(individual.project().duplicate_as_loop(step).unwrap())
+                .unwrap();
+        }
+        f.editor.execute(duplicate(steps.clone())).unwrap();
+        let project = f.editor.project();
+        assert_eq!(project.clip(f.audio), individual.project().clip(f.audio));
+        assert_eq!(
+            project.midi_clip(f.midi),
+            individual.project().midi_clip(f.midi)
+        );
+        assert_eq!(project.clip(f.audio).unwrap().duration(), cycles * 96_000);
+        assert_eq!(
+            project.midi_clip(f.midi).unwrap().length(),
+            BeatTime::from_quarters(cycles * 2).unwrap()
+        );
+        let next = project.clone();
+        assert!(f.editor.undo());
+        assert_eq!(f.editor.project(), &previous);
+        assert!(f.editor.redo());
+        assert_eq!(f.editor.project(), &next);
+    }
+}
+
+#[test]
 fn mixed_group_either_anchor_preserves_offsets_payloads_ids_and_one_history_step() {
     for midi_anchor in [false, true] {
         let mut f = fixture();

@@ -115,7 +115,7 @@ impl Project {
                     | A::RegroupAudioLoop(_)
                     | A::LoopTimeRange { .. }
                     | A::EditClips {
-                        edit: crate::ClipEdit::RepeatEdge(_),
+                        edit: crate::ClipEdit::RepeatEdge(_) | crate::ClipEdit::LoopDuplicate(_),
                         ..
                     },
                 ),
