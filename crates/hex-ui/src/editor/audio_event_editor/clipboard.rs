@@ -4,6 +4,27 @@
 use super::*;
 
 impl EditorView {
+    // Headers select independent reads. An explicit time range also owns
+    // the silence and partial reads between its two edges.
+    pub(super) fn event_windows(&self) -> Option<Vec<(u64, u64)>> {
+        let selection = &self.audio_detail.event;
+        if selection.retained_selection.is_some() {
+            return None;
+        }
+        if selection.range.is_some() || !selection.multiple() {
+            return Some(vec![self.event_range()?]);
+        }
+        let clip = self.state.as_ref()?.project.clip(self.detail_clip_id()?)?;
+        let source = clip.editable_audio_events_view().ok()?;
+        let windows: Vec<_> = source
+            .events
+            .iter()
+            .filter(|e| selection.contains_event(e.id))
+            .map(|e| (e.start, e.end))
+            .collect();
+        (windows.len() == selection.selected_ids().count()).then_some(windows)
+    }
+
     pub(super) fn event_copy(&mut self, cut: bool) {
         if self.edit_pending()
             || self.audio_detail.event.pending.is_some()
@@ -14,9 +35,13 @@ impl EditorView {
         let Some((clip, root, _)) = self.event_context() else {
             return;
         };
-        let Some((start, end)) = self.event_range() else {
+        let Some(windows) = self.event_windows() else {
             return;
         };
+        let (Some(&(start, _)), Some(&(_, end))) = (windows.first(), windows.last()) else {
+            return;
+        };
+        let sparse = windows.len() > 1;
         let Some(state) = self.state.as_ref() else {
             return;
         };
@@ -25,11 +50,22 @@ impl EditorView {
         };
         let clipboard = Clipboard {
             owner: (clip, self.project_generation),
-            waveform: waveform_preview::Source::capture(clip, &root, state, start, end),
+            sparse,
+            waveform: if sparse {
+                None
+            } else {
+                waveform_preview::Source::capture(clip, &root, state, start, end)
+            },
             root,
             length: end - start,
             events: match source.editable_audio_events_view() {
-                Ok(events) => events.copy_range(start, end),
+                Ok(events) => {
+                    let mut reads = events.copy_range(start, end);
+                    if sparse {
+                        reads.retain(|e| self.audio_detail.event.contains_event(e.id));
+                    }
+                    reads
+                }
                 Err(error) => {
                     self.error = Some(error.0.into());
                     return;
@@ -37,7 +73,7 @@ impl EditorView {
             },
         };
         if cut {
-            self.event_commit(AudioEventEdit::Delete { start, end });
+            self.event_delete();
             if let Some(pending) = self.audio_detail.event.pending.as_mut() {
                 pending.clipboard = Some(clipboard);
             }
@@ -48,6 +84,18 @@ impl EditorView {
     }
 
     pub(super) fn event_paste(&mut self, insert: bool) {
+        self.paste_events(if insert {
+            PasteMode::Insert
+        } else {
+            PasteMode::Paste
+        });
+    }
+
+    pub(super) fn event_fill(&mut self) {
+        self.paste_events(PasteMode::Fill);
+    }
+
+    fn paste_events(&mut self, mode: PasteMode) {
         if self.edit_pending()
             || self.audio_detail.event.pending.is_some()
             || !self.event_context_current()
@@ -92,7 +140,19 @@ impl EditorView {
             );
             return;
         }
-        if !event_paste_fits_view(&root, self.audio_detail.event.cursor, clipboard.length) {
+        if matches!(mode, PasteMode::Fill) {
+            let Some(windows) = self.event_windows() else {
+                return;
+            };
+            match AudioEventEdit::fill_windows(windows, clipboard.length, &clipboard.events) {
+                Ok(operation) => self.event_commit(operation),
+                Err(error) => self.error = Some(error.0.into()),
+            }
+            return;
+        }
+        let insert = matches!(mode, PasteMode::Insert);
+        let cursor = self.audio_detail.event.cursor;
+        if !event_paste_fits_view(&root, cursor, clipboard.length) {
             self.error = Some("audio event paste exceeds the visible clip".into());
             return;
         }
@@ -110,9 +170,21 @@ impl EditorView {
                 length: clipboard.length,
                 events: clipboard.events.clone(),
             }
+        } else if clipboard.sparse {
+            // The complete clipboard span fits the view. Its individual
+            // occupied windows are the only places where paste replaces audio.
+            let mut events = clipboard.events.clone();
+            for e in &mut events {
+                e.start += cursor;
+                e.end += cursor;
+            }
+            AudioEventEdit::ReplaceWindows {
+                windows: events.iter().map(|e| (e.start, e.end)).collect(),
+                events,
+            }
         } else {
             AudioEventEdit::Paste {
-                at: self.audio_detail.event.cursor,
+                at: cursor,
                 length: clipboard.length,
                 events: clipboard.events.clone(),
             }
@@ -134,7 +206,26 @@ impl EditorView {
     }
 
     pub(super) fn duplicate_selected_event(&mut self) {
-        if let Some(selected) = self.audio_detail.event.selected {
+        let selection = &self.audio_detail.event;
+        if selection.range.is_none() && selection.multiple() {
+            let Some(windows) = self.event_windows() else {
+                return;
+            };
+            let (Some(&(start, _)), Some(&(_, end))) = (windows.first(), windows.last()) else {
+                return;
+            };
+            let Ok(delta) = i64::try_from(end - start) else {
+                self.error = Some("audio event duplicate exceeds its timeline".into());
+                return;
+            };
+            self.event_commit(AudioEventEdit::PlaceSelection {
+                events: selection.selected_ids().collect(),
+                delta,
+                duplicate: true,
+            });
+            return;
+        }
+        if let Some(selected) = selection.selected.filter(|_| selection.range.is_none()) {
             let Some((clip, _, _)) = self.event_context() else {
                 return;
             };
@@ -179,6 +270,10 @@ impl EditorView {
     }
 
     pub(super) fn event_duplicate(&mut self) {
+        if self.audio_detail.event.range.is_none() {
+            self.duplicate_selected_event();
+            return;
+        }
         let Some((start, end)) = self.event_range() else {
             return;
         };
@@ -212,6 +307,12 @@ impl EditorView {
             events,
         });
     }
+}
+
+enum PasteMode {
+    Paste,
+    Insert,
+    Fill,
 }
 
 /// Event edits may change the event list between copy and paste. Compare the

@@ -22,6 +22,46 @@ pub(super) struct Pending {
 pub(in crate::editor) enum PlacementSelection {
     Range((u64, u64)),
     Event { id: u64, start: u64 },
+    Events { ids: Vec<u64>, start: u64 },
+}
+
+impl Pending {
+    fn replacement_selection(&self) -> Option<PlacementSelection> {
+        let mut starts = std::collections::BTreeSet::new();
+        match &self.operation {
+            AudioEventEdit::PlaceSelection {
+                events,
+                delta,
+                duplicate: true,
+            } => {
+                let ids = events
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>();
+                for source in self.preview.events.iter().filter(|e| ids.contains(&e.id)) {
+                    starts.insert(source.start.checked_add_signed(*delta)?);
+                }
+            }
+            AudioEventEdit::ReplaceWindows { windows, events } => {
+                if let Some(range) = self.before.range
+                    && windows.as_slice() == [range]
+                {
+                    return Some(PlacementSelection::Range(range));
+                }
+                starts.extend(events.iter().map(|e| e.start));
+            }
+            _ => return None,
+        }
+        let start = *starts.first()?;
+        let ids = self
+            .preview
+            .events
+            .iter()
+            .filter(|e| starts.contains(&e.start))
+            .map(|e| e.id)
+            .collect();
+        Some(PlacementSelection::Events { ids, start })
+    }
 }
 struct Selection {
     objects: selection::Selection,
@@ -120,6 +160,13 @@ impl EditorView {
             self.audio_detail.event.range = Some((start, end));
             self.audio_detail.event.cursor = start;
             self.audio_detail.event.select_only(None);
+        } else if let AudioEventEdit::ReplaceWindows { windows, events } = &operation
+            && events.is_empty()
+            && let Some(&(start, _)) = windows.first()
+        {
+            self.audio_detail.event.range = None;
+            self.audio_detail.event.select_only(None);
+            self.audio_detail.event.cursor = start;
         } else if let AudioEventEdit::Delete { start, .. } = &operation {
             self.audio_detail.event.range = None;
             self.audio_detail.event.select_only(None);
@@ -223,6 +270,7 @@ impl EditorView {
                 if p.gain_audition {
                     self.service.retire_arrangement_gain_audition();
                 }
+                let replacement = p.replacement_selection();
                 if let Some(clipboard) = p.clipboard {
                     self.audio_detail.event.clipboard = Some(clipboard);
                 }
@@ -231,6 +279,9 @@ impl EditorView {
                     && p.intent.is_some()
                     && p.intent == self.audio_event_selection_intent()
                 {
+                    if replacement.is_some() {
+                        return replacement;
+                    }
                     if let AudioEventEdit::Duplicate { event, start } = p.operation {
                         // A negative destination becomes the new retained origin.
                         let start = start.max(0) as u64;
@@ -301,6 +352,10 @@ impl EditorView {
                 editor.range = Some(range);
                 editor.cursor = range.0;
                 editor.select_only(None);
+            }
+            PlacementSelection::Events { ids, start } => {
+                editor.cursor = start;
+                editor.select_events(ids);
             }
             PlacementSelection::Event { id, start } => {
                 editor.range = None;

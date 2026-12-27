@@ -1,13 +1,30 @@
 //! Read-only replacement accents for already validated event previews. Positions
 //! stay in the retained root clock until the view projects visible intersections.
 //! Canonical event intervals are ordered and disjoint. Only occupied spans
-//! intersecting the single replacement destination contribute an accent.
+//! intersecting replacement destinations contribute an accent.
 use hex_project::{AudioEventEdit, AudioEvents};
 
 pub(super) fn replacement_spans(
     events: &AudioEvents,
     operation: &AudioEventEdit,
 ) -> Vec<(u64, u64)> {
+    if let AudioEventEdit::ReplaceWindows {
+        windows,
+        events: reads,
+    } = operation
+    {
+        if reads.is_empty() {
+            return Vec::new();
+        }
+        let mut spans = Vec::new();
+        for &(start, end) in windows {
+            let first = events.events.partition_point(|e| e.end <= start);
+            for event in events.events[first..].iter().take_while(|e| e.start < end) {
+                spans.push((start.max(event.start), end.min(event.end)));
+            }
+        }
+        return spans;
+    }
     if let AudioEventEdit::PlaceSelection {
         events: ids, delta, ..
     } = operation

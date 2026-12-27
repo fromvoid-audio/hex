@@ -184,6 +184,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             Some(EDITOR_PRINTABLE_KEY_CONTEXT),
         ),
         KeyBinding::new("secondary-y", PasteOverSelection, Some(ARRANGEMENT_EDIT_KEY_CONTEXT)),
+        KeyBinding::new("secondary-y", PasteOverSelection, Some("hex_audio_events && !hex_text_editing && !hex_text_input && !hex_numeric_control")),
         KeyBinding::new("secondary-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
         // Arrangement has no draw mode, so `b` bounces and mutes sources there,

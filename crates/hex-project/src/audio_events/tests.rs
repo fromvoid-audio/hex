@@ -1249,3 +1249,47 @@ fn split_reads_must_cover_the_original_source_without_processing() {
         .unwrap();
     assert_eq!(gap.original_frame_gain(100), None);
 }
+
+#[test]
+fn repeat_windows_keep_internal_silence_clip_the_tail_and_reject_invalid_geometry() {
+    let source = AudioEvents::identity(100);
+    let mut pattern = source.copy_range(41, 49);
+    pattern[0].start = 2;
+    let operation = AudioEventEdit::fill_windows(vec![(0, 17), (25, 31)], 10, &pattern).unwrap();
+    let filled = source.edited(operation, 100).unwrap();
+    assert_eq!(
+        filled
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect::<Vec<_>>(),
+        [
+            (2, 8, 41),
+            (12, 17, 41),
+            (17, 25, 17),
+            (27, 31, 41),
+            (31, 100, 31)
+        ]
+    );
+    assert!(AudioEventEdit::fill_windows(vec![(0, u64::MAX)], 10, &pattern).is_err());
+    assert!(AudioEventEdit::fill_windows(vec![(0, 30)], 0, &pattern).is_err());
+    for (windows, events) in [
+        (vec![(0, 10), (9, 20)], vec![]),
+        (vec![(12, 111)], vec![]),
+        (vec![(0, 4), (7, 10)], pattern.clone()),
+        (
+            vec![(0, 10)],
+            vec![AudioEvent {
+                source_start: u64::MAX,
+                ..pattern[0]
+            }],
+        ),
+    ] {
+        assert!(
+            source
+                .edited(AudioEventEdit::ReplaceWindows { windows, events }, 100)
+                .is_err()
+        );
+    }
+    assert_eq!(source, AudioEvents::identity(100));
+}
