@@ -491,20 +491,16 @@ fn clip_flavor_active(
     track: &Track,
     entry: IndexedClip,
 ) -> (hex_project::ClipFlavor, bool) {
-    match entry.kind {
-        IndexedClipKind::Audio(i) => track
-            .clips()
-            .get(i)
-            .map_or((hex_project::ClipFlavor::Muted, true), |c| {
-                (c.flavor(), view.displayed_clip_active(c.id(), c.active()))
-            }),
-        IndexedClipKind::Midi(i) => track
-            .midi_clips()
-            .get(i)
-            .map_or((hex_project::ClipFlavor::Muted, true), |c| {
-                (c.flavor(), view.displayed_clip_active(c.id(), c.active()))
-            }),
-    }
+    let Some((flavor, active)) = (match entry.kind {
+        IndexedClipKind::Audio(i) => track.clips().get(i).map(|c| (c.flavor(), c.active())),
+        IndexedClipKind::Midi(i) => track.midi_clips().get(i).map(|c| (c.flavor(), c.active())),
+    }) else {
+        return (hex_project::ClipFlavor::Muted, true);
+    };
+    (
+        view.displayed_clip_flavor(entry.id, flavor),
+        view.displayed_clip_active(entry.id, active),
+    )
 }
 
 mod interaction;

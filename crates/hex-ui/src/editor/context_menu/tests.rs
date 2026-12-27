@@ -229,15 +229,10 @@ fn clip_right_click_picks_color_without_changing_track(cx: &mut TestAppContext) 
         let color = editor.read_with(cx, |view, cx| {
             assert!(view.test_probes.last_enqueued_edit.is_none());
             let menu = view.interaction.context_menu.as_ref().unwrap();
-            assert!(menu.items[1].checked);
-            let EditorContextAction::ClipColor {
-                choice: ClipColorChoice::Apply(picker),
-                ..
-            } = &menu.items[0].action
-            else {
-                panic!("apply")
-            };
-            picker.read(cx).color()
+            assert_eq!(menu.items.len(), 1);
+            assert_eq!(menu.items[0].label, "use track color");
+            assert!(!menu.items[0].checked);
+            clip_color::draft(menu).unwrap().picker.read(cx).color()
         });
         assert!(color.red < color.green && color.green.abs_diff(color.blue) <= 2);
         visual.simulate_keystrokes("enter");
@@ -384,6 +379,12 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
             color: ElementColor::Orange,
         }))
         .unwrap();
+    model
+        .execute(Command::from(hex_project::ClipCommand::SetClipFlavor {
+            clip,
+            flavor: ClipFlavor::Rgb([7, 136, 255]),
+        }))
+        .unwrap();
     let project = model.project().clone();
     let directory = ColorTestDirectory::new();
     let (handle, editor) = color_test_window(cx, project, &directory.0);
@@ -462,18 +463,20 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.test_probes.last_enqueued_edit = None;
-            let old_generation = view.project_generation;
-            view.project_generation += 1;
-            view.select_context_item(
+            view.open_clip_context_menu(position, track, clip, window, cx);
+            view.open_clip_color_picker(track, clip, cx);
+            let reset = view.interaction.context_menu.as_ref().unwrap().items[0]
+                .action
+                .clone();
+            assert!(matches!(
+                reset,
                 EditorContextAction::ClipColor {
-                    generation: old_generation,
-                    track,
-                    clip,
-                    choice: ClipColorChoice::Track,
-                },
-                window,
-                cx,
-            );
+                    choice: ClipColorChoice::UseTrack(_),
+                    ..
+                }
+            ));
+            view.project_generation += 1;
+            view.select_context_item(reset, window, cx);
             assert!(view.test_probes.last_enqueued_edit.is_none());
         })
     });

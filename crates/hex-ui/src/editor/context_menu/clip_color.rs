@@ -1,16 +1,66 @@
-//! Clip-local color draft. The popup owns the picker until apply or dismissal.
+//! A clip color is painted from the open picker until dismissal. One edit
+//! commits the last choice to the same clips that showed the preview.
 use super::*;
 use gpui::{AppContext, Entity, div, prelude::*, px, rgb};
 use hex_widgets::{ColorPicker, ColorPickerConfig, ColorPickerEvent, RgbColor};
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
 #[derive(Clone)]
 pub(in crate::editor) enum ClipColorChoice {
     Open,
-    Apply(Entity<ColorPicker>),
-    Track,
+    UseTrack(ClipColorDraft),
+}
+
+#[derive(Clone)]
+pub(in crate::editor) struct ClipColorDraft {
+    pub(super) picker: Entity<ColorPicker>,
+    pub(super) revision: u64,
+    generation: u64,
+    targets: Rc<BTreeSet<ClipId>>,
+    common: Option<ClipFlavor>,
+    chosen: Option<ClipFlavor>,
+}
+
+pub(super) fn draft(menu: &PopupMenu<EditorContextAction>) -> Option<&ClipColorDraft> {
+    match &menu.items.first()?.action {
+        EditorContextAction::ClipColor {
+            choice: ClipColorChoice::UseTrack(draft),
+            ..
+        } => Some(draft),
+        _ => None,
+    }
 }
 
 impl EditorView {
+    fn clip_color_targets(&self, clip: ClipId) -> BTreeSet<ClipId> {
+        if self.mode == crate::editor::EditorMode::Arrangement {
+            if let Some(range) = self.content_time_selection()
+                && let Some((_, _, members)) = self.clips_overlapping_time_range(&range)
+                && members.contains(&clip)
+            {
+                return members;
+            }
+            if self.clip_is_selected(clip) {
+                return self.selected_clip_ids().into_iter().collect();
+            }
+        }
+        BTreeSet::from([clip])
+    }
+
+    pub(in crate::editor) fn displayed_clip_flavor(
+        &self,
+        clip: ClipId,
+        original: ClipFlavor,
+    ) -> ClipFlavor {
+        self.interaction
+            .context_menu
+            .as_ref()
+            .and_then(draft)
+            .and_then(|draft| draft.chosen.filter(|_| draft.targets.contains(&clip)))
+            .unwrap_or(original)
+    }
+
     pub(super) fn open_clip_color_picker(
         &mut self,
         track: TrackId,
@@ -42,50 +92,142 @@ impl EditorView {
             }
         };
         let picker = cx.new(|cx| ColorPicker::from_config(cx, config));
-        cx.subscribe(&picker, |_, _, _: &ColorPickerEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&picker, |view, picker, event: &ColorPickerEvent, cx| {
+            if let Some(menu) = view.interaction.context_menu.as_mut()
+                && let Some(item) = menu.items.first_mut()
+                && let EditorContextAction::ClipColor {
+                    choice: ClipColorChoice::UseTrack(draft),
+                    ..
+                } = &mut item.action
+                && &draft.picker == picker
+            {
+                let rgb = event.color;
+                draft.chosen = Some(ClipFlavor::Rgb([rgb.red, rgb.green, rgb.blue]));
+                item.checked = false;
+                menu.selected = menu.items.len();
+                cx.notify();
+            }
+        })
+        .detach();
+        let targets = self.clip_color_targets(clip);
+        // A per-ID project lookup scans every lane. Resolve mixed selections
+        // in one pass so opening the picker stays responsive on large ranges.
+        let uniform = targets.len() == 1
+            || state.project.tracks().iter().all(|track| {
+                track
+                    .clips()
+                    .iter()
+                    .all(|c| c.flavor() == flavor || !targets.contains(&c.id()))
+                    && track
+                        .midi_clips()
+                        .iter()
+                        .all(|c| c.flavor() == flavor || !targets.contains(&c.id()))
+            });
+        let common = uniform.then_some(flavor);
         let Some(menu) = self.interaction.context_menu.as_mut() else {
             return;
         };
-        let action = |choice| EditorContextAction::ClipColor {
-            generation: self.project_generation,
-            track,
-            clip,
-            choice,
-        };
-        menu.selected = 0;
         menu.scroll = gpui::ScrollHandle::new();
-        menu.items = vec![
-            MenuItem {
-                label: "apply color",
-                swatch: None,
-                checked: false,
-                action: action(ClipColorChoice::Apply(picker)),
+        menu.items = vec![MenuItem {
+            label: "use track color",
+            swatch: Some(crate::theme::clip_fill(
+                theme,
+                owner.color(),
+                ClipFlavor::Muted,
+                false,
+            )),
+            checked: common == Some(ClipFlavor::Muted),
+            action: EditorContextAction::ClipColor {
+                generation: self.project_generation,
+                track,
+                clip,
+                choice: ClipColorChoice::UseTrack(ClipColorDraft {
+                    picker,
+                    revision: state.revision,
+                    generation: self.project_generation,
+                    targets: Rc::new(targets),
+                    common,
+                    chosen: None,
+                }),
             },
-            MenuItem {
-                label: "use track color",
-                swatch: Some(crate::theme::clip_fill(
-                    theme,
-                    owner.color(),
-                    ClipFlavor::Muted,
-                    false,
-                )),
-                checked: flavor == ClipFlavor::Muted,
-                action: action(ClipColorChoice::Track),
-            },
-        ];
+        }];
+        // Focus the picker header until navigation explicitly selects the reset row.
+        menu.selected = menu.items.len();
         cx.notify();
+    }
+
+    pub(super) fn commit_clip_color(
+        &mut self,
+        draft: &ClipColorDraft,
+        flavor: ClipFlavor,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_generation != draft.generation
+            || self.state().is_none_or(|s| s.revision != draft.revision)
+            || draft.common == Some(flavor)
+        {
+            return;
+        }
+        let command = if draft.targets.len() == 1
+            && let Some(&clip) = draft.targets.first()
+        {
+            hex_project::ClipCommand::SetClipFlavor { clip, flavor }
+        } else {
+            hex_project::ClipCommand::EditClips {
+                clips: draft.targets.iter().copied().collect(),
+                edit: hex_project::ClipEdit::Flavor { flavor },
+            }
+        };
+        self.enqueue(Request::Edit(Command::from(command)));
+        cx.notify();
+    }
+
+    pub(super) fn finish_clip_color_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choice = self
+            .interaction
+            .context_menu
+            .as_ref()
+            .and_then(draft)
+            .cloned();
+        self.dismiss_context_menu(window, cx);
+        if let Some(draft) = choice
+            && let Some(flavor) = draft.chosen
+        {
+            self.commit_clip_color(&draft, flavor, cx);
+        }
+    }
+
+    pub(super) fn clip_color_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.is_held || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(menu) = self.interaction.context_menu.as_ref() else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                cx.stop_propagation();
+                if let Some(draft) = draft(menu) {
+                    window.cancel_pointer_capture_for(draft.picker.entity_id(), cx);
+                }
+                self.dismiss_context_menu(window, cx);
+            }
+            "enter" if menu.selected == menu.items.len() => {
+                cx.stop_propagation();
+                self.finish_clip_color_picker(window, cx);
+            }
+            _ => {}
+        }
     }
 }
 
 pub(super) fn header(menu: &PopupMenu<EditorContextAction>, cx: &gpui::App) -> Option<(Div, f32)> {
-    let EditorContextAction::ClipColor {
-        choice: ClipColorChoice::Apply(picker),
-        ..
-    } = &menu.items.first()?.action
-    else {
-        return None;
-    };
+    let picker = &draft(menu)?.picker;
     let color = picker.read(cx).color().packed();
     let height = 172.0;
     let header = div()
