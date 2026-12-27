@@ -71,11 +71,14 @@ impl StateView<'_> {
         // reader can deliver it. Ask for a full window while the old output
         // still plays. The part beyond this callback is optional: capacity
         // pressure or a failed read shrinks it again below. A first publication
-        // has nothing to cover the wait, so it starts with what it needs now.
+        // has nothing to cover the wait, so it starts with what it needs now. A
+        // device removal keeps its own window: a page missed after its fade
+        // began refuses the edit, so it must not depend on later pages.
         if role == ProtectionRole::Candidate
             && due.is_none()
             && request.frames != 0
             && request.confirmed_fade.is_none()
+            && !runtime.native_removal_pending()
             && previous
                 .as_ref()
                 .and_then(|old| old.runtime.as_ref()?.status())
@@ -191,13 +194,6 @@ impl StateView<'_> {
             };
             if overflow.get() && frames > 1 {
                 frames = frames.div_ceil(2);
-                continue;
-            }
-            // Only the preview knows that the edit removes a device. A page missed
-            // after the fade of its stage began refuses the edit, so a removal
-            // must not depend on pages beyond this callback.
-            if frames > request.frames && runtime.native_removal_pending() {
-                frames = request.frames;
                 continue;
             }
             break planned?;

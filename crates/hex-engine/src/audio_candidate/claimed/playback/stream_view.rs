@@ -60,10 +60,9 @@ impl StreamPlayback<'_> {
         }
     }
     /// Whether this graph still has to fade out a removed device's stage.
-    /// Constructor runtimes never remove a stage.
     pub fn native_removal_pending(&self) -> bool {
         match &self.runtime {
-            Runtime::Constructor(_) => false,
+            Runtime::Constructor(r) => r.native_removal_pending(),
             Runtime::Ordinary(r, _) => r.native_removal_pending(),
         }
     }
