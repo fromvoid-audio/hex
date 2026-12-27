@@ -208,6 +208,11 @@ impl ClaimedAudioCandidateRuntime {
     }
 
     /// A returned candidate with an armed removal must restore its predecessor.
+    pub fn native_removal_pending(&self) -> bool {
+        self.current_playback()
+            .is_some_and(Playback::native_removal_pending)
+    }
+
     pub fn native_removal_started(&self) -> bool {
         self.current_playback()
             .is_some_and(Playback::native_removal_started)

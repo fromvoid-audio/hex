@@ -59,6 +59,13 @@ impl StreamPlayback<'_> {
             Runtime::Ordinary(r, _) => Some(r.transport_fade_frames()),
         }
     }
+    /// Whether this graph still has to fade out a removed device's stage.
+    pub fn native_removal_pending(&self) -> bool {
+        match &self.runtime {
+            Runtime::Constructor(r) => r.native_removal_pending(),
+            Runtime::Ordinary(r, _) => r.native_removal_pending(),
+        }
+    }
     pub fn begin_transport_fade_in(&mut self, frames: u32) {
         match &mut self.runtime {
             Runtime::Constructor(r) => r.begin_transport_fade_in(frames),

@@ -1,6 +1,9 @@
 //! Stream window preparation, commit, and role clearing on `StateView`.
 use super::*;
 
+/// The longest stretch of audio whose pages one preparation can protect.
+const MAX_WINDOW_FRAMES: usize = 256;
+
 impl StateView<'_> {
     pub(in crate::candidate_custody::eligible::publication) fn cancel_stream_pending(
         &mut self,
@@ -62,7 +65,27 @@ impl StateView<'_> {
         // readiness reservation. At most nine pure attempts halve the 256-frame
         // maximum to one, without allocating or publishing a partial intent.
         // Failure at one frame retains the existing refusal.
-        let mut frames = request.frames.min(256);
+        let mut frames = request.frames.min(MAX_WINDOW_FRAMES);
+        // An edit that takes over from sounding output just before a page
+        // boundary needs the next page within a few milliseconds, sooner than a
+        // reader can deliver it. Ask for a full window while the old output
+        // still plays. The part beyond this callback is optional: capacity
+        // pressure or a failed read shrinks it again below. A first publication
+        // has nothing to cover the wait, so it starts with what it needs now. A
+        // device removal keeps its own window: a page missed after its fade
+        // began refuses the edit, so it must not depend on later pages.
+        if role == ProtectionRole::Candidate
+            && due.is_none()
+            && request.frames != 0
+            && request.confirmed_fade.is_none()
+            && !runtime.native_removal_pending()
+            && previous
+                .as_ref()
+                .and_then(|old| old.runtime.as_ref()?.status())
+                .is_some_and(|old| old.playing)
+        {
+            frames = MAX_WINDOW_FRAMES;
+        }
         // Only an immediate successor shrinks after shared-pool capacity
         // refusal. Each retry replans its exact source and clock; the owner
         // cancels every partial domain intent before retrying. Current demand
@@ -239,6 +262,18 @@ impl StateView<'_> {
                     pages.inner.outgoing_failure = Some((revision, failure));
                 }
                 pages.inner.last_failure = Some(failure);
+            }
+            if failed_window
+                && !workspace.source_changed
+                && role == ProtectionRole::Candidate
+                && due.is_none()
+                && window.frames > request.frames.max(1)
+            {
+                // The failed page may lie beyond this callback. Ask again for
+                // the part that this callback plays before refusing the edit.
+                workspace.candidate_frame_limit = request.frames.max(1);
+                workspace.capacity_conflict = true;
+                workspace.read_failed = false;
             }
             if failed_window {
                 return Err(hex_engine::Invalid("stream worker readiness failed"));
