@@ -24,6 +24,26 @@ unsafe extern "C" {
     fn CGColorSpaceCopyPropertyList(space: *const c_void) -> *mut Object;
 }
 
+/// Waits until the GPU has accepted the work, which takes about 0.1 ms. From then
+/// on the system keeps the display from reading a surface before the GPU has
+/// finished drawing it. Returns false if the caller must wait for the GPU itself.
+pub(super) fn wait_until_scheduled(work: &gpu::SyncPoint) -> bool {
+    const { assert!(size_of::<gpu::SyncPoint>() == size_of::<*mut Object>()) };
+    // SAFETY: the pinned blade-graphics 0.7.1 keeps one field in a sync point, a
+    // retained command buffer. As the sizes are equal, it is at offset zero. The
+    // buffer stays alive while `work` is borrowed, and was committed by `submit`.
+    unsafe {
+        let buffer = *std::ptr::from_ref(work).cast::<*mut Object>();
+        let known: objc::runtime::BOOL =
+            msg_send![buffer, respondsToSelector: sel!(waitUntilScheduled)];
+        if known == NO {
+            return false;
+        }
+        let _: () = msg_send![buffer, waitUntilScheduled];
+    }
+    true
+}
+
 /// Window-sized buffers that keep their pixels between frames, unlike the
 /// drawables of a Metal layer. A frame then draws only what changed since its
 /// buffer was last shown. All use is on the main thread.
@@ -86,8 +106,8 @@ impl WindowBuffers {
         Ok((index, buffer.view, buffer.shown.take()))
     }
 
-    /// Shows a buffer whose drawing the GPU has finished, above the content of
-    /// `parent` and below its other layers.
+    /// Shows a buffer, above the content of `parent` and below its other layers.
+    /// The GPU must have accepted the work that draws it.
     pub(super) fn present(
         &mut self,
         index: usize,

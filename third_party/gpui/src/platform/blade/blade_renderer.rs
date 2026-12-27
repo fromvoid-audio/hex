@@ -2,7 +2,7 @@
 #![allow(irrefutable_let_patterns)]
 
 #[cfg(target_os = "macos")]
-use super::window_buffers::WindowBuffers;
+use super::window_buffers::{WindowBuffers, wait_until_scheduled};
 use super::{BladeAtlas, BladeContext};
 use crate::{
     ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, DrawStats, GpuSpecs,
@@ -736,9 +736,11 @@ impl BladeRenderer {
         let sync_point = self.gpu.submit(&mut self.command_encoder);
         self.instance_belt.flush(&sync_point);
         self.atlas.after_frame(&sync_point);
-        // The display server does not wait for the GPU.
+        let scheduled = wait_until_scheduled(&sync_point);
         self.last_sync_point = Some(sync_point);
-        self.wait_for_gpu();
+        if !scheduled {
+            self.wait_for_gpu();
+        }
         if let Some(mut buffers) = self.window_buffers.take() {
             buffers.present(index, shown, self.layer());
             self.window_buffers = Some(buffers);
@@ -1759,6 +1761,7 @@ impl crate::TestAppContext {
             let scene = build(frame)?;
             let before = partial.stats.updated_pixels;
             partial.draw(&scene);
+            partial.wait_for_gpu();
             updates.push(partial.stats.updated_pixels - before);
             let shown = partial
                 .window_buffers
