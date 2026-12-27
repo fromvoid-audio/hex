@@ -385,15 +385,15 @@ impl Session {
                         reorder_track: None,
                     }));
                 }
+                // A removal can change delay compensation for a surviving
+                // instrument even when none of its own devices changed.
                 if running_resident
-                    && session.editor.inspect_history(redo, |before, after| {
-                        before.sidechains() != after.sidechains()
-                    }) == Some(true)
+                    && let Some(operation) = running_history_operation(&session.editor, redo)
                     && let Some(edge) = session.editor.stage_history(redo)?
                 {
                     return Ok(Some(StagedResidentChange {
                         edit: StagedChange::History(edge),
-                        operation: Operation::HostedHistory(GraphEditOperation::RouteSidechain),
+                        operation: Operation::HostedHistory(operation),
                         hosted_instrument_move: None,
                         reorder_track: None,
                     }));
@@ -605,5 +605,30 @@ impl Session {
             );
         }
         staged
+    }
+}
+
+fn running_history_operation(
+    editor: &hex_project::Editor,
+    redo: bool,
+) -> Option<GraphEditOperation> {
+    use hex_project::HistoryRemoval;
+
+    match editor.next_history_removal(redo) {
+        Some(HistoryRemoval::Track | HistoryRemoval::Tracks) => Some(if redo {
+            GraphEditOperation::RemoveTrack
+        } else {
+            GraphEditOperation::RestoreTrack
+        }),
+        Some(HistoryRemoval::Device) => Some(if redo {
+            GraphEditOperation::RemoveDevice
+        } else {
+            GraphEditOperation::InsertDevice
+        }),
+        None => editor
+            .inspect_history(redo, |before, after| {
+                before.sidechains() != after.sidechains()
+            })?
+            .then_some(GraphEditOperation::RouteSidechain),
     }
 }
