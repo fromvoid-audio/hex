@@ -2,6 +2,7 @@
 mod channel_init;
 mod commands;
 mod custody;
+mod monitor_ceiling;
 mod publication_output;
 mod render_loop;
 mod subowners;

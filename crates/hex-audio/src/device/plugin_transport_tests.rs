@@ -1198,3 +1198,56 @@ fn publication_trace_follows_delivered_audio_for_a_bounded_window() {
         }
     }
 }
+
+#[test]
+fn metronome_limits_processed_output_until_the_last_delayed_click_is_delivered() {
+    use hex_engine::playback::{Playback, PlaybackAction};
+    let (mut control, mut callback) = prepared::channel(8_000).unwrap();
+    let (_transport, mut worker) = callback
+        .prepare_output_transport_on_control(1, 1, 1, 8)
+        .unwrap();
+    let project = hex_project::Project::new(8_000).unwrap();
+    let graph = hex_engine::PreparedRevision::prepare(
+        &project,
+        &std::collections::BTreeMap::new(),
+        std::sync::Arc::new(hex_devices::SineTable::new()),
+        None,
+    )
+    .unwrap();
+    control
+        .publish(Playback::from_prepared(std::sync::Arc::new(graph)))
+        .unwrap();
+    control
+        .action_with_ticket(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    for index in 0..5 {
+        if index == 2 {
+            control
+                .action_with_ticket(PlaybackAction::SetMetronome(false))
+                .unwrap();
+        }
+        let delivered = render(&mut callback, 8, 2, false);
+        match index {
+            0 | 1 => assert_eq!(delivered, [0.; 16]),
+            2 | 3 => {
+                let ceiling = 10_f32.powf(-1. / 20.);
+                for frame in delivered.chunks_exact(2) {
+                    assert!(
+                        (frame[0] - ceiling).abs() < 2e-6,
+                        "block {index}: {frame:?}"
+                    );
+                    assert!((frame[1] + ceiling * 0.5).abs() < 2e-6);
+                }
+            }
+            _ => assert!(
+                delivered
+                    .chunks_exact(2)
+                    .all(|frame| frame == [0.95, -0.475])
+            ),
+        }
+        let mut block = worker.receive().unwrap().unwrap();
+        block.pcm[..8].fill([0.95, -0.475]);
+        worker.complete(block).unwrap();
+    }
+}
