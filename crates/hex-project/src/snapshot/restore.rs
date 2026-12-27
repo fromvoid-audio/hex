@@ -593,6 +593,7 @@ impl Project {
         project.master_gain = snapshot.master_gain;
         project.target_gain_db = target_gain_db;
         project.automation_write_style = snapshot.automation_write_style;
+        project.groove_pool = snapshot.groove_pool;
         project.scene_metronome = snapshot.scene_metronome;
         for track in project.tracks() {
             for device in track

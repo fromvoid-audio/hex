@@ -53,6 +53,7 @@ pub struct Project {
     /// How a released control ends an automation take. A project preference:
     /// see [`crate::Editor::set_automation_write_style`].
     pub(crate) automation_write_style: crate::AutomationWriteStyle,
+    pub(crate) groove_pool: crate::GroovePool,
     pub(crate) scene_metronome: Option<crate::SceneMetronome>,
     pub(crate) parameter_reader: crate::track_device_automation::InstalledReader,
     pub(crate) main_devices: CowContent<Vec<Device>>,
@@ -109,6 +110,7 @@ impl Project {
             master_gain: 1.0,
             target_gain_db: None,
             automation_write_style: Default::default(),
+            groove_pool: Default::default(),
             scene_metronome: None,
             parameter_reader: Default::default(),
             main_devices: CowContent::default(),
@@ -158,6 +160,7 @@ impl Project {
             master_gain,
             target_gain_db,
             automation_write_style,
+            groove_pool,
             scene_metronome,
             parameter_reader: _,
             main_devices,
@@ -202,6 +205,7 @@ impl Project {
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
             && automation_write_style == &other.automation_write_style
+            && groove_pool == &other.groove_pool
             && scene_metronome == &other.scene_metronome
             && tempo_map == &other.tempo_map
             && meter_map == &other.meter_map

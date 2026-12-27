@@ -530,6 +530,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "groove_pool",
+        crate::GROOVE_POOL_SCHEMA_VERSION,
+        "older schema cannot save the groove pool",
+        |project| !project.grooves().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 189 cannot carry the groove pool",
+            present: |body| !body.groove_pool.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "group_device_automation",
         crate::GROUP_DEVICE_AUTOMATION_SCHEMA_VERSION,
         "older schema cannot save automation of a group's devices on the tracks inside",

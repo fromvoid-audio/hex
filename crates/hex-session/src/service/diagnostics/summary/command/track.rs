@@ -28,6 +28,7 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         } => {
             describe!("duplicate_tracks"; ["tracks_count" => tracks.ids().len(), "tracks_first_ids" => FirstIds(tracks.ids()), "without_clips" => without_clips]; omitted="")
         }
+        TrackCommand::EditGroove(_) => describe!("edit_groove"; []; omitted="value0"),
         TrackCommand::SetTuning(_) => describe!("set_tuning"; []; omitted="value0"),
         TrackCommand::SetTrackColor { track, .. } => {
             describe!("set_track_color"; ["track" => track.value()]; omitted="color")

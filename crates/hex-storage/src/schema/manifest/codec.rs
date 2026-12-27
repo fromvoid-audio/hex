@@ -48,6 +48,11 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         master_gain: project.master_gain(),
         target_gain_db: project.target_gain_db(),
         automation_write_style: AutomationWriteStyleDto::saved(project.automation_write_style()),
+        groove_pool: project
+            .grooves()
+            .iter()
+            .map(super::groove::GrooveDto::from)
+            .collect(),
         scene_metronome: project
             .scene_metronome()
             .map(SceneMetronomeDto::from_model)
@@ -586,6 +591,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .map(ReturnTrackDe::into_snapshot)
             .collect::<Result<Vec<_>, _>>()?,
         session: body.session.into_snapshot()?,
+        groove_pool: super::groove::restore(body.groove_pool)?,
         scene_metronome: body
             .scene_metronome
             .map(SceneMetronomeDto::into_model)
