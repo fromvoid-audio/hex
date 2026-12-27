@@ -722,6 +722,19 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("convert_clip"; ["project_generation" => project_generation, "revision" => revision, "clip" => clip.value(), "to_audio" => to_audio]; omitted="")
         }
+        Request::RenderMetronomeScene {
+            project_generation,
+            revision,
+            source,
+            ..
+        } => {
+            use crate::service::MetronomeScene;
+            let (view, id) = match source {
+                MetronomeScene::Arrangement(id) => ("arrangement", id.value()),
+                MetronomeScene::Console(id) => ("console", id.value()),
+            };
+            describe!("render_metronome_scene"; ["project_generation"=>project_generation,"revision"=>revision,"view"=>view,"scene"=>id]; omitted="cancel,reply")
+        }
         Request::PreviewArrangementRange {
             project_generation,
             revision,

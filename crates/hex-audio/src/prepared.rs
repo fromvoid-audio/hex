@@ -158,6 +158,7 @@ mod ordinary_advance;
 mod policy;
 mod route_snapshot;
 mod route_transitions;
+mod scene_metronome;
 mod status;
 
 #[cfg(test)]
