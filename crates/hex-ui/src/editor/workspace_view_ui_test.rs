@@ -20,6 +20,90 @@ fn next(service: &Service) -> Event {
 use std::time::Duration;
 
 #[gpui::test]
+fn workspace_reveals_selected_track_on_tab_without_moving_an_already_visible_column(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, tracks) = super::track_reorder_ui_test::live_tracks(cx, 24, false);
+    let track = tracks[18];
+    editor.update(&mut visual, |view, cx| {
+        view.tracks
+            .scroll
+            .scroll_to_item(18, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let header = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-track-header-{}", track.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    visual.simulate_click(
+        header.origin + gpui::point(gpui::px(12.0), gpui::px(9.0)),
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |v, _| {
+        assert_eq!(v.selected_track_ids(), [track]);
+        v.viewport
+    });
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    let selected = Box::leak(format!("selected-console-column-{}", track.value()).into_boxed_str());
+    let column = visual
+        .debug_bounds(selected)
+        .expect("selected column in Console");
+    assert!(column.right() <= visual.debug_bounds("console-main-header").unwrap().left());
+    visual.simulate_keystrokes("tab tab");
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(selected), Some(column));
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.viewport, before);
+        assert_eq!(view.selected_track_ids(), [track]);
+    });
+}
+
+#[gpui::test]
+fn workspace_reveals_selected_track_from_console_with_view_button(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) = super::track_reorder_ui_test::live_tracks(cx, 24, false);
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.set_console_scroll_px(view.console_column_width() * 17.0, cx));
+    });
+    visual.run_until_parked();
+    for (index, track) in tracks[17..19].iter().enumerate() {
+        let header = visual
+            .debug_bounds(Box::leak(
+                format!("session-track-{}", track.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        visual.simulate_click(
+            header.center(),
+            Modifiers {
+                platform: index == 1,
+                ..Default::default()
+            },
+        );
+        visual.run_until_parked();
+    }
+    let toggle = visual.debug_bounds("workspace-view-toggle").unwrap();
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    visual.run_until_parked();
+    let viewport = editor.read_with(&visual, |view, _| {
+        assert_eq!(view.mode, EditorMode::Arrangement);
+        assert_eq!(view.selected_track, Some(tracks[18]));
+        assert_eq!(view.selected_track_ids(), tracks[17..19]);
+        view.tracks.scroll.list.viewport_bounds()
+    });
+    let row = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-track-header-{}", tracks[18].value()).into_boxed_str(),
+        ))
+        .expect("selected row in Arrangement");
+    assert!(row.top() >= viewport.top() && row.bottom() <= viewport.bottom());
+}
+
+#[gpui::test]
 fn workspace_generation2_pointer_selected_views_route_actual_tab(cx: &mut TestAppContext) {
     for key_char in [None, Some("\t".to_owned())] {
         let (_files, handle, editor) = fixture(cx);

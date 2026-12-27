@@ -40,7 +40,7 @@ impl EditorView {
             )),
             style,
             move |view, window, _| {
-                view.set_mode(next);
+                view.set_mode_revealing_track(next);
                 view.focus.focus(window);
             },
             cx,

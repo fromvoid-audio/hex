@@ -226,14 +226,33 @@ impl EditorView {
         if let Some(gesture) = &mut range {
             gesture.clear_workspace_preview();
         }
-        self.set_mode(match self.mode {
+        let next = match self.mode {
             EditorMode::Arrangement => EditorMode::Session,
             EditorMode::Session => EditorMode::Arrangement,
-        });
+        };
+        if sample.is_some()
+            || range.is_some()
+            || self.interaction.active_clip_drag.is_some()
+            || self.session_grid.active_clip_drag.is_some()
+            || self.timeline_nav.sections.scene_drag_identity().is_some()
+        {
+            self.set_mode(next);
+        } else {
+            self.set_mode_revealing_track(next);
+        }
         self.interaction.time_range_move_gesture = range;
         self.browser.active_audio_drag = sample;
         if self.interaction.active_clip_drag.is_some() {
             self.sync_held_clip_move_audition();
+        }
+    }
+
+    /// Explicit navigation keeps the current track in sight. Search, drag and
+    /// other jumps set their own destinations through `set_mode`.
+    pub(super) fn set_mode_revealing_track(&mut self, mode: EditorMode) {
+        if self.mode != mode {
+            self.set_mode(mode);
+            self.tracks.layout.pending_reveal_track = self.selected_track;
         }
     }
 }

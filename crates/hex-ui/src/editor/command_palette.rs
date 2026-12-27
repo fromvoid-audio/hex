@@ -550,7 +550,7 @@ const COMMANDS: &[CommandEntry] = &[
                 EditorMode::Arrangement => EditorMode::Session,
                 EditorMode::Session => EditorMode::Arrangement,
             };
-            view.set_mode(next);
+            view.set_mode_revealing_track(next);
             cx.notify();
         }),
     },

@@ -552,12 +552,12 @@ impl EditorView {
         if self.mode != mode {
             // A cut may hand focus to the workspace, but only in the originating view.
             self.pending_edits.track_clipboard_context = None;
+            self.tracks.layout.pending_reveal_track = None;
         }
         if self.mode == EditorMode::Arrangement && mode == EditorMode::Session {
             // The worker retains its in-flight import. Later Enter taps still
             // belong to the Arrangement being left and must not replay on return.
             self.browser.pending_insertions.clear();
-            self.tracks.layout.pending_reveal_track = None;
         }
         self.mode = mode;
     }
