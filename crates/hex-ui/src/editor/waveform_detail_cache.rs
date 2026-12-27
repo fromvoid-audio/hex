@@ -381,6 +381,19 @@ pub(in crate::editor) fn quantize_detail_window(
     (start <= src_start && end >= src_end && end - start <= max_window).then_some((start, end))
 }
 
+/// Ask for interpolation samples beyond the visible edges, so the next window
+/// loads before a pan reaches the end of a cached one. The guard never turns a
+/// readable span into one beyond the read limit.
+fn guarded_detail_span(start: u64, end: u64, total_frames: u64) -> (u64, u64) {
+    let span = end.saturating_sub(start);
+    let spare = (MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64).saturating_sub(span);
+    let guard = (span / 8).min(spare / 2);
+    (
+        start.saturating_sub(guard),
+        end.saturating_add(guard).min(total_frames),
+    )
+}
+
 /// True when `waveform` has no retained PCM and the current zoom density
 /// exceeds (or approaches) its summary bin resolution within the detail budget.
 pub(in crate::editor) fn needs_detail_window(
@@ -660,26 +673,20 @@ impl EditorView {
                                 span,
                                 waveform.source_frames(),
                             )?;
-                            // Require interpolation samples beyond internal seams even
-                            // when a cached window ends exactly on the tile boundary.
-                            let guard = if clip.looping() || end - start >= clip.duration() {
-                                0
+                            if clip.looping() || end - start >= clip.duration() {
+                                (start, end)
                             } else {
-                                (end - start) / 8
-                            };
-                            (
-                                start.saturating_sub(guard),
-                                end.saturating_add(guard)
-                                    .min(waveform.source_frames() as u64),
-                            )
+                                guarded_detail_span(start, end, waveform.source_frames() as u64)
+                            }
                         } else {
-                            super::waveform_frame::visible_source_span(
+                            let (start, end) = super::waveform_frame::visible_source_span(
                                 &state.project,
                                 clip,
                                 None,
                                 span,
                                 super::waveform_frame::Clock::Arrangement,
-                            )?
+                            )?;
+                            guarded_detail_span(start, end, waveform.source_frames() as u64)
                         };
                         needs_detail_window(
                             waveform,
@@ -1288,6 +1295,30 @@ mod tests {
     }
 
     #[cfg(feature = "ui-test-support")]
+    fn replace_view_content(
+        src: &hex_session::service::ViewState,
+        project: Arc<hex_project::Project>,
+        waveforms: Arc<std::collections::BTreeMap<hex_project::AssetId, Arc<CachedWaveform>>>,
+    ) -> Arc<hex_session::service::ViewState> {
+        Arc::new(hex_session::service::ViewState {
+            canonical_audio_source: src.canonical_audio_source.clone(),
+            comparison_audio: src.comparison_audio.clone(),
+            project,
+            waveforms,
+            source_overviews: src.source_overviews.clone(),
+            audio_clip_waveforms: Arc::clone(&src.audio_clip_waveforms),
+            midi_preview: Arc::clone(&src.midi_preview),
+            gain_preview: src.gain_preview.clone(),
+            timeline_frames: src.timeline_frames,
+            can_undo: src.can_undo,
+            can_redo: src.can_redo,
+            revision: src.revision,
+            unsaved: src.unsaved,
+            document_path: src.document_path.clone(),
+        })
+    }
+
+    #[cfg(feature = "ui-test-support")]
     fn verified_streaming_coarse_fixture(
         name: &str,
         cx: &mut gpui::TestAppContext,
@@ -1374,23 +1405,11 @@ mod tests {
         }; 2];
         bins[400_000 / 2048] = bins[0];
         let coarse_overview = Arc::new(Waveform::from_peaks(frames as usize, bins).unwrap());
-        let src = &imported.state;
-        imported.state = Arc::new(hex_session::service::ViewState {
-            canonical_audio_source: src.canonical_audio_source.clone(),
-            comparison_audio: src.comparison_audio.clone(),
-            project: Arc::clone(&src.project),
-            waveforms: Arc::new(std::collections::BTreeMap::from([(asset, coarse_overview)])),
-            source_overviews: src.source_overviews.clone(),
-            audio_clip_waveforms: Arc::clone(&src.audio_clip_waveforms),
-            midi_preview: Arc::clone(&src.midi_preview),
-            gain_preview: src.gain_preview.clone(),
-            timeline_frames: src.timeline_frames,
-            can_undo: src.can_undo,
-            can_redo: src.can_redo,
-            revision: src.revision,
-            unsaved: src.unsaved,
-            document_path: src.document_path.clone(),
-        });
+        imported.state = replace_view_content(
+            &imported.state,
+            Arc::clone(&imported.state.project),
+            Arc::new(std::collections::BTreeMap::from([(asset, coarse_overview)])),
+        );
 
         VerifiedStreamingCoarseFixture {
             _temp: temp,
@@ -1475,6 +1494,105 @@ mod tests {
                     .lookup_covering(identity, 20_000, 20_512)
                     .is_some(),
                 "detail must follow the shifted source, not the original timeline"
+            );
+        });
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn panning_an_edited_clip_to_the_end_of_a_loaded_window_keeps_its_waveform(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::viewport::Viewport;
+        const LENGTH: u64 = 40_000;
+        let VerifiedStreamingCoarseFixture {
+            _temp,
+            service,
+            replacement,
+            mut imported,
+            clip,
+            identity,
+            ..
+        } = verified_streaming_coarse_fixture("pan-edited-clip", cx);
+        // Uniform event gain plays straight from the file, without prepared peaks.
+        let mut model =
+            hex_project::Editor::new(imported.state.project.as_ref().clone(), 4).unwrap();
+        model
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: hex_project::AudioEventEdit::SetGain {
+                        event: 1,
+                        gain: hex_project::ClipGain::new(-6_000).unwrap(),
+                    },
+                },
+            ))
+            .unwrap();
+        imported.state = replace_view_content(
+            &imported.state,
+            Arc::new(model.project().clone()),
+            Arc::clone(&imported.state.waveforms),
+        );
+        let window = cx.add_window(|window, cx| {
+            let mut view = EditorView::new(window, cx, service, Err("headless test".into()));
+            view.receive(replacement);
+            view.receive(imported);
+            view.mode = EditorMode::Arrangement;
+            // Observe the arrangement alone; the detail pane paints this clip too.
+            view.audio_detail.clip_view_open = false;
+            view.viewport = Some(Viewport {
+                start: 200_000,
+                length: LENGTH,
+            });
+            view
+        });
+        let editor = window.root(cx).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        visual.run_until_parked();
+        let loaded_end = editor.read_with(&visual, |view, _| {
+            let cache = view.timeline_caches.waveform_detail_cache.borrow();
+            let entry = cache.entries.back().expect("the first view loads detail");
+            assert!(entry.key.covers(identity, 200_000, 200_000 + LENGTH));
+            entry.key.end
+        });
+        // The columns beside the view reach past the loaded samples here.
+        for gap in (0..64).rev() {
+            let start = loaded_end - LENGTH - gap;
+            editor.update(&mut visual, |view, cx| {
+                view.timeline_caches
+                    .waveform_geometry_cache
+                    .borrow_mut()
+                    .clear_paint_samples();
+                view.viewport = Some(Viewport {
+                    start,
+                    length: LENGTH,
+                });
+                cx.notify();
+            });
+            // Draw once with only the first window loaded, as a fast pan does.
+            visual.update(|window, cx| window.draw(cx).clear());
+            editor.read_with(&visual, |view, _| {
+                assert!(
+                    !view
+                        .timeline_caches
+                        .waveform_geometry_cache
+                        .borrow()
+                        .painted_waveforms()
+                        .is_empty(),
+                    "waveform vanished {gap} frames before the loaded end"
+                );
+            });
+        }
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(identity, loaded_end - LENGTH, loaded_end + 1)
+                    .is_some(),
+                "the next window must load before the view leaves the current one"
             );
         });
     }
