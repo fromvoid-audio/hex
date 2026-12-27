@@ -1,7 +1,7 @@
 mod catalog_barrier;
 mod latch_edit;
 use super::EditorView;
-pub(super) use catalog_barrier::CatalogBarrierState;
+pub(super) use catalog_barrier::{CatalogBarrierState, stamps as catalog_stamps};
 use hex_session::device_gesture::{
     DeviceParameterSnapshot, EqNodeCreationSnapshot, GestureKey, GesturePhase, GestureTarget,
     ParameterPairValue, ParameterValue,

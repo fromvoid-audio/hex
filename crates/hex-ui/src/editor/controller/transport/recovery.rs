@@ -188,7 +188,9 @@ impl EditorView {
             .and_then(|audio| audio.control.output_identity());
         let mut source = self.normal_start_source();
         match intent.target {
-            TogglePlayTarget::DeviceProposal { output: expected } => {
+            TogglePlayTarget::DeviceProposal {
+                output: expected, ..
+            } => {
                 if output == Some(expected) && self.device_panel.pending_plugin_effect.is_some() {
                     return false;
                 }
@@ -208,6 +210,17 @@ impl EditorView {
                 {
                     self.audio_pub.deferred_toggle_play = None;
                     return true;
+                }
+                // Cancellation can settle before the earlier edit has been
+                // republished. A stopped insert also owns its fence until
+                // the worker observes the callback's installation.
+                if self.paused_republish_blocks_play()
+                    || self.audio_pub.stopped_playback_restore.is_some()
+                    || self
+                        .audio_status()
+                        .is_some_and(|status| status.stopped_edit_pending())
+                {
+                    return false;
                 }
                 source = source.filter(|source| {
                     source.context.editor_revision == revision
@@ -317,7 +330,7 @@ impl EditorView {
         )
     }
 
-    fn paused_stopped_restore_hard_blocked(&self) -> bool {
+    fn audio_refresh_blocked(&self) -> bool {
         self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -331,9 +344,58 @@ impl EditorView {
             || self.audio_pub.prepared_seek.is_some()
             || self.audio_pub.latency_rebuild.is_some()
             || self.has_output_fault_requiring_recovery()
+            || self.audio_output_closed()
+    }
+
+    fn paused_stopped_restore_hard_blocked(&self) -> bool {
+        self.audio_refresh_blocked()
             || self
                 .audio_status()
                 .is_none_or(|status| status.playing.load(Acquire))
+    }
+
+    /// An otherwise live insertion needs the preceding edit to be audible
+    /// first. Use the ordinary declicked pause and the same cancellable start
+    /// as Play during a device proposal. Stop and navigation clear that start.
+    fn pause_for_waiting_device(
+        &mut self,
+        project: crate::editor::audio_admission::ProjectRevision,
+        output: u64,
+    ) -> bool {
+        if !self.device_waits_for_audio(project, output)
+            || self.audio_refresh_blocked()
+            || self.edit_pending()
+            || self.play_start_in_flight()
+            || self.audio_pub.deferred_play.is_some()
+            || !self.audio_pub.pending_audio_commands.is_empty()
+            || self.session_grid.pending_session_ticket.is_some()
+            || self.audio_pub.pending_seek_ticket.is_some()
+            || self.update_preparing()
+        {
+            return false;
+        }
+        let Some(status) = self.audio_status() else {
+            return false;
+        };
+        if !status.playing.load(Acquire)
+            || !self.desired_playing(true)
+            || status.publication_in_flight()
+        {
+            return false;
+        }
+        let frame = status.position.load(Acquire);
+        self.pause_from_play_toggle();
+        if !self.desired_playing(true) {
+            self.defer_toggle_play(
+                frame,
+                TogglePlayTarget::DeviceProposal {
+                    output,
+                    resume_revision: Some(project.revision),
+                },
+            );
+            self.status = "refreshing audio · playback will resume".into();
+        }
+        true
     }
 
     fn can_start_paused_stopped_restore(&self) -> bool {
@@ -527,6 +589,9 @@ impl EditorView {
                 self.start_paused_stopped_restore(project, output)
             }
             PausedRepublish::WaitingForPause { audio_revision, .. } => {
+                if self.pause_for_waiting_device(project, output) {
+                    return true;
+                }
                 if self.has_live_vst3_for_restore() {
                     return self.start_paused_stopped_restore(project, output);
                 }
