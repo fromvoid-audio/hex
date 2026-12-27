@@ -1,12 +1,12 @@
 //! Cuts that would leave pieces below the minimum clip length.
 //!
-//! A direct split never refuses such a cut. It removes the short pieces in the
-//! same edit, and leaves a clip whole when no piece of it would be long enough.
+//! Direct splits and range activation discard short pieces in the same edit.
+//! When none would be long enough, preserve that original clip.
 use crate::clip_length::TOO_SHORT;
 use crate::{ClipCommand, ClipId, Command, Created, Invalid, MidiCommand, Project};
 
 impl Command {
-    fn is_split(&self) -> bool {
+    fn can_drop_short_pieces(&self) -> bool {
         let command = self.unwrap_auto_group_color().unwrap_locked();
         matches!(
             command.as_clip(),
@@ -15,6 +15,7 @@ impl Command {
                     | ClipCommand::SplitWithAutoFade { .. }
                     | ClipCommand::SplitTracksAtFrame { .. }
                     | ClipCommand::SplitTimeRange { .. }
+                    | ClipCommand::SetTimeRangeActive { .. }
             )
         ) || matches!(command.as_midi(), Some(MidiCommand::SplitMidiClip { .. }))
     }
@@ -24,7 +25,7 @@ impl Project {
     /// Check a direct editor request, or return the edit to run in its place.
     pub fn resolve_clip_edit_length(&self, command: &Command) -> Result<Option<Command>, Invalid> {
         match self.validate_clip_edit_length(command) {
-            Err(error) if error == TOO_SHORT && command.is_split() => Ok(Some(
+            Err(error) if error == TOO_SHORT && command.can_drop_short_pieces() => Ok(Some(
                 ClipCommand::SplitWithoutShortPieces(Box::new(command.clone())).into(),
             )),
             result => result.map(|()| None),
@@ -33,9 +34,15 @@ impl Project {
 }
 
 pub(crate) fn apply(project: &mut Project, split: Command) -> Result<Created, Invalid> {
-    if !split.is_split() {
-        return Err(Invalid("only a split can remove short pieces"));
+    if !split.can_drop_short_pieces() {
+        return Err(Invalid(
+            "only a split or range activation can remove short pieces",
+        ));
     }
+    let activation = matches!(
+        split.unwrap_auto_group_color().unwrap_locked().as_clip(),
+        Some(ClipCommand::SetTimeRangeActive { .. })
+    );
     let mut candidate = project.clone();
     candidate.apply(split)?;
     let tempo = project.tempo_map();
@@ -66,7 +73,13 @@ pub(crate) fn apply(project: &mut Project, split: Command) -> Result<Created, In
         )?;
     }
     if !cut {
-        return Err(TOO_SHORT);
+        if !activation {
+            return Err(TOO_SHORT);
+        }
+        // A whole clip or a group mute can still have changed on another row.
+        if candidate.tracks() == project.tracks() {
+            return Ok(Created::None);
+        }
     }
     *project = candidate;
     Ok(Created::None)
@@ -92,7 +105,10 @@ fn remove_short_pieces<C: Clone>(
         let mut count = 0_usize;
         while let Some(mut piece) = pieces.next_if(|piece| Some(id(piece)) != next) {
             count += 1;
-            if long_enough(&piece)? {
+            // An intact clip may have changed its active flag, including an
+            // imported one-shot shorter than the minimum legal cut.
+            let intact = count == 1 && pieces.peek().map(&id) == next;
+            if intact || long_enough(&piece)? {
                 // The first survivor stays the same clip, so selection holds.
                 if kept.len() == first {
                     set_id(&mut piece, id(original));
@@ -100,12 +116,10 @@ fn remove_short_pieces<C: Clone>(
                 kept.push(piece);
             }
         }
-        if count > 1 && kept.len() > first {
-            cut = true;
-        } else {
-            // Untouched, or no piece is long enough to stand alone.
-            kept.truncate(first);
+        if kept.len() == first {
             kept.push(original.clone());
+        } else if count > 1 {
+            cut = true;
         }
     }
     *clips = kept;

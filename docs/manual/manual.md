@@ -242,7 +242,7 @@ to color several clips at once, drag a time selection across the tracks and righ
 
 tap `e` to split at the cursor. hold `e` and click to cut clips along the line under the pointer. hold `command` to ignore the grid. release `e` to finish.
 
-new arrangement clips and cut pieces must be at least a 1/128 note long. hex removes shorter pieces when splitting. if every piece would be too short, the original stays whole. imports, recordings and copies keep their original length.
+new arrangement clips and cut pieces must be at least a 1/128 note long. hex removes shorter pieces when you split clips, mute a time selection or unmute it. if every piece would be too short, the original stays whole. imports, recordings and copies keep their original length.
 
 ## time selections
 

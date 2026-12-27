@@ -2147,6 +2147,74 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
     assert_eq!(saved_gain, edited_gain);
 }
 
+fn hosted_state() -> hex_lattice_contract::NativeDeviceState {
+    hex_plugin_state::encode(hex_plugin_state::State {
+        identity: hex_plugin_state::Identity {
+            class: hex_plugin_state::ClassId::new([0x33; 16]).unwrap(),
+            binary: hex_plugin_state::BinaryIdentity {
+                executable_sha256: [0x44; 32],
+                info_sha256: [0x55; 32],
+            },
+        },
+        component: Some(b"vst3"),
+        controller: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn short_fragment_cleanup_keeps_hosted_range_staging() {
+    use hex_project::{
+        BeatTime, ClipCommand, Created, DeviceCommand, Editor, MidiCommand, TimeRange, TrackCommand,
+    };
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "keys".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(
+            DeviceCommand::InsertInstrument {
+                track,
+                state: hosted_state(),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }
+            .into(),
+        )
+        .unwrap();
+    let command = Command::from(ClipCommand::SetTimeRangeActive {
+        range: TimeRange::new(vec![track], 1, 12_000).unwrap(),
+        active: false,
+    });
+    let project = editor.project();
+    let resolved = project
+        .resolve_clip_edit_length(&command)
+        .unwrap()
+        .expect("tiny leading cut");
+    for edit in [&command, &resolved] {
+        assert!(matches!(
+            staged_resident_operation(project, edit, false),
+            Some(Operation::HostedClipRange)
+        ));
+    }
+}
+
 #[test]
 fn hosted_membership_operation_detects_same_id_vst3_native_replacement() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
@@ -2158,18 +2226,7 @@ fn hosted_membership_operation_detects_same_id_vst3_native_replacement() {
     else {
         panic!("expected track");
     };
-    let vst3 = hex_plugin_state::encode(hex_plugin_state::State {
-        identity: hex_plugin_state::Identity {
-            class: hex_plugin_state::ClassId::new([0x33; 16]).unwrap(),
-            binary: hex_plugin_state::BinaryIdentity {
-                executable_sha256: [0x44; 32],
-                info_sha256: [0x55; 32],
-            },
-        },
-        component: Some(b"vst3"),
-        controller: None,
-    })
-    .unwrap();
+    let vst3 = hosted_state();
     let hex_project::Created::Device(device) = editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
