@@ -506,10 +506,19 @@ impl AudioTransformPreparation {
                     source.window_offset,
                 )?
             };
+            let direct = compiled.as_ref().and_then(plain_child_frames);
             if let Some(table) = &mut event_sources {
                 let peaks = usize::try_from(root.clip.duration())
                     .ok()
                     .and_then(|frames| {
+                        if let Some(samples) = direct.filter(|samples| samples.len() == frames) {
+                            return PreparedEventSourcePeaks::capture(
+                                samples,
+                                None,
+                                peak_budget,
+                                || self.cancelled(),
+                            );
+                        }
                         PreparedEventSourcePeaks::capture_with(
                             frames,
                             None,
@@ -551,6 +560,23 @@ impl AudioTransformPreparation {
                     .get_mut(packed_start..packed_start + (end - start) as usize)
                     .ok_or(Invalid("grouped audio event exceeds root"))?;
                 let event_gain = event.gain.linear();
+                if event_gain == 1.0
+                    && event.fade.is_none()
+                    && envelope.is_none()
+                    && let Some(samples) = direct
+                    && let Ok(first) = usize::try_from(source_start)
+                    && let Some(source) = samples
+                        .get(first..)
+                        .and_then(|tail| tail.get(..destination.len()))
+                {
+                    for (dst, src) in destination.chunks_mut(4096).zip(source.chunks(4096)) {
+                        if self.cancelled() {
+                            return Err(Invalid("audio preparation cancelled"));
+                        }
+                        dst.copy_from_slice(src);
+                    }
+                    continue;
+                }
                 for (offset, frame) in destination.iter_mut().enumerate() {
                     if offset % 4096 == 0 && self.cancelled() {
                         return Err(Invalid("audio preparation cancelled"));
@@ -677,6 +703,23 @@ impl AudioTransformPreparation {
         })?;
         Ok(audio)
     }
+}
+
+/// Only an active, unprocessed read that never wraps or runs into silence
+/// can supply both event peaks and group PCM straight from its audio.
+fn plain_child_frames(clip: &Clip) -> Option<&[crate::Frame]> {
+    if !clip.active || clip.metadata.is_some() {
+        return None;
+    }
+    let frames = usize::try_from(clip.end.checked_sub(clip.start)?).ok()?;
+    if frames > clip.source_length {
+        return None;
+    }
+    clip.audio
+        .as_ref()?
+        .frames()
+        .get(clip.source_offset..)?
+        .get(..frames)
 }
 
 fn child_sample(compiled: &Clip, child_frame: u64) -> Result<crate::Frame, Invalid> {

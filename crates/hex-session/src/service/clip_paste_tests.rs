@@ -1069,3 +1069,62 @@ fn duplicate_reports_resident_phases_for_raw_and_pitched_audio() {
         before = undone;
     }
 }
+
+#[test]
+fn grouping_reports_resident_work_separately_from_view_installation() {
+    use super::service_tests::{TestDir, wav_mono};
+    use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
+    let dir = TestDir::new();
+    let source = dir.0.join("group.wav");
+    std::fs::write(&source, wav_mono(&[8192; 4800])).unwrap();
+    let (service, _) = paste_service();
+    let (tx, rx) = std::sync::mpsc::channel();
+    service
+        .set_diagnostic_observer(Arc::new(DiagnosticObserver::new(move |event| {
+            if matches!(event.stage, DiagnosticStage::OutcomeReady { .. })
+                && event.request.is_some_and(|r| r.kind == "group_clips")
+            {
+                tx.send(event.details.clone()).unwrap();
+            }
+        })))
+        .unwrap();
+    let imported = run(&service, Request::Import(source));
+    let before = run(
+        &service,
+        Request::DuplicateClips {
+            project_generation: 0,
+            revision: imported.state.revision,
+            clips: vec![imported.state.project.tracks()[0].clips()[0].id()],
+        },
+    );
+    let selected = before.state.project.tracks()[0].clips();
+    let result = run(
+        &service,
+        Request::GroupClips {
+            project_generation: 0,
+            revision: before.state.revision,
+            clips: selected.iter().map(|clip| clip.id()).collect(),
+        },
+    );
+    assert_eq!(result.state.project.tracks()[0].clips().len(), 1);
+    let details = rx.try_recv().unwrap();
+    for field in [
+        "group_edit_us=",
+        "group_prepare_us=",
+        "group_publish_us=",
+        "group_finish_us=",
+        "group_view_us=",
+    ] {
+        assert!(
+            details.split_whitespace().any(|token| token
+                .strip_prefix(field)
+                .is_some_and(|v| v.parse::<u64>().is_ok())),
+            "{field} missing from {details}"
+        );
+    }
+    assert!(!details.contains("duplicate_edit_us="));
+    assert_eq!(
+        run(&service, Request::Undo).state.project.tracks()[0].clips(),
+        selected
+    );
+}

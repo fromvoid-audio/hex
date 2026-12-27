@@ -290,6 +290,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             } else if matches!(
                 command.as_clip(),
                 Some(
+                    hex_project::ClipCommand::GroupClips(_)
+                        | hex_project::ClipCommand::GroupTimeRange(_)
+                        | hex_project::ClipCommand::GroupTimeRangeOrCreate(_)
+                )
+            ) {
+                Some((TimedEdit::Group, SectionPhases::default()))
+            } else if matches!(
+                command.as_clip(),
+                Some(
                     hex_project::ClipCommand::DuplicateClips(_)
                         | hex_project::ClipCommand::DuplicateAliasClips(_)
                 )

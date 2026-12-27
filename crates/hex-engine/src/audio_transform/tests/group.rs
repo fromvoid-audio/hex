@@ -2530,3 +2530,63 @@ fn raw_cycle_uses_coordinates_relative_to_the_group_source_window() {
         );
     }
 }
+
+#[test]
+fn grouping_plain_regions_keeps_exact_peaks_energy_and_audio_across_copy_boundaries() {
+    let (mut editor, first, media) = fixture_at(48_000, 13_037, 0, 0, false);
+    let track = editor.project().tracks()[0].id();
+    let asset = editor.project().clip(first).unwrap().asset();
+    let Created::Clip(second) = editor
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+            track,
+            asset,
+            start: 17_201,
+            duration: 9_723,
+            source_offset: 2_087,
+            source_length: 10_801,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("second clip")
+    };
+    let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
+    let original = render(&prepare(&editor, &media, &context), 0, 27_000, 127);
+    let Created::Clip(group) = editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            first, second,
+        ])))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let prepared = prepare(&editor, &media, &context);
+    let clip = editor.project().clip(group).unwrap();
+    assert_children_match_rendered_pcm(&prepared, clip, &original);
+    let table = child_peaks(&prepared, group);
+    for child in &clip.audio_events().sources {
+        let peaks = &table.sources()[table.index_of(child.id).unwrap()].1;
+        assert!(!peaks.identical_channels());
+        let count = peaks.bins().len();
+        let frames = child.clip.duration() as usize;
+        assert_eq!(peaks.mean_squares().len(), count);
+        let mut start = child.clip.start() as usize;
+        for (index, energy) in peaks.mean_squares().iter().enumerate() {
+            let width = frames / count + usize::from(index < frames % count);
+            for channel in 0..2 {
+                let sum: f64 = original[start..start + width]
+                    .iter()
+                    .map(|frame| f64::from(frame[channel]).powi(2))
+                    .sum();
+                assert_eq!(energy[channel], (sum / width as f64) as f32);
+            }
+            start += width;
+        }
+    }
+    assert_eq!(render(&prepared, 0, 27_000, 251), original);
+    assert!(editor.undo());
+    assert_eq!(
+        render(&prepare(&editor, &media, &context), 0, 27_000, 64),
+        original
+    );
+}
