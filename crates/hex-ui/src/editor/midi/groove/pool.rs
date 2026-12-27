@@ -491,7 +491,7 @@ impl EditorView {
             );
             card = card
                 .child(div().h(px(1.)).bg(border))
-                .child(theme::text(p.message.unwrap_or(&detail).to_owned()))
+                .child(theme::text(p.message.unwrap_or(&detail)))
                 .child(actions);
         } else {
             card = card.child(theme::text(
