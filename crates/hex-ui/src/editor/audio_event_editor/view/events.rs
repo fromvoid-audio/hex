@@ -190,11 +190,25 @@ pub(super) fn add_event_elements(
                     {
                         return;
                     }
+                    let x = f32::from(mouse.position.x);
+                    let hit = view
+                        .event_context()
+                        .and_then(|(_, root, _)| view.event_hit_position(&root, x));
+                    let position = view.event_pointer_position(x, mouse.modifiers.secondary());
                     view.advance_audio_event_selection_intent();
                     view.audio_detail.focus.focus(window);
                     let selection = &mut view.audio_detail.event;
-                    selection.focus_event(event_id);
+                    if !selection
+                        .range
+                        .is_some_and(|(a, b)| hit.is_some_and(|at| (a..b).contains(&at)))
+                    {
+                        selection.focus_event(event_id);
+                        if let Some(position) = position {
+                            selection.cursor = position;
+                        }
+                    }
                     selection.retained_selection = None;
+                    selection.retained_ancestors.clear();
                     view.open_audio_event_menu(mouse.position, event_id, window, cx);
                     cx.stop_propagation();
                 }),

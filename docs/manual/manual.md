@@ -1704,9 +1704,14 @@ click an event header to select it. use `command` to add or remove one event, `s
 
 copy, cut, paste and delete work on the selected events only. paste a set of events into the same clip to keep the audio between them intact. select time to include the gaps. `command+y` starts the copied pattern again at each selected event and trims the last repeat at its edge.
 
+right-click a selected header to edit all the selected events. right-click inside a time selection to edit that interval, or outside it to target the event under the pointer. **split** uses the grid at the pointer or both ends of the selected time.
+
+press `g` to group the selected events, including the silence between them. if another event lies in the way, select it too or select the full interval to include it. the outer clip stays in place. undo restores the separate events.
+
 | action | shortcut |
 | --- | --- |
 | select the whole event range | `command+a` |
+| group the selected events or time | `g` |
 | split into events | `e` |
 | reverse each selected event in place, or mirror the selected time including gaps | `r` |
 | move the selected events earlier / later | `left` / `right` |
@@ -1718,7 +1723,7 @@ copy, cut, paste and delete work on the selected events only. paste a set of eve
 | extend each selected event or selected time as a loop | `shift+d` |
 | delete | `x`, `backspace` or `delete` |
 | mute an event or selected time | `/` |
-| add fades to the selected event | `option+f` |
+| add missing fades to the selected events | `option+f` |
 | fit fades to the selected time | `command+option+f` |
 | toggle snapping | `command+4` |
 | zoom in / out | `command+=` or `command++` / `command+-` |

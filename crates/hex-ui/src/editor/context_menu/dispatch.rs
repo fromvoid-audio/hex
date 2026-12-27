@@ -20,6 +20,7 @@ impl EditorView {
             self.dismiss_context_menu(window, cx);
         }
         match action {
+            EditorContextAction::AudioEvent(action) => action.run(self, window, cx),
             EditorContextAction::SetSceneMetronome {
                 generation,
                 revision,
@@ -654,6 +655,7 @@ impl EditorView {
     ) -> Option<Div> {
         if self.interaction.context_menu.as_ref().is_some_and(|menu| {
             menu.items.iter().any(|item| match &item.action {
+                EditorContextAction::AudioEvent(action) => !action.current(self),
                 EditorContextAction::HistoryPlayback(action) => {
                     !self.history_playback_menu_current(action)
                 }

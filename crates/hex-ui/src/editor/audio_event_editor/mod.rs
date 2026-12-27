@@ -9,6 +9,8 @@ mod fit;
 mod free_placement_tests;
 mod gestures;
 mod markers;
+mod menu;
+pub(super) use menu::EventAction;
 mod navigation;
 mod paint;
 mod pending;

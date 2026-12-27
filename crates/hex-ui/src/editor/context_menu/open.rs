@@ -570,15 +570,23 @@ impl EditorView {
             selected: 0,
             focus,
             previous_focus,
-            items: vec![normalize_item(
-                self.project_generation,
-                state.revision,
-                clip,
-                Some(event),
-            )]
-            .into_iter()
-            .chain(reveal_sample::clip_item(state, clip, Some(event)))
-            .collect(),
+            items: self
+                .audio_loop_time_selection()
+                .is_none()
+                .then(|| normalize_item(self.project_generation, state.revision, clip, Some(event)))
+                .into_iter()
+                .chain(
+                    self.event_menu_actions()
+                        .into_iter()
+                        .map(|(label, action)| MenuItem {
+                            label,
+                            swatch: None,
+                            checked: false,
+                            action: EditorContextAction::AudioEvent(action),
+                        }),
+                )
+                .chain(reveal_sample::clip_item(state, clip, Some(event)))
+                .collect(),
         });
         cx.notify();
     }
