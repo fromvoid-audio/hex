@@ -400,6 +400,24 @@ pub fn native_pcm_channel_from_completed_prefix(
     channel_with_policy(binding, quantum, completed_blocks, true)
 }
 
+// Touch the backing pages on control. Otherwise the callback and worker pay
+// for the first writes while playing. Dropping the uncommitted chunk leaves
+// both cursors at zero and never interprets the storage as a value of T.
+fn prepared_ring<T>() -> Result<(Producer<T>, Consumer<T>), Fault> {
+    let (mut producer, consumer) = RingBuffer::new(QUEUE_CAPACITY);
+    {
+        let mut chunk = producer
+            .write_chunk_uninit(QUEUE_CAPACITY)
+            .map_err(|_| Fault::Configuration)?;
+        let (first, second) = chunk.as_mut_slices();
+        for slots in [first, second] {
+            slots.fill_with(std::mem::MaybeUninit::zeroed);
+            std::hint::black_box(slots);
+        }
+    }
+    Ok((producer, consumer))
+}
+
 fn channel_with_policy(
     binding: Binding,
     quantum: u16,
@@ -413,8 +431,8 @@ fn channel_with_policy(
         .checked_mul(u64::from(quantum))
         .ok_or(Fault::Exhausted)?;
     let first_reply_sequence = completed_blocks.checked_add(2).ok_or(Fault::Exhausted)?;
-    let (request_tx, request_rx) = RingBuffer::new(QUEUE_CAPACITY);
-    let (reply_tx, reply_rx) = RingBuffer::new(QUEUE_CAPACITY);
+    let (request_tx, request_rx) = prepared_ring()?;
+    let (reply_tx, reply_rx) = prepared_ring()?;
     let revoked = Arc::new(Revocation::new(binding)?);
     let empty = Block::empty(binding, quantum);
     Ok((
