@@ -66,14 +66,20 @@ impl StateView<'_> {
         // maximum to one, without allocating or publishing a partial intent.
         // Failure at one frame retains the existing refusal.
         let mut frames = request.frames.min(MAX_WINDOW_FRAMES);
-        // An edit that lands just before a page boundary needs the next page
-        // within a few milliseconds, sooner than a reader can deliver it. Ask
-        // for a full window while the old output still plays. The part beyond
-        // this callback is optional: capacity pressure halves it again below.
+        // An edit that takes over from sounding output just before a page
+        // boundary needs the next page within a few milliseconds, sooner than a
+        // reader can deliver it. Ask for a full window while the old output
+        // still plays. The part beyond this callback is optional: capacity
+        // pressure or a failed read shrinks it again below. A first publication
+        // has nothing to cover the wait, so it starts with what it needs now.
         if role == ProtectionRole::Candidate
             && due.is_none()
-            && frames != 0
+            && request.frames != 0
             && request.confirmed_fade.is_none()
+            && previous
+                .as_ref()
+                .and_then(|old| old.runtime.as_ref()?.status())
+                .is_some_and(|old| old.playing)
         {
             frames = MAX_WINDOW_FRAMES;
         }
@@ -253,6 +259,18 @@ impl StateView<'_> {
                     pages.inner.outgoing_failure = Some((revision, failure));
                 }
                 pages.inner.last_failure = Some(failure);
+            }
+            if failed_window
+                && !workspace.source_changed
+                && role == ProtectionRole::Candidate
+                && due.is_none()
+                && window.frames > request.frames.max(1)
+            {
+                // The failed page may lie beyond this callback. Ask again for
+                // the part that this callback plays before refusing the edit.
+                workspace.candidate_frame_limit = request.frames.max(1);
+                workspace.capacity_conflict = true;
+                workspace.read_failed = false;
             }
             if failed_window {
                 return Err(hex_engine::Invalid("stream worker readiness failed"));

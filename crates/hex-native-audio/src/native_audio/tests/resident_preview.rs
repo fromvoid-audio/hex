@@ -2477,8 +2477,6 @@ fn live_paste_during_playback(boundary: Option<PageBoundary>) {
         assert_eq!(position(&h) + 128, page_start);
     }
     resume.send(()).unwrap();
-    let pasted = h.next();
-    assert!(pasted.error.is_none(), "{:?}", pasted.error);
     assert_eq!(stale, [[0.0; 2]; 64]);
     assert_eq!(
         before_commit[0], [0.75; 2],
@@ -2517,6 +2515,8 @@ fn live_paste_during_playback(boundary: Option<PageBoundary>) {
             assert_eq!(h.render(), [heard(played); 64], "gap after the edit");
         }
     }
+    let pasted = h.next();
+    assert!(pasted.error.is_none(), "{:?}", pasted.error);
     let (applied, _) = h.applied(applied);
     assert_eq!(pasted.state.project.assets().count(), 1);
     assert_eq!(verified(&pasted), original);
