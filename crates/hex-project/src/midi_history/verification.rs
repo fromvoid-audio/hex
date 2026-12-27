@@ -506,6 +506,7 @@ pub(super) fn same_shell(
         master_gain,
         target_gain_db,
         automation_write_style,
+        scene_metronome,
         main_devices,
         main_out_device_count,
         main_processing_bypassed,
@@ -591,6 +592,7 @@ pub(super) fn same_shell(
         || master_gain != &b.master_gain
         || target_gain_db != &b.target_gain_db
         || automation_write_style != &b.automation_write_style
+        || scene_metronome != &b.scene_metronome
         || main_devices != &b.main_devices
         || main_out_device_count != &b.main_out_device_count
         || main_processing_bypassed != &b.main_processing_bypassed

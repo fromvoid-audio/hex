@@ -479,6 +479,7 @@ pub(super) fn isolated_single_clip_project(
         master_gain: 1.0,
         target_gain_db: None,
         automation_write_style: Default::default(),
+        scene_metronome: None,
         main_devices: Vec::new(),
         tempo_points: project.tempo_map().points().to_vec(),
         meter_points: project.meter_map().points().to_vec(),

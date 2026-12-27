@@ -375,6 +375,7 @@ impl Project {
             master_gain,
             target_gain_db,
             automation_write_style,
+            scene_metronome,
             parameter_reader: _,
             main_devices,
             main_out_device_count,
@@ -390,6 +391,7 @@ impl Project {
             && master_gain.to_bits() == other.master_gain.to_bits()
             && target_gain_db.map(f32::to_bits) == other.target_gain_db.map(f32::to_bits)
             && *automation_write_style == other.automation_write_style
+            && scene_metronome == &other.scene_metronome
             && *loop_region == other.loop_region
             && *tempo_map == other.tempo_map
             && *meter_map == other.meter_map

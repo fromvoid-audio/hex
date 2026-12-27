@@ -145,6 +145,21 @@ impl Editor {
         if self.project.automation_write_style == style {
             return false;
         }
+        self.update_preference(|project| project.automation_write_style = style);
+        true
+    }
+
+    /// Share a finished capture across history without adding an Undo step.
+    /// Call only between staged edits, just like the automation write style.
+    pub fn set_scene_metronome(&mut self, scene: crate::SceneMetronome) -> bool {
+        if self.project.scene_metronome() == Some(&scene) {
+            return false;
+        }
+        self.update_preference(|project| project.scene_metronome = Some(scene.clone()));
+        true
+    }
+
+    fn update_preference(&mut self, apply: impl Fn(&mut Project)) {
         let snapshots = std::iter::once(&mut self.project)
             .chain(self.undo.iter_mut().map(|entry| &mut entry.project))
             .chain(self.redo.iter_mut().map(|entry| &mut entry.project));
@@ -158,12 +173,11 @@ impl Editor {
                 }
                 _ => None,
             };
-            Arc::make_mut(project).automation_write_style = style;
+            apply(Arc::make_mut(project));
             if let Some(start) = import_start {
                 *start = Arc::downgrade(project);
             }
         }
-        true
     }
 
     /// Frozen control-side locations used to stage media before admitting a new track.

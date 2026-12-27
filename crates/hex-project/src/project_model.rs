@@ -53,6 +53,7 @@ pub struct Project {
     /// How a released control ends an automation take. A project preference:
     /// see [`crate::Editor::set_automation_write_style`].
     pub(crate) automation_write_style: crate::AutomationWriteStyle,
+    pub(crate) scene_metronome: Option<crate::SceneMetronome>,
     pub(crate) parameter_reader: crate::track_device_automation::InstalledReader,
     pub(crate) main_devices: CowContent<Vec<Device>>,
     /// Number of trailing devices in `main_devices` assigned to the far-right `out` section.
@@ -108,6 +109,7 @@ impl Project {
             master_gain: 1.0,
             target_gain_db: None,
             automation_write_style: Default::default(),
+            scene_metronome: None,
             parameter_reader: Default::default(),
             main_devices: CowContent::default(),
             main_out_device_count: 0,
@@ -156,6 +158,7 @@ impl Project {
             master_gain,
             target_gain_db,
             automation_write_style,
+            scene_metronome,
             parameter_reader: _,
             main_devices,
             main_out_device_count,
@@ -199,6 +202,7 @@ impl Project {
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
             && automation_write_style == &other.automation_write_style
+            && scene_metronome == &other.scene_metronome
             && tempo_map == &other.tempo_map
             && meter_map == &other.meter_map
             && offline_assets == &other.offline_assets
@@ -417,6 +421,11 @@ impl Project {
     pub fn automation_write_style(&self) -> crate::AutomationWriteStyle {
         self.automation_write_style
     }
+    /// The project's frozen metronome, independent of its original scene.
+    pub fn scene_metronome(&self) -> Option<&crate::SceneMetronome> {
+        self.scene_metronome.as_ref()
+    }
+
     /// Canonical piecewise-constant tempo map. Global tempo edits preserve
     /// musical onsets; each audio clip retains its own source-processing clock.
     pub fn tempo_map(&self) -> &TempoMap {

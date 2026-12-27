@@ -14,6 +14,7 @@ use super::dto::{
     SceneRecallDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
+use super::scene_metronome::SceneMetronomeDto;
 use super::{SliceSeq, invalid};
 use crate::{
     CAPABILITY_MANIFEST_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES, Project, StorageError,
@@ -47,6 +48,10 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         master_gain: project.master_gain(),
         target_gain_db: project.target_gain_db(),
         automation_write_style: AutomationWriteStyleDto::saved(project.automation_write_style()),
+        scene_metronome: project
+            .scene_metronome()
+            .map(SceneMetronomeDto::from_model)
+            .transpose()?,
         loop_region: project.loop_region().map(LoopRegionDto::from),
         tempo_points: SliceSeq(project.tempo_map().points(), TempoPointDto::from),
         meter_points: SliceSeq(project.meter_map().points(), MeterPointDto::from),
@@ -581,6 +586,10 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .map(ReturnTrackDe::into_snapshot)
             .collect::<Result<Vec<_>, _>>()?,
         session: body.session.into_snapshot()?,
+        scene_metronome: body
+            .scene_metronome
+            .map(SceneMetronomeDto::into_model)
+            .transpose()?,
         loop_region: body
             .loop_region
             .map(hex_project::LoopRegion::try_from)

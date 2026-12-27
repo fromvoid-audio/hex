@@ -4997,3 +4997,134 @@ fn schema186_scene_values_round_trip_and_refuse_a_downgrade() {
     capabilities.retain(|capability| capability != "scene_morph");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn metronome_print_round_trips_stereo_timing_and_refuses_bad_data() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let project = Project::new(48_000).unwrap();
+    let mut json: Value = serde_json::from_slice(&encode(&project).unwrap()).unwrap();
+    let original = json.clone();
+    json["version"] = 188.into();
+    let capabilities = json["capabilities"].as_array_mut().unwrap();
+    capabilities.push("scene_metronome".into());
+    capabilities.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    // A one-beat print at 8 kHz, with its own tempo change halfway through.
+    let mut bytes = vec![0; 6_000 * 8];
+    bytes[..4].copy_from_slice(&0.125_f32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&(-0.25_f32).to_le_bytes());
+    bytes[2_000 * 8..2_000 * 8 + 4].copy_from_slice(&0.5_f32.to_le_bytes());
+    json["project"]["scene_metronome"] = serde_json::json!({
+        "name": "backbeat", "selected": true, "sample_rate": 8000,
+        "start_raw": 0, "end_raw": BeatTime::ONE.raw(),
+        "tempo_points": [
+            {"beat_raw": 0, "micro_bpm": 120000000},
+            {"beat_raw": BeatTime::ONE.raw() / 2, "micro_bpm": 60000000}
+        ],
+        "stereo_f32_le": STANDARD.encode(&bytes),
+    });
+    let decode_json = |value: &Value| crate::decode(&serde_json::to_vec(value).unwrap());
+    let restored = decode_json(&json).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&encode(&restored).unwrap()).unwrap(),
+        json
+    );
+    assert_eq!(decode_json(&original).unwrap(), project);
+    let mut older = json.clone();
+    older["version"] = 187.into();
+    older["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "scene_metronome");
+    assert!(decode_json(&older).is_err());
+    let mut missing = json.clone();
+    missing["project"]
+        .as_object_mut()
+        .unwrap()
+        .remove("scene_metronome");
+    assert!(decode_json(&missing).is_err());
+    bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    for (field, invalid) in [
+        ("start_raw", BeatTime::ONE.raw().into()),
+        ("end_raw", (BeatTime::ONE.raw() * 1_000).into()),
+        ("sample_rate", 0.into()),
+        ("tempo_points", serde_json::json!([])),
+        ("name", "".into()),
+        ("stereo_f32_le", "not a recording".into()),
+        (
+            "stereo_f32_le",
+            STANDARD.encode(&bytes[..bytes.len() - 1]).into(),
+        ),
+        ("stereo_f32_le", STANDARD.encode(&bytes).into()),
+        (
+            "stereo_f32_le",
+            STANDARD.encode(vec![0; bytes.len()]).into(),
+        ),
+    ] {
+        let mut malformed = json.clone();
+        malformed["project"]["scene_metronome"][field] = invalid;
+        assert!(decode_json(&malformed).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn metronome_print_upgrades_only_its_own_file_and_tracks_no_history_steps() {
+    use hex_project::{MetronomePrint, SceneMetronome, TrackCommand};
+    use std::sync::Arc;
+    let historical = include_bytes!("../../../tests/fixtures/track-name-origin/schema62.json");
+    let dir = crate::test_temp::TempDir::new("printed-metronome");
+    let old = dir.join("old.hex");
+    std::fs::write(&old, historical).unwrap();
+    let (original, token) = crate::load_with_token(&old).unwrap();
+    assert!(original.scene_metronome().is_none());
+    let mut editor = Editor::new(original, 8).unwrap();
+    editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "spare".into(),
+            }
+            .into(),
+        )
+        .unwrap();
+    assert!(editor.undo());
+    let history = editor.history_descriptions();
+    let revision = editor.history_revision();
+    let map = editor.project().tempo_map().clone();
+    let start = BeatTime::ONE;
+    let end = BeatTime::from_quarters(2).unwrap();
+    let count = MetronomePrint::frame_count(&map, start, end).unwrap();
+    let print = Arc::new(MetronomePrint::new(vec![[0.25, -0.5]; count], map, start, end).unwrap());
+    let scene = SceneMetronome::new("backbeat", Arc::clone(&print), true).unwrap();
+    assert!(editor.set_scene_metronome(scene.clone()));
+    assert!(!editor.set_scene_metronome(scene.clone()));
+    assert_eq!(editor.history_descriptions(), history);
+    assert_eq!(editor.history_revision(), revision);
+    assert!(editor.redo());
+    assert!(Arc::ptr_eq(
+        editor.project().scene_metronome().unwrap().print(),
+        &print
+    ));
+    assert!(editor.undo());
+    assert_eq!(editor.project().scene_metronome(), Some(&scene));
+    assert_eq!(
+        Project::from_snapshot(editor.project().snapshot()).unwrap(),
+        *editor.project()
+    );
+    assert!(token.requires_schema_upgrade_for(editor.project()));
+    assert!(crate::encode_schema22(editor.project()).is_err());
+    let selected = dir.join("selected.hex");
+    crate::save_new(&selected, editor.project()).unwrap();
+    let saved = crate::load(&selected).unwrap();
+    assert_eq!(&saved, editor.project());
+    assert!(editor.set_scene_metronome(scene.with_selected(false)));
+    let alternate = dir.join("alternate.hex");
+    crate::save_new(&alternate, editor.project()).unwrap();
+    assert_eq!(
+        crate::load(&alternate).unwrap().scene_metronome(),
+        Some(&scene.with_selected(false))
+    );
+    assert_eq!(
+        crate::load(&selected).unwrap().scene_metronome(),
+        Some(&scene)
+    );
+    assert_eq!(std::fs::read(old).unwrap(), historical);
+}
