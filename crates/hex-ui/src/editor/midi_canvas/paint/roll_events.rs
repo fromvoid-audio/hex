@@ -126,21 +126,6 @@ pub(super) fn register_roll_events(
             }
             let mut rendered_context = rendered_context;
             rendered_context.revision = current_revision;
-            if view.interaction.time_selection_key_held {
-                view.cancel_all_midi_marquees();
-                view.midi_editor.focus.focus(window);
-                if view.begin_midi_grid_time_selection(
-                    rendered_context.bounds,
-                    f32::from(event.position.x),
-                    event.modifiers.secondary(),
-                    window,
-                    view_cx,
-                ) {
-                    view_cx.stop_propagation();
-                    view_cx.notify();
-                }
-                return;
-            }
             view.cancel_all_midi_marquees();
             view.midi_editor.focus.focus(window);
             let mut hit_cycle = view.midi_editor.hit_cycle;
@@ -194,6 +179,25 @@ pub(super) fn register_roll_events(
                         event_scene.note(id)
                     })
             });
+            if view.interaction.time_selection_key_held
+                || (hit.is_none()
+                    && !view.midi_editor.draw_mode
+                    && event.click_count < 2
+                    && !event.modifiers.secondary())
+            {
+                view.cancel_midi_audition();
+                if view.begin_midi_grid_time_selection(
+                    rendered_context.bounds,
+                    f32::from(event.position.x),
+                    event.modifiers.secondary(),
+                    window,
+                    view_cx,
+                ) {
+                    view_cx.stop_propagation();
+                    view_cx.notify();
+                }
+                return;
+            }
             if view.midi_editor.draw_mode {
                 view.clear_midi_time_selection();
                 if event.click_count != 1 {

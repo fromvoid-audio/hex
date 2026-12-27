@@ -691,7 +691,7 @@ fn velocity_empty_drag_shares_time_range_and_duplicate_destination_after_ack(
     }
 }
 #[gpui::test]
-fn velocity_empty_drag_replaces_selection_with_marquee_hits(cx: &mut TestAppContext) {
+fn velocity_command_drag_replaces_selection_with_marquee_hits(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = setup(cx);
     let ids = editor.update(&mut visual, |view, cx| {
         let ids = view
@@ -712,8 +712,13 @@ fn velocity_empty_drag_replaces_selection_with_marquee_hits(cx: &mut TestAppCont
     visual.run_until_parked();
     let first = lane_at(&mut visual, 0.85, 0.0, 4.0, 2.0);
     let last = lane_at(&mut visual, 1.15, 0.0, 4.0, 54.0);
-    visual.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(last, Some(MouseButton::Left), Modifiers::default());
+    let command = Modifiers {
+        platform: true,
+        control: true,
+        ..Default::default()
+    };
+    visual.simulate_mouse_down(first, MouseButton::Left, command);
+    visual.simulate_mouse_move(last, Some(MouseButton::Left), command);
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(view.midi_editor.velocity.marquee.is_some());
@@ -722,7 +727,7 @@ fn velocity_empty_drag_replaces_selection_with_marquee_hits(cx: &mut TestAppCont
         assert!(view.midi_editor.selection.contains(ids[1]));
         assert!(view.midi_editor.selection.contains(ids[2]));
     });
-    visual.simulate_mouse_up(last, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(last, MouseButton::Left, command);
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(view.midi_editor.velocity.marquee.is_none());
@@ -733,7 +738,7 @@ fn velocity_empty_drag_replaces_selection_with_marquee_hits(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn velocity_shift_marquee_highlights_both_views_and_selects_hidden_pitch_for_group_edit(
+fn velocity_command_shift_marquee_highlights_both_views_and_selects_hidden_pitch_for_group_edit(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, _environment, clip) = setup(cx);
@@ -749,6 +754,8 @@ fn velocity_shift_marquee_highlights_both_views_and_selects_hidden_pitch_for_gro
     let last = lane_at(&mut visual, 1.15, 0.0, 4.0, 54.0);
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Modifiers::default()
     };
     visual.simulate_mouse_down(first, MouseButton::Left, shift);
@@ -890,6 +897,8 @@ fn velocity_range_and_marquee_cancel_on_escape_blur_resize_and_stale_view(cx: &m
             });
             visual.run_until_parked();
             let modifiers = Modifiers {
+                platform: shift,
+                control: shift,
                 shift,
                 ..Modifiers::default()
             };
@@ -998,6 +1007,8 @@ fn velocity_stationary_click_outside_release_and_collapse_keep_capture_bounded(
     });
     for shift in [false, true] {
         let modifiers = Modifiers {
+            platform: shift,
+            control: shift,
             shift,
             ..Modifiers::default()
         };

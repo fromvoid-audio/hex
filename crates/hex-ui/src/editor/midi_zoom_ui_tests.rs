@@ -656,6 +656,8 @@ fn option_wheel_zooms_continuously_independent_of_time_and_respects_held_marquee
         MouseButton::Left,
         Modifiers {
             shift: true,
+            platform: true,
+            control: true,
             ..Default::default()
         },
     );
@@ -664,6 +666,8 @@ fn option_wheel_zooms_continuously_independent_of_time_and_respects_held_marquee
         Some(MouseButton::Left),
         Modifiers {
             shift: true,
+            platform: true,
+            control: true,
             ..Default::default()
         },
     );
