@@ -353,6 +353,8 @@ press `tab` to open the console. each column is a track and each row is a scene.
 
 ## between console and arrangement
 
+press `tab` or click the view switch to find the selected track in the other view. if you've selected several tracks, the last one you focused comes into view.
+
 start dragging a clip or a console scene, press `tab` while you hold it and drop it in the other view. for a scene in the arrangement, hold `shift+option` as you start. you can also right-click a scene in the arrangement and choose **add to console**. hold `command` while you choose it for a linked copy.
 
 ## the mixer strip
