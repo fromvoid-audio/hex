@@ -413,6 +413,8 @@ right-click a clip and choose **preview silence removal…** to cut out the quie
 
 press `command+shift+m` to create a midi clip on the selected track, then click it to open the piano roll in the same clip editor. the inspector on the left shows source and loop settings.
 
+select a note to see its start, pitch, length and velocity. use **−** and **+** to adjust one note or a whole selection. with several notes selected the inspector shows the change per click. drag across time to see the start, end and length of the range. scroll down for clip settings in a narrow inspector.
+
 - drag empty space in the piano roll or velocity lane to select time across both lanes. hold `2` to start over a note or stem.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.
 - double-click to add a note, or press `b` for draw mode.

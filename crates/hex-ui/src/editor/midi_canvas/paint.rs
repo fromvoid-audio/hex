@@ -209,7 +209,6 @@ impl EditorView {
         } else {
             None
         };
-        let group_selected = self.midi_editor.selection.len() > 1;
         let selected_ids = self
             .velocity_marquee_highlight()
             .unwrap_or_else(|| self.midi_editor.selection.shared_ids());
@@ -242,21 +241,22 @@ impl EditorView {
                 )
             })
         });
-        let status = if let Some((first, last)) = self.midi_time_selection_bounds() {
-            format!("time {}–{}b", beat_label(first), beat_label(last))
+        let scope = if let Some((first, last)) = self.midi_time_selection_bounds() {
+            chrome::Scope::Time { first, last }
         } else if self.midi_editor.selection.len() > 1 {
-            format!("{} notes", self.midi_editor.selection.len())
+            chrome::Scope::Notes(self.midi_editor.selection.len())
+        } else if let Some((id, (pitch, start, length, velocity))) =
+            selected.zip(selected_note_data)
+        {
+            chrome::Scope::Note {
+                id,
+                pitch,
+                start,
+                length,
+                velocity,
+            }
         } else {
-            selected_note_data.map_or_else(
-                || format!("{} beats", beat_label(beat_span.raw())),
-                |(pitch, start, duration, velocity)| {
-                    format!(
-                        "pitch {pitch} · start {}b · length {}b · velocity {velocity}",
-                        beat_label(start),
-                        beat_label(duration)
-                    )
-                },
-            )
+            chrome::Scope::Clip
         };
 
         let canvas_scene = std::sync::Arc::clone(&scene);
@@ -460,20 +460,15 @@ impl EditorView {
             revision,
             generation,
         };
-        let source_column =
-            self.midi_source_column(target, source_values, arrangement.is_some(), cx);
-        let toolbar = self.midi_editor_toolbar(
-            chrome::MidiToolbarState {
-                arrangement: arrangement.is_some(),
-                target,
-                selection_epoch,
-                grid,
-                selected,
-                group_selected,
-                status,
-            },
+        let source_column = self.midi_inspector_body(
+            target,
+            source_values,
+            arrangement.is_some(),
+            scope,
+            width,
             cx,
         );
+        let toolbar = self.midi_editor_toolbar(clip_id, arrangement.is_some(), grid, cx);
 
         let roll_area = div()
             .flex_1()
