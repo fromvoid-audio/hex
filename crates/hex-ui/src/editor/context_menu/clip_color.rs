@@ -99,7 +99,7 @@ impl EditorView {
                     choice: ClipColorChoice::UseTrack(draft),
                     ..
                 } = &mut item.action
-                && &draft.picker == picker
+                && draft.picker == picker
             {
                 let rgb = event.color;
                 draft.chosen = Some(ClipFlavor::Rgb([rgb.red, rgb.green, rgb.blue]));
