@@ -1663,7 +1663,7 @@ impl crate::TestAppContext {
     pub fn verify_window_buffer_updates() -> anyhow::Result<()> {
         use crate::{ContentMask, Hsla, PathBuilder, PathStyle, Primitive, StrokeOptions};
         use crate::{hsla, point, px, size};
-        use objc::{class, msg_send, rc::StrongPtr, runtime::Object, sel, sel_impl};
+        use objc::{class, msg_send, rc::StrongPtr, sel, sel_impl};
 
         const WIDTH: f32 = 1600.0;
         const HEIGHT: f32 = 1000.0;
@@ -1750,7 +1750,7 @@ impl crate::TestAppContext {
                     size(WIDTH, HEIGHT),
                     false,
                 );
-                (view as StrongPtr, renderer)
+                (view, renderer)
             }
         };
         let (_view, mut partial) = renderer();
