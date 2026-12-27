@@ -4,7 +4,7 @@ use gpui::Window;
 use hex_session::service::Request;
 
 enum LoopTarget {
-    Clip(hex_project::LoopStep),
+    Clips(Vec<hex_project::LoopStep>),
     Time {
         range: hex_project::TimeRange,
         result: Option<hex_project::ClipId>,
@@ -74,10 +74,10 @@ impl EditorView {
                             range.as_ref() == Some(original)
                                 || (range.is_none() && result.is_some_and(|id| ids == [id]))
                         }
-                        LoopTarget::Clip(
-                            hex_project::LoopStep::Audio { clip, .. }
-                            | hex_project::LoopStep::Midi { clip, .. },
-                        ) => range.is_none() && ids == [*clip],
+                        LoopTarget::Clips(steps) => {
+                            range.is_none()
+                                && steps.iter().map(|step| step.clip()).eq(ids.iter().copied())
+                        }
                     }
             });
         if let Some(mut run) = held {
@@ -99,16 +99,16 @@ impl EditorView {
                 result: None,
             }
         } else {
-            let [clip] = ids.as_slice() else {
-                if !ids.is_empty() {
-                    self.error = Some("select one clip or a time range to loop".into());
-                }
-                return !ids.is_empty();
-            };
-            let Some(step) = state.project.loop_step(*clip) else {
+            if ids.is_empty() {
                 return false;
-            };
-            LoopTarget::Clip(step)
+            }
+            match state.project.loop_steps(&ids) {
+                Ok(steps) => LoopTarget::Clips(steps),
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                    return true;
+                }
+            }
         };
         self.submit_loop_step(
             LoopRun {
@@ -139,13 +139,25 @@ impl EditorView {
                     mode: hex_project::TimeRangeGrouping::LoopDuplicate { extend },
                 }
             }
-            LoopTarget::Clip(step) => match state.project.duplicate_as_loop(*step) {
-                Ok(command) => Request::Edit(command),
-                Err(error) => {
-                    self.error = Some(error.to_string().into());
-                    return;
+            LoopTarget::Clips(steps) => {
+                if let [step] = steps.as_slice() {
+                    match state.project.duplicate_as_loop(*step) {
+                        Ok(command) => Request::Edit(command),
+                        Err(error) => {
+                            self.error = Some(error.to_string().into());
+                            return;
+                        }
+                    }
+                } else {
+                    Request::Edit(
+                        hex_project::ClipCommand::EditClips {
+                            clips: steps.iter().map(|step| step.clip()).collect(),
+                            edit: hex_project::ClipEdit::LoopDuplicate(steps.clone()),
+                        }
+                        .into(),
+                    )
                 }
-            },
+            }
         };
         if self.enqueue(request) {
             run.pending = true;
