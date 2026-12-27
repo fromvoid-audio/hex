@@ -148,8 +148,11 @@ impl EditorView {
             // scrolled column can be clipped at either side of the viewport.
             let left = index as f32 * column_width;
             let min_scroll = left - (viewport_width - column_width).max(0.0);
-            let scroll = self.console_scroll_px().clamp(min_scroll, left);
-            self.set_console_scroll_px(scroll, cx);
+            let current = self.console_scroll_px();
+            let scroll = current.clamp(min_scroll, left);
+            if scroll != current {
+                self.set_console_scroll_px(scroll, cx);
+            }
         }
         self.clamp_console_horizontal_scroll();
         let scroll_sub_px = self.session_grid.scroll_sub_px;
