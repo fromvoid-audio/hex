@@ -79,6 +79,7 @@ pub mod transient_shaper;
 pub mod tuning_audition;
 pub mod utility;
 pub mod utility_filters;
+pub mod wave_bank;
 pub mod wavetable;
 
 // Private mathematical precursor; no native registration or production API.
