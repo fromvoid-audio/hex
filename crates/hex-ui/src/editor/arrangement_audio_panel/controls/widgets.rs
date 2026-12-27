@@ -320,7 +320,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
                 }),
         );
     }
-    row.child(caption.w(px(34.)))
+    row.child(caption.min_w(px(34.)))
         .child(div().flex_1().min_w_0().child(binding.entity.clone()))
 }
 pub(in crate::editor::arrangement_audio_panel) fn toggle(

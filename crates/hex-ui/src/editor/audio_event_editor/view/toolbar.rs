@@ -11,18 +11,6 @@ fn event_edit_tools(
     cx: &mut Context<EditorView>,
 ) -> gpui::Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
-    let step = |label, tooltip, id: &'static str, delta: i32| {
-        waveform::button(active_theme, label, tooltip, (id, 0))
-            .rounded(px(2.))
-            .w(px(20.))
-            .debug_selector(move || id.into())
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.audio_detail.focus.focus(window);
-                let amount = &mut view.audio_detail.random_gain_millidb;
-                *amount = (*amount + delta).clamp(0, random_gain::MAX_AMOUNT);
-                cx.notify();
-            }))
-    };
     let retained = view
         .audio_detail
         .event
@@ -191,46 +179,70 @@ fn event_edit_tools(
                 cx.notify();
             })),
         )
-        .child(clip_chrome::divider(active_theme))
-        .child(
-            waveform::button(
-                active_theme,
-                "random gain",
-                "vary each selected event by up to the displayed amount · one undo",
-                ("audio-event-random-gain", 0),
+}
+
+impl EditorView {
+    pub(in crate::editor) fn event_gain_controls(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let step = |label, tooltip, id: &'static str, delta: i32| {
+            waveform::button(active_theme, label, tooltip, (id, 0))
+                .rounded(px(2.))
+                .w(px(20.))
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.audio_detail.focus.focus(window);
+                    let amount = &mut view.audio_detail.random_gain_millidb;
+                    *amount = (*amount + delta).clamp(0, random_gain::MAX_AMOUNT);
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(2.))
+            .h(px(22.))
+            .child(
+                waveform::button(
+                    active_theme,
+                    "random gain",
+                    "vary each selected event by up to the displayed amount · one undo",
+                    ("audio-event-random-gain", 0),
+                )
+                .rounded(px(2.))
+                .w(px(84.))
+                .debug_selector(|| "audio-event-random-gain".into())
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.audio_detail.focus.focus(window);
+                    view.randomize_event_gain();
+                    cx.notify();
+                })),
             )
-            .rounded(px(2.))
-            .w(px(86.))
-            .debug_selector(|| "audio-event-random-gain".into())
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.audio_detail.focus.focus(window);
-                view.randomize_event_gain();
-                cx.notify();
-            })),
-        )
-        .child(step(
-            "−",
-            "decrease random gain range · minimum 0 db",
-            "audio-event-random-less",
-            -500,
-        ))
-        .child(
-            div()
-                .w(px(62.))
-                .text_center()
-                .text_xs()
-                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
-                .child(theme::text(format!(
-                    "±{:.1} db",
-                    f64::from(view.audio_detail.random_gain_millidb) / 1000.
-                ))),
-        )
-        .child(step(
-            "+",
-            "increase random gain range · maximum 24 db",
-            "audio-event-random-more",
-            500,
-        ))
+            .child(step(
+                "−",
+                "decrease random gain range · minimum 0 db",
+                "audio-event-random-less",
+                -500,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_center()
+                    .text_xs()
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+                    .child(theme::text(format!(
+                        "±{:.1} db",
+                        f64::from(self.audio_detail.random_gain_millidb) / 1000.
+                    ))),
+            )
+            .child(step(
+                "+",
+                "increase random gain range · maximum 24 db",
+                "audio-event-random-more",
+                500,
+            ))
+    }
 }
 
 pub(super) fn event_controls(
@@ -249,7 +261,7 @@ pub(super) fn event_controls(
         .flex_1()
         // Below this width let the outer toolbar scroll instead of
         // squeezing the editing group behind the navigation buttons.
-        .min_w(px(480.))
+        .min_w(px(398.))
         .flex()
         .items_center()
         .gap(px(2.0))
