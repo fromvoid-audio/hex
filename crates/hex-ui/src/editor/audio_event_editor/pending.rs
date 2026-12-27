@@ -309,7 +309,11 @@ impl EditorView {
                             })
                             .map(PlacementSelection::Range);
                     }
-                    if let AudioEventEdit::GroupRange { start, .. } = p.operation {
+                    if let AudioEventEdit::GroupRange { start, .. }
+                    | AudioEventEdit::Transform(AudioEventTransform::LoopRange {
+                        start, ..
+                    }) = p.operation
+                    {
                         let target_start = p
                             .placement
                             .as_ref()

@@ -195,7 +195,7 @@ fn promote_musical(
     Ok(())
 }
 
-fn promote_sources(
+pub(super) fn promote_sources(
     project: &Project,
     original: &Clip,
     edit: &mut AudioClipEdit,

@@ -370,7 +370,9 @@ select an audio clip to open its editor. **events** shows the pieces inside the 
 - the loop brace sets the repeating part, and the play start marker sets the first sound you hear.
 - the inspector on the left shows the clip's length, source range, pitch and warp settings.
 - split a clip with `e` in the editor to make separate events. each has its own gain, fades and pitch.
-- drag a header edge to trim an event, and drag the header to move it.
+- drag a header edge to trim an event, hold `option` to loop it or hold `shift` to stretch it. drag the header to move it.
+- hold `command+option` and drag to slide the sound inside the selected events while their edges stay put.
+- `shift+d` adds a cycle to each selected event. with time selected, it repeats that section, including gaps. the outer clip keeps its position and length.
 - `/` mutes an event or the selected time.
 - **random gain** varies the level of the selected events, by up to the amount you set.
 - **normalize** in the context menu raises the clip or event to full level. the file stays unchanged.
@@ -1704,6 +1706,7 @@ copy, cut, paste and delete work on the selected events only. paste a set of eve
 | insert copied events | `command+shift+v` |
 | duplicate selected events with their spacing, or duplicate the selected time | `d` or `command+d` |
 | repeat copied material inside each selected event or throughout the selected time | `command+y` |
+| extend each selected event or selected time as a loop | `shift+d` |
 | delete | `x`, `backspace` or `delete` |
 | mute an event or selected time | `/` |
 | add fades to the selected event | `option+f` |

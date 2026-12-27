@@ -5064,14 +5064,14 @@ fn r_reverses_the_focused_event_objects_with_one_history_step_and_recall(cx: &mu
         let preview = view.placement_preview(&operation).unwrap();
         let events = preview.clip().audio_events();
         let first = preview
-            .reversed_waveform(events.events[0])
+            .transformed_waveform(events.events[0])
             .expect("reversed waveform while the edit is pending");
         assert!(first.waveform.peaks_for_frames(0, 1).unwrap()[0].min < 0.);
         assert!(first.waveform.peaks_for_frames(23_999, 24_000).unwrap()[0].max > 0.);
-        assert!(preview.reversed_waveform(events.events[1]).is_none());
+        assert!(preview.transformed_waveform(events.events[1]).is_none());
         assert_eq!(
             preview
-                .reversed_waveform(events.events[2])
+                .transformed_waveform(events.events[2])
                 .unwrap()
                 .frame_start,
             48_000
@@ -5267,4 +5267,207 @@ fn command_y_restarts_at_each_event_and_shortens_the_last_read(cx: &mut TestAppC
             ]
         );
     });
+}
+
+#[gpui::test]
+fn shift_d_loops_separated_events_by_their_own_periods_and_refuses_a_collision(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [12_000, 48_000, 56_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.select_events([1, 3])
+    });
+    let current = |v: &VisualTestContext| {
+        editor.read_with(v, |view, _| {
+            let clip = view.state.as_ref().unwrap().project.clip(clip).unwrap();
+            assert_eq!(clip.duration(), 96_000);
+            clip.audio_events()
+        })
+    };
+    let initial = current(&visual);
+    for step in 1..=3 {
+        visual.simulate_keystrokes("shift-d");
+        pump(&editor, &mut visual);
+        let events = current(&visual);
+        let lengths: Vec<_> = events
+            .events
+            .iter()
+            .filter(|e| e.id == 1 || e.id == 3)
+            .map(|e| (e.start, e.length()))
+            .collect();
+        assert_eq!(
+            lengths,
+            [(0, 12_000 * (step + 1)), (48_000, 8_000 * (step + 1))]
+        );
+        editor.read_with(&visual, |v, _| {
+            assert!(v.audio_detail.event.contains_event(1));
+            assert!(v.audio_detail.event.contains_event(3));
+        });
+        if step == 1 {
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            assert_eq!(current(&visual), initial);
+            visual.simulate_keystrokes("cmd-shift-z");
+            pump(&editor, &mut visual);
+            assert_eq!(current(&visual), events);
+            editor.update(&mut visual, |v, _| {
+                v.audio_detail.event.select_events([1, 3])
+            });
+        }
+    }
+    let before = current(&visual);
+    visual.simulate_keystrokes("shift-d");
+    visual.run_until_parked();
+    assert_eq!(current(&visual), before);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.audio_detail.event.pending.is_none());
+        assert!(v.error.is_some());
+    });
+}
+
+#[gpui::test]
+fn shift_d_loops_only_the_explicit_time_and_preserves_its_gap(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Delete {
+            start: 12_000,
+            end: 24_000,
+        },
+    );
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.range = Some((6_000, 30_000))
+    });
+    visual.simulate_keystrokes("shift-d");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let clip = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        assert_eq!(clip.duration(), 96_000);
+        let events = clip.audio_events();
+        let grouped = events
+            .events
+            .iter()
+            .find(|e| e.start == 6_000 && e.end == 54_000)
+            .expect("loop covering the two cycles");
+        assert_eq!(v.audio_detail.event.selected, Some(grouped.id));
+        assert!(
+            events
+                .retained_source(grouped.source)
+                .unwrap()
+                .clip
+                .repeats()
+        );
+    });
+}
+
+#[gpui::test]
+fn modified_event_gestures_hold_cancel_and_commit_the_same_read(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [24_000, 48_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.grid = SnapGrid::Off
+    });
+    let b = visual.debug_bounds("audio-events-waveform").unwrap();
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+    for (mode, mods) in [
+        (
+            "cancel",
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        ),
+        (
+            "loop",
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        ),
+        (
+            "stretch",
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        ),
+        (
+            "slip",
+            Modifiers {
+                alt: true,
+                platform: true,
+                control: true,
+                ..Modifiers::default()
+            },
+        ),
+    ] {
+        let down = if mode == "slip" {
+            point(b.left() + b.size.width * 0.375, b.bottom() - px(12.))
+        } else {
+            point(b.left() + b.size.width * 0.5 - px(1.), b.top() + px(26.))
+        };
+        let up = point(down.x + b.size.width * 0.125, down.y);
+        visual.simulate_mouse_down(down, MouseButton::Left, mods);
+        visual.simulate_mouse_move(up, MouseButton::Left, mods);
+        visual.run_until_parked();
+        let held = editor.read_with(&visual, |v, _| {
+            let g = v.audio_detail.event.gesture.as_ref().unwrap();
+            let candidate = g
+                .placement
+                .as_ref()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "missing {mode} preview, error {:?}, operation {:?}",
+                        v.error, g.operation
+                    )
+                })
+                .clip();
+            let events = candidate.audio_events();
+            let event = events.events.iter().find(|e| e.id == 2).unwrap();
+            assert_eq!(event.start, 24_000);
+            if mode == "slip" {
+                assert_eq!(event.end, 48_000);
+                assert_ne!(candidate, before.clip(clip).unwrap());
+            } else {
+                assert!(event.end > 59_000 && event.end < 61_000);
+                let read = &events.retained_source(event.source).unwrap().clip;
+                if mode == "stretch" {
+                    assert!(read.audio_event_root().domain.warp_enabled);
+                } else {
+                    assert!(read.repeats());
+                }
+            }
+            candidate.clone()
+        });
+        let wave = visual
+            .debug_bounds("audio-event-waveform-2")
+            .unwrap_or_else(|| panic!("missing waveform for {mode}"));
+        if mode == "cancel" {
+            visual.simulate_keystrokes("escape");
+        }
+        visual.simulate_mouse_up(up, MouseButton::Left, mods);
+        visual.simulate_modifiers_change(Modifiers::default());
+        if mode != "cancel" {
+            assert_eq!(visual.debug_bounds("audio-event-waveform-2"), Some(wave));
+            pump(&editor, &mut visual);
+            assert_eq!(visual.debug_bounds("audio-event-waveform-2"), Some(wave));
+            editor.read_with(&visual, |v, _| {
+                assert_eq!(v.state.as_ref().unwrap().project.clip(clip), Some(&held))
+            });
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+        }
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project, before)
+        });
+    }
 }

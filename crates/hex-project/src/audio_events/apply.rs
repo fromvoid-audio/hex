@@ -88,6 +88,11 @@ pub(crate) fn apply(
         *project.clip_mut(clip)? = candidate;
         return Ok(());
     }
+    if let AudioEventEdit::Transform(transform) = &operation {
+        let candidate = super::prepare_transform(project, original, transform)?;
+        *project.clip_mut(clip)? = candidate;
+        return Ok(());
+    }
     if let AudioEventEdit::GroupRange { start, end } = operation {
         let candidate = crate::audio_event_group::prepare(project, clip, start, end)?;
         *project.clip_mut(clip)? = candidate;

@@ -169,6 +169,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("secondary-d", DuplicateAliasClip, Some("hex_editor && !hex_midi")),
         KeyBinding::new("secondary-d", DuplicateClip, Some("hex_audio_events")),
         KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing && !hex_text_input")),
+        KeyBinding::new("shift-d", DuplicateTracksWithoutClips, Some("hex_audio_events && !hex_text_editing && !hex_text_input && !hex_numeric_control")),
         KeyBinding::new("shift-d", DuplicateTracksWithoutClips, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("i", AddLocator, Some(ARRANGEMENT_EDIT_KEY_CONTEXT)),

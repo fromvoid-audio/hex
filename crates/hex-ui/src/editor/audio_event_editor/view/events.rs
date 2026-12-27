@@ -291,7 +291,7 @@ pub(super) fn add_event_elements(
             .filter(|p| p.owner == owner)
             .and_then(|p| p.waveform.as_ref())
             .filter(|p| event.start >= p.start && event.end <= p.end)
-            .or_else(|| frame.placement?.reversed_waveform(*event))
+            .or_else(|| frame.placement?.transformed_waveform(*event))
         {
             element = element.child(wave(
                 waveform::waveform_source_segment_gain_view_cached(

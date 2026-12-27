@@ -61,6 +61,9 @@ impl Project {
     ) -> Result<AudioEventPlacementPreview, Invalid> {
         let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
         let candidate = match *operation {
+            AudioEventEdit::Transform(ref transform) => {
+                crate::audio_events::prepare_transform(self, original, transform)?
+            }
             AudioEventEdit::Reverse { .. } | AudioEventEdit::ReverseRange { .. } => {
                 crate::audio_events::prepare_reverse(self, original, operation)?
             }
@@ -87,14 +90,16 @@ impl Project {
             if matches!(
                 operation,
                 AudioEventEdit::GroupRange { .. }
+                    | AudioEventEdit::Transform(_)
                     | AudioEventEdit::Reverse { .. }
                     | AudioEventEdit::ReverseRange { .. }
             ) {
                 let after = candidate.audio_events();
                 for target in &after.events {
-                    // A reversed read may keep the same source ID and even the same
+                    // A transformed read may keep the same source ID and even the same
                     // offset. Its old forward peaks cannot represent the new read.
                     if match operation {
+                        AudioEventEdit::Transform(transform) => transform.targets(*target),
                         AudioEventEdit::Reverse { events } => events.contains(&target.id),
                         AudioEventEdit::ReverseRange { start, end } => {
                             target.start < *end && *start < target.end

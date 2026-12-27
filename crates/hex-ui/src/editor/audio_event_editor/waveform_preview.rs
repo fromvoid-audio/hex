@@ -30,14 +30,91 @@ pub(super) struct Preview {
     pub(super) start: u64,
     pub(super) end: u64,
 }
-/// Freeze the selected peak ranges at key-down. A single time selection
-/// reflects across its whole span, while objects keep separate axes.
-pub(super) fn reversed(
+/// Keep a bounded snapshot of the transformed reads for the drag and
+/// pending receipt. Untouched events still use the placement source map.
+pub(super) fn transformed(
     clip: ClipId,
     root: &AudioClipEdit,
     state: &ViewState,
     operation: &AudioEventEdit,
+    candidate: &hex_project::Clip,
 ) -> Vec<Preview> {
+    if let AudioEventEdit::Transform(transform) = operation {
+        let events = candidate.audio_events();
+        let targeted = |e: &&AudioEvent| transform.targets(**e);
+        let limit = MAX_BINS / events.events.iter().filter(targeted).count().max(1);
+        let mut budget = waveform_frame::RANGE_BUDGET;
+        return events
+            .events
+            .iter()
+            .filter(targeted)
+            .filter_map(|&event| {
+                let frames = usize::try_from(event.length()).ok()?;
+                let count = frames.min(limit);
+                let waveform = if matches!(transform, AudioEventTransform::Stretch { .. }) {
+                    // Time stretching preserves the read window. Scale its accepted
+                    // peak geometry until the worker publishes the processed samples.
+                    let source = state
+                        .project
+                        .clip(clip)?
+                        .editable_audio_events_view()
+                        .ok()?;
+                    let item = source.events.iter().find(|e| e.id == event.id)?;
+                    let held = Source::capture_bins(
+                        clip,
+                        root,
+                        state,
+                        item.start,
+                        item.end,
+                        count,
+                        Capture::Forward,
+                    )?;
+                    CachedWaveform::from_preview_peaks(
+                        held.waveform.source_frames(),
+                        frames,
+                        held.waveform.bins().to_vec(),
+                    )
+                    .ok()?
+                } else {
+                    let child = &events.retained_source(event.source)?.clip;
+                    let asset = state.waveforms.get(&child.asset())?;
+                    let projection = waveform_frame::Projection::new(
+                        &state.project,
+                        child,
+                        asset,
+                        None,
+                        None,
+                        Some(event.gain),
+                    )?;
+                    let query = projection.query()?;
+                    let read = waveform_frame::Read::Arrangement(&query);
+                    let base = child.start().checked_add(event.source_start)?;
+                    let boundary = bin_boundaries(event.length(), count);
+                    let mut bins = Vec::with_capacity(count);
+                    for i in 0..count {
+                        let range =
+                            base.checked_add(boundary(i))?..base.checked_add(boundary(i + 1))?;
+                        bins.push(waveform_frame::coarse(
+                            &read,
+                            asset,
+                            projection.source_window_start(),
+                            None,
+                            range,
+                            32,
+                            &mut budget,
+                        )?);
+                    }
+                    CachedWaveform::from_peaks(frames, bins).ok()?
+                };
+                Some(Preview {
+                    waveform: Arc::new(waveform),
+                    frame_start: event.start,
+                    start: event.start,
+                    end: event.end,
+                })
+            })
+            .collect();
+    }
     let ranges = match operation {
         AudioEventEdit::ReverseRange { start, end } => vec![(*start, *end)],
         AudioEventEdit::Reverse { events: ids } => {
@@ -65,7 +142,8 @@ pub(super) fn reversed(
     ranges
         .into_iter()
         .filter_map(|(start, end)| {
-            let source = Source::capture_bins(clip, root, state, start, end, limit, true)?;
+            let source =
+                Source::capture_bins(clip, root, state, start, end, limit, Capture::Reverse)?;
             let first = source.frame_origin;
             let last = first.checked_add(source.waveform.source_frames() as u64)?;
             Some(Preview {
@@ -78,6 +156,12 @@ pub(super) fn reversed(
         .collect()
 }
 
+enum Capture {
+    Clipboard,
+    Forward,
+    Reverse,
+}
+
 impl Source {
     pub(super) fn capture(
         clip: ClipId,
@@ -86,7 +170,7 @@ impl Source {
         first: u64,
         end: u64,
     ) -> Option<Self> {
-        Self::capture_bins(clip, root, state, first, end, MAX_BINS, false)
+        Self::capture_bins(clip, root, state, first, end, MAX_BINS, Capture::Clipboard)
     }
     fn capture_bins(
         clip: ClipId,
@@ -95,7 +179,7 @@ impl Source {
         first: u64,
         end: u64,
         limit: usize,
-        reverse: bool,
+        capture: Capture,
     ) -> Option<Self> {
         let tempo = state.project.tempo_map();
         let frame_origin = root.root_frame_at(first, tempo).ok()?;
@@ -112,9 +196,9 @@ impl Source {
         let prepared = state.audio_clip_waveforms.get(&clip);
         let original = state.waveforms.get(&clip_data.asset());
         // An ordinary split often has only asset peaks. Resolve the event's
-        // actual read window before sampling those peaks in reverse order.
+        // actual read window before transforming those peaks.
         let projection = if prepared.is_none() && clip_data.audio_edit().is_some() {
-            if !reverse {
+            if matches!(capture, Capture::Clipboard) {
                 return None;
             }
             Some(waveform_frame::Projection::new(
@@ -142,7 +226,7 @@ impl Source {
         let boundary = bin_boundaries(frames, count);
         let mut bins = Vec::with_capacity(count);
         for i in 0..count {
-            let (start, end) = if reverse {
+            let (start, end) = if matches!(capture, Capture::Reverse) {
                 (frames - boundary(i + 1), frames - boundary(i))
             } else {
                 (boundary(i), boundary(i + 1))

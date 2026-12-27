@@ -503,3 +503,133 @@ fn reverse_objects_and_time_keep_trimmed_reads_and_gaps_distinct() {
         .unwrap();
     assert_eq!(render(&editor, 100, 5), range);
 }
+
+#[test]
+fn transformed_event_reads_loop_and_slip_with_exact_playback_across_blocks() {
+    use hex_project::AudioEventTransform as Transform;
+    let (mut editor, clip) = imported();
+    let original = render(&editor, 100, 100);
+    let command =
+        |operation| Command::from(hex_project::ClipCommand::EditAudioEvents { clip, operation });
+    for at in [20, 30, 60, 70] {
+        editor
+            .execute(command(AudioEventEdit::Split { at }))
+            .unwrap();
+    }
+    let before = editor.project().clone();
+    for (transform, range, source, period) in [
+        (
+            Transform::Loop {
+                event: 2,
+                start: 20,
+                end: 46,
+            },
+            20..46,
+            20,
+            10,
+        ),
+        (
+            Transform::Loop {
+                event: 2,
+                start: 5,
+                end: 30,
+            },
+            5..30,
+            25,
+            10,
+        ),
+        (
+            Transform::Slide {
+                events: vec![2],
+                ticks: -5,
+            },
+            20..30,
+            15,
+            10,
+        ),
+        (
+            Transform::Slide {
+                events: vec![2],
+                ticks: 7,
+            },
+            20..30,
+            27,
+            10,
+        ),
+    ] {
+        let sliding = matches!(transform, Transform::Slide { .. });
+        let operation = AudioEventEdit::Transform(transform);
+        let held = editor
+            .project()
+            .preview_audio_event_edit(clip, &operation)
+            .unwrap();
+        editor.execute(command(operation)).unwrap();
+        assert_eq!(editor.project().clip(clip), Some(held.clip()));
+        let mut expected = original.clone();
+        for n in range.clone() {
+            expected[n] = if sliding {
+                original[source as usize + n - range.start]
+            } else {
+                original
+                    [20 + (source - 20i32 + (n - range.start) as i32).rem_euclid(period) as usize]
+            };
+        }
+        for block in [1, 7, 64, 100] {
+            assert_eq!(render(&editor, 100, block), expected, "block {block}");
+        }
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
+    }
+    let repeat = || {
+        command(AudioEventEdit::Transform(Transform::LoopSelection {
+            events: vec![2, 4],
+        }))
+    };
+    for _ in 0..2 {
+        editor.execute(repeat()).unwrap();
+    }
+    let mut expected = original.clone();
+    for start in [20, 60] {
+        for n in start..start + 30 {
+            expected[n] = original[start + (n - start) % 10];
+        }
+    }
+    for block in [1, 7, 64, 100] {
+        assert_eq!(render(&editor, 100, block), expected);
+    }
+}
+
+#[test]
+fn loop_event_time_repeats_silence_and_a_whole_event_can_extend_past_the_parent() {
+    use hex_project::AudioEventTransform as Transform;
+    let (mut editor, clip) = imported();
+    let original = render(&editor, 100, 100);
+    let command =
+        |operation| Command::from(hex_project::ClipCommand::EditAudioEvents { clip, operation });
+    editor
+        .execute(command(AudioEventEdit::Transform(
+            Transform::LoopSelection { events: vec![1] },
+        )))
+        .unwrap();
+    let parent = editor.project().clip(clip).unwrap();
+    assert_eq!((parent.start(), parent.duration()), (0, 100));
+    assert_eq!(parent.audio_events().events[0].end, 200);
+    let extended = render(&editor, 200, 7);
+    assert_eq!(extended[..100], original);
+    assert!(extended[100..].iter().all(|sample| *sample == [0.; 2]));
+    assert!(editor.undo());
+    editor
+        .execute(command(AudioEventEdit::Delete { start: 15, end: 20 }))
+        .unwrap();
+    let mut expected = render(&editor, 100, 7);
+    editor
+        .execute(command(AudioEventEdit::Transform(Transform::LoopRange {
+            start: 10,
+            end: 25,
+        })))
+        .unwrap();
+    expected.copy_within(10..25, 25);
+    for block in [1, 7, 64, 100] {
+        assert_eq!(render(&editor, 100, block), expected);
+    }
+}

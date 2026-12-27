@@ -4,6 +4,30 @@
 use super::*;
 
 impl EditorView {
+    pub(super) fn loop_selected_events(&mut self) {
+        let detail = &self.audio_detail.event;
+        if self.recording.computer_keyboard.enabled
+            || detail.source_view
+            || detail.pending.is_some()
+            || detail.gesture.is_some()
+            || detail.retained_selection.is_some()
+            || !detail.retained_ancestors.is_empty()
+            || !self.event_context_current()
+        {
+            return;
+        }
+        let transform = if let Some((start, end)) = detail.range.filter(|(a, b)| a < b) {
+            AudioEventTransform::LoopRange { start, end }
+        } else if detail.selected.is_some() {
+            AudioEventTransform::LoopSelection {
+                events: detail.selected_ids().collect(),
+            }
+        } else {
+            return;
+        };
+        self.event_commit(AudioEventEdit::Transform(transform));
+    }
+
     pub(in crate::editor) fn reverse_selected_events(&mut self) -> bool {
         let detail = &self.audio_detail.event;
         if !self.audio_detail.clip_view_open
