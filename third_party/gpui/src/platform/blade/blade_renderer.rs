@@ -1,12 +1,14 @@
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 
+#[cfg(target_os = "macos")]
+use super::window_buffers::WindowBuffers;
 use super::{BladeAtlas, BladeContext};
 use crate::{
     ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, DrawStats, GpuSpecs,
     MonochromeSprite, PackedPaths, Path, PathPass, PixelArea, Point, PolychromeSprite,
     PrefixPicture, PrefixPictureCache, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
-    UnchangedContentId, Underline, path_copy_bounds,
+    UnchangedContentId, UnchangedPrefix, Underline, path_copy_bounds,
 };
 use blade_graphics as gpu;
 use blade_util::{BufferBelt, BufferBeltDescriptor};
@@ -370,6 +372,9 @@ pub struct BladeRenderer {
     /// Retainable content of the latest frame.
     latest_content: Option<UnchangedContentId>,
     picture: Option<RetainedPicture>,
+    /// Used for opaque windows. The surface shows frames without it.
+    #[cfg(target_os = "macos")]
+    window_buffers: Option<WindowBuffers>,
     rendering_parameters: RenderingParameters,
 }
 
@@ -448,6 +453,8 @@ impl BladeRenderer {
             stats: DrawStats::default(),
             latest_content: None,
             picture: None,
+            #[cfg(target_os = "macos")]
+            window_buffers: None,
             rendering_parameters,
         })
     }
@@ -516,6 +523,8 @@ impl BladeRenderer {
         if transparent != self.surface_config.transparent {
             self.wait_for_gpu();
             self.discard_picture();
+            #[cfg(target_os = "macos")]
+            self.discard_window_buffers();
             self.surface_config.transparent = transparent;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
@@ -628,6 +637,8 @@ impl BladeRenderer {
     pub fn destroy(&mut self) {
         self.wait_for_gpu();
         self.discard_picture();
+        #[cfg(target_os = "macos")]
+        self.discard_window_buffers();
         self.atlas.destroy();
         self.gpu.destroy_sampler(self.atlas_sampler);
         self.instance_belt.destroy(&self.gpu);
@@ -649,6 +660,10 @@ impl BladeRenderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) {
+        #[cfg(target_os = "macos")]
+        if self.draw_changes(scene) {
+            return;
+        }
         self.command_encoder.start();
         self.atlas.before_frame(&mut self.command_encoder, scene);
 
@@ -668,6 +683,75 @@ impl BladeRenderer {
         self.wait_for_gpu();
         self.atlas.after_frame(&sync_point);
         self.last_sync_point = Some(sync_point);
+    }
+
+    /// Updates one of the window's own buffers and shows it. Only the areas that
+    /// changed since that buffer was last shown are drawn. Returns whether the
+    /// frame is shown.
+    #[cfg(target_os = "macos")]
+    fn draw_changes(&mut self, scene: &Scene) -> bool {
+        let gpu::SurfaceConfig {
+            size, transparent, ..
+        } = self.surface_config;
+        if transparent
+            || size.width == 0
+            || size.height == 0
+            || self.surface.info().format != gpu::TextureFormat::Bgra8Unorm
+        {
+            return false;
+        }
+        self.wait_for_gpu();
+        let buffers = self
+            .window_buffers
+            .get_or_insert_with(|| WindowBuffers::new(size));
+        if buffers.size() != size {
+            buffers.resize(&self.gpu, size);
+        }
+        let (index, view, before) = match buffers.acquire(&self.gpu) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                log::warn!("showing frames without window buffers: {error:#}");
+                self.discard_window_buffers();
+                return false;
+            }
+        };
+
+        self.command_encoder.start();
+        self.atlas.before_frame(&mut self.command_encoder, scene);
+        let retained = self.update_picture(scene);
+        let shown = retained.and_then(|(content, _)| {
+            let tiles = self.picture_cache.picture_fingerprints()?;
+            scene.window_fingerprints(content, tiles, self.stats.frames)
+        });
+        let changes = shown
+            .as_ref()
+            .zip(before)
+            .and_then(|(after, before)| after.damage_since(&before));
+        self.stats.updated_pixels += match &changes {
+            Some(areas) => areas.iter().map(PixelArea::pixels).sum(),
+            None => self.stats.window_pixels,
+        };
+        self.encode_window(scene, retained, view, changes.as_deref());
+
+        let sync_point = self.gpu.submit(&mut self.command_encoder);
+        self.instance_belt.flush(&sync_point);
+        self.atlas.after_frame(&sync_point);
+        // The display server does not wait for the GPU.
+        self.last_sync_point = Some(sync_point);
+        self.wait_for_gpu();
+        if let Some(mut buffers) = self.window_buffers.take() {
+            buffers.present(index, shown, self.layer());
+            self.window_buffers = Some(buffers);
+        }
+        true
+    }
+
+    /// The GPU must have finished every frame that drew into the buffers.
+    #[cfg(target_os = "macos")]
+    fn discard_window_buffers(&mut self) {
+        if let Some(buffers) = self.window_buffers.take() {
+            buffers.destroy(&self.gpu);
+        }
     }
 
     pub fn render_to_rgba(&mut self, scene: &Scene) -> Result<(u32, u32, Vec<u8>), String> {
@@ -810,9 +894,16 @@ impl BladeRenderer {
         }
     }
 
-    /// Draws `scene`, keeping the pixels of its retainable content between frames
-    /// so that later frames copy them and draw only what follows.
+    /// Draws all of `scene`, keeping the pixels of its retainable content.
     fn encode_scene(&mut self, scene: &Scene, target_view: gpu::TextureView) {
+        let retained = self.update_picture(scene);
+        self.encode_window(scene, retained, target_view, None);
+    }
+
+    /// Keeps the pixels of the scene's retainable content between frames, so that
+    /// later frames copy them and draw only what follows. Returns that content
+    /// and its picture, unless all of the scene must be drawn.
+    fn update_picture(&mut self, scene: &Scene) -> Option<(UnchangedPrefix, gpu::TextureView)> {
         let content = scene.retainable_content();
         let size = self.surface_config.size;
         let update = self
@@ -828,10 +919,7 @@ impl BladeRenderer {
             // `draw` and `render_to_rgba` wait for each frame they submit.
             self.destroy_picture_texture();
         }
-        let Some(content) = content.filter(|_| update != PrefixPicture::Draw) else {
-            self.encode_batches(scene, ALL_DRAW_ORDERS, target_view, Backdrop::Transparent);
-            return;
-        };
+        let content = content.filter(|_| update != PrefixPicture::Draw)?;
         let picture = self.retained_picture();
         let orders = 0..content.end;
         match &update {
@@ -843,14 +931,37 @@ impl BladeRenderer {
             PrefixPicture::Redraw(damage) => {
                 let background = Backdrop::Kept {
                     damage,
-                    transparent: picture.transparent.1,
+                    replacement: picture.transparent.1,
                 };
                 self.encode_batches(scene, orders, picture.pixels.1, background);
             }
         }
-        let later = content.end..ALL_DRAW_ORDERS.end;
-        let background = Backdrop::Picture(picture.pixels.1);
-        self.encode_batches(scene, later, target_view, background);
+        Some((content, picture.pixels.1))
+    }
+
+    /// Draws `scene` over the picture of its retained content. With `changes`,
+    /// the target keeps its pixels outside of those areas.
+    fn encode_window(
+        &mut self,
+        scene: &Scene,
+        retained: Option<(UnchangedPrefix, gpu::TextureView)>,
+        target_view: gpu::TextureView,
+        changes: Option<&[PixelArea]>,
+    ) {
+        let (orders, background) = match (retained, changes) {
+            (None, _) => (ALL_DRAW_ORDERS, Backdrop::Transparent),
+            (Some((content, picture)), None) => {
+                (content.end..ALL_DRAW_ORDERS.end, Backdrop::Picture(picture))
+            }
+            (Some((content, picture)), Some(damage)) => (
+                content.end..ALL_DRAW_ORDERS.end,
+                Backdrop::Kept {
+                    damage,
+                    replacement: picture,
+                },
+            ),
+        };
+        self.encode_batches(scene, orders, target_view, background);
     }
 
     fn retained_picture(&mut self) -> RetainedPicture {
@@ -894,8 +1005,12 @@ impl BladeRenderer {
         &mut self,
         scene: &Scene,
         orders: &Range<DrawOrder>,
+        damage: Option<&[PixelArea]>,
     ) -> Option<(PackedPaths, PathTarget)> {
-        if orders.start == ALL_DRAW_ORDERS.start {
+        let needed = scene
+            .batches_in(orders)
+            .any(|batch| matches!(batch, PrimitiveBatch::Paths(_)) && batch.touches(damage));
+        if orders.start == ALL_DRAW_ORDERS.start || !needed {
             return None;
         }
         let window = self.surface_config.size;
@@ -951,7 +1066,7 @@ impl BladeRenderer {
             pad: 0,
         };
 
-        let packed = self.rasterize_packed_paths(scene, &orders);
+        let packed = self.rasterize_packed_paths(scene, &orders, damage);
         // A path pass that does not fit a packed target covers the whole window
         // and interrupts the main pass, so share those between batches and run
         // the first before the main pass opens.
@@ -997,12 +1112,12 @@ impl BladeRenderer {
             }
             Backdrop::Kept {
                 damage,
-                transparent,
+                replacement,
             } => {
                 let sprites = damage.iter().map(|area| PathSprite {
                     bounds: area.bounds(),
                 });
-                Some((transparent, sprites.collect()))
+                Some((replacement, sprites.collect()))
             }
         };
         if let Some((texture, sprites)) = replacement {
@@ -1022,6 +1137,8 @@ impl BladeRenderer {
 
         profiling::scope!("render pass");
         for batch in scene.batches_in(&orders) {
+            let packed_batch = path_batch;
+            path_batch += usize::from(matches!(batch, PrimitiveBatch::Paths(_)));
             if !batch.touches(damage) {
                 continue;
             }
@@ -1056,7 +1173,7 @@ impl BladeRenderer {
                     if let Some((packed, target)) = &packed {
                         let mut encoder = pass.with(&self.pipelines.paths);
                         let [width, height] = target.viewport_size();
-                        for copy in &packed.copies[path_batch] {
+                        for copy in &packed.copies[packed_batch] {
                             let sprites: Vec<_> = copy
                                 .bounds
                                 .iter()
@@ -1091,7 +1208,7 @@ impl BladeRenderer {
                                     b_path_sprites: instance_buf,
                                 },
                             );
-                            encoder.draw(0, 4, 0, sprites.len() as u32);
+                            draw_instances(&mut encoder, sprites.len(), damage);
                         }
                         encoder.set_viewport(&gpu::Viewport {
                             x: 0.0,
@@ -1100,7 +1217,6 @@ impl BladeRenderer {
                             h: globals.viewport_size[1],
                             depth: 0.0..1.0,
                         });
-                        path_batch += 1;
                         continue;
                     }
                     if rasterized_batches == 0
@@ -1356,11 +1472,11 @@ enum Backdrop<'a> {
     Transparent,
     /// A copy of a window-sized texture.
     Picture(gpu::TextureView),
-    /// Its earlier pixels, except in the damaged areas, which are made
-    /// transparent. Drawing is limited to those areas. They must not overlap.
+    /// Its earlier pixels, except in the damaged areas, which are copied from
+    /// `replacement`. Drawing is limited to those areas. They must not overlap.
     Kept {
         damage: &'a [PixelArea],
-        transparent: gpu::TextureView,
+        replacement: gpu::TextureView,
     },
 }
 
@@ -1536,5 +1652,146 @@ impl RenderingParameters {
             ratios[2] * NORM13,
             ratios[3] * NORM24,
         ]
+    }
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+impl crate::TestAppContext {
+    /// Draws a moving playhead, box, shadow and curve over unchanged content into
+    /// the buffers of a view that is in no window. Every frame must have the same
+    /// pixels as a complete drawing, and small changes must stay small.
+    pub fn verify_window_buffer_updates() -> anyhow::Result<()> {
+        use crate::{ContentMask, Hsla, PathBuilder, PathStyle, Primitive, StrokeOptions};
+        use crate::{hsla, point, px, size};
+        use objc::{class, msg_send, rc::StrongPtr, runtime::Object, sel, sel_impl};
+
+        const WIDTH: f32 = 1600.0;
+        const HEIGHT: f32 = 1000.0;
+        let area = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(y)),
+            size: size(ScaledPixels(width), ScaledPixels(height)),
+        };
+        let window = area(0.0, 0.0, WIDTH, HEIGHT);
+        let mask = ContentMask { bounds: window };
+        let quad = |bounds, color: Hsla| {
+            Primitive::Quad(Quad {
+                bounds,
+                content_mask: mask.clone(),
+                background: color.into(),
+                ..Default::default()
+            })
+        };
+        let curve = |x: f32, y: f32| -> anyhow::Result<Primitive> {
+            let mut path = PathBuilder::default().with_style(PathStyle::Stroke(
+                StrokeOptions::default().with_line_width(3.0),
+            ));
+            path.move_to(point(px(x), px(y)));
+            path.curve_to(
+                point(px(x + 90.0), px(y + 7.0)),
+                point(px(x + 40.0), px(y + 60.0)),
+            );
+            let mut path = path.build()?;
+            path.content_mask = ContentMask {
+                bounds: window.map(|value| px(value.0)),
+            };
+            path.color = hsla(0.6, 0.8, 0.6, 0.5).into();
+            Ok(Primitive::Path(path.scale(1.0)))
+        };
+        // The content changes a little in some frames, and later drawing in all.
+        let build = |frame: u64| -> anyhow::Result<Scene> {
+            let step = frame as f32;
+            let edit = frame / 4;
+            let mut scene = Scene::default();
+            scene.insert_primitive(quad(window, hsla(0.1, 0.3, 0.2, 1.0)));
+            for row in 0..20 {
+                let bounds = area(40.0, 30.0 + 45.0 * row as f32, 1400.0, 30.0);
+                scene.insert_primitive(quad(bounds, hsla(row as f32 / 20.0, 0.6, 0.5, 0.7)));
+            }
+            scene.insert_primitive(quad(
+                area(1450.0, 40.0 + 9.0 * edit as f32, 60.0, 12.0),
+                hsla(0.9, 0.9, 0.5, 0.8),
+            ));
+            let id = UnchangedContentId {
+                view: Some(crate::EntityId::from(1)),
+                drawn: edit + 1,
+            };
+            scene.mark_unchanged_prefix(window, id);
+            scene.insert_primitive(quad(
+                area(300.0 + 3.5 * step, 0.0, 2.0, HEIGHT),
+                hsla(0.0, 0.0, 1.0, 0.6),
+            ));
+            scene.insert_primitive(Primitive::Shadow(Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(6.0),
+                bounds: area(900.0, 700.0 + step, 80.0, 40.0),
+                corner_radii: Default::default(),
+                content_mask: mask.clone(),
+                color: hsla(0.0, 0.0, 0.0, 0.5),
+            }));
+            // One curve stays and one moves, both see-through.
+            scene.insert_primitive(curve(100.0, 500.0)?);
+            scene.insert_primitive(quad(
+                area(120.0, 510.0, 30.0, 30.0),
+                hsla(0.3, 0.9, 0.5, 0.4),
+            ));
+            scene.insert_primitive(curve(1000.0 + 5.0 * step, 300.0)?);
+            scene.finish();
+            Ok(scene)
+        };
+        let renderer = || {
+            // SAFETY: the view stays alive through its pointer, and the renderer
+            // retains it as well.
+            unsafe {
+                let view = StrongPtr::new(msg_send![class!(NSView), new]);
+                let renderer = super::new_renderer(
+                    Default::default(),
+                    std::ptr::null_mut(),
+                    *view as *mut std::ffi::c_void,
+                    size(WIDTH, HEIGHT),
+                    false,
+                );
+                (view as StrongPtr, renderer)
+            }
+        };
+        let (_view, mut partial) = renderer();
+        let mut updates = Vec::new();
+        for frame in 0..24 {
+            let scene = build(frame)?;
+            let before = partial.stats.updated_pixels;
+            partial.draw(&scene);
+            updates.push(partial.stats.updated_pixels - before);
+            let shown = partial
+                .window_buffers
+                .as_ref()
+                .and_then(WindowBuffers::presented_pixels)
+                .ok_or_else(|| anyhow::anyhow!("frame {frame} was not shown from a buffer"))?;
+            let (_view, mut complete) = renderer();
+            let (_, _, expected) = complete
+                .render_to_rgba(&scene)
+                .map_err(|error| anyhow::anyhow!(error))?;
+            complete.destroy();
+            let different = shown
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .position(|(shown, expected)| {
+                    [shown[2], shown[1], shown[0]] != [expected[0], expected[1], expected[2]]
+                });
+            if let Some(index) = different {
+                let (x, y) = (index % WIDTH as usize, index / WIDTH as usize);
+                anyhow::bail!(
+                    "frame {frame} differs at {x}, {y}: {:?} instead of {:?}",
+                    &shown[index * 4..index * 4 + 4],
+                    &expected[index * 4..index * 4 + 4]
+                );
+            }
+        }
+        partial.destroy();
+        let window_pixels = (WIDTH * HEIGHT) as u64;
+        // The first frames fill the picture and each buffer.
+        let small = updates[8..]
+            .iter()
+            .all(|pixels| *pixels < window_pixels / 4);
+        anyhow::ensure!(small, "small changes redrew the window: {updates:?}");
+        Ok(())
     }
 }

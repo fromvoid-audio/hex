@@ -530,10 +530,35 @@ impl Scene {
         height: u32,
     ) -> Option<TileFingerprints> {
         let mut tiles = TileFingerprints::new(width, height);
-        // An atlas can reuse the place of a dropped image for another one, so
-        // images count as changed whenever they are painted again.
-        let painted = content.id.drawn;
-        for batch in self.batches_in(&(0..content.end)) {
+        self.fingerprint_batches(&mut tiles, 0..content.end, content.id.drawn)?;
+        Some(tiles)
+    }
+
+    /// Adds what the scene draws after `content` to the fingerprints of that
+    /// content, for the pixels of the whole window. `drawn` must differ in every
+    /// frame. Returns `None` if a primitive has no finite place.
+    #[cfg_attr(not(feature = "macos-blade"), allow(dead_code))]
+    pub(crate) fn window_fingerprints(
+        &self,
+        content: UnchangedPrefix,
+        content_tiles: &TileFingerprints,
+        drawn: u64,
+    ) -> Option<TileFingerprints> {
+        let mut tiles = content_tiles.clone();
+        self.fingerprint_batches(&mut tiles, content.end..ALL_DRAW_ORDERS.end, drawn)?;
+        Some(tiles)
+    }
+
+    /// An atlas can reuse the place of a dropped image for another one, so
+    /// images count as changed whenever they are painted again. `painted` says
+    /// when that was.
+    fn fingerprint_batches(
+        &self,
+        tiles: &mut TileFingerprints,
+        orders: Range<DrawOrder>,
+        painted: u64,
+    ) -> Option<()> {
+        for batch in self.batches_in(&orders) {
             match batch {
                 PrimitiveBatch::Shadows(shadows) => tiles.extend(shadows, 0)?,
                 PrimitiveBatch::Quads(quads) => tiles.extend(quads, 1)?,
@@ -546,7 +571,7 @@ impl Scene {
                 PrimitiveBatch::Surfaces(_) => return None,
             }
         }
-        Some(tiles)
+        Some(())
     }
 
     /// Places the areas covered by the path batches in `orders` side by side in
@@ -997,7 +1022,7 @@ impl TileFingerprints {
 
     /// Separate areas that cover every tile that differs from `picture`, or
     /// `None` if redrawing them would not be worth it.
-    fn damage_since(&self, picture: &Self) -> Option<Vec<PixelArea>> {
+    pub(crate) fn damage_since(&self, picture: &Self) -> Option<Vec<PixelArea>> {
         if (self.width, self.height) != (picture.width, picture.height) {
             return None;
         }
@@ -1168,6 +1193,11 @@ impl PrefixPictureCache {
         PrefixPicture::Draw
     }
 
+    /// What the retained picture shows, if that is known.
+    pub(crate) fn picture_fingerprints(&self) -> Option<&TileFingerprints> {
+        self.stored.as_ref()?.1.as_deref()
+    }
+
     /// Whether the picture may still be reused, so its memory must be kept.
     pub(crate) fn holds_picture(&self) -> bool {
         self.stored.is_some()
@@ -1191,8 +1221,7 @@ impl DrawStats {
             PrefixPicture::Store => self.picture_stores += 1,
             PrefixPicture::Redraw(areas) => {
                 self.picture_redraws += 1;
-                let pixels: f32 = areas.iter().map(|area| area.width() * area.height()).sum();
-                self.redrawn_pixels += pixels as u64;
+                self.redrawn_pixels += areas.iter().map(PixelArea::pixels).sum::<u64>();
             }
             PrefixPicture::Reuse => self.picture_reuses += 1,
         }
@@ -1299,6 +1328,10 @@ impl PixelArea {
 
     pub(crate) fn height(&self) -> f32 {
         self.bottom - self.top
+    }
+
+    pub(crate) fn pixels(&self) -> u64 {
+        (self.width() * self.height()) as u64
     }
 
     fn is_empty(&self) -> bool {

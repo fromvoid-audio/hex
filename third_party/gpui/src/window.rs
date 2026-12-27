@@ -1451,6 +1451,8 @@ pub struct DrawStats {
     pub redrawn_pixels: u64,
     /// Pixels of the window in the latest frame.
     pub window_pixels: u64,
+    /// Pixels drawn or copied into the window's own buffers.
+    pub updated_pixels: u64,
     /// Boxes, glyphs, shapes and other primitives submitted.
     pub primitives: u64,
     /// Passes that antialiased shapes in a window-sized texture.
