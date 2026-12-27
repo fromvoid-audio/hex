@@ -1,6 +1,7 @@
 //! Root action handlers for navigation, clip/time editing, session launch, export, zoom, and tracks.
 
 use super::super::device_automation::RangeEdit;
+use super::super::session_navigation::Direction;
 use super::super::{
     AddMidiClip, AddMidiTrack, AddTrack, CaptureAutomation, CaptureMidi, ClearSolo,
     ConsolidateSelection, CopyArrangementTime, CopyTimeSelection, CutArrangementTime,
@@ -23,6 +24,10 @@ impl EditorView {
     pub(super) fn attach_timeline_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root.on_action(cx.trace(|view, _: &MoveLeft, window, cx| {
             view.cancel_duplicate_chain();
+            if view.move_selected_scope(Direction::Left, window) {
+                cx.notify();
+                return;
+            }
             if !view.midi_editor.focus.is_focused(window)
                 && !view.device_panel.sampler_parameter.is_text_editing()
                 && view.device_panel.active
@@ -61,6 +66,10 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &MoveRight, window, cx| {
             view.cancel_duplicate_chain();
+            if view.move_selected_scope(Direction::Right, window) {
+                cx.notify();
+                return;
+            }
             if !view.midi_editor.focus.is_focused(window)
                 && !view.device_panel.sampler_parameter.is_text_editing()
                 && view.device_panel.active
@@ -667,6 +676,10 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &PreviousTrack, window, cx| {
+            if view.move_selected_scope(Direction::Up, window) {
+                cx.notify();
+                return;
+            }
             match super::super::session_navigation::arrow_target(
                 view.mode,
                 view.midi_editor.focus.is_focused(window),
@@ -688,6 +701,10 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &NextTrack, window, cx| {
+            if view.move_selected_scope(Direction::Down, window) {
+                cx.notify();
+                return;
+            }
             match super::super::session_navigation::arrow_target(
                 view.mode,
                 view.midi_editor.focus.is_focused(window),

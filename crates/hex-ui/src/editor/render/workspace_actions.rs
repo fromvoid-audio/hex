@@ -504,6 +504,7 @@ impl EditorView {
             | self.cancel_clip_curve_drag()
             | self.cancel_audio_loop_gesture()
             | self.cancel_loop_rail_gesture()
+            | self.clear_scope_selection()
             | self.cancel_locked_play_start_drag()
             | self.timeline_nav.locators.cancel_drag()
             | self.project_spectrum_splitter_event(
