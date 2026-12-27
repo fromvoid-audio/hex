@@ -223,6 +223,7 @@ fn selected_scope_bar_follows_the_drawn_grid_and_keeps_follow_feedback(cx: &mut 
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.playback_start_frame(), grid_start);
+        assert_eq!(view.project_point_cursor().unwrap().frame, grid_start);
     });
     visual.simulate_keystrokes("up");
     pump(&editor, &mut visual);
@@ -280,10 +281,91 @@ fn follow_scope_bar_menu_toggles_the_start_and_indicator_without_editing(cx: &mu
         let arrow = visual.debug_bounds("scope-follow-play");
         assert_eq!(arrow.is_some(), !checked);
         if let Some(arrow) = arrow {
+            let secondary =
+                gpui::Hsla::from(rgb(theme::color_in(&visual, theme::PaletteRole::Secondary)))
+                    .alpha(theme::scope_bar_fill(&visual, false, false).opacity);
+            assert_eq!(
+                visual.rendered_background("loop-rail-range"),
+                Some(secondary.into())
+            );
             assert!(arrow.left() >= bar.left() && arrow.right() <= bar.left() + px(12.));
             let dot = visual.debug_bounds("loop-binary-length-marker").unwrap();
             assert!(arrow.right() <= dot.left());
         }
+    }
+}
+
+#[gpui::test]
+fn follow_scope_bar_accepts_only_in_range_cursors_unless_locked(cx: &mut TestAppContext) {
+    let region = LoopRegion::new(48_000, 144_000, false).unwrap();
+    let (_environment, editor, mut visual) = fixture(cx, region);
+    toggle_follow(&editor, &mut visual, false);
+    for enabled in [false, true] {
+        if enabled {
+            editor.update(&mut visual, |view, _| view.toggle_loop());
+            pump(&editor, &mut visual);
+        }
+        editor.update(&mut visual, |view, cx| {
+            assert_eq!(
+                view.state()
+                    .unwrap()
+                    .project
+                    .loop_region()
+                    .unwrap()
+                    .enabled(),
+                enabled
+            );
+            for (cursor, start) in [
+                (47_999, 48_000),
+                (48_000, 48_000),
+                (84_000, 84_000),
+                (143_999, 143_999),
+                (144_000, 48_000),
+                (160_000, 48_000),
+            ] {
+                view.place_locator_play_start(cursor);
+                assert_eq!(view.playback_start_frame(), start);
+                assert_eq!(
+                    view.playback_start_frame_with_cursor(None, Some(cursor)),
+                    start
+                );
+            }
+            assert!(view.lock_play_start(Some(24_000), cx));
+            view.place_locator_play_start(80_000);
+            assert_eq!(view.playback_start_frame(), 24_000);
+        });
+        visual.simulate_keystrokes("u");
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.playback_start_frame(), 80_000)
+        });
+    }
+}
+
+#[gpui::test]
+fn follow_scope_bar_click_resets_the_cursor_without_unlocking_or_playing(cx: &mut TestAppContext) {
+    let region = LoopRegion::new(48_000, 144_000, true).unwrap();
+    let (_environment, editor, mut visual) = fixture(cx, region);
+    toggle_follow(&editor, &mut visual, false);
+    let bar = painted_range(&mut visual);
+    for locked in [false, true] {
+        editor.update(&mut visual, |view, cx| {
+            view.place_locator_play_start(96_000);
+            if locked {
+                assert!(view.lock_play_start(Some(72_000), cx));
+            }
+        });
+        visual.simulate_click(bar.center(), Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.project_point_cursor().unwrap().frame, region.start());
+            assert_eq!(
+                view.playback_start_frame(),
+                if locked { 72_000 } else { region.start() }
+            );
+            assert_eq!(view.state().unwrap().project.loop_region(), Some(region));
+            assert!(view.test_probes.last_transport_command.is_none());
+        });
+        assert!(visual.debug_bounds("scope-bar-selection").is_some());
     }
 }
 
@@ -318,7 +400,7 @@ fn follow_scope_bar_restarts_outside_and_preserves_a_running_loop_inside(cx: &mu
         });
         view.interaction.locked_play_start = Some(crate::editor::edit_cursor::EditCursor::new(
             None,
-            1_000,
+            1_024,
             view.project_generation,
         ));
         cx.notify();
@@ -328,7 +410,7 @@ fn follow_scope_bar_restarts_outside_and_preserves_a_running_loop_inside(cx: &mu
     editor.update(&mut visual, |view, _| {
         view.toggle_play_with_clip_cursor(Some(2_000))
     });
-    for _ in 0..376 {
+    for _ in 0..735 {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     }
     editor.update(&mut visual, |view, cx| {
@@ -336,8 +418,9 @@ fn follow_scope_bar_restarts_outside_and_preserves_a_running_loop_inside(cx: &mu
         assert_eq!(
             view.cursor_position(),
             48_064,
-            "start at the scope and play past its end"
+            "start at the lock and play past the scope end"
         );
+        view.interaction.locked_play_start = None;
     });
 
     // Let the real worker install each edit. Count rendered frames to distinguish

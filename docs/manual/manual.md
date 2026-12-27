@@ -207,9 +207,9 @@ tracks run from top to bottom and time runs from left to right.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
 - `w` loops the selection. `command+l` switches an existing loop on or off. `[` and `]` set its start and end.
 
-click the scope bar above the tracks to select it. a bright outline stays on the bar after you move the pointer away. **←** and **→** move to the previous or next grid line. **↑** moves forward by the full scope length and **↓** moves back by the same amount. press **escape** or click elsewhere to deselect.
+click the scope bar above the tracks to select it and place the cursor at its start. a bright outline stays on the bar after you move the pointer away. **←** and **→** move to the previous or next grid line. **↑** moves forward by the full scope length and **↓** moves back by the same amount. press **escape** or click elsewhere to deselect.
 
-right-click the scope bar and choose **follow scope bar**. a play arrow marks the start. each time you press play, playback starts there, even if you've locked a different start. with loop off, playback continues past the end of the bar.
+right-click the scope bar and choose **follow scope bar**. the bar uses the theme's secondary color and a play arrow marks its start. place the cursor inside the bar to play from that point. if the cursor is before the bar or at or past its end, play starts at the beginning of the bar. a locked start always takes priority, even outside the bar. press **u** to unlock it. with loop off, playback continues past the end of the bar.
 
 move the bar during playback to restart at its new start when you release it. if loop is on and the playhead stays inside the moved bar, playback continues to the new end and wraps to the new start. choose **follow scope bar** again to return to your usual play start.
 

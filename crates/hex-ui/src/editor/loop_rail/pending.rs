@@ -242,6 +242,12 @@ impl EditorView {
         if !succeeded || pending.generation != self.project_generation {
             return;
         }
+        if pending.keyboard_target.is_some()
+            && self.interaction.scope_selected
+            && self.state().and_then(|state| state.project.loop_region()) == Some(pending.region)
+        {
+            self.place_locator_play_start(pending.region.start());
+        }
         if let Some(launch) = pending.launch {
             self.section_loop_committed(launch);
         } else if let Some(target) = pending.keyboard_target
