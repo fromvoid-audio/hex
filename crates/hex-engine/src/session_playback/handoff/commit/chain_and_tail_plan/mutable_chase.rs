@@ -68,6 +68,7 @@ impl SessionPlayback {
         previous: &Self,
         timing: &mut TimingAndContinuityPlan,
         midi_layout_changed: bool,
+        live: bool,
         out: &mut MutableChasePlan,
     ) -> Result<(), SessionPlaybackError> {
         let candidate_timing = timing.candidate_timing(&self.revision);
@@ -346,6 +347,7 @@ impl SessionPlayback {
                 // because there was no old route to match.
                 new_route.owner
             };
+            let mut session_notes_edited = false;
             let source_matches = match candidate_owner {
                 RouteOwner::Arrangement => previous
                     .revision
@@ -364,6 +366,8 @@ impl SessionPlayback {
                         .midi_clip_for_track(clip, new_route.id),
                     )
                     .is_some_and(|(old, new)| {
+                        session_notes_edited =
+                            new.track == new_route.id && new.edits_notes_of(&old);
                         old.track == new_route.id
                             && new.track == new_route.id
                             && old.scene == new.scene
@@ -448,9 +452,8 @@ impl SessionPlayback {
             // A quiet block clears the dispatch proof of a finished one-shot.
             // Another note can already be sounding at this cut. Carry its exact
             // kernel and suppress past onsets, without requiring global silence.
-            let rendered_input = source_carried
+            let rendered_receiver = source_carried
                 && stable_route
-                && matches!(candidate_owner, RouteOwner::Arrangement)
                 && self.revision.arrangement().tracks()[new_index].source_input_enabled()
                 && old_index.is_some_and(|old| {
                     previous.revision.arrangement().tracks()[old].source_input_enabled()
@@ -465,6 +468,8 @@ impl SessionPlayback {
                                         .is_some_and(|runtime| runtime.source_has_rendered())
                             })
                 });
+            let rendered_input =
+                rendered_receiver && matches!(candidate_owner, RouteOwner::Arrangement);
             let suppressible_input = rendered_input && (same_midi() || can_skip_past_onsets());
             let retained_gates = rendered_input
                 && !suppressible_input
@@ -475,7 +480,31 @@ impl SessionPlayback {
                         &candidates[..candidate_count],
                     )
                 });
-            suppress_past_onsets[new_index] = fresh_install || suppressible_input || retained_gates;
+            // Moving notes during playback must not restart the graph to chase
+            // them. Skip their past attacks. Sounding voices keep their kernel
+            // and end at their original gate, or earlier at the moved attack.
+            let past_onset_edited = |span: &MutableCandidateSpan| {
+                let key = span.signature.key();
+                previous
+                    .revision
+                    .arrangement_notes_edited(&self.revision, key)
+                    || previous
+                        .revision
+                        .can_suppress_arrangement_onset(&self.revision, key)
+            };
+            let edited_notes = live
+                && previous.clocks.playing
+                && !suppressible_input
+                && !retained_gates
+                && ((rendered_receiver && session_notes_edited)
+                    || (rendered_input
+                        && candidates[..candidate_count]
+                            .iter()
+                            .flatten()
+                            .filter(|span| span.source_frame < source_frame)
+                            .all(past_onset_edited)));
+            suppress_past_onsets[new_index] =
+                fresh_install || suppressible_input || retained_gates || edited_notes;
             let pending_start = source_carried
                 && stable_timing
                 && shared_sources::pending_unchanged_source_start(
@@ -595,6 +624,7 @@ impl SessionPlayback {
                     && !carried
                     && shortening.is_none()
                     && !restoration
+                    && !edited_notes
                     && !(rendered_input
                         && previous.revision.arrangement_loop_scope_changed(
                             &self.revision,

@@ -1148,8 +1148,8 @@ fn history_refused_while_edit_publication_pending_keeps_both_stacks_and_pcm() {
 
 /// Field report (Pulse #3770): editing a sampler note sounding under the
 /// cursor refused with `MutableInstrumentChase`, leaving audio on the old
-/// revision. The live publication now restarts audio at the cursor, so the
-/// edit and later edits apply, paused or playing, without Stop.
+/// revision. A paused edit restarts audio at the cursor. A playing edit keeps
+/// the sounding voice (Pulse #17042). Both, and later edits, apply without Stop.
 #[test]
 fn editing_a_sounding_sampler_note_applies_while_paused_or_playing() {
     let _native = native_fixture();
@@ -1235,7 +1235,7 @@ fn editing_a_sounding_sampler_note_applies_while_paused_or_playing() {
         }
         assert!(
             (0..4).any(|_| h.render().iter().flatten().any(|sample| *sample != 0.0)),
-            "edited note sounds after the restart; paused={paused}"
+            "the track still sounds after both edits; paused={paused}"
         );
     }
 }

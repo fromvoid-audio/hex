@@ -366,6 +366,23 @@ impl PreparedSessionMidiClip {
             && self.source_identity == other.source_identity
     }
 
+    /// Edited notes in an otherwise unchanged clip. Loop, start and direction
+    /// edits remap occurrences, so they do not qualify. Growing the source to
+    /// fit a moved note may extend its length.
+    pub(crate) fn edits_notes_of(&self, old: &Self) -> bool {
+        let new_source = self.source.playback();
+        let old_source = old.source.playback();
+        self.active
+            && old.active
+            && self.track == old.track
+            && self.scene == old.scene
+            && self.playback_offset == old.playback_offset
+            && self.source_identity != old.source_identity
+            && new_source.loop_range() == old_source.loop_range()
+            && new_source.source_start() == old_source.source_start()
+            && new_source.playback_reversed() == old_source.playback_reversed()
+    }
+
     pub(crate) fn instrument_config_matches(&self, other: &Self) -> bool {
         self.tuning_identity == other.tuning_identity
             && self.instrument_id == other.instrument_id

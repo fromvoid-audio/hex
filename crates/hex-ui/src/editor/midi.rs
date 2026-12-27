@@ -502,7 +502,7 @@ impl EditorView {
         };
         if prefix > 0 || self.midi_editor.audition.enabled {
             let already_auditioned = audition_len > 0
-                && self.audition_midi_preview_bank(clip_id, &audition_bank[..audition_len]);
+                && self.audition_midi_nudge(clip_id, &audition_bank[..audition_len]);
             self.submit_midi_drag_preview_with_audition(
                 clip_id,
                 super::midi_pending_drag::Frozen::Nudge,
