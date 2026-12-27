@@ -164,7 +164,13 @@ pub(super) fn view(
         width
     };
     let border = rgb(active_theme.color(theme::PaletteRole::Border));
-    let fill = theme::clip_activity_fill(active_theme, identity, clip.flavor(), false, active);
+    let fill = theme::clip_activity_fill(
+        active_theme,
+        identity,
+        view.displayed_clip_flavor(clip_id, clip.flavor()),
+        false,
+        active,
+    );
     let title_bar = div()
         .h(px(28.))
         .flex_shrink_0()
