@@ -3221,8 +3221,13 @@ fn automation_range_zoom_on_pinned_lanes_leaves_track_heights_alone(cx: &mut Tes
         let (mut visual, editor, owner, track, device) = window(cx, "hex.utility", slot);
         let target = DeviceAutomationTarget::HostOutputGain;
         header_assign(&mut visual, &editor, owner, target);
-        let from = lane_point(&mut visual, device, target, [0.2, 0.85]);
-        let to = lane_point(&mut visual, device, target, [0.4, 0.85]);
+        // Only the upper part of the Return lane is visible before scrolling.
+        let from = lane_point(&mut visual, device, target, [0.2, 0.2]);
+        let to = lane_point(&mut visual, device, target, [0.4, 0.2]);
+        if matches!(slot, Slot::Return) {
+            let visible = visual.debug_bounds("pinned-return-tracks").unwrap();
+            assert!(visible.contains(&from) && visible.contains(&to));
+        }
         lane_drag(&mut visual, from, to, CMD);
         let (height, start) = editor.read_with(&visual, |view, _| {
             let range = view.tracks.automation_view.devices.range.unwrap();
