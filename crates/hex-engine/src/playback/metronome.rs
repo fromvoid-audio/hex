@@ -1,6 +1,5 @@
 //! Interactive transport click; samples are allocated/prepared on control.
-//! The callback owns only a sample cursor and expected Arrangement position.
-//! Two 20 ms mono buffers require at most 30,720 sample bytes at 192 kHz.
+//! Five mono hits total 228 ms, at most 175,104 sample bytes at 192 kHz.
 //! The click is mixed after Main processing, so it passes through a mono delay
 //! ring of exactly the graph's Main output latency: a click scheduled at content
 //! frame F is heard with the music of F. The ring holds at most
@@ -12,12 +11,20 @@
 use crate::{Frame, Invalid, PreparedTempoMap};
 use hex_project::{BeatTime, LoopRegion, MeterMap};
 
+mod sounds;
+use sounds::{Hit, Pulse, Sounds};
+pub use sounds::{MetronomeSettings, MetronomeSound};
+
 pub(super) struct Metronome {
-    normal: Vec<f32>,
-    accent: Vec<f32>,
+    sounds: Sounds,
+    rate: u32,
+    settings: MetronomeSettings,
+    gain: f32,
+    hit: Hit,
+    hit_gain: f32,
     enabled: bool,
+    // A cursor outside the current hit (including usize::MAX) is silent.
     sample: usize,
-    accented: bool,
     expected_frame: Option<u64>,
     /// Main-latency delay ring; `delay.len()` is the latency in frames.
     delay: Vec<f32>,
@@ -33,18 +40,29 @@ impl Metronome {
         ledger: &mut crate::AudioRootStorageLedger<'a>,
     ) -> Result<(), crate::AudioStorageError> {
         let Self {
-            normal,
-            accent,
+            sounds:
+                Sounds {
+                    wood,
+                    accent,
+                    click,
+                    kick,
+                    hat,
+                },
+            rate: _,
+            settings: _,
+            gain: _,
+            hit: _,
+            hit_gain: _,
             enabled: _,
             sample: _,
-            accented: _,
             expected_frame: _,
             delay,
             delay_cursor: _,
             delay_dirty: _,
         } = self;
-        ledger.vec(normal)?;
-        ledger.vec(accent)?;
+        for samples in [wood, accent, click, kick, hat] {
+            ledger.vec(samples)?;
+        }
         if delay.capacity() > 0 {
             ledger.vec(delay)?;
         }
@@ -66,28 +84,15 @@ impl Metronome {
             .try_reserve_exact(latency_frames as usize)
             .map_err(|_| Invalid("metronome delay allocation refused"))?;
         delay.resize(latency_frames as usize, 0.0);
-        let length = (rate / 50) as usize;
-        let mut normal = Vec::new();
-        let mut accent = Vec::new();
-        normal
-            .try_reserve_exact(length)
-            .map_err(|_| Invalid("metronome sample allocation refused"))?;
-        accent
-            .try_reserve_exact(length)
-            .map_err(|_| Invalid("metronome sample allocation refused"))?;
-        for index in 0..length {
-            let time = index as f64 / f64::from(rate);
-            // A finite 20 ms tapered click, bounded at 0.16 per channel.
-            let envelope = (1.0 - index as f64 / length as f64).powi(3);
-            normal.push((0.10 * envelope * (std::f64::consts::TAU * 1_000.0 * time).cos()) as f32);
-            accent.push((0.16 * envelope * (std::f64::consts::TAU * 1_500.0 * time).cos()) as f32);
-        }
         Ok(Self {
-            normal,
-            accent,
+            sounds: Sounds::prepare(rate)?,
+            rate,
+            settings: MetronomeSettings::default(),
+            gain: 1.0,
+            hit: Hit::Wood,
+            hit_gain: 1.0,
             enabled: false,
-            sample: length,
-            accented: false,
+            sample: usize::MAX,
             expected_frame: None,
             delay,
             delay_cursor: 0,
@@ -97,6 +102,14 @@ impl Metronome {
 
     pub(super) fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Latch the sound at the next pulse. Keep any current tail in its own voice.
+    pub(super) fn set_settings(&mut self, settings: MetronomeSettings) {
+        self.settings = settings;
+        if self.expected_frame.is_none() {
+            self.gain = settings.gain();
+        }
     }
 
     pub(super) fn set_enabled(&mut self, enabled: bool) {
@@ -110,6 +123,7 @@ impl Metronome {
     /// click. Stop, seek and graph epoch changes reset the Main delays too.
     pub(super) fn reset(&mut self) {
         self.reset_generator();
+        self.gain = self.settings.gain();
         if self.delay_dirty {
             self.delay.fill(0.0);
             self.delay_cursor = 0;
@@ -118,7 +132,7 @@ impl Metronome {
     }
 
     fn reset_generator(&mut self) {
-        self.sample = self.normal.len();
+        self.sample = usize::MAX;
         self.expected_frame = None;
     }
 
@@ -126,12 +140,12 @@ impl Metronome {
     /// Copying the ring is bounded by the latency and does not allocate.
     pub(super) fn inherit(&mut self, previous: &Self, same_timing: bool) {
         self.enabled = previous.enabled;
-        if same_timing
-            && self.normal.len() == previous.normal.len()
-            && self.delay.len() == previous.delay.len()
-        {
+        self.settings = previous.settings;
+        if same_timing && self.rate == previous.rate && self.delay.len() == previous.delay.len() {
             self.sample = previous.sample;
-            self.accented = previous.accented;
+            self.hit = previous.hit;
+            self.hit_gain = previous.hit_gain;
+            self.gain = previous.gain;
             self.expected_frame = previous.expected_frame;
             self.delay.copy_from_slice(&previous.delay);
             self.delay_cursor = previous.delay_cursor;
@@ -215,46 +229,53 @@ impl Metronome {
         start: u64,
         output: &mut [Frame],
     ) {
-        // One lower-bound lookup per span, then one map lookup per beat/marker.
-        // At the supported 1000 BPM and 1/64 meter, pulses are at least 30
-        // frames apart at 8 kHz, except for at most 1024 meter-marker boundaries.
+        // A 1/64 meter at 1000 bpm and 8 kHz still has at least 15 frames
+        // per half beat, except at the bounded meter-marker boundaries.
+        let sound = self.settings.sound;
+        let hats = sound == MetronomeSound::KickHat;
         let mut next = timing
             .beat_lower_bound_for_frame(start)
             .ok()
             .and_then(|raw| u64::try_from(raw).ok())
-            .and_then(|raw| next_pulse(timing, meter, raw));
-        for (offset, output) in output.iter_mut().enumerate() {
-            let Some(frame) = start.checked_add(offset as u64) else {
-                break;
-            };
-            while let Some((beat, event_frame, accented)) = next {
-                if event_frame > frame {
+            .and_then(|raw| next_pulse(timing, meter, raw, hats));
+        let mut offset = 0;
+        while let Some((beat, frame, pulse)) = next {
+            if let Some(at) = frame.checked_sub(start) {
+                if at >= output.len() as u64 {
                     break;
                 }
-                if event_frame == frame {
-                    self.sample = 0;
-                    self.accented = accented;
-                }
-                next = beat
-                    .raw()
-                    .checked_add(1)
-                    .and_then(|raw| next_pulse(timing, meter, raw));
+                let at = at as usize;
+                self.mix_tail(&mut output[offset..at]);
+                offset = at;
+                self.sample = 0;
+                (self.hit, self.hit_gain) = sound.hit(pulse);
             }
-            let samples = if self.accented {
-                &self.accent
-            } else {
-                &self.normal
-            };
-            let click = match samples.get(self.sample) {
+            next = beat
+                .raw()
+                .checked_add(1)
+                .and_then(|raw| next_pulse(timing, meter, raw, hats));
+        }
+        self.mix_tail(&mut output[offset..]);
+    }
+
+    fn mix_tail(&mut self, output: &mut [Frame]) {
+        let target = self.settings.gain();
+        // Five milliseconds per unit of gain prevents steps during live edits.
+        let step = 200.0 / self.rate as f32;
+        for frame in output {
+            let click = match self.sounds.samples(self.hit).get(self.sample) {
                 Some(sample) => {
                     self.sample += 1;
-                    *sample
+                    *sample * self.hit_gain
                 }
                 None => 0.0,
             };
-            let audible = self.delayed(click);
-            output[0] += audible;
-            output[1] += audible;
+            if self.gain != target {
+                self.gain += (target - self.gain).clamp(-step, step);
+            }
+            let audible = self.delayed(click) * self.gain;
+            frame[0] += audible;
+            frame[1] += audible;
         }
     }
 }
@@ -263,29 +284,36 @@ fn next_pulse(
     timing: &PreparedTempoMap,
     meter: &MeterMap,
     raw: u64,
-) -> Option<(BeatTime, u64, bool)> {
+    hats: bool,
+) -> Option<(BeatTime, u64, Pulse)> {
     let points = meter.points();
     let index = points
         .partition_point(|point| point.beat().raw() <= raw)
         .saturating_sub(1);
     let point = points.get(index)?;
-    let step = (4 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator());
+    let divisions = if hats { 2 } else { 1 };
+    let step = (4 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator()) / divisions;
     let delta = u128::from(raw - point.beat().raw());
     let step = u128::from(step);
     let ordinal = delta.div_ceil(step);
     let candidate = u128::from(point.beat().raw()) + ordinal * step;
     let next_marker = points.get(index + 1).map(|point| point.beat().raw());
-    let (raw, accented) =
-        if let Some(marker) = next_marker.filter(|marker| u128::from(*marker) <= candidate) {
-            (marker, true)
+    let (raw, pulse) = if let Some(marker) =
+        next_marker.filter(|marker| u128::from(*marker) <= candidate)
+    {
+        (marker, Pulse::Downbeat)
+    } else {
+        let pulse = if hats && ordinal % 2 == 1 {
+            Pulse::Offbeat
+        } else if (ordinal / u128::from(divisions)) % u128::from(point.meter().numerator()) == 0 {
+            Pulse::Downbeat
         } else {
-            (
-                u64::try_from(candidate).ok()?,
-                ordinal % u128::from(point.meter().numerator()) == 0,
-            )
+            Pulse::Beat
         };
+        (u64::try_from(candidate).ok()?, pulse)
+    };
     let beat = BeatTime::from_raw(raw);
-    Some((beat, timing.beat_to_frame(beat).ok()?, accented))
+    Some((beat, timing.beat_to_frame(beat).ok()?, pulse))
 }
 
 #[cfg(test)]

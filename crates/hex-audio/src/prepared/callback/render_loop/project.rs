@@ -25,6 +25,16 @@ impl Callback {
                 Ok(())
             };
         }
+        // A scheduled cut can install a different graph between render spans.
+        if let Some(mut active) = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::current_mut)
+        {
+            active
+                .playback
+                .set_metronome_settings(self.transport.status().metronome_settings());
+        }
         self.read_sampler_keyboard();
         if !output.is_empty() {
             self.prepare_gain_recording_quantum();

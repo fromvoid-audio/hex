@@ -19,6 +19,10 @@ impl EditorView {
             self.dismiss_context_menu(window, cx);
         }
         match action {
+            EditorContextAction::Metronome { sound, .. } => {
+                self.audio_pub.metronome_settings.sound = sound;
+                self.sync_metronome_settings();
+            }
             EditorContextAction::RestartAudioEngine => {
                 self.recover_audio();
                 cx.notify();
@@ -917,6 +921,7 @@ impl EditorView {
                 EditorContextAction::BrowserRating(..)
                 | EditorContextAction::NormalizeSample(_)
                 | EditorContextAction::RevealPath(_)
+                | EditorContextAction::Metronome { .. }
                 | EditorContextAction::RestartAudioEngine => false,
                 EditorContextAction::ProjectTargetGain { generation, .. } => {
                     *generation != self.project_generation
@@ -927,7 +932,7 @@ impl EditorView {
             return None;
         }
         self.interaction.context_menu.as_ref().map(|menu| {
-            let header = clip_color::header(menu, cx);
+            let header = clip_color::header(menu, cx).or_else(|| metronome::header(menu));
             if header.is_none()
                 && !menu.items.iter().any(|item| {
                     matches!(

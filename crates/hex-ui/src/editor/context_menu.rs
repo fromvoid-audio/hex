@@ -9,6 +9,7 @@ pub(super) use clip_follow::ClipFollowMenuAction;
 pub(super) use scene_lead_in::SceneLeadInMenuAction;
 pub(super) use scene_recall::SceneRecallMenuAction;
 mod dispatch;
+mod metronome;
 mod move_to_group;
 mod open;
 mod reveal_sample;
@@ -79,6 +80,10 @@ pub(super) enum EditorContextAction {
         revision: u64,
     },
     RestartAudioEngine,
+    Metronome {
+        sound: hex_engine::playback::MetronomeSound,
+        volume: gpui::Entity<hex_widgets::NumericControl>,
+    },
     HistoryPlayback(super::history_playback::MenuAction),
     NoteChase(super::history_playback::NoteChaseAction),
     Tags(super::track_tags::Action),

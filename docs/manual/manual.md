@@ -209,6 +209,8 @@ tracks run from top to bottom and time runs from left to right.
 
 right-click the play button for **note chase**, which plays notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
 
+click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose **wood**, **click** or **kick + hat**. 100% is the original level. **kick + hat** plays a kick on each beat and a hat halfway between beats. the metronome stays out of exports.
+
 ## selecting and moving clips
 
 - click a clip's header to select it. drag the header to move it.
