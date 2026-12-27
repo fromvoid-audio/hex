@@ -2,6 +2,7 @@
 //! ownership keeps borrowed device resources within the existing admission.
 //! No audio-graph installation, project edits, playback commands or file writes.
 use super::WorkerState;
+use crate::service::{OfflineBounceSource, RequestCancellation, resident_audio};
 use hex_engine::{Audio, SessionPlayback, native_device_resources::ControlSamplerSelection};
 use std::sync::{
     Arc,
@@ -75,6 +76,9 @@ pub(super) fn render(
         .ok()
         .filter(|n| *n <= rate as usize * 4 && *n <= 768_000)
         .ok_or("audition exceeds four seconds or 768000 frames")?;
+    if doc.state.playback_requires_plugin_profile() {
+        return Err("audition requires native devices · bounce hosted plug-ins first".into());
+    }
     render_pass(worker, revision, start, frames, None, cancel)
 }
 
@@ -89,15 +93,16 @@ fn render_pass(
     let doc = &worker.doc;
     let session = &doc.session;
     let rate = session.project().sample_rate();
-    let end = start + frames as u64;
+    let pass = Section {
+        start,
+        frames,
+        rate,
+    };
     if cancel.load(Ordering::Acquire) {
         return Err("audition cancelled".into());
     }
     if session.audio_mode() != crate::DocumentAudioMode::Resident {
         return Err("audition requires resident audio".into());
-    }
-    if doc.state.playback_requires_plugin_profile() {
-        return Err("audition requires native devices · bounce hosted plug-ins first".into());
     }
     let media = &worker.media;
     let (_, prepared) = media
@@ -105,17 +110,8 @@ fn render_pass(
         .as_ref()
         .filter(|(r, _)| *r == revision)
         .ok_or("audition requires a current audio graph")?;
-    // Keep the private section from wrapping before the last delayed sample
-    // emerges. Discard only the pipeline fill, bounded to one second.
-    let mut latency = prepared.arrangement().main_latency_frames() as usize;
-    if latency > rate as usize || latency > 192_000 {
-        return Err("audition latency exceeds one second or 192000 frames".into());
-    }
-    let tail = end
-        .checked_add(latency as u64)
-        .ok_or("audition tail overflow")?;
-    let region =
-        hex_project::LoopRegion::new(start, tail, true).map_err(|_| "invalid audition interval")?;
+    let requires_host = doc.state.playback_requires_plugin_profile();
+    let (region, latency) = pass.region(prepared)?;
     let resources = if worker.io.events.resident_publication_enabled() {
         let snapshot = media
             .resident_snapshot
@@ -138,14 +134,61 @@ fn render_pass(
             media.resident_seek.as_ref(),
             media.resident_preview.as_ref(),
         );
+        if requires_host {
+            let control = hex_export::ExportControl::default();
+            let cancellation = RequestCancellation::new(
+                Arc::clone(&session.shutdown),
+                Arc::clone(&doc.document_intent),
+                doc.document_intent.load(Ordering::Acquire),
+            )
+            .with_bounce(&control);
+            let context = hex_engine::AudioSourceContext {
+                project_generation: doc.project_generation,
+                editor_revision: revision,
+            };
+            let (snapshot, owner) = resident_audio::prepare_private_render(
+                session,
+                sink,
+                admission,
+                Some(snapshot),
+                resident_audio::PrivateRender {
+                    context,
+                    cancellation: &cancellation,
+                    control: &control,
+                    scene_frames: Some(frames),
+                },
+            )?;
+            if snapshot.file_sources.is_some() {
+                return Err("scene capture requires fully resident sources".into());
+            }
+            let (_, latency) = pass.region(&snapshot.prepared)?;
+            let mut runtime =
+                SessionPlayback::prepare_interactive_arrangement_preroll_with_device_resources(
+                    Arc::clone(&snapshot.prepared),
+                    &snapshot.resources,
+                    start,
+                    0,
+                    false,
+                    cancel,
+                )
+                .map_err(|e| format!("cannot prepare metronome scene · {e:?}").to_lowercase())?;
+            let host = Hosted {
+                owner,
+                control,
+                cancellation,
+            };
+            return pass.print(&mut runtime, latency, console, Some(host), cancel);
+        }
         let bytes = SessionPlayback::section_runtime_allowance(prepared, region)
             .map_err(|e| e.to_string())?
-            .checked_add(frames * std::mem::size_of::<[f32; 2]>() * 2)
+            .checked_add(frames * std::mem::size_of::<hex_engine::Frame>() * 2)
             .ok_or("audition storage overflow")?;
         session
             .admit_resident_seek(snapshot, sink, admission, bytes)
             .map_err(|e| e.to_string())?;
         Some(&snapshot.resources)
+    } else if requires_host {
+        return Err("scene capture requires a private plug-in host".into());
     } else {
         None
     };
@@ -157,49 +200,128 @@ fn render_pass(
         cancel,
     )
     .map_err(|e| format!("cannot prepare arrangement audition · {e:?}").to_lowercase())?;
-    if let Some(scene) = console {
-        use hex_engine::{LaunchQuantization, SessionPlaybackCommand as Command};
-        // Only this fresh renderer changes routes. Empty slots must not inherit
-        // Arrangement audio, and a follow action must not change the print.
-        let quantization = LaunchQuantization::Immediate;
-        for command in [
-            // Configure routes while stopped, bypassing live launch lead-ins.
-            Command::Stop,
-            Command::StopAllClips { quantization },
-            Command::LaunchScene {
-                scene,
-                quantization,
-            },
-            Command::CancelPending { track: None },
-            Command::Play,
-        ] {
-            runtime
-                .apply(command)
-                .map_err(|e| format!("cannot render console scene · {e}"))?;
+    pass.print(&mut runtime, latency, console, None, cancel)
+}
+
+struct Hosted {
+    owner: Box<dyn OfflineBounceSource>,
+    control: hex_export::ExportControl,
+    cancellation: RequestCancellation,
+}
+
+struct Section {
+    start: u64,
+    frames: usize,
+    rate: u32,
+}
+
+impl Section {
+    fn region(
+        &self,
+        prepared: &hex_engine::PreparedRevision,
+    ) -> Result<(hex_project::LoopRegion, usize), String> {
+        // Use the latency of the graph we will actually render. Include the
+        // pipeline fill in the region so the last sample cannot wrap early.
+        let latency = prepared.arrangement().main_latency_frames() as usize;
+        if latency > self.rate as usize || latency > 192_000 {
+            return Err("audition latency exceeds one second or 192000 frames".into());
         }
+        let tail = self
+            .start
+            .checked_add(self.frames as u64)
+            .and_then(|end| end.checked_add(latency as u64))
+            .ok_or("audition tail overflow")?;
+        let region = hex_project::LoopRegion::new(self.start, tail, true)
+            .map_err(|_| "invalid audition interval")?;
+        Ok((region, latency))
     }
-    let mut scratch = [[0.; 2]; 256];
-    while latency > 0 {
+
+    fn print(
+        &self,
+        runtime: &mut SessionPlayback,
+        mut latency: usize,
+        console: Option<hex_project::SceneId>,
+        mut hosted: Option<Hosted>,
+        cancel: &AtomicBool,
+    ) -> Result<Audio, String> {
+        let frames = self.frames;
+        let mut quantum = 256;
+        if let Some(host) = &mut hosted {
+            quantum = quantum.min(host.owner.max_block_frames());
+            if quantum == 0 || host.owner.requires_realtime_fallback() {
+                return Err("plug-in does not support offline scene capture".into());
+            }
+            host.owner
+                .configure_playback(runtime)
+                .map_err(|e| e.to_string())?;
+            if console.is_none() {
+                runtime
+                    .apply(hex_engine::SessionPlaybackCommand::Play)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(scene) = console {
+            use hex_engine::{LaunchQuantization, SessionPlaybackCommand as Command};
+            // Only this fresh renderer changes routes. Empty slots must not inherit
+            // Arrangement audio, and a follow action must not change the print.
+            let quantization = LaunchQuantization::Immediate;
+            for command in [
+                // Configure routes while stopped, bypassing live launch lead-ins.
+                Command::Stop,
+                Command::StopAllClips { quantization },
+                Command::LaunchScene {
+                    scene,
+                    quantization,
+                },
+                Command::CancelPending { track: None },
+                Command::Play,
+            ] {
+                runtime
+                    .apply(command)
+                    .map_err(|e| format!("cannot render console scene · {e}"))?;
+            }
+        }
+        let mut render = |block: &mut [hex_engine::Frame]| {
+            if cancel.load(Ordering::Acquire) {
+                return Err("audition cancelled".to_owned());
+            }
+            if let Some(host) = &mut hosted {
+                if host.cancellation.is_cancelled() {
+                    return Err("scene capture cancelled".to_owned());
+                }
+                host.owner
+                    .render_block(runtime, block, None, &host.control)
+                    .map_err(|e| e.to_string())
+            } else {
+                runtime.render(block).map_err(|e| e.to_string())
+            }
+        };
+        let mut scratch = [[0.; 2]; 256];
+        while latency > 0 {
+            let n = latency.min(quantum);
+            render(&mut scratch[..n])?;
+            latency -= n;
+        }
+        let mut pcm = Vec::new();
+        pcm.try_reserve_exact(frames)
+            .map_err(|_| "not enough memory for audition")?;
+        pcm.resize(frames, [0.; 2]);
+        for block in pcm.chunks_mut(quantum) {
+            render(block)?;
+        }
+        if let Some(mut host) = hosted {
+            host.owner
+                .finish(&host.control)
+                .map_err(|e| e.to_string())?;
+            if host.cancellation.is_cancelled() {
+                return Err("scene capture cancelled".into());
+            }
+        }
         if cancel.load(Ordering::Acquire) {
             return Err("audition cancelled".into());
         }
-        let n = latency.min(scratch.len());
-        runtime
-            .render(&mut scratch[..n])
-            .map_err(|e| e.to_string())?;
-        latency -= n;
+        Audio::new(self.rate, pcm).map_err(|e| e.to_string())
     }
-    let mut pcm = Vec::new();
-    pcm.try_reserve_exact(frames)
-        .map_err(|_| "not enough memory for audition")?;
-    pcm.resize(frames, [0.; 2]);
-    for block in pcm.chunks_mut(256) {
-        if cancel.load(Ordering::Acquire) {
-            return Err("audition cancelled".into());
-        }
-        runtime.render(block).map_err(|e| e.to_string())?;
-    }
-    Audio::new(rate, pcm).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

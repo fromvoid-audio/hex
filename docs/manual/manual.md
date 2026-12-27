@@ -221,7 +221,7 @@ to use your own rhythm, right-click a scene header in arrangement or console and
 
 right-click the metronome to switch back to **custom** after using another sound. the capture lasts for this editor session. it repeats from the song’s beat grid, changing speed and pitch with the tempo. editing the source leaves the capture alone. choose **set scene as metronome** again to refresh it.
 
-use a scene with resident audio and native devices. the capture holds up to 4,194,304 stereo frames (about 87 seconds at 48 khz). if the scene is silent or cannot be rendered, the previous metronome stays selected.
+use a scene with resident audio. hex renders hosted plug-ins in private instances, so they must support offline rendering. the capture holds up to 4,194,304 stereo frames (about 87 seconds at 48 khz). if the scene is silent or cannot be rendered, the previous metronome stays selected.
 
 ## selecting and moving clips
 

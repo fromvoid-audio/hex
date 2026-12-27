@@ -36,6 +36,8 @@ struct HeldPreview {
 
 #[derive(Default)]
 struct Observed {
+    enable_scene_processor: AtomicBool,
+    scene_frames: AtomicUsize,
     hold_next_device_preview: Mutex<Option<HeldPreview>>,
     pending_switch_polls: Mutex<Option<(u64, usize)>>,
     accepted: Mutex<Vec<(u64, thread::ThreadId)>>,
@@ -74,6 +76,14 @@ struct OfflineSink {
     )>,
 }
 impl WorkerAudioSink for OfflineSink {
+    fn prepare_offline_bounce(
+        &mut self,
+        input: ResidentEffectPreparation<'_>,
+        _: &hex_export::ExportControl,
+    ) -> Result<Option<Box<dyn OfflineBounceSource>>, String> {
+        plugin_effect_tests::SceneProcessor::prepare_for(input, &self.observed)
+    }
+
     fn prepare_plugin_effect(
         &mut self,
         _input: PluginEffectPreparation<'_>,

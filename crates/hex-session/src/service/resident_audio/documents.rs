@@ -11,6 +11,42 @@ pub(in crate::service) fn prepare_private_export(
     cancellation: &RequestCancellation,
     control: &hex_export::ExportControl,
 ) -> Result<(Snapshot, Box<dyn OfflineBounceSource>), String> {
+    prepare_private_render(
+        session,
+        sink,
+        admission,
+        current,
+        PrivateRender {
+            context,
+            cancellation,
+            control,
+            scene_frames: None,
+        },
+    )
+}
+
+/// Scene prints need Console routing and a bounded stereo buffer. Linear file
+/// exports can omit the interactive playback banks.
+pub(in crate::service) struct PrivateRender<'a> {
+    pub context: hex_engine::AudioSourceContext,
+    pub cancellation: &'a RequestCancellation,
+    pub control: &'a hex_export::ExportControl,
+    pub scene_frames: Option<usize>,
+}
+
+pub(in crate::service) fn prepare_private_render(
+    session: &Session,
+    sink: &mut dyn WorkerAudioSink,
+    admission: sampler_export::Admission<'_>,
+    current: Option<&Snapshot>,
+    render: PrivateRender<'_>,
+) -> Result<(Snapshot, Box<dyn OfflineBounceSource>), String> {
+    let PrivateRender {
+        context,
+        cancellation,
+        control,
+        scene_frames,
+    } = render;
     let inputs = session
         .resident_seek_inputs(admission, current, None)
         .map_err(|error| error.to_string())?;
@@ -20,6 +56,18 @@ pub(in crate::service) fn prepare_private_export(
         cancellation,
         sink,
     )?;
+    // Hosted automation is compiled against the graph's transport loop and
+    // refuses a transient section override. Print once on a private linear
+    // timeline even when the live transport loops somewhere else.
+    let project =
+        if scene_frames.is_some() && project.loop_region().is_some_and(|region| region.enabled()) {
+            project
+                .preview_command(hex_project::TrackCommand::ToggleLoopRegion.into())
+                .map_err(|error| error.to_string())?
+                .0
+        } else {
+            project
+        };
     let input = ResidentEffectPreparation {
         import_cancellation: None,
         project: &project,
@@ -57,8 +105,20 @@ pub(in crate::service) fn prepare_private_export(
     if cancellation.is_cancelled() {
         return Err("export cancelled".into());
     }
-    let runtime = hex_engine::SessionPlayback::linear_export_runtime_allowance(&snapshot.prepared)
-        .map_err(|error| error.to_string())?
+    let runtime = match scene_frames {
+        Some(frames) => {
+            let pcm = frames
+                .checked_mul(2 * std::mem::size_of::<hex_engine::Frame>())
+                .ok_or("scene capture storage overflow")?;
+            hex_engine::SessionPlayback::interactive_runtime_allowance(&snapshot.prepared)
+                .map_err(|error| error.to_string())?
+                .checked_add(pcm)
+                .ok_or("scene capture storage overflow")?
+        }
+        None => hex_engine::SessionPlayback::linear_export_runtime_allowance(&snapshot.prepared)
+            .map_err(|error| error.to_string())?,
+    };
+    let runtime = runtime
         .checked_add(
             hex_export::control_storage_allowance(None).map_err(|error| error.to_string())?,
         )
