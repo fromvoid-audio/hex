@@ -843,13 +843,59 @@ pub(crate) fn event_range(
 
 /// One captured Shift+D displacement. Audio stays frame-exact and MIDI
 /// stays beat-exact across tempo changes and repeated key presses.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoopStep {
     Audio { clip: ClipId, frames: u64 },
     Midi { clip: ClipId, length: BeatTime },
 }
 
+impl LoopStep {
+    pub fn clip(self) -> ClipId {
+        match self {
+            Self::Audio { clip, .. } | Self::Midi { clip, .. } => clip,
+        }
+    }
+}
+
 impl Project {
+    /// Capture each clip's own initial duration once, ordered by selection ID.
+    pub fn loop_steps(&self, clips: &[ClipId]) -> Result<Vec<LoopStep>, Invalid> {
+        if let [clip] = clips {
+            return self
+                .loop_step(*clip)
+                .map(|step| vec![step])
+                .ok_or(Invalid("selected arrangement clip no longer exists"));
+        }
+        let selected = crate::clip_selection_edit::selection_ids(clips)?;
+        let mut steps = Vec::new();
+        steps
+            .try_reserve_exact(selected.len())
+            .map_err(|_| Invalid("could not reserve loop steps"))?;
+        for track in self.tracks() {
+            for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
+                steps.push(LoopStep::Audio {
+                    clip: clip.id(),
+                    frames: clip.duration(),
+                });
+            }
+            for clip in track
+                .midi_clips()
+                .iter()
+                .filter(|c| selected.contains(&c.id()))
+            {
+                steps.push(LoopStep::Midi {
+                    clip: clip.id(),
+                    length: clip.length(),
+                });
+            }
+        }
+        if steps.len() != selected.len() {
+            return Err(Invalid("selected arrangement clip no longer exists"));
+        }
+        steps.sort_unstable_by_key(|step| step.clip());
+        Ok(steps)
+    }
+
     pub fn loop_step(&self, clip: ClipId) -> Option<LoopStep> {
         if let Some(audio) = self.clip(clip) {
             Some(LoopStep::Audio {
