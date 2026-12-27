@@ -23,8 +23,8 @@ pub(in crate::editor) enum PlacementSelection {
     Range((u64, u64)),
     Event { id: u64, start: u64 },
 }
-#[derive(Clone, Copy)]
 struct Selection {
+    objects: selection::Selection,
     cursor: u64,
     selected: Option<u64>,
     range: Option<(u64, u64)>,
@@ -95,6 +95,7 @@ impl EditorView {
         }
         self.advance_audio_event_selection_intent();
         let before = Selection {
+            objects: self.audio_detail.event.objects.clone(),
             cursor: self.audio_detail.event.cursor,
             selected: self.audio_detail.event.selected,
             range: self.audio_detail.event.range,
@@ -118,12 +119,10 @@ impl EditorView {
         if let Some((start, end)) = destination {
             self.audio_detail.event.range = Some((start, end));
             self.audio_detail.event.cursor = start;
-            self.audio_detail.event.selected = None;
-            self.audio_detail.event.retained_selection = None;
+            self.audio_detail.event.select_only(None);
         } else if let AudioEventEdit::Delete { start, .. } = &operation {
             self.audio_detail.event.range = None;
-            self.audio_detail.event.selected = None;
-            self.audio_detail.event.retained_selection = None;
+            self.audio_detail.event.select_only(None);
             self.audio_detail.event.cursor = *start;
         }
         let fade_handle = self
@@ -200,6 +199,7 @@ impl EditorView {
         {
             self.audio_detail.event.cursor = p.before.cursor;
             self.audio_detail.event.selected = p.before.selected;
+            self.audio_detail.event.objects = p.before.objects;
             self.audio_detail.event.range = p.before.range;
         }
         true
@@ -300,12 +300,12 @@ impl EditorView {
             PlacementSelection::Range(range) => {
                 editor.range = Some(range);
                 editor.cursor = range.0;
-                editor.selected = None;
+                editor.select_only(None);
             }
             PlacementSelection::Event { id, start } => {
                 editor.range = None;
                 editor.cursor = start;
-                editor.selected = Some(id);
+                editor.select_only(Some(id));
             }
         }
         editor.retained_selection = None;

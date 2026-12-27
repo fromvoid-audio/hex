@@ -68,9 +68,13 @@ impl EditorView {
             });
             return true;
         }
-        let active = !event.active;
+        let selected = &self.audio_detail.event;
+        let active = !events
+            .events
+            .iter()
+            .any(|e| selected.contains_event(e.id) && e.active);
         self.event_commit(AudioEventEdit::SetActive {
-            events: vec![selected],
+            events: selected.selected_ids().collect(),
             active,
         });
         true
@@ -329,10 +333,17 @@ impl EditorView {
                 return;
             };
             let start = raw.clamp(i128::from(first), i128::from(last)) as i64;
-            self.event_commit(AudioEventEdit::Place {
-                event: event.id,
-                start,
-            });
+            let state = &self.audio_detail.event;
+            if state.multiple() {
+                if let Some(op) = state.group_placement(event, i128::from(start), false) {
+                    self.event_commit(op);
+                }
+            } else {
+                self.event_commit(AudioEventEdit::Place {
+                    event: event.id,
+                    start,
+                });
+            }
             return;
         }
         let Some(next) = self.event_position_from_signed_project_frame(&root, next) else {
@@ -352,17 +363,25 @@ impl EditorView {
                 bounds.0,
                 bounds.1.saturating_sub(event.length()).max(bounds.0),
             );
-            self.event_commit(AudioEventEdit::Move {
-                event: event.id,
-                start,
-            });
+            let state = &self.audio_detail.event;
+            if state.multiple() {
+                if let Some(op) = state.group_placement(event, i128::from(start), false) {
+                    self.event_commit(op);
+                }
+            } else {
+                self.event_commit(AudioEventEdit::Move {
+                    event: event.id,
+                    start,
+                });
+            }
         }
     }
 
     pub(super) fn event_select_all(&mut self) {
         if let Some((_, root, _)) = self.event_context() {
             self.advance_audio_event_selection_intent();
-            self.audio_detail.event.range = Some((editor_bounds(&root).0, editor_bounds(&root).1));
+            self.audio_detail.event.select_only(None);
+            self.audio_detail.event.range = Some(editor_bounds(&root));
             self.audio_detail.event.cursor = editor_bounds(&root).0;
         }
     }

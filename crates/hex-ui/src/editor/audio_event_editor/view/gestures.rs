@@ -76,6 +76,21 @@ pub(super) fn attach_pointer_handlers(
                     .find(|e| e.start <= raw && raw < e.end)
                     .copied()
             });
+            if !view.interaction.time_selection_key_held
+                && !view.audio_detail.event.fade_key_held
+                && !event.modifiers.alt
+                && (event.modifiers.shift || event.modifiers.secondary())
+                && (EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y)
+                && let Some(hit) = hit
+            {
+                view.audio_detail
+                    .event
+                    .select_header(hit.id, &events.events, event.modifiers);
+                view.audio_detail.event.cursor = position;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             let range_hit = view
                 .audio_detail
                 .event
@@ -204,10 +219,11 @@ pub(super) fn attach_pointer_handlers(
             }
             if matches!(kind, Kind::Select) {
                 view.audio_detail.event.range = Some((position, position));
-                view.audio_detail.event.selected = None;
-            } else if !matches!(kind, Kind::RangeMove { .. } | Kind::FreeRangeMove { .. }) {
-                view.audio_detail.event.range = None;
-                view.audio_detail.event.selected = hit.map(|event| event.id);
+                view.audio_detail.event.select_only(None);
+            } else if !matches!(kind, Kind::RangeMove { .. } | Kind::FreeRangeMove { .. })
+                && let Some(hit) = hit
+            {
+                view.audio_detail.event.focus_event(hit.id);
             }
             view.audio_detail.event.cursor = position;
             view.audio_detail.event.gesture = Some(Gesture {
@@ -240,6 +256,13 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
         cx.stop_propagation();
         cx.notify();
     }))
+    .on_action(cx.trace(
+        |view, _: &crate::editor::ToggleObjectTimeSelection, _, cx| {
+            view.toggle_event_selection();
+            cx.stop_propagation();
+            cx.notify();
+        },
+    ))
     .on_action(cx.trace(|view, _: &crate::editor::MoveLeft, window, cx| {
         view.event_nudge(false, false, window.modifiers().secondary());
         cx.stop_propagation();
@@ -354,8 +377,10 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
             }
             if !view.cancel_audio_loop_gesture() {
                 view.advance_audio_event_selection_intent();
-                view.audio_detail.event.gesture = None;
-                view.audio_detail.event.range = None;
+                if view.audio_detail.event.gesture.take().is_none() {
+                    view.audio_detail.event.select_only(None);
+                    view.audio_detail.event.range = None;
+                }
                 view.sync_held_play_start_audition();
                 view.reconcile_gain_audition();
             }

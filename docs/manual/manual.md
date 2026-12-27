@@ -1687,11 +1687,13 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 
 ## audio event editor
 
+click an event header to select it. use `command` to add or remove one event, `shift` to extend from the anchor, or `command+shift` to add that span. drag any selected header or use the arrow keys to move the events together. only their occupied destinations replace audio. drag below the headers to select time instead. press `y` to switch between events and the time they span.
+
 | action | shortcut |
 | --- | --- |
 | select the whole event range | `command+a` |
 | split into events | `e` |
-| move the selected event earlier / later | `left` / `right` |
+| move the selected events earlier / later | `left` / `right` |
 | shorten / lengthen the selected event | `shift+left` / `shift+right` |
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |
 | insert copied events | `command+shift+v` |

@@ -71,6 +71,10 @@ impl EditorView {
                         self.finish_event_warp_drag(source_frame, beat);
                     }
                 }
+            } else if let Kind::Move { event, .. } = gesture.kind
+                && !gesture.moved
+            {
+                self.audio_detail.event.select_only(Some(event.id));
             } else if let Some(operation) = gesture.operation {
                 self.event_commit(operation);
             }
@@ -384,7 +388,11 @@ impl EditorView {
                             .saturating_sub(event.length())
                             .max(content_bounds(&root).0),
                     );
-                gesture.operation = if duplicate {
+                gesture.operation = if self.audio_detail.event.multiple() {
+                    self.audio_detail
+                        .event
+                        .group_placement(event, i128::from(start), duplicate)
+                } else if duplicate {
                     i64::try_from(start)
                         .ok()
                         .map(|start| AudioEventEdit::Duplicate {
