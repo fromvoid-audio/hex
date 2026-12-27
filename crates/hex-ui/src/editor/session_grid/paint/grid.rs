@@ -4,6 +4,55 @@ use super::super::*;
 use hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH;
 
 impl EditorView {
+    fn console_group_outlines(
+        &self,
+        page: &TrackPage,
+        column_width: f32,
+        scroll_sub_px: f32,
+        active_theme: theme::ActiveTheme,
+    ) -> impl Iterator<Item = Div> {
+        // Tracks are in preorder. Each expanded group's first child follows
+        // its header. Extend past the clip edge for ancestors already in
+        // progress on the left and for groups continuing onto the next page.
+        let mut spans = std::collections::BTreeMap::new();
+        let mut previous_left = -column_width;
+        let columns = page.columns.iter().map(|column| column.id);
+        let next = page.next.filter(|_| !page.columns.is_empty());
+        for (index, id) in columns.chain(next).enumerate() {
+            let left = page.display_index(index) as f32 * column_width - scroll_sub_px;
+            let ancestors = self.timeline_nav.track_hierarchy_indent.ancestors(id);
+            for (depth, &(group, color)) in ancestors.iter().enumerate() {
+                let (_, _, span) =
+                    spans
+                        .entry(group)
+                        .or_insert((depth, color, previous_left..left));
+                span.end = left + column_width;
+            }
+            previous_left = left;
+        }
+        spans.into_iter().map(move |(group, (depth, color, span))| {
+            let band = depth as f32 * GROUP_BAND_HEIGHT;
+            // Separate coincident right edges even when parent and child
+            // share the same color. Keep the top aligned with the header bands.
+            let side = depth as f32 * 2.0;
+            let colors = theme::element_colors(active_theme, color);
+            let line = if self.tracks.selection.contains(group) {
+                colors.selected_track
+            } else {
+                colors.accent
+            };
+            div()
+                .absolute()
+                .left(px(span.start + side))
+                .w(px(span.end - span.start - 2.0 * side))
+                .top(px(band))
+                .bottom(px(band))
+                .border_1()
+                .border_color(rgb(line))
+                .debug_selector(move || format!("console-group-outline-{}", group.value()))
+        })
+    }
+
     pub(in crate::editor) fn session_grid(
         &mut self,
         timeline: &crate::editor::surface_views::TimelineSurfaceState,
@@ -539,7 +588,13 @@ impl EditorView {
                                 })
                         })
                     }),
-            );
+            )
+            .children(self.console_group_outlines(
+                &page,
+                column_width,
+                scroll_sub_px,
+                active_theme,
+            ));
         let body = div()
             .relative()
             .flex_1()
