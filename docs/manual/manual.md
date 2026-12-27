@@ -333,6 +333,7 @@ stop playback, right-click a scene and choose **audition transition to next scen
 press `tab` to open the console. each column is a track and each row is a scene. below the cells is the mixer.
 
 - click a track header to highlight the whole column, from the clip slots to the mixer. each selected track has its own highlight.
+- a line in the group's color surrounds its column and the tracks inside it. nested groups have their own lines. fold a group to hide its members.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
