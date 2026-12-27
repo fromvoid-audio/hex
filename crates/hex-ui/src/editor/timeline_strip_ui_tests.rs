@@ -116,7 +116,9 @@ fn arrangement_elapsed_row_tracks_frames_above_beats_under_pan_and_zoom(cx: &mut
         meter.size.width > px(22.0),
         "4/4 needs room inside the button"
     );
-    assert!(meter.right() < visual.debug_bounds("waveform-zoom-control").unwrap().left());
+    let follow = visual.debug_bounds("follow playhead").unwrap();
+    assert!(meter.right() < follow.left());
+    assert!(follow.right() < visual.debug_bounds("waveform-zoom-control").unwrap().left());
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.state.as_ref().unwrap().project.as_ref(),

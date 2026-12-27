@@ -81,8 +81,10 @@ impl super::EditorView {
                 .observe(frame.map(|frame| (frame.source, frame.stream_starved)), now)
         });
         let profiler_needs_redraw = self.diagnostics.cpu_profiler.is_open() && cpu_changed;
+        let viewport_changed = self.follow_arrangement_playhead(cx);
         let decision = self.diagnostics.redraw_gate.evaluate(
             visible_change
+                || viewport_changed
                 || availability_changed
                 || overload_changed
                 || profiler_needs_redraw
