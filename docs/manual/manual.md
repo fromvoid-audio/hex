@@ -444,6 +444,14 @@ turn on **step** in the piano roll and press `m` to enable the computer keyboard
 
 ## groove and variations
 
+1. right-click an arrangement clip and choose **add to groove pool**. hex captures active midi notes, audio event starts and levels, or transients in plain audio held in memory. for other audio, bounce the clip first. the project keeps the groove even if you delete the source.
+2. select the clips you want to change. right-click one and choose **groove pool…**, or click **groove** in the clip editor. choose a name in the list and click **link**. **linked** in the editor opens the assigned groove.
+3. choose a **base** division. **quantize** pulls hits toward the grid. **timing** adds the captured pushes and delays. **accent** blends midi velocities or adjusts event levels. **random** adds repeatable timing variation. events need space to move without shortening their neighbors.
+4. edit the name or controls and choose **save groove** to update all linked clips. **revert** discards your changes. **defaults** resets the controls.
+5. **unlink** restores the original notes and events. **commit** writes the performance into the selected clips and releases their links. make shared clip sources independent before committing. **remove groove** releases all its links and removes the entry. undo works for each operation.
+
+for a quick edit without a link, use the clip menu.
+
 - right-click a clip and choose **copy groove**, then choose **apply groove** on a midi clip to match its timing and velocity.
 - **apply rhythm gate** turns the copied rhythm into volume automation.
 - **clip variations…** lets you try changes to notes or audio. press `r` for another variation, `space` to play or pause, `return` to keep it or `escape` to cancel.

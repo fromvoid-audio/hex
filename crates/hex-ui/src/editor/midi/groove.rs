@@ -1,6 +1,8 @@
 //! A copied groove stores sixteenth-note deviations and exact rhythmic gates.
 //! Each destination note is edited once, even when its source repeats.
+mod capture;
 mod gate;
+mod pool;
 use super::quantize::preserve_gates;
 use crate::{
     context_menu::MenuItem,
@@ -21,6 +23,7 @@ const STEP: u64 = BeatTime::ONE.raw() / 4;
 
 #[derive(Default)]
 pub(in crate::editor) struct Clipboard {
+    pub(in crate::editor) panel: Option<pool::Panel>,
     template: Option<Template>,
     pending: Option<Arc<AtomicBool>>,
 }
@@ -211,6 +214,8 @@ impl Template {
 #[derive(Clone, Copy)]
 enum Operation {
     Copy,
+    Extract,
+    Pool,
     Blend(u8),
     Gate,
 }
@@ -222,6 +227,10 @@ pub(in crate::editor) struct Action {
     operation: Operation,
 }
 impl Action {
+    pub(in crate::editor) fn opens_pool(self) -> bool {
+        matches!(self.operation, Operation::Pool)
+    }
+
     pub(in crate::editor) fn current(self, view: &EditorView) -> bool {
         self.generation == view.project_generation
             && view
@@ -256,6 +265,8 @@ pub(in crate::editor) fn append(
         })
     };
     add("copy groove", Operation::Copy);
+    add("add to groove pool", Operation::Extract);
+    add("groove pool…", Operation::Pool);
     if clipboard.template.is_some() {
         add("apply rhythm gate", Operation::Gate);
     }
@@ -304,10 +315,31 @@ impl EditorView {
                 }
             }
         } else {
-            self.midi_editor.groove = Clipboard::default();
+            let extract = matches!(action.operation, Operation::Extract);
+            if let Some(flag) = self.midi_editor.groove.pending.take() {
+                flag.store(true, Ordering::Release);
+            }
+            if !extract {
+                self.midi_editor.groove.template = None;
+            }
             if let Some(source) = state.project.midi_clip(clip) {
-                self.receive_groove(Template::from_midi(source));
+                let result = Template::from_midi(source);
+                if extract {
+                    self.store_groove(clip, result);
+                } else {
+                    self.receive_groove(result);
+                }
             } else if let Some(source) = state.project.clip(clip) {
+                if extract
+                    && source
+                        .audio_edit()
+                        .is_some_and(|e| e.domain.events.is_some())
+                {
+                    let result = Template::from_events(source, state.project.tempo_map());
+                    self.store_groove(clip, result);
+                    cx.notify();
+                    return;
+                }
                 let audio = state
                     .waveforms
                     .get(&source.asset())
@@ -321,7 +353,7 @@ impl EditorView {
                     .cloned();
                 let Some(audio) = audio else {
                     self.error = Some(
-                        "copy groove needs plain resident audio · bounce the clip first".into(),
+                        "groove capture needs audio events or plain resident audio · bounce the clip first".into(),
                     );
                     cx.notify();
                     return;
@@ -355,7 +387,11 @@ impl EditorView {
                         {
                             v.midi_editor.groove.pending = None;
                             if action.current(v) {
-                                v.receive_groove(result)
+                                if extract {
+                                    v.store_groove(clip, result)
+                                } else {
+                                    v.receive_groove(result)
+                                }
                             } else {
                                 v.status = "groove cancelled · project changed".into()
                             }
@@ -746,3 +782,7 @@ mod tests {
         assert!(tiny.gate(&project, id).is_err());
     }
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[path = "groove/pool_tests.rs"]
+mod pool_tests;

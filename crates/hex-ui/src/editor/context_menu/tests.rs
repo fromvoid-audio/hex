@@ -185,7 +185,7 @@ fn clip_right_click_picks_color_without_changing_track(cx: &mut TestAppContext) 
                     .filter(|item| matches!(item.action, EditorContextAction::Groove(_)))
                     .map(|item| item.label)
                     .collect::<Vec<_>>(),
-                ["copy groove"]
+                ["copy groove", "add to groove pool", "groove pool…"]
             );
             assert!(menu.items.iter().any(
                 |item| matches!(item.action,EditorContextAction::Variations{clip:id,..} if id==clip)

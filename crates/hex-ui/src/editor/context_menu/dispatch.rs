@@ -174,6 +174,9 @@ impl EditorView {
                 }
                 cx.notify();
             }
+            EditorContextAction::Groove(action) if action.opens_pool() => {
+                self.open_groove_pool(action, window, cx)
+            }
             EditorContextAction::Groove(action) => self.groove_action(action, cx),
             EditorContextAction::ClipAlias(target) => {
                 if !self.clip_alias_menu_current(&target) || self.edit_pending() {
