@@ -81,12 +81,33 @@ pub struct DeviceMeter {
     track_output: [AtomicU32; 2],
     reduction: [AtomicU32; 2],
     multiband: [AtomicU64; 3],
+    stereo_sweep: AtomicU64,
     clipped: AtomicU32,
     post_input_peak: AtomicU32,
     render_work: RenderWorkMeter,
     instrument_work: RenderWorkMeter,
 }
 impl DeviceMeter {
+    /// Last committed stereo center frequency (or comb spacing for zero notches).
+    /// Both channels and the notch count travel together, even across a mode change.
+    /// Two 28-bit, 1/256 Hz fields cover frequencies up to 1 MHz.
+    pub fn observe_stereo_sweep(&self, hz: [f32; 2], notches: u8) {
+        let [left, right] = hz.map(|value| u64::from((value * 256.) as u32));
+        let word = if left > 0 && right > 0 && left < 1 << 28 && right < 1 << 28 {
+            (u64::from(notches) << 56) | (left << 28) | right
+        } else {
+            0
+        };
+        self.stereo_sweep.store(word, Relaxed);
+    }
+
+    /// Read without draining so a remounted display sees the current position.
+    pub fn stereo_sweep(&self) -> Option<([f32; 2], u8)> {
+        let word = self.stereo_sweep.load(Relaxed);
+        let hz = |n: u64| (n & ((1 << 28) - 1)) as f32 / 256.;
+        (word != 0).then(|| ([hz(word >> 28), hz(word)], (word >> 56) as u8))
+    }
+
     /// Hold each band's strongest detector sample until the display drains it.
     /// Packing the gain in the low word keeps the pair coherent across blocks.
     pub fn observe_multiband(&self, bands: [BandReading; 3]) {
@@ -216,6 +237,7 @@ impl DeviceMeter {
             track_output: _,
             reduction: _,
             multiband: _,
+            stereo_sweep: _,
             clipped: _,
             post_input_peak: _,
             render_work: _,

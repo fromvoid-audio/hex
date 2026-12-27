@@ -1035,7 +1035,7 @@ the two rows show one second of delay movement for the left and right channels. 
 
 ![the phaser-flanger device.](devices/hex.phaser_flanger.png){.device}
 
-sweeping comb and notch effects. in **phaser**, the line marks the center and the shaded area shows the sweep range. **flanger** and **doubler** show the spacing of the first comb peaks at the base delay. the live **in** and **out** traces show how the sound changes as the delay moves.
+sweeping comb and notch effects. in **phaser**, the line marks the center and the shaded area shows the sweep range. **flanger** and **doubler** show the spacing of the first comb peaks at the base delay. during playback, follow the left channel along the top edge and the right along the bottom. the dots show the current center or comb spacing. the moving dips mark phaser notches and the short lines mark comb peaks. raise **lfo amount** for wider travel or change **lfo phase** to separate the channels. the live **in** and **out** traces show how the sound changes.
 
 - **mode**: phaser, flanger or doubler.
 - **notches** and **center freq**: for the phaser. **delay**: for the other two.
