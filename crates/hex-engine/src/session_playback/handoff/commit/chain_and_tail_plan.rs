@@ -115,6 +115,7 @@ impl SessionPlayback {
             previous,
             &mut scratch.timing,
             midi_layout_changed,
+            live,
             &mut scratch.chase,
         )?;
         self.plan_routes_and_suppressions_into(

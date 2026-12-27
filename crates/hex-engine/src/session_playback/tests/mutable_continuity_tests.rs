@@ -1116,11 +1116,278 @@ fn live_velocity_edits_preserve_the_sounding_note_until_the_next_attack() {
     assert_eq!(actual[0], expected[0].map(|sample| sample * 0.5));
 }
 
-/// Field report (Pulse #3770): editing a note that is sounding under the
-/// cursor refused publication with `MutableInstrumentChase`, so audio stayed on
-/// the old revision. The strict planner still refuses; the live publication
-/// path restarts audio at the cursor instead (playing or paused), chasing the
-/// edited note, and a following edit applies too.
+/// Moving a note never replays an attack behind the playhead. Until the moved
+/// note's next attack, output matches deleting it: every sounding voice,
+/// including the moved one, continues sample for sample to its original end.
+#[test]
+fn repeated_live_note_moves_do_not_replay_past_attacks() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    const HELD: u64 = 1 << 32;
+    let step = 1_i64 << 18;
+    // Each case repeats one key 24 times: pitch up, later in time and earlier.
+    for (origin, start_step, pitch_step) in [(0, 0, 1_u8), (0, step, 0), (1 << 24, -step, 0)] {
+        for looped in [false, true] {
+            let mut snapshot = with_test_instrument(&project(1.0, 0, HELD), id, 0).snapshot();
+            if looped {
+                snapshot.loop_region = Some(hex_project::LoopRegion::new(0, 24_000, true).unwrap());
+            }
+            let mut editor =
+                Editor::new(Project::from_legacy_snapshot(snapshot).unwrap(), 64).unwrap();
+            let clip = editor.project().tracks()[0].midi_clips()[0].id();
+            let held = editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
+            editor
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_raw(origin),
+                    duration: BeatTime::from_raw(HELD / 2),
+                    pitch: 40,
+                    channel: 0,
+                    velocity: 100,
+                }))
+                .unwrap();
+            let moved = editor.project().tracks()[0].midi_clips()[0]
+                .notes()
+                .iter()
+                .find(|note| note.id() != held)
+                .unwrap()
+                .id();
+            let mut playback = ordinary_mutable_playback(editor.project(), &registry);
+            let mut reference = ordinary_mutable_playback(editor.project(), &registry);
+            for playback in [&mut playback, &mut reference] {
+                playback.apply(SessionPlaybackCommand::Play).unwrap();
+                playback.render(&mut [[0.0; 2]; 1_024]).unwrap();
+            }
+            let mut removed = Editor::new(editor.project().clone(), 8).unwrap();
+            removed
+                .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                    moved,
+                )))
+                .unwrap();
+            let mut without = ordinary_mutable_playback(removed.project(), &registry);
+            without.try_inherit_state_live_from(&mut reference).unwrap();
+
+            for repeat in 1..=24_u8 {
+                editor
+                    .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+                        note: moved,
+                        start: BeatTime::from_raw(
+                            origin
+                                .checked_add_signed(start_step * i64::from(repeat))
+                                .unwrap(),
+                        ),
+                        duration: BeatTime::from_raw(HELD / 2),
+                        pitch: 40 + pitch_step * repeat,
+                        channel: 0,
+                        velocity: 100,
+                    }))
+                    .unwrap();
+                let mut next = ordinary_mutable_playback(editor.project(), &registry);
+                let (_, preview) = next
+                    .preview_stream_handoff_with_report(&mut playback, 64, None, &mut |_| Ok(()))
+                    .unwrap();
+                assert!(
+                    !preview.running_audio_restart(),
+                    "start={start_step} pitch={pitch_step} looped={looped} repeat={repeat}"
+                );
+                let report = next.try_inherit_state_live_from(&mut playback).unwrap();
+                assert!(!report.running_audio_restart());
+                playback = next;
+                let mut actual = [[0.0; 2]; 64];
+                let mut expected = actual;
+                playback.render(&mut actual).unwrap();
+                without.render(&mut expected).unwrap();
+                assert_eq!(actual, expected, "looped={looped} repeat={repeat}");
+                assert_ne!(actual[63], [0.0; 2], "held notes keep sounding");
+            }
+        }
+    }
+}
+
+/// A sounding note moved ahead of the playhead continues without a break until
+/// its new attack, which then sounds exactly once.
+#[test]
+fn live_note_moved_ahead_of_the_playhead_attacks_once_when_reached() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let source = with_test_instrument(&project(1.0, 0, 1 << 32), id, 0);
+    let mut unmoved = ordinary_mutable_playback(&source, &registry);
+    let mut editor = Editor::new(source, 8).unwrap();
+    let note = editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
+    let mut playback = ordinary_mutable_playback(editor.project(), &registry);
+    let ahead = BeatTime::from_ratio(1, 8).unwrap();
+    let onset = editor.project().tempo_map().beat_to_frame(ahead).unwrap() as usize;
+    let mut held = vec![[0.0; 2]; onset];
+    unmoved.apply(SessionPlaybackCommand::Play).unwrap();
+    unmoved.render(&mut held).unwrap();
+    let mut actual = vec![[0.0; 2]; onset];
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback.render(&mut actual[..1_024]).unwrap();
+    // The first step stays behind the playhead, the second lands ahead of it.
+    for (start, block) in [
+        (BeatTime::from_raw(1 << 24), 1_024..1_088),
+        (ahead, 1_088..onset),
+    ] {
+        editor
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+                note,
+                start,
+                duration: BeatTime::from_raw(1 << 32),
+                pitch: 60,
+                channel: 0,
+                velocity: 50,
+            }))
+            .unwrap();
+        let mut next = ordinary_mutable_playback(editor.project(), &registry);
+        let report = next.try_inherit_state_live_from(&mut playback).unwrap();
+        assert!(!report.running_audio_restart());
+        playback = next;
+        playback.render(&mut actual[block]).unwrap();
+    }
+    assert_eq!(actual, held, "the move interrupted the sounding note");
+    // Both release tails have settled by here, so only one voice may remain.
+    playback.render(&mut [[0.0; 2]; 64]).unwrap();
+    let mut fresh = ordinary_mutable_playback(editor.project(), &registry);
+    fresh.apply(SessionPlaybackCommand::Play).unwrap();
+    fresh.render(&mut vec![[0.0; 2]; onset + 64]).unwrap();
+    let mut actual = [[0.0; 2]; 256];
+    let mut expected = actual;
+    playback.render(&mut actual).unwrap();
+    fresh.render(&mut expected).unwrap();
+    assert_eq!(actual, expected);
+    assert_ne!(actual[0], [0.0; 2]);
+}
+
+/// The same rule applies while a launched clip is edited: each repeat keeps
+/// every sounding voice and replays no attack behind the playhead.
+#[test]
+fn repeated_live_note_moves_in_a_launched_clip_do_not_replay_past_attacks() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let source = session_only_project(&with_test_instrument(&project(1.0, 0, 1 << 32), id, 0));
+    for (start_step, pitch_step) in [(0, 1_u8), (1_u64 << 18, 0)] {
+        let mut editor = Editor::new(source.clone(), 64).unwrap();
+        let mut playback = ordinary_mutable_playback(editor.project(), &registry);
+        let mut unmoved = ordinary_mutable_playback(editor.project(), &registry);
+        let clip = playback.revision.session().midi_clips()[0].id;
+        let note = editor
+            .project()
+            .session_midi_clip(clip)
+            .unwrap()
+            .source()
+            .notes()[0]
+            .id();
+        for playback in [&mut playback, &mut unmoved] {
+            playback
+                .apply(SessionPlaybackCommand::LaunchClip {
+                    clip,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            playback.render(&mut [[0.0; 2]; 1_024]).unwrap();
+        }
+        for repeat in 1..=24_u8 {
+            editor
+                .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+                    note,
+                    start: BeatTime::from_raw(start_step * u64::from(repeat)),
+                    duration: BeatTime::from_raw(1 << 31),
+                    pitch: 60 + pitch_step * repeat,
+                    channel: 0,
+                    velocity: 100,
+                }))
+                .unwrap();
+            let mut next = ordinary_mutable_playback(editor.project(), &registry);
+            let report = next.try_inherit_state_live_from(&mut playback).unwrap();
+            assert!(
+                !report.running_audio_restart(),
+                "start={start_step} pitch={pitch_step} repeat={repeat}"
+            );
+            playback = next;
+            let mut actual = [[0.0; 2]; 64];
+            let mut expected = actual;
+            playback.render(&mut actual).unwrap();
+            unmoved.render(&mut expected).unwrap();
+            assert_eq!(actual, expected, "repeat={repeat}");
+            assert_ne!(actual[63], [0.0; 2], "the held note keeps sounding");
+        }
+    }
+}
+
+/// A revision can carry a note edit together with a change that the smooth
+/// handoff refuses, such as a new effect delay. It must still reach audio
+/// through the restart instead of leaving the old revision playing.
+#[test]
+fn live_note_edit_with_a_new_effect_delay_restarts_instead_of_refusing() {
+    use hex_devices::compressor::COMPRESSOR_DEFINITION;
+    use hex_lattice_contract::NativeDeviceMetadata;
+
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = finite_feedback_definition(8);
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let source = with_test_instrument(&project(1.0, 0, 1 << 32), id, 0);
+    let mut editor = Editor::new(source, 8).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let state = COMPRESSOR_DEFINITION.default_state().unwrap();
+    let delayed = COMPRESSOR_DEFINITION
+        .patch_parameter(
+            &state,
+            hex_lattice_contract::ParameterId::from_static(13),
+            hex_lattice_contract::ParameterValue::Choice(2),
+        )
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))
+        .unwrap();
+    let device = editor.project().tracks()[0].devices()[0].id();
+    let note = editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
+    let mut playback = ordinary_mutable_playback(editor.project(), &registry);
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback.render(&mut [[0.0; 2]; 1_024]).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: delayed,
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
+            note,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_raw(1 << 32),
+            pitch: 61,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    let mut next = ordinary_mutable_playback(editor.project(), &registry);
+    let report = next.try_inherit_state_live_from(&mut playback).unwrap();
+    assert!(report.running_audio_restart());
+    let mut output = [[0.0; 2]; 1_024];
+    next.render(&mut output).unwrap();
+    assert_ne!(output[1_023], [0.0; 2]);
+}
+
+/// Field report (Pulse #3770): an edit the planner cannot prove refused
+/// publication with `MutableInstrumentChase`, so audio stayed on the old
+/// revision. The strict planner still refuses. The live publication path
+/// restarts audio at the cursor for a paused note edit, or for a playing clip
+/// moved under the cursor, and a following edit applies too. Playing note
+/// edits continue without a restart (Pulse #17042).
 #[test]
 fn live_handoff_restarts_an_unproven_chase_while_playing_or_paused() {
     use hex_project::{Command, Editor};
@@ -1142,6 +1409,8 @@ fn live_handoff_restarts_an_unproven_chase_while_playing_or_paused() {
     for paused in [false, true] {
         let mut editor =
             Editor::new(with_test_instrument(&project(1.0, 0, 8 << 32), id, 0), 8).unwrap();
+        let track = editor.project().tracks()[0].id();
+        let clip = editor.project().tracks()[0].midi_clips()[0].id();
         let note = editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
         let original = revision(editor.project());
         let mut playback = SessionPlayback::new(Arc::clone(&original)).unwrap();
@@ -1157,13 +1426,21 @@ fn live_handoff_restarts_an_unproven_chase_while_playing_or_paused() {
         }
         let frame = playback.performance_frame();
         editor
-            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
-                note,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_raw(8 << 32),
-                pitch: 61,
-                channel: 0,
-                velocity: 100,
+            .execute(Command::from(if paused {
+                hex_project::MidiCommand::UpdateMidiNote {
+                    note,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_raw(8 << 32),
+                    pitch: 61,
+                    channel: 0,
+                    velocity: 100,
+                }
+            } else {
+                hex_project::MidiCommand::MoveMidiClip {
+                    clip,
+                    track,
+                    start: BeatTime::from_raw(1 << 18),
+                }
             }))
             .unwrap();
         let edited = revision(editor.project());
@@ -1244,7 +1521,7 @@ fn live_handoff_restarts_an_unproven_chase_while_playing_or_paused() {
         oracle.render(&mut expected).unwrap();
         assert_eq!(
             actual, expected,
-            "restart chases the edited note; paused={paused}"
+            "restart chases the note at the cursor; paused={paused}"
         );
         assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
     }

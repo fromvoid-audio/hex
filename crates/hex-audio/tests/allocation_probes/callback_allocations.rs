@@ -1238,8 +1238,8 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
     assert_eq!(output, held, "loop edit interrupted the held note");
     assert!(control.reclaim() > 0);
 
-    // Velocity edits retain the held voice. A subsequent pitch edit still
-    // needs the live chase restart (Pulse #3770). Measure both publications.
+    // Velocity and pitch edits both retain the held voice until its original
+    // end (Pulse #17042). Measure both publications.
     for pitch in [60, 61] {
         editor.execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
@@ -1262,9 +1262,7 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
             .publish(changed_playback)
             .map_err(|_| "changed-source candidate publication failed")?;
         measured_block(&mut callback, &mut output);
-        if pitch == 60 {
-            assert_eq!(output, held, "velocity edit interrupted the held note");
-        }
+        assert_eq!(output, held, "note edit interrupted the held note");
         measured_block(&mut callback, &mut output);
         assert!(output.iter().flatten().any(|sample| *sample > 0.0));
         assert!(control.status.rejected_revision().is_none());

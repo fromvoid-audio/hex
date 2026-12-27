@@ -13,6 +13,17 @@ pub(super) struct MidiAudition {
     pub(super) enabled: bool,
     pending: Option<Intent>,
     active: Option<Active>,
+    nudge: Option<Nudge>,
+}
+
+/// One held arrow key. Key repeats arrive as further moves without a key-up,
+/// so only the press and a changed final bank sound.
+struct Nudge {
+    clip: ClipId,
+    epoch: u64,
+    notes: [(u8, u8); MAX_NOTE_AUDITION_NOTES],
+    len: usize,
+    released: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -251,6 +262,7 @@ impl EditorView {
     pub(super) fn blur_computer_keyboard(&mut self, window: &gpui::Window) {
         let entering_piano_roll = self.midi_editor.focus.is_focused(window);
         if !entering_piano_roll {
+            self.cancel_midi_nudge();
             self.cancel_pending_midi_edit_audition();
         }
         if entering_piano_roll {
@@ -407,6 +419,90 @@ impl EditorView {
         })
     }
 
+    /// Audition a keyboard move on its key press. Returns whether the move
+    /// needs no further audition once its edit is accepted.
+    pub(super) fn audition_midi_nudge(&mut self, clip: ClipId, bank: &[(u8, u8)]) -> bool {
+        if !self.midi_editor.audition.enabled || bank.is_empty() {
+            return false;
+        }
+        let epoch = self.midi_editor.selection.epoch();
+        if self
+            .midi_editor
+            .audition
+            .nudge
+            .as_ref()
+            .is_some_and(|nudge| !nudge.released && nudge.clip == clip && nudge.epoch == epoch)
+        {
+            return true;
+        }
+        let sounded = self.audition_midi_preview_bank(clip, bank);
+        let mut notes = [(0, 0); MAX_NOTE_AUDITION_NOTES];
+        let len = bank.len();
+        self.midi_editor.audition.nudge = (len <= notes.len()).then(|| {
+            notes[..len].copy_from_slice(bank);
+            Nudge {
+                clip,
+                epoch,
+                notes,
+                len,
+                released: false,
+            }
+        });
+        sounded
+    }
+
+    /// Forget a held move whose key-up may never arrive, so the next press sounds.
+    pub(super) fn cancel_midi_nudge(&mut self) {
+        self.midi_editor.audition.nudge = None;
+    }
+
+    /// End a held arrow move. Its final pitch sounds after the last edit lands.
+    pub(super) fn midi_nudge_key_up(&mut self, key: &str) {
+        if matches!(key, "up" | "down" | "left" | "right")
+            && let Some(nudge) = self.midi_editor.audition.nudge.as_mut()
+        {
+            nudge.released = true;
+            if !self.settle_midi_nudge() {
+                self.wake_poll();
+            }
+        }
+    }
+
+    /// Finish a released move once no edit is in flight. Returns false while waiting.
+    fn settle_midi_nudge(&mut self) -> bool {
+        if self
+            .midi_editor
+            .audition
+            .nudge
+            .as_ref()
+            .is_none_or(|nudge| !nudge.released)
+        {
+            return true;
+        }
+        if self.edit_pending() {
+            return false;
+        }
+        let Some(nudge) = self.midi_editor.audition.nudge.take() else {
+            return true;
+        };
+        let changed = self.midi_editor.audition.enabled
+            && self.detail_clip_id() == Some(nudge.clip)
+            && self.midi_editor.selection.epoch() == nudge.epoch
+            && self.midi_clip().is_some_and(|clip| {
+                let selected = self.midi_editor.selection.shared_ids();
+                !clip
+                    .notes()
+                    .iter()
+                    .filter(|note| selected.binary_search(&note.id()).is_ok())
+                    .map(|note| (note.pitch(), note.velocity()))
+                    .eq(nudge.notes[..nudge.len].iter().copied())
+            });
+        if changed {
+            self.audition_midi_selection();
+        }
+        true
+    }
+
     pub(super) fn audition_drum_pad(
         &mut self,
         track: TrackId,
@@ -546,6 +642,8 @@ impl EditorView {
         {
             self.retire_computer_keyboard_audio();
         }
+
+        self.settle_midi_nudge();
 
         let invalid_pending = self
             .midi_editor
