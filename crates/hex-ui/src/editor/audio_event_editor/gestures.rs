@@ -137,6 +137,19 @@ impl EditorView {
         true
     }
 
+    fn selected_event_gains(&self) -> Option<Vec<(u64, hex_project::ClipGain)>> {
+        let selection = &self.audio_detail.event;
+        let clip = self.state.as_ref()?.project.clip(selection.owner?.0)?;
+        let events = clip.editable_audio_events_view().ok()?;
+        let gains: Vec<_> = events
+            .events
+            .iter()
+            .filter(|e| selection.contains_event(e.id))
+            .map(|e| (e.id, e.gain))
+            .collect();
+        (gains.len() == selection.selected_ids().count()).then_some(gains)
+    }
+
     pub(super) fn event_update_gain(&mut self, x: f32, y: f32, fine: bool) {
         if !x.is_finite() || !y.is_finite() || !self.event_context_current() || self.edit_pending()
         {
@@ -144,6 +157,17 @@ impl EditorView {
             self.set_held_gain_audition(None);
             return;
         }
+        use hex_project::ClipGain;
+        let group = if self.audio_detail.event.multiple() {
+            let Some(gains) = self.selected_event_gains() else {
+                self.audio_detail.event.gesture = None;
+                self.set_held_gain_audition(None);
+                return;
+            };
+            Some(gains)
+        } else {
+            None
+        };
         let Some(gesture) = self.audio_detail.event.gesture.as_mut() else {
             return;
         };
@@ -158,11 +182,18 @@ impl EditorView {
         else {
             return;
         };
+        // Stop the whole selection at the first limit to preserve relative levels.
+        let mut low = ClipGain::MIN_MILLIDB;
+        let mut high = ClipGain::MAX_MILLIDB;
+        if let Some(gains) = &group {
+            for (_, gain) in gains {
+                let offset = gain.millidb() - event.gain.millidb();
+                low = low.max(ClipGain::MIN_MILLIDB - offset);
+                high = high.min(ClipGain::MAX_MILLIDB - offset);
+            }
+        }
         *value = (*value + (f64::from(*last_y) - f64::from(y)) * if fine { 10.0 } else { 100.0 })
-            .clamp(
-                f64::from(hex_project::ClipGain::MIN_MILLIDB),
-                f64::from(hex_project::ClipGain::MAX_MILLIDB),
-            );
+            .clamp(f64::from(low), f64::from(high));
         *last_y = y;
         if !gesture.moved
             && resolve_top_edge_option_axis(
@@ -178,20 +209,35 @@ impl EditorView {
         } else {
             event.gain.millidb()
         };
-        let operation = hex_project::ClipGain::new(millidb)
-            .ok()
-            .filter(|gain| *gain != event.gain)
-            .map(|gain| match &self.audio_detail.event.retained_selection {
-                Some((sources, id)) if *id == event.id => AudioEventEdit::SetRetainedGain {
-                    sources: sources.clone(),
-                    event: event.id,
-                    gain,
-                },
-                _ => AudioEventEdit::SetGain {
-                    event: event.id,
-                    gain,
-                },
-            });
+        let operation = if let Some(mut gains) = group {
+            let delta = millidb - event.gain.millidb();
+            if delta == 0 {
+                None
+            } else {
+                for (_, gain) in &mut gains {
+                    let Ok(next) = ClipGain::new(gain.millidb() + delta) else {
+                        return;
+                    };
+                    *gain = next;
+                }
+                Some(AudioEventEdit::SetGains { gains })
+            }
+        } else {
+            ClipGain::new(millidb)
+                .ok()
+                .filter(|gain| *gain != event.gain)
+                .map(|gain| match &self.audio_detail.event.retained_selection {
+                    Some((sources, id)) if *id == event.id => AudioEventEdit::SetRetainedGain {
+                        sources: sources.clone(),
+                        event: event.id,
+                        gain,
+                    },
+                    _ => AudioEventEdit::SetGain {
+                        event: event.id,
+                        gain,
+                    },
+                })
+        };
         if gesture.operation != operation {
             gesture.operation = operation;
             let edit = self.audio_detail.event.owner.and_then(|(clip, _)| {
@@ -204,6 +250,10 @@ impl EditorView {
                     .operation
                     .as_ref()?
                 {
+                    AudioEventEdit::SetGains { gains } => Some(GainEdit::Events {
+                        clip,
+                        gains: gains.as_slice().into(),
+                    }),
                     AudioEventEdit::SetGain { event, gain } => Some(GainEdit::Event {
                         clip,
                         sources: Default::default(),

@@ -1773,6 +1773,27 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     let (applied, _) = advance_clip_preview(&mut h, applied);
     assert_audio(&h, ClipGain::UNITY);
 
+    let events = split.state.project.clip(clip).unwrap().audio_events();
+    let paired = ClipGain::new(-4_000).unwrap();
+    hold(
+        &h,
+        GainEdit::Events {
+            clip,
+            gains: Arc::from([
+                (event, paired),
+                (events.events[1].id, ClipGain::new(-1_000).unwrap()),
+            ]),
+        },
+    );
+    let (applied, _) = advance_clip_preview(&mut h, applied);
+    check_preview_fade(&h, 0.0, 0.25 * paired.linear());
+    assert_audio(&h, paired);
+    assert!(h.service.try_event().is_err());
+    h.service.audition_arrangement_gain(None);
+    let (applied, _) = advance_clip_preview(&mut h, applied);
+    check_preview_fade(&h, 0.0, 0.25);
+    assert_audio(&h, ClipGain::UNITY);
+
     let gain = ClipGain::new(-3_000).unwrap();
     hold(
         &h,

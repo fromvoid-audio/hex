@@ -151,6 +151,11 @@ pub enum AudioEventEdit {
         event: u64,
         settings: WarpSettings,
     },
+    /// Add missing source-anchored ramps in one checked clock projection.
+    DefaultFades {
+        events: Vec<u64>,
+        milliseconds: u16,
+    },
     SetFade {
         event: u64,
         fade: Option<AudioEventFade>,

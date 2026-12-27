@@ -761,3 +761,30 @@ fn sampler_motion_coalesces_until_the_control_changes_or_the_drag_ends() {
     assert!(decay.matches_release(&release(DecayMs)));
     assert!(!decay.matches_release(&release(AttackMs)));
 }
+
+#[test]
+fn event_gain_batches_coalesce_and_release_only_for_the_same_clip_and_events() {
+    let source = target();
+    let edit = |id, millidb| GainEdit::Events {
+        clip: source.anchor,
+        gains: vec![
+            (1, hex_project::ClipGain::UNITY),
+            (id, hex_project::ClipGain::new(millidb).unwrap()),
+        ]
+        .into(),
+    };
+    let held = edit(3, 1200);
+    assert!(held.valid());
+    assert!(held.same_gesture(&edit(3, 1600)));
+    assert!(held.matches_release(&edit(3, 1750).command()));
+    assert!(!held.same_gesture(&edit(2, 1200)));
+    assert!(!held.matches_release(&edit(2, 1200).command()));
+    assert!(held.retained_bytes() >= 2 * std::mem::size_of::<(u64, hex_project::ClipGain)>());
+    assert!(
+        !GainEdit::Events {
+            clip: source.anchor,
+            gains: Default::default()
+        }
+        .valid()
+    );
+}

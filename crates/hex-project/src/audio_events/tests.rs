@@ -1293,3 +1293,56 @@ fn repeat_windows_keep_internal_silence_clip_the_tail_and_reject_invalid_geometr
     }
     assert_eq!(source, AudioEvents::identity(100));
 }
+
+#[test]
+fn default_event_fade_batch_checks_all_ids_and_uses_the_same_preview() {
+    use crate::{ClipCommand, Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "take".into(),
+            path: "take.wav".into(),
+            sample_rate: 48000,
+            frames: 96000,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let edit = |operation| Command::from(ClipCommand::EditAudioEvents { clip, operation });
+    editor
+        .execute(edit(AudioEventEdit::Split { at: 24000 }))
+        .unwrap();
+    let before = editor.project().clone();
+    let source = before.clip(clip).unwrap();
+    let operation = |events| AudioEventEdit::DefaultFades {
+        events,
+        milliseconds: 12,
+    };
+    for ids in [vec![], vec![1, 1], vec![1, 99]] {
+        assert!(
+            source
+                .preview_audio_event_edit(operation(ids.clone()), before.tempo_map())
+                .is_err()
+        );
+        assert!(editor.execute(edit(operation(ids))).is_err());
+        assert_eq!(editor.project(), &before);
+    }
+    let valid = operation(vec![2, 1]);
+    let preview = source
+        .preview_audio_event_edit(valid.clone(), before.tempo_map())
+        .unwrap();
+    for event in &preview.events {
+        assert_eq!(
+            event.fade,
+            source
+                .default_event_fade(event.id, 12, before.tempo_map())
+                .unwrap()
+        );
+        assert!(event.fade.is_some());
+    }
+    editor.execute(edit(valid)).unwrap();
+    assert_eq!(editor.project().clip(clip).unwrap().audio_events(), preview);
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+}

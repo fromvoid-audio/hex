@@ -122,6 +122,11 @@ pub enum GainEdit {
         clips: Arc<[ClipId]>,
         millidb: i32,
     },
+    /// Gains in timeline order. The identities stay fixed throughout a drag.
+    Events {
+        clip: ClipId,
+        gains: Arc<[(u64, hex_project::ClipGain)]>,
+    },
     Event {
         clip: ClipId,
         sources: Arc<[u64]>,
@@ -190,6 +195,12 @@ impl GainEdit {
                     edit: hex_project::ClipEdit::GainBy { millidb: *millidb },
                 })
             }
+            Self::Events { clip, gains } => Command::from(ClipCommand::EditAudioEvents {
+                clip: *clip,
+                operation: AudioEventEdit::SetGains {
+                    gains: gains.to_vec(),
+                },
+            }),
             Self::Event {
                 clip,
                 sources,
@@ -219,6 +230,9 @@ impl GainEdit {
             | Self::Selection { clips, .. }
             | Self::SelectionFade { clips, .. } => {
                 !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS
+            }
+            Self::Events { gains, .. } => {
+                !gains.is_empty() && gains.len() <= hex_project::MAX_AUDIO_EVENTS
             }
             Self::Event { sources, .. } => sources.len() <= hex_project::MAX_RETAINED_AUDIO_DEPTH,
             Self::Pitch { .. }
@@ -262,6 +276,9 @@ impl GainEdit {
             (Self::SelectionPitch { clips: a, .. }, Self::SelectionPitch { clips: b, .. })
             | (Self::SelectionFade { clips: a, .. }, Self::SelectionFade { clips: b, .. })
             | (Self::Selection { clips: a, .. }, Self::Selection { clips: b, .. }) => a == b,
+            (Self::Events { clip: a, gains: x }, Self::Events { clip: b, gains: y }) => {
+                a == b && x.iter().map(|g| g.0).eq(y.iter().map(|g| g.0))
+            }
             (
                 Self::Event {
                     clip: a,
@@ -337,6 +354,13 @@ impl GainEdit {
                 },
             ) => a.as_ref() == b,
             (
+                Self::Events { clip: a, gains: x },
+                ClipCommand::EditAudioEvents {
+                    clip: b,
+                    operation: AudioEventEdit::SetGains { gains: y },
+                },
+            ) => a == b && x.iter().map(|g| g.0).eq(y.iter().map(|g| g.0)),
+            (
                 Self::Event {
                     clip: a,
                     sources,
@@ -380,6 +404,7 @@ impl GainEdit {
             Self::SelectionPitch { clips, .. }
             | Self::Selection { clips, .. }
             | Self::SelectionFade { clips, .. } => std::mem::size_of_val(clips.as_ref()),
+            Self::Events { gains, .. } => std::mem::size_of_val(gains.as_ref()),
             Self::Event { sources, .. } => std::mem::size_of_val(sources.as_ref()),
         };
         payload.saturating_add(2 * std::mem::size_of::<usize>())

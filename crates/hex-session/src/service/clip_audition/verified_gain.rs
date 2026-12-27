@@ -40,7 +40,8 @@ impl VerifiedArrangementGainSource {
         target: &ArrangementGainAudition,
         sequence: u64,
     ) -> Result<Self, SessionError> {
-        if let GainEdit::Event { clip, .. }
+        if let GainEdit::Events { clip, .. }
+        | GainEdit::Event { clip, .. }
         | GainEdit::EventFade { clip, .. }
         | GainEdit::EventFadeTrim { clip, .. } = target.edit
         {

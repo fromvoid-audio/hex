@@ -53,6 +53,7 @@ fn is_event_amplitude_edit(operation: &AudioEventEdit) -> bool {
     matches!(
         operation,
         AudioEventEdit::SetFade { .. }
+            | AudioEventEdit::DefaultFades { .. }
             | AudioEventEdit::SetGain { .. }
             | AudioEventEdit::SetGains { .. }
     )
@@ -462,6 +463,10 @@ impl EditorView {
             Some(
                 AudioEventEdit::SetGain { gain, .. } | AudioEventEdit::SetRetainedGain { gain, .. },
             ) => Some(gain.millidb() - event.gain.millidb()),
+            Some(AudioEventEdit::SetGains { gains }) => gains
+                .iter()
+                .find(|(id, _)| *id == event.id)
+                .map(|(_, gain)| gain.millidb() - event.gain.millidb()),
             None => Some(0),
             _ => None,
         }

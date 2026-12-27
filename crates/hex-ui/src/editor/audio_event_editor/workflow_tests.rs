@@ -5529,3 +5529,139 @@ fn audio_inspector_tracks_event_group_and_time_at_compact_width(cx: &mut TestApp
         assert_eq!(after.events[1], before.events[1]);
     });
 }
+
+#[gpui::test]
+fn separated_event_levels_move_together_and_fades_skip_authored_edges(cx: &mut TestAppContext) {
+    let (files, mut visual, editor, clip) = open(cx);
+    for at in [24_000, 48_000, 72_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    let project = |v: &EditorView| v.state.as_ref().unwrap().project.clone();
+    let events = |v: &EditorView| project(v).clip(clip).unwrap().audio_events();
+    let ids = editor.read_with(&visual, |v, _| {
+        events(v).events.iter().map(|e| e.id).collect::<Vec<_>>()
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::SetGain {
+            event: ids[2],
+            gain: hex_project::ClipGain::new(-3000).unwrap(),
+        },
+    );
+    let existing = editor.read_with(&visual, |v, _| {
+        let p = project(v);
+        p.clip(clip)
+            .unwrap()
+            .default_event_fade(ids[3], 8, p.tempo_map())
+            .unwrap()
+            .unwrap()
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::SetFade {
+            event: ids[3],
+            fade: Some(existing),
+        },
+    );
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, cx| {
+        v.settings.track_defaults.set_test_split_fade(false, 12);
+        v.audio_detail.event.select_events([ids[0], ids[2], ids[3]]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |v, _| project(v));
+    let down = visual.debug_bounds("audio-event-gain-1").unwrap().center();
+    let up = point(down.x, down.y + px(20.));
+    let opt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    for cancel in [true, false] {
+        visual.simulate_mouse_down(down, MouseButton::Left, opt);
+        visual.simulate_mouse_move(up, MouseButton::Left, opt);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.held_event_gain_delta(), Some(-2000));
+            let op = v
+                .audio_detail
+                .event
+                .gesture
+                .as_ref()
+                .unwrap()
+                .operation
+                .as_ref()
+                .unwrap();
+            assert!(matches!(op, AudioEventEdit::SetGains { gains } if gains.len() == 3));
+        });
+        assert!(visual.debug_bounds("audio-event-gain-value-1").is_some());
+        assert!(visual.debug_bounds("audio-event-gain-value-3").is_some());
+        assert!(visual.debug_bounds("audio-event-gain-value-2").is_none());
+        if cancel {
+            editor.update(&mut visual, |view, _| {
+                view.event_update_gain(f32::from(down.x), f32::from(down.y) + 900., false);
+                assert_eq!(
+                    view.held_event_gain_delta(),
+                    Some(hex_project::ClipGain::MIN_MILLIDB + 3000)
+                );
+            });
+            visual.simulate_keystrokes("escape");
+        }
+        visual.simulate_mouse_up(up, MouseButton::Left, opt);
+        pump(&editor, &mut visual);
+        if cancel {
+            editor.read_with(&visual, |v, _| assert_eq!(project(v), before));
+        }
+    }
+    let gained = editor.read_with(&visual, |v, _| {
+        let e = events(v);
+        assert_eq!(
+            e.events
+                .iter()
+                .map(|x| x.gain.millidb())
+                .collect::<Vec<_>>(),
+            [-2000, 0, -5000, -2000]
+        );
+        assert_eq!(
+            e.events[1],
+            before.clip(clip).unwrap().audio_events().events[1]
+        );
+        project(v)
+    });
+    visual.simulate_keystrokes("alt-f");
+    pump(&editor, &mut visual);
+    let faded = editor.read_with(&visual, |v, _| {
+        let e = events(v);
+        for i in [0, 2] {
+            let fade = e.events[i].fade.expect("selected event fades").shape();
+            assert_eq!((fade.fade_in(), fade.fade_out()), (576, 576));
+            assert_eq!(
+                fade.curve_laws(),
+                [hex_project::ClipFade::DEFAULT_S_CURVE; 2]
+            );
+        }
+        assert_eq!(e.events[3].fade, Some(existing));
+        assert_eq!(
+            e.events[1],
+            before.clip(clip).unwrap().audio_events().events[1]
+        );
+        project(v)
+    });
+    for (request, expected) in [
+        (Request::Undo, &gained),
+        (Request::Undo, &before),
+        (Request::Redo, &gained),
+        (Request::Redo, &faded),
+    ] {
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(request)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| assert_eq!(&project(v), expected));
+    }
+    assert_eq!(
+        *crate::editor::midi_ruler::roundtrip(&editor, &mut visual, &files),
+        *faded
+    );
+}
