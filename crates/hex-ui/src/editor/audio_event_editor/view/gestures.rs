@@ -76,21 +76,13 @@ pub(super) fn attach_pointer_handlers(
                     .find(|e| e.start <= raw && raw < e.end)
                     .copied()
             });
-            if !view.interaction.time_selection_key_held
-                && !view.audio_detail.event.fade_key_held
-                && !event.modifiers.alt
-                && (event.modifiers.shift || event.modifiers.secondary())
-                && (EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y)
-                && let Some(hit) = hit
-            {
-                view.audio_detail
-                    .event
-                    .select_header(hit.id, &events.events, event.modifiers);
-                view.audio_detail.event.cursor = position;
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
+            let header = hit.filter(|_| {
+                !view.interaction.time_selection_key_held
+                    && !view.audio_detail.event.fade_key_held
+                    && !event.modifiers.alt
+                    && (event.modifiers.shift || event.modifiers.secondary())
+                    && (EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y)
+            });
             let range_hit = view
                 .audio_detail
                 .event
@@ -98,6 +90,15 @@ pub(super) fn attach_pointer_handlers(
                 .filter(|(a, b)| raw.is_some_and(|raw| *a <= raw && raw < *b));
             let kind = if view.interaction.time_selection_key_held {
                 Kind::Select
+            } else if let Some(hit) = header {
+                Kind::Header {
+                    event: hit,
+                    modifiers: event.modifiers,
+                    limits: state
+                        .project
+                        .audio_event_drag_bounds(clip_id, hit.start, hit.end)
+                        .ok(),
+                }
             } else if target == RangeSelectionTarget::Move && range_hit.is_some() {
                 if let Some((start, end)) = range_hit {
                     if let Ok(limits) = state.project.audio_event_drag_bounds(clip_id, start, end) {
@@ -220,8 +221,10 @@ pub(super) fn attach_pointer_handlers(
             if matches!(kind, Kind::Select) {
                 view.audio_detail.event.range = Some((position, position));
                 view.audio_detail.event.select_only(None);
-            } else if !matches!(kind, Kind::RangeMove { .. } | Kind::FreeRangeMove { .. })
-                && let Some(hit) = hit
+            } else if !matches!(
+                kind,
+                Kind::RangeMove { .. } | Kind::FreeRangeMove { .. } | Kind::Header { .. }
+            ) && let Some(hit) = hit
             {
                 view.audio_detail.event.focus_event(hit.id);
             }
@@ -230,7 +233,9 @@ pub(super) fn attach_pointer_handlers(
                 pointer_x: f32::from(event.position.x),
                 origin_x: f32::from(event.position.x),
                 moved: false,
-                anchor: if matches!(kind, Kind::Select) {
+                anchor: if matches!(kind, Kind::Select)
+                    || matches!(kind, Kind::Header {modifiers, ..} if modifiers.shift)
+                {
                     position
                 } else {
                     raw.unwrap_or(position)

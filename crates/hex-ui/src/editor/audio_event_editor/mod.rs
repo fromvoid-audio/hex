@@ -330,6 +330,13 @@ pub(super) struct Gesture {
 #[derive(Clone, Copy)]
 enum Kind {
     Select,
+    // Preserve the modifier click until movement distinguishes it from
+    // painting time with Shift or bypassing snap with Command.
+    Header {
+        event: AudioEvent,
+        modifiers: gpui::Modifiers,
+        limits: Option<(i64, i64)>,
+    },
     PlayStart {
         position: u64,
         recovery_attempted: bool,
