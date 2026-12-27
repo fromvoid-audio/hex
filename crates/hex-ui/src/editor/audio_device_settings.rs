@@ -241,7 +241,7 @@ impl EditorView {
         cx.notify();
     }
 
-    fn apply_audio_device_settings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn apply_audio_device_settings(&mut self, cx: &mut Context<Self>) {
         if !self.settings.audio_device.can_apply() {
             return;
         }
