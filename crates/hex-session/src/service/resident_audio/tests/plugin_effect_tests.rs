@@ -1078,3 +1078,225 @@ fn ab_comparison_switches_reuse_incremental_path_with_vst3_and_respect_fallback_
         before_compiles + 1
     );
 }
+
+/// A deterministic host with sixteen frames of latency and a short render quantum.
+pub(super) struct SceneProcessor {
+    owner: hex_engine::ProcessorChainOwner,
+    device: u64,
+    rendered: usize,
+    observed: Arc<Observed>,
+}
+
+impl SceneProcessor {
+    pub(super) fn prepare_for(
+        input: ResidentEffectPreparation<'_>,
+        observed: &Arc<Observed>,
+    ) -> Result<Option<Box<dyn OfflineBounceSource>>, String> {
+        if !observed.enable_scene_processor.load(Ordering::Acquire) {
+            return Err("private processor unavailable".into());
+        }
+        assert!(
+            !input
+                .project
+                .loop_region()
+                .is_some_and(|region| region.enabled())
+        );
+        let mut processor = None;
+        input.visit_plugin_devices(|destination, device, _| {
+            processor = Some(Self {
+                owner: destination.owner(),
+                device,
+                rendered: 0,
+                observed: Arc::clone(observed),
+            });
+            Ok(())
+        })?;
+        Ok(processor.map(|p| Box::new(p) as Box<dyn OfflineBounceSource>))
+    }
+}
+impl OfflineBounceSource for SceneProcessor {
+    fn retained_data_bytes(&self) -> usize {
+        0
+    }
+    fn finalize_on_control(
+        &mut self,
+        _: &PreparedRevision,
+        _: &hex_export::ExportControl,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(
+        &self,
+        prepare: &mut dyn FnMut(
+            &hex_engine::AudioCandidateEffects<'_, '_>,
+        ) -> Result<PreparedRevision, hex_engine::Invalid>,
+    ) -> Result<PreparedRevision, String> {
+        hex_engine::AudioCandidateEffects::with_test_foreign_effect_program(
+            self.owner,
+            self.device,
+            hex_lattice_contract::ForeignProcessorBinding {
+                root: 2,
+                instance: self.device,
+                graph: 2,
+                epoch: 1,
+            },
+            std::num::NonZeroU64::MIN,
+            7,
+            prepare,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+impl hex_export::ForeignBounceRenderer for SceneProcessor {
+    fn max_block_frames(&self) -> usize {
+        13
+    }
+    fn render_block(
+        &mut self,
+        playback: &mut hex_engine::SessionPlayback,
+        block: &mut [hex_engine::Frame],
+        pages: Option<&mut dyn hex_engine::MediaPages>,
+        _: &hex_export::ExportControl,
+    ) -> Result<(), hex_export::ExportError> {
+        assert!(playback.playing());
+        assert!(pages.is_none());
+        assert!(block.len() <= self.max_block_frames());
+        for frame in block {
+            *frame = if self.rendered == 16 {
+                [0.125, -0.0625]
+            } else {
+                [0.; 2]
+            };
+            self.rendered += 1;
+        }
+        Ok(())
+    }
+    fn finish(&mut self, _: &hex_export::ExportControl) -> Result<(), hex_export::ExportError> {
+        self.observed
+            .scene_frames
+            .store(self.rendered, Ordering::Release);
+        Ok(())
+    }
+}
+
+#[test]
+fn metronome_scene_renders_hosted_audio_privately_without_publication() {
+    use crate::service::MetronomeScene;
+    let (service, observed, _) = service();
+    let edit = |command| {
+        service.submit(Request::Edit(command)).unwrap();
+        let event = receive(&service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event.state
+    };
+    let added = edit(
+        hex_project::TrackCommand::AddTrack {
+            name: "beat".into(),
+        }
+        .into(),
+    );
+    let track = added.project.tracks()[0].id();
+    service
+        .submit(Request::EditArrangementSection {
+            project_generation: 0,
+            revision: added.revision,
+            command: hex_project::SectionCommand::AddArrangementSection {
+                name: "beat".into(),
+                start: hex_project::BeatTime::ONE,
+                end: hex_project::BeatTime::from_quarters(2).unwrap(),
+                color: hex_project::ElementColor::Blue,
+            }
+            .into(),
+        })
+        .unwrap();
+    let section_event = receive(&service);
+    assert!(section_event.error.is_none(), "{:?}", section_event.error);
+    edit(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 512,
+            enabled: true,
+        }
+        .into(),
+    );
+    let scene = edit(hex_project::ClipCommand::AddScene { name: "row".into() }.into())
+        .project
+        .scenes()[0]
+        .id();
+    let midi = edit(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "row notes".into(),
+        }
+        .into(),
+    )
+    .project
+    .tracks()
+    .last()
+    .unwrap()
+    .id();
+    edit(
+        hex_project::ClipCommand::CreateSessionMidiClip {
+            track: midi,
+            scene,
+            name: "one beat".into(),
+            source_length: hex_project::BeatTime::ONE,
+        }
+        .into(),
+    );
+    let before = edit(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::VST3_DEVICE_TYPE_ID,
+                1,
+                vec![1, 2, 3, 4],
+            )
+            .unwrap(),
+        }
+        .into(),
+    );
+    let section = before.project.arrangement_sections()[0].id();
+    let publications = observed.publications.lock().unwrap().len();
+    let capture = |source, cancelled| {
+        let (reply, result) = std::sync::mpsc::sync_channel(1);
+        service
+            .submit(Request::RenderMetronomeScene {
+                project_generation: 0,
+                revision: before.revision,
+                source,
+                cancel: Arc::new(AtomicBool::new(cancelled)),
+                reply,
+            })
+            .unwrap();
+        let audio = result.recv_timeout(crate::test_wait::HANG_BOUND).unwrap();
+        let after = receive(&service);
+        assert_eq!(before.revision, after.state.revision);
+        assert_eq!(before.project.snapshot(), after.state.project.snapshot());
+        assert_eq!(publications, observed.publications.lock().unwrap().len());
+        audio
+    };
+    let arrangement = MetronomeScene::Arrangement(section);
+    assert!(capture(arrangement, true).is_err());
+    let refusal = capture(arrangement, false).unwrap_err();
+    assert!(
+        refusal.contains("private processor unavailable"),
+        "{refusal}"
+    );
+    observed
+        .enable_scene_processor
+        .store(true, Ordering::Release);
+    for source in [arrangement, MetronomeScene::Console(scene)] {
+        let audio = capture(source, false).unwrap();
+        assert_eq!(audio.sample(0), [0.125, -0.0625]);
+        let frames = before
+            .project
+            .shared_tempo_map()
+            .beat_to_frame(hex_project::BeatTime::ONE)
+            .unwrap();
+        assert_eq!(
+            observed.scene_frames.swap(0, Ordering::AcqRel),
+            frames as usize + 16
+        );
+    }
+}
