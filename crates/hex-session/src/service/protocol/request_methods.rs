@@ -67,6 +67,7 @@ impl Request {
                 | Self::PreparePluginEditorClose { .. }
                 | Self::PreparePausedInputMonitor { .. }
                 | Self::PreviewArrangementRange { .. }
+                | Self::RenderMetronomeScene { .. }
                 | Self::RemoveClipSilence {
                     action: crate::remove_silence::SilenceAction::Preview { .. },
                     ..

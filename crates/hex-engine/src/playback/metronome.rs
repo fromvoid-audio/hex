@@ -11,7 +11,9 @@
 use crate::{Frame, Invalid, PreparedTempoMap};
 use hex_project::{BeatTime, LoopRegion, MeterMap};
 
+mod scene;
 mod sounds;
+pub use scene::MetronomeLoop;
 use sounds::{Hit, Pulse, Sounds};
 pub use sounds::{MetronomeSettings, MetronomeSound};
 
@@ -106,6 +108,10 @@ impl Metronome {
 
     /// Latch the sound at the next pulse. Keep any current tail in its own voice.
     pub(super) fn set_settings(&mut self, settings: MetronomeSettings) {
+        if settings.sound == MetronomeSound::Custom && self.settings.sound != settings.sound {
+            // The output owns custom audio. Clear any pending built-in hit.
+            self.reset();
+        }
         self.settings = settings;
         if self.expected_frame.is_none() {
             self.gain = settings.gain();
@@ -190,7 +196,7 @@ impl Metronome {
         region: Option<LoopRegion>,
         output: &mut [Frame],
     ) {
-        if !self.enabled || output.is_empty() {
+        if !self.enabled || self.settings.sound == MetronomeSound::Custom || output.is_empty() {
             return;
         }
         let region = region.filter(|region| region.enabled() && frame < region.end());

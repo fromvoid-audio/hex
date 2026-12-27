@@ -628,7 +628,67 @@ mod tests {
 
     #[cfg(feature = "allocation-probe")]
     #[test]
+    fn lost_output_during_restore_releases_edits_and_preserves_offline_save() {
+        check_offline_capture(|sink, context, receiver| {
+            let _serial = hex_audio::worker_fixture::serial_output();
+            let (mut output, _backend) =
+                hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+            let client = output.take_client().unwrap();
+            let identity = client.output_identity().unwrap();
+            sink.output = Some(output);
+            sink.lifecycle.output_generation = Some(context.project_generation);
+            sink.lifecycle.output_identity = Some(identity);
+            sink.plugins.reopen = Some(Reopen::restoring_for_test(context, identity));
+            assert!(
+                sink.plugins
+                    .check_reopen_publication(context, false)
+                    .is_err()
+            );
+            sink.lose_output();
+            assert_eq!(
+                sink.plugins.check_reopen_publication(context, false),
+                Ok(())
+            );
+            sink.flush_events();
+            assert!(matches!(
+                receiver.try_recv(),
+                Ok(EditorAudioEvent::OutputLost { output_identity }) if output_identity == identity
+            ));
+        });
+    }
+
+    #[cfg(feature = "allocation-probe")]
+    #[test]
     fn restart_timeout_releases_offline_capture_without_losing_restart_state() {
+        check_offline_capture(|sink, context, receiver| {
+            sink.relinquish_output();
+            sink.plugins.reopen = Some(Reopen::pending_for_test(context));
+            sink.hooks.lifecycle_status = Some(|| None);
+            sink.hooks.output_factory = Some(Box::new(|_| Ok(None)));
+            sink.request_open(Some(48_000), Some(7));
+            sink.poll();
+            assert!(receiver.try_recv().is_err());
+            assert!(sink.plugins.hold_reopen(context));
+            sink.hooks.startup_open_deadline = Duration::ZERO;
+            sink.poll();
+            assert!(matches!(
+                receiver.try_recv(),
+                Ok(EditorAudioEvent::Unavailable {
+                    restart_request: Some(7),
+                    ..
+                })
+            ));
+        });
+    }
+
+    #[cfg(feature = "allocation-probe")]
+    fn check_offline_capture(
+        fail_output: impl FnOnce(
+            &mut NativeAudioSink,
+            AudioSourceContext,
+            &mpsc::Receiver<EditorAudioEvent>,
+        ),
+    ) {
         use hex_session::service::{PluginEditorCloseAdmission, PluginEditorCloseAttempt};
 
         let service = Service::new(48_000, 8, 0).unwrap();
@@ -680,23 +740,7 @@ mod tests {
                 captured: captured.clone(),
             }],
         ));
-        sink.relinquish_output();
-        sink.plugins.reopen = Some(Reopen::pending_for_test(context));
-        sink.hooks.lifecycle_status = Some(|| None);
-        sink.hooks.output_factory = Some(Box::new(|_| Ok(None)));
-        sink.request_open(Some(48_000), Some(7));
-        sink.poll();
-        assert!(receiver.try_recv().is_err());
-        assert!(sink.plugins.hold_reopen(context));
-        sink.hooks.startup_open_deadline = Duration::ZERO;
-        sink.poll();
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(EditorAudioEvent::Unavailable {
-                restart_request: Some(7),
-                ..
-            })
-        ));
+        fail_output(&mut sink, context, &receiver);
         assert!(!sink.plugins.hold_reopen(context));
         assert_eq!(
             sink.plugins
@@ -716,6 +760,10 @@ mod tests {
                 admitted_edits: false
             }
         );
+        drop(attempt);
+        sink.sink_restart_audio(generation, 8).unwrap();
+        assert!(sink.lifecycle.open_pending);
+        assert_eq!(sink.lifecycle.restart_request, Some(8));
     }
 
     #[test]
@@ -737,7 +785,7 @@ mod tests {
             reopen: Some(Reopen::pending_for_test(context)),
             ..Default::default()
         };
-        plugins.abandon_unopened_restore(context.project_generation);
+        plugins.abandon_restore(context.project_generation, None);
         assert!(matches!(
             plugins.take_retiring_editor_issue(),
             Some(EditorAudioEvent::PluginEditorRetirementIssue {

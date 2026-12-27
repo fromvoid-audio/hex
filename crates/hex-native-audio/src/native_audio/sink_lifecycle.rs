@@ -16,6 +16,13 @@ impl NativeAudioSink {
             self.plugins.retire_editor_recording(control);
         }
         self.plugins.output_closed();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let (Some(generation), Some(identity)) = (
+            self.lifecycle.output_generation,
+            self.lifecycle.output_identity,
+        ) {
+            self.plugins.abandon_restore(generation, Some(identity));
+        }
         // Publication/StreamOwner relinquish before any event can backpressure.
         // All accepted construction stays inside Root's terminal/lifecycle book.
         self.retain_relinquished_output();
@@ -190,7 +197,7 @@ impl NativeAudioSink {
     fn report_open_failure(&mut self, generation: u64, error: hex_audio::OutputOpenError) {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if self.output.is_none() {
-            self.plugins.abandon_unopened_restore(generation);
+            self.plugins.abandon_restore(generation, None);
         }
         self.lifecycle.output_generation = Some(generation);
         self.events.pending_open = Some(EditorAudioEvent::Unavailable {

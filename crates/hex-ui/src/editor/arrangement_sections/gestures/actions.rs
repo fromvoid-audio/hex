@@ -686,6 +686,10 @@ impl EditorView {
                 },
             );
         }
+        items.push(self.scene_metronome_item(
+            hex_session::service::MetronomeScene::Arrangement(id),
+            revision,
+        ));
         let active_theme = theme::ActiveTheme::get(cx);
         items.extend(
             ElementColor::TRACK_CHOICES
