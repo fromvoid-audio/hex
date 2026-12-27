@@ -371,10 +371,27 @@ impl Terrain {
             }
             pane.surface.spotlight = None;
         }
-        pane.surface.colors = legend.iter().map(|t| (t.id.value(), t.color)).collect();
         self.legend = legend;
-        pane.invalidate_picture(cx);
+        self.update_highlights(cx);
         cx.notify();
+    }
+
+    fn update_highlights(&mut self, cx: &mut Context<Self>) {
+        let pane = &mut self.panes[1];
+        // Keep measured activity so even a frozen mix can be shown either way.
+        if self.prefs.highlights && !self.legend.is_empty() {
+            pane.surface.colors = self
+                .legend
+                .iter()
+                .map(|t| (t.id.value(), t.color))
+                .collect();
+        } else if pane.surface.colors.is_empty() {
+            return;
+        } else {
+            pane.surface.colors.clear();
+            pane.surface.spotlight = None;
+        }
+        pane.invalidate_picture(cx);
     }
 
     fn tick(&mut self, editor: &EditorView, cx: &mut Context<Self>) {

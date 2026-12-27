@@ -187,6 +187,7 @@ impl Terrain {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let pane = &self.panes[i];
+        let show_legend = i == 1 && !pane.surface.colors.is_empty();
         let id = if i == 0 {
             "terrain-reference"
         } else {
@@ -311,12 +312,7 @@ impl Terrain {
                 let mut tick = |axis, at, text: String| {
                     let (left, top) = pic.raster.label(axis, at, w, h);
                     if left < 0.
-                        || top
-                            < if i == 1 && !self.legend.is_empty() {
-                                38.
-                            } else {
-                                18.
-                            }
+                        || top < if show_legend { 38. } else { 18. }
                         || top > h - 11.
                         || (difference.is_some() && left < 200. && top > h - 28.)
                         || left > w - 38.
@@ -396,7 +392,7 @@ impl Terrain {
                     .child(theme::text(message)),
             );
         }
-        if i == 1 && !self.legend.is_empty() {
+        if show_legend {
             let mut strip = div()
                 .id("terrain-selection")
                 .debug_selector(|| "terrain-selection".into())
@@ -771,6 +767,12 @@ impl Terrain {
                 prefs.shaded,
             ),
             (
+                "terrain-highlights",
+                "highlights".into(),
+                "show selected track colors and names on the mix · drag them to adjust gain",
+                prefs.highlights,
+            ),
+            (
                 "terrain-follow",
                 "follow".into(),
                 "follow the reference playhead · turn off to hold this excerpt",
@@ -836,6 +838,11 @@ impl Terrain {
                     v.message = None;
                     match id {
                         "terrain-shading" => v.prefs.shaded = !v.prefs.shaded,
+                        "terrain-highlights" => {
+                            v.prefs.highlights = !v.prefs.highlights;
+                            v.cancel_gain(cx);
+                            v.update_highlights(cx);
+                        }
                         "terrain-follow" => {
                             v.follow = !v.follow;
                             v.held = v.excerpt.filter(|range| !v.follow && range.count >= 2);
