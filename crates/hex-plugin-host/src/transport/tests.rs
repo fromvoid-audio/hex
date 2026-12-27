@@ -810,6 +810,51 @@ fn malformed_late_native_reply_is_rejected_before_discarding() {
 }
 
 #[test]
+fn native_pcm_recovers_from_sustained_lag_at_the_original_latency() {
+    const BLOCKS: usize = 2 * QUEUE_CAPACITY + 5;
+    for lag in [1, 3, usize::from(MAX_CONCEALED_OUTPUT_GAPS) - 1] {
+        let (control, mut callback, mut worker) =
+            native_pcm_channel_from_completed_prefix(BINDING, 128, 37).unwrap();
+        let mut output = [[0.0; 2]; 128];
+        let mut next = 37;
+        let mut respond = || {
+            let reply = worker.receive().unwrap().unwrap();
+            assert_eq!(reply.sequence, next);
+            assert_eq!(reply.pcm[0], [(next - 36) as f32; 2]);
+            worker.complete(reply).unwrap();
+            next += 1;
+        };
+        let counts = allocation_counter::measure(|| {
+            for block in 0..BLOCKS {
+                callback
+                    .stage(&[[(block + 1) as f32; 2]; 128], &[], &mut output)
+                    .unwrap();
+                callback.finish(true).unwrap();
+                assert_eq!(output, [[0.0; 2]; 128]);
+                // Every reply arrives after its deadline, but the queue stays bounded.
+                if block > lag {
+                    respond();
+                }
+            }
+            // Catch up, including the first reply that can still be heard.
+            for _ in 0..=lag {
+                respond();
+            }
+            callback.stage(&[[0.0; 2]; 128], &[], &mut output).unwrap();
+            callback.finish(true).unwrap();
+            assert_eq!(output, [[(BLOCKS - 1) as f32; 2]; 128]);
+        });
+        assert_eq!((counts.count_total, counts.count_current), (0, 0));
+        assert!(!control.is_revoked());
+        let gaps = control.take_concealed_output().unwrap();
+        assert_eq!(gaps.miss.reply_sequence, 37);
+        assert_eq!(gaps.concealed_quanta, (BLOCKS - 2) as u64);
+        assert!(gaps.overflowed);
+        assert_eq!(control.deadline_miss(), None);
+    }
+}
+
+#[test]
 fn native_instrument_revokes_after_bounded_consecutive_missed_replies() {
     let (control, mut callback, mut worker) =
         native_pcm_channel_from_completed_prefix(BINDING, 8, 0).unwrap();
@@ -819,7 +864,7 @@ fn native_instrument_revokes_after_bounded_consecutive_missed_replies() {
         callback.stage(&[[0.0; 2]; 8], &[], &mut output).unwrap();
         callback.finish(true).unwrap();
     }
-    // A stale reply does not reset the consecutive-miss limit.
+    // At the full backlog, one stale reply cannot cover the current deadline.
     let late = worker.receive().unwrap().unwrap();
     worker.complete(late).unwrap();
     let held = worker.receive().unwrap().unwrap();
