@@ -342,3 +342,20 @@ fn a_mix_change_between_motion_ticks_is_audible_and_recovers() {
     assert_ne!(a[5], b[5]);
     assert!(a.iter().flatten().all(|v| v.is_finite()));
 }
+
+#[test]
+fn stopped_preview_matches_the_first_audio_frame_at_the_authored_position() {
+    let state = DEFINITION
+        .patch_parameter(
+            &DEFINITION.default_state().unwrap(),
+            ParameterId::from_static(6),
+            ParameterValue::Float(57.),
+        )
+        .unwrap();
+    for rate in [8000, 44100, 96000] {
+        let mut rt = runtime(rate, &[(6, 57.)]);
+        render(&mut rt, &mut [[0.35, -0.4]]);
+        assert_eq!(preview(&state, rate).unwrap(), rt.band_levels());
+    }
+    assert!(preview(&state, 0).is_err());
+}

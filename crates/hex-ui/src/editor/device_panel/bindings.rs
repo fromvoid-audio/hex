@@ -312,11 +312,56 @@ pub(super) enum ControlPresentation {
     MeterFader,
     ChoiceDial,
     CompactButton,
+    /// Integer-valued positions in a continuous automation lane.
+    ScalarButton,
+    ScalarSelector(&'static [&'static str]),
     CompactSelector,
     CompactConfirmSelector,
     CompactWideSelector,
-    CompactSegments { columns: usize },
-    WideSegments { columns: usize },
+    CompactSegments {
+        columns: usize,
+    },
+    WideSegments {
+        columns: usize,
+    },
+}
+
+// The binding and automation target retain their canonical descriptor. Only
+// the widget and its accessibility readout use the discrete interpretation.
+impl ControlPresentation {
+    fn widget(self) -> Self {
+        match self {
+            Self::ScalarButton => Self::CompactButton,
+            Self::ScalarSelector(_) => Self::CompactSelector,
+            other => other,
+        }
+    }
+
+    fn widget_kind(self, kind: ParameterKind) -> ParameterKind {
+        match self {
+            Self::ScalarButton => ParameterKind::Bool,
+            Self::ScalarSelector(labels) => ParameterKind::Choice { labels },
+            _ => kind,
+        }
+    }
+
+    fn widget_value(self, value: ParameterValue) -> ParameterValue {
+        match (self, value) {
+            (Self::ScalarButton, ParameterValue::Float(v)) => ParameterValue::Bool(v >= 0.5),
+            (Self::ScalarSelector(_), ParameterValue::Float(v)) => {
+                ParameterValue::Choice(v.round() as u32)
+            }
+            _ => value,
+        }
+    }
+
+    fn authored(self, value: ParameterValue) -> ParameterValue {
+        match (self, value) {
+            (Self::ScalarButton, ParameterValue::Bool(v)) => ParameterValue::Float(f32::from(v)),
+            (Self::ScalarSelector(_), ParameterValue::Choice(v)) => ParameterValue::Float(v as f32),
+            _ => value,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -525,12 +570,16 @@ pub(super) fn render_parameter(
             })
             .unwrap_or(false)
     });
+    let widget_kind = presentation.widget_kind(descriptor.kind);
+    let canonical_value = presentation.widget_value(parameter.value);
+    let value = presentation.widget_value(value);
+    let presentation = presentation.widget();
     let rendered = match view.device_panel.controls.get(&key) {
         Some(ParameterControl::Float { entity, .. }) => {
             if let ParameterValue::Float(value) = value {
                 entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
-                    if let ParameterValue::Float(canonical) = parameter.value
+                    if let ParameterValue::Float(canonical) = canonical_value
                         && let Ok(value) = control.accessibility_value(f64::from(canonical))
                     {
                         control.set_accessibility_binding(
@@ -551,7 +600,7 @@ pub(super) fn render_parameter(
             } else {
                 entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
-                    if let ParameterValue::Float(canonical) = parameter.value
+                    if let ParameterValue::Float(canonical) = canonical_value
                         && let Ok(value) = control.accessibility_value(f64::from(canonical))
                     {
                         control.set_accessibility_binding(
@@ -604,7 +653,7 @@ pub(super) fn render_parameter(
             if let ParameterValue::Bool(value) = value {
                 entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
-                    if let ParameterValue::Bool(canonical) = parameter.value {
+                    if let ParameterValue::Bool(canonical) = canonical_value {
                         control.set_accessibility_binding(
                             gpui::AccessibilityBinding {
                                 name: theme::text(descriptor.label),
@@ -623,7 +672,7 @@ pub(super) fn render_parameter(
             } else {
                 entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
-                    if let ParameterValue::Bool(canonical) = parameter.value {
+                    if let ParameterValue::Bool(canonical) = canonical_value {
                         control.set_accessibility_binding(
                             gpui::AccessibilityBinding {
                                 name: theme::text(descriptor.label),
@@ -651,7 +700,7 @@ pub(super) fn render_parameter(
                 entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
                     if let (ParameterValue::Choice(canonical), ParameterKind::Choice { labels }) =
-                        (parameter.value, descriptor.kind)
+                        (canonical_value, widget_kind)
                     {
                         control.set_accessibility_binding(
                             gpui::AccessibilityBinding {
@@ -681,7 +730,7 @@ pub(super) fn render_parameter(
                 entity.update(cx, |control, cx| {
                     let _ = control.set_external_style(style, cx);
                     if let (ParameterValue::Choice(canonical), ParameterKind::Choice { labels }) =
-                        (parameter.value, descriptor.kind)
+                        (canonical_value, widget_kind)
                     {
                         control.set_accessibility_binding(
                             gpui::AccessibilityBinding {
