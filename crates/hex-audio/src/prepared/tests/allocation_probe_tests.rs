@@ -11,6 +11,49 @@ fn prepared_channel_accepts_only_supported_sample_rates() {
 }
 
 #[test]
+fn metronome_settings_follow_the_output_without_transport_commands() {
+    use hex_engine::playback::{MetronomeSettings, MetronomeSound};
+    let (mut control, mut callback) = channel(8_000).unwrap();
+    control.publish(metronome_graph()).unwrap();
+    callback.begin_block();
+    assert_eq!(
+        control.status.metronome_settings(),
+        MetronomeSettings::default()
+    );
+    let drums = MetronomeSettings::new(MetronomeSound::KickHat, 50);
+    control.status.set_metronome_settings(drums);
+    control
+        .action_with_ticket(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    callback.begin_block();
+    let ticket = control.status.consumed_command.load(Acquire);
+    let mut output = [[0.0; 2]; 2_001];
+    callback.render(&mut output).unwrap();
+    assert_eq!(output[0], [0.09; 2]);
+    assert_ne!(output[2_000], [0.0; 2]);
+
+    // Multiple edits before the next block coalesce. A fresh graph still
+    // uses the same output controls and the existing loop wraps at 4050.
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::default());
+    let click = MetronomeSettings::new(MetronomeSound::Click, 200);
+    control.status.set_metronome_settings(click);
+    control.publish(metronome_graph()).unwrap();
+    callback.begin_block();
+    let mut after = [[0.0; 2]; 2_050];
+    callback.render(&mut after).unwrap();
+    assert_eq!(after[1_999], [0.24; 2]);
+    assert_eq!(after[2_049], [0.36; 2]);
+    assert_eq!(control.status.consumed_command.load(Acquire), ticket);
+    assert!(control.status.metronome_enabled.load(Relaxed));
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}
+
+#[test]
 fn metronome_admission_is_reported_and_priority_stop_discards_older_toggle() {
     let (mut control, mut callback) = channel(8_000).unwrap();
     control.publish(metronome_graph()).unwrap();
@@ -343,6 +386,7 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn metronome_commands_loops_and_handoff_allocate_and_free_nothing_in_callback() {
+    use hex_engine::playback::{MetronomeSettings, MetronomeSound};
     let (mut control, mut callback) = channel(8_000).unwrap();
     control.publish(metronome_graph()).unwrap();
     callback.begin_block();
@@ -350,6 +394,9 @@ fn metronome_commands_loops_and_handoff_allocate_and_free_nothing_in_callback() 
         .action_with_ticket(PlaybackAction::SetMetronome(true))
         .unwrap();
     control.command(PlaybackCommand::Play).unwrap();
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::new(MetronomeSound::KickHat, 70));
     let mut output = [[0.0; 2]; 128];
     let allocations = allocation_counter::measure(|| {
         callback.begin_block();
@@ -368,6 +415,9 @@ fn metronome_commands_loops_and_handoff_allocate_and_free_nothing_in_callback() 
     );
     assert!(control.status.metronome_enabled.load(Relaxed));
     control.publish(metronome_graph()).unwrap();
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::default());
     control.command(PlaybackCommand::Seek(0)).unwrap();
     let allocations = allocation_counter::measure(|| {
         callback.begin_block();

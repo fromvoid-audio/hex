@@ -461,6 +461,12 @@ impl ClaimedAudioCandidateRuntime {
             .ok_or(crate::PlaybackActionError::SessionNotPrepared)?
             .commit_stream_action(prepared)
     }
+    /// Apply monitor choices only to the currently installed graph.
+    pub fn set_metronome_settings(&mut self, settings: crate::playback::MetronomeSettings) {
+        if let Some(playback) = self.current_playback_mut() {
+            playback.set_metronome_settings(settings);
+        }
+    }
     pub fn set_device_metering(&mut self, enabled: bool) -> bool {
         let Some(playback) = self.current_playback_mut() else {
             return false;

@@ -374,6 +374,15 @@ impl RuntimeRef<'_> {
     }
 }
 impl RuntimeMut<'_> {
+    pub(super) fn set_metronome_settings(
+        &mut self,
+        settings: hex_engine::playback::MetronomeSettings,
+    ) {
+        match self {
+            Self::Ordinary(p) => p.set_metronome_settings(settings),
+            Self::Eligible(p) => p.set_metronome_settings(settings),
+        }
+    }
     fn read(&self) -> RuntimeRef<'_> {
         match self {
             Self::Ordinary(p) => RuntimeRef::Ordinary(p),
@@ -1077,10 +1086,20 @@ mod tests {
 
         // Start playback and then issue an urgent Priority Stop (`control.stop()`),
         // exercising `consume_stream_commands_through` on an active `Eligible` publication.
+        use hex_engine::playback::{MetronomeSettings, MetronomeSound};
+        control
+            .status
+            .set_metronome_settings(MetronomeSettings::new(MetronomeSound::KickHat, 50));
+        control
+            .action_with_ticket(PlaybackAction::SetMetronome(true))
+            .unwrap();
         control.command(PlaybackCommand::Play).unwrap();
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            callback.render(&mut [[0.0; 2]; 64]).unwrap();
+            let mut output = [[0.0; 2]; 64];
+            callback.render(&mut output).unwrap();
+            // The first resident sample and half-level downbeat share the frame.
+            assert_eq!(output[0], [0.25 + 0.09; 2]);
         });
         assert!(control.status.playing.load(Acquire));
 
