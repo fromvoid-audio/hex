@@ -11,6 +11,7 @@ pub struct TerrainPreferences {
     pub enabled: bool,
     pub mono: bool,
     pub shaded: bool,
+    pub highlights: bool,
     pub history: usize,
     pub detail: f32,
     pub zoom: f32,
@@ -24,6 +25,7 @@ impl Default for TerrainPreferences {
             enabled: false,
             mono: false,
             shaded: false,
+            highlights: true,
             history: 340,
             detail: 1.,
             zoom: 1.,
@@ -109,6 +111,18 @@ mod tests {
         std::fs::write(&path, newer).unwrap();
         assert!(TerrainPreferences::default().save(&path).is_err());
         assert_eq!(std::fs::read(path).unwrap(), newer);
+    }
+
+    #[test]
+    fn track_highlights_default_on_and_can_be_saved_off() {
+        let dir = crate::storage::TestDirectory::new("terrain-highlights");
+        let path = dir.0.join("terrain.json");
+        std::fs::write(&path, br#"{"version":1,"preferences":{}}"#).unwrap();
+        let mut prefs = TerrainPreferences::load(&path).unwrap();
+        assert!(prefs.highlights);
+        prefs.highlights = false;
+        prefs.save(&path).unwrap();
+        assert_eq!(TerrainPreferences::load(&path).unwrap(), prefs);
     }
 
     #[test]
