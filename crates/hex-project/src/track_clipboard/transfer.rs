@@ -181,6 +181,7 @@ impl Project {
                         timeline: None,
                         alternative_origin: None,
                         follow_action: Default::default(),
+                        lead_in: None,
                     });
                     id
                 };

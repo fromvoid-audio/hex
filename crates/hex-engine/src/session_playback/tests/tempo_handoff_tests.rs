@@ -1299,6 +1299,7 @@ fn later_chunk_capacity_refusal_rolls_back_carried_voice_and_retries_against_twi
         target: RouteTarget::Silence,
         scene: None,
         current_reservation: None,
+        leads_into: None,
     });
 
     let mut prefix_probe = SessionPlayback::new(Arc::clone(&candidate_revision)).unwrap();
@@ -1522,6 +1523,7 @@ fn streamed_later_chunk_refusal_zeros_block_and_rolls_back_after_page_requests()
         target: RouteTarget::Silence,
         scene: None,
         current_reservation: None,
+        leads_into: None,
     });
 
     #[derive(Default)]

@@ -293,6 +293,7 @@ impl Project {
                 entries
             },
             clip_follow_actions: crate::session::clip_follow::capture(grid),
+            scene_lead_ins: crate::session::scene_lead_in::capture(grid),
             scene_follow_actions: {
                 let mut entries: Vec<_> = grid
                     .scenes

@@ -8,6 +8,7 @@ pub use clip_follow::{
     ClipFollowAction, ClipFollowActionSnapshot, ClipFollowTarget, ClipFollowTargetSnapshot,
     MAX_CLIP_FOLLOW_PASSES, TrackFollowOrder,
 };
+pub use scene_lead_in::SceneLeadInSnapshot;
 use std::sync::Arc;
 
 /// Stable scene intent captured before asynchronous Console work. Insert(None)
@@ -76,6 +77,7 @@ pub struct Scene {
     pub(crate) id: SceneId,
     pub(crate) name: String,
     pub(crate) follow_action: SceneFollowAction,
+    pub(crate) lead_in: Option<ClipId>,
 }
 impl Scene {
     pub fn timeline(&self) -> Option<&SceneTimeline> {
@@ -324,6 +326,7 @@ pub(crate) fn apply(
                     id,
                     name,
                     follow_action: SceneFollowAction::None,
+                    lead_in: None,
                 },
             );
             Ok(Created::Scene(id))
@@ -362,6 +365,7 @@ pub(crate) fn apply(
             target.follow_action = action;
             Ok(Created::None)
         }
+        ClipCommand::SetSceneLeadIn { scene, clip } => scene_lead_in::set(project, scene, clip),
         ClipCommand::SetClipFollowAction { clip, action } => {
             clip_follow::set(project, clip, action)
         }
@@ -752,6 +756,7 @@ pub(crate) fn apply(
 pub(crate) mod clip_follow;
 mod commands;
 pub(crate) mod scene_capture;
+pub(crate) mod scene_lead_in;
 mod timeline;
 use commands::*;
 pub use timeline::SceneTimeline;
@@ -864,6 +869,7 @@ mod scene_command_tests {
             id: SceneId(project.next_id),
             name: "second".into(),
             follow_action: SceneFollowAction::None,
+            lead_in: None,
         };
         project.next_id += 1;
         project.session.scenes.push(extra.clone());
@@ -873,6 +879,7 @@ mod scene_command_tests {
             id: SceneId(project.next_id),
             name: "third".into(),
             follow_action: SceneFollowAction::None,
+            lead_in: None,
         };
         project.next_id += 1;
         project.session.scenes.push(last.clone());

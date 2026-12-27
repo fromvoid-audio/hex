@@ -7,28 +7,28 @@ use hex_project::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-const RATE: u32 = 48_000;
+pub(super) const RATE: u32 = 48_000;
 /// Clip lengths in frames, unequal and away from every block size.
 const LENGTHS: [u64; 3] = [1_000, 1_537, 700];
 
 /// Three looping audio clips on one track and a looping clip on another.
-struct Fixture {
-    editor: Editor,
-    media: BTreeMap<AssetId, Audio>,
-    scenes: [SceneId; 3],
-    clips: [ClipId; 3],
-    other: ClipId,
+pub(super) struct Fixture {
+    pub(super) editor: Editor,
+    pub(super) media: BTreeMap<AssetId, Audio>,
+    pub(super) scenes: [SceneId; 3],
+    pub(super) clips: [ClipId; 3],
+    pub(super) other: ClipId,
 }
 
-fn run(editor: &mut Editor, command: ClipCommand) -> Created {
+pub(super) fn run(editor: &mut Editor, command: ClipCommand) -> Created {
     editor.execute(Command::from(command)).unwrap()
 }
 
-fn level(index: usize) -> f32 {
+pub(super) fn level(index: usize) -> f32 {
     [0.25, 0.5, -0.75, 0.125][index]
 }
 
-fn audio_clip(
+pub(super) fn audio_clip(
     editor: &mut Editor,
     media: &mut BTreeMap<AssetId, Audio>,
     (track, scene): (TrackId, SceneId),
@@ -60,7 +60,7 @@ fn audio_clip(
     clip
 }
 
-fn set_loop(editor: &mut Editor, clip: ClipId, frames: Option<u64>) {
+pub(super) fn set_loop(editor: &mut Editor, clip: ClipId, frames: Option<u64>) {
     let loop_range = frames.map(|frames| SessionAudioLoop::new(0, frames).unwrap());
     let command = ClipCommand::SetSessionAudioClipLoop { clip, loop_range };
     run(editor, command);
@@ -71,7 +71,7 @@ fn follow(editor: &mut Editor, clip: ClipId, passes: u16, target: ClipFollowTarg
     run(editor, ClipCommand::SetClipFollowAction { clip, action });
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 64).unwrap();
     let mut media = BTreeMap::new();
     let [track, second] = ["one", "two"].map(|name| {
@@ -104,7 +104,7 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn playback(&self) -> SessionPlayback {
+    pub(super) fn playback(&self) -> SessionPlayback {
         let table = Arc::new(SineTable::new());
         let revision =
             PreparedRevision::prepare(self.editor.project(), &self.media, table, None).unwrap();
@@ -112,7 +112,7 @@ impl Fixture {
     }
 
     /// Both tracks playing from the first scene.
-    fn playing(&self) -> SessionPlayback {
+    pub(super) fn playing(&self) -> SessionPlayback {
         let mut playback = self.playback();
         let launch = SessionPlaybackCommand::LaunchScene {
             scene: self.scenes[0],
@@ -124,7 +124,7 @@ impl Fixture {
     }
 }
 
-fn advance(playback: &mut SessionPlayback, frames: u64) {
+pub(super) fn advance(playback: &mut SessionPlayback, frames: u64) {
     let mut left = frames as usize;
     let mut block = [[0.0; 2]; 256];
     while left > 0 {
@@ -134,7 +134,7 @@ fn advance(playback: &mut SessionPlayback, frames: u64) {
     }
 }
 
-fn playing_clip(playback: &SessionPlayback, track: usize) -> Option<ClipId> {
+pub(super) fn playing_clip(playback: &SessionPlayback, track: usize) -> Option<ClipId> {
     match playback.route_status(track).unwrap().owner {
         SessionPlaybackOwner::Session { clip } => Some(clip),
         _ => None,

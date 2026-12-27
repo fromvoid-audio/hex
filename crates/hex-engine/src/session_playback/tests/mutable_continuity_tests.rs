@@ -1485,6 +1485,7 @@ pub(super) fn mutable_prefix_refusal_rolls_back_audio_transport_and_occurrence_l
         target: RouteTarget::Silence,
         scene: None,
         current_reservation: None,
+        leads_into: None,
     });
     playback.apply(SessionPlaybackCommand::Play).unwrap();
 

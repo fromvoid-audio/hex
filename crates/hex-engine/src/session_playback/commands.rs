@@ -214,6 +214,7 @@ impl SessionPlayback {
                         changed |= route.pending.take().is_some();
                     }
                 }
+                changed |= scene_lead_in::drop_orphans(&mut self.route_state.routes);
                 if changed {
                     self.advance_route_state_generation();
                 }

@@ -1,6 +1,6 @@
 //! The menu that chooses which console clip plays after this one, and when.
 use super::super::EditorView;
-use super::{EditorContextAction, MenuItem, PopupMenu};
+use super::{EditorContextAction, MenuItem};
 use gpui::{Context, Pixels, Point, SharedString, Window, div, prelude::*, rgb};
 use hex_project::{ClipCommand, ClipFollowAction, ClipFollowTarget, ClipId, Command, Project};
 use hex_session::service::Request;
@@ -205,23 +205,7 @@ impl EditorView {
                         }),
                     })
                     .collect();
-                let previous_focus = self
-                    .interaction
-                    .context_menu
-                    .take()
-                    .and_then(|menu| menu.previous_focus)
-                    .or_else(|| window.focused(cx));
-                let focus = cx.focus_handle();
-                window.focus(&focus);
-                self.interaction.context_menu = Some(PopupMenu {
-                    scroll: gpui::ScrollHandle::new(),
-                    icon_grid: None,
-                    position,
-                    selected: 0,
-                    focus,
-                    previous_focus,
-                    items,
-                });
+                self.replace_context_menu(position, items, window, cx);
                 cx.notify();
                 return;
             }

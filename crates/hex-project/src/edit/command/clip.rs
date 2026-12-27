@@ -572,6 +572,11 @@ pub enum ClipCommand {
         scene: crate::SceneId,
         action: crate::SceneFollowAction,
     },
+    /// Set or clear the clip that plays right before a console scene starts.
+    SetSceneLeadIn {
+        scene: crate::SceneId,
+        clip: Option<ClipId>,
+    },
     /// Set or clear what a console clip starts after a number of passes.
     SetClipFollowAction {
         clip: ClipId,

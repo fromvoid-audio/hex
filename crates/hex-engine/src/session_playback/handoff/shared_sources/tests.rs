@@ -4608,6 +4608,7 @@ fn failed_shared_unmute_render_retries_the_same_fade() {
             target: crate::session_playback::RouteTarget::Silence,
             scene: None,
             current_reservation: None,
+            leads_into: None,
         });
         let mut rejected = [[1.0; 2]; 64];
         assert_eq!(
@@ -5242,6 +5243,7 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
             target: crate::session_playback::RouteTarget::Silence,
             scene: None,
             current_reservation: None,
+            leads_into: None,
         });
         assert!(failed.render(&mut [[0.0; 2]; 64]).is_err());
         let runtime = failed.session_runtime_mut_for_stream_action().unwrap();
