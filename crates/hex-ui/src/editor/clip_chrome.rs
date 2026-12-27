@@ -8,6 +8,7 @@ pub(super) const TOOLBAR_HEIGHT: f32 = 28.;
 #[derive(Clone, Copy)]
 pub(super) enum Content {
     Audio,
+    ConsoleAudio,
     Midi,
 }
 
@@ -26,6 +27,7 @@ impl EditorView {
         let border = rgb(palette.color(PaletteRole::Border));
         let (id, frame) = match kind {
             Content::Audio => ("audio-inspector-resize", "arrangement-audio-clip-view"),
+            Content::ConsoleAudio => ("audio-inspector-resize", "session-audio-clip-view"),
             Content::Midi => ("midi-inspector-resize", "midi-clip-view"),
         };
         let divider = self
@@ -61,6 +63,7 @@ impl EditorView {
     ) -> Stateful<Div> {
         let id = match kind {
             Content::Audio => "arrangement-audio-controls",
+            Content::ConsoleAudio => "session-audio-controls",
             Content::Midi => "midi-source-controls",
         };
         div()
@@ -83,6 +86,7 @@ impl EditorView {
     ) -> Div {
         let id = match kind {
             Content::Audio => "audio-clip-title",
+            Content::ConsoleAudio => "session-audio-clip-title",
             Content::Midi => "midi-clip-title",
         };
         div()

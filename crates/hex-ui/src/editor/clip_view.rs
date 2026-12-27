@@ -318,35 +318,16 @@ impl EditorView {
             self.midi_editor.piano_view_clip = None;
             self.midi_editor.piano_zoom_wheel_accum = 0.0;
         }
-        let has_session_audio = self.mode == EditorMode::Session
-            && self
-                .session_grid
-                .selected_cell
-                .is_some_and(|(track, scene)| {
-                    self.state.as_ref().is_some_and(|state| {
-                        matches!(
-                            state.project.session_cell(track, scene),
-                            Some(hex_project::SessionCellContent::Audio(_))
-                        )
-                    })
-                });
-        let natural = if has_session_audio {
-            super::session_audio_panel::DETAIL_HEIGHT
-        } else {
-            // Reserve the same space across clip switches and deselection.
-            // Expanding velocity must not shrink the piano or move its keys.
-            CLIP_DETAIL_BODY_HEIGHT + self.midi_editor.velocity.visible_height()
-        };
-        let minimum = if has_session_audio {
-            super::session_audio_panel::DETAIL_HEIGHT
-        } else {
-            super::clip_detail_resize::MIN_HEIGHT
-                + if selected_midi {
-                    self.midi_editor.velocity.visible_height()
-                } else {
-                    0.0
-                }
-        };
+        let has_session_audio = self.detail_session_audio().is_some();
+        // Keep the frame still across clip switches. Expanding velocity
+        // must not shrink the piano or move its keys.
+        let natural = CLIP_DETAIL_BODY_HEIGHT + self.midi_editor.velocity.visible_height();
+        let minimum = super::clip_detail_resize::MIN_HEIGHT
+            + if selected_midi && !has_session_audio {
+                self.midi_editor.velocity.visible_height()
+            } else {
+                0.0
+            };
         let preferred = self.audio_detail.detail_resize.preferred(natural, minimum);
         let chrome = self.project_spectrum_chrome(window, cx);
         let device_panel_active = self.device_panel.active;
@@ -403,7 +384,7 @@ impl EditorView {
             } else if let Some(lane) = self.midi_automation_panel(cx) {
                 Some(lane)
             } else if plan.has_session_audio {
-                super::session_audio_panel::view(self, cx).map(|element| div().child(element))
+                super::session_audio_panel::view(self, window, cx)
             } else if plan.selected_midi {
                 self.midi_editor(window, cx)
                     .map(|element| div().child(element))
