@@ -520,6 +520,7 @@ impl EditorView {
         if self.mode != mode {
             if self.mode == EditorMode::Arrangement {
                 self.cancel_pending_loop_focus();
+                self.clear_scope_selection();
                 self.session_grid.send_menu_track = None;
                 self.interaction.mute_brush_key_held = false;
                 self.interaction.cut_tool = Default::default();

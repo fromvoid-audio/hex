@@ -111,6 +111,63 @@ fn click(visual: &mut VisualTestContext, p: gpui::Point<gpui::Pixels>, modifiers
     visual.simulate_mouse_up(p, MouseButton::Left, modifiers);
     visual.run_until_parked();
 }
+
+#[gpui::test]
+fn selected_scope_bar_arrows_move_by_grid_or_length_and_release_to_editor(cx: &mut TestAppContext) {
+    let (handle, editor) = fixture(
+        cx,
+        48_000,
+        144_000,
+        Viewport {
+            start: 0,
+            length: 384_000,
+        },
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.timeline_nav.snap_grid = SnapGrid::Sixteenth;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let bar = at(&mut visual, 0.25);
+    let outside = at(&mut visual, 0.9);
+    click(&mut visual, bar, Modifiers::default());
+    visual.simulate_mouse_move(outside, None, Modifiers::default());
+    for (key, start) in [
+        ("right", 54_000),
+        ("up", 150_000),
+        ("down", 54_000),
+        ("left", 48_000),
+        ("down", 0),
+        ("left", 0),
+        ("cmd-z", 48_000),
+        ("cmd-shift-z", 0),
+    ] {
+        visual.simulate_keystrokes(key);
+        pump(&editor, &mut visual);
+        assert_eq!(
+            region(&editor, &visual),
+            LoopRegion::new(start, start + 96_000, false).unwrap(),
+            "{key}"
+        );
+        assert!(visual.debug_bounds("scope-bar-selection").is_some());
+    }
+    visual.simulate_keystrokes("escape right");
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds("scope-bar-selection").is_none());
+    assert_eq!(region(&editor, &visual).start(), 0);
+    let bar = at(&mut visual, 0.125);
+    click(&mut visual, bar, Modifiers::default());
+    visual.simulate_keystrokes("right right up");
+    pump(&editor, &mut visual);
+    assert_eq!(region(&editor, &visual).start(), 108_000);
+    click(&mut visual, outside, Modifiers::default());
+    visual.simulate_keystrokes("right");
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds("scope-bar-selection").is_none());
+    assert_eq!(region(&editor, &visual).start(), 108_000);
+}
+
 #[gpui::test]
 fn command_click_toggles_both_ways_and_preserves_content_history(cx: &mut TestAppContext) {
     let (handle, editor) = fixture(
