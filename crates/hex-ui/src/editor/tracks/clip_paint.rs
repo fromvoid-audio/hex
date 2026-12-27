@@ -76,8 +76,16 @@ pub(super) fn clip_fade_layer(
     editing: bool,
     clip_active: bool,
 ) -> impl IntoElement + use<> {
-    div()
+    audio_fade_layer(samples, editing, clip_active)
         .debug_selector(move || format!("clip-fade-shade-{}", clip.value()))
+}
+
+pub(in crate::editor) fn audio_fade_layer(
+    samples: Vec<(f32, f32)>,
+    editing: bool,
+    clip_active: bool,
+) -> Div {
+    div()
         .child(
             canvas(
                 |_, _, _| (),

@@ -3,11 +3,13 @@
 use super::super::*;
 use super::{
     EVENT_BORDER_WIDTH, EVENT_GAIN_INNER_INSET, EVENT_GAIN_MIN_WIDTH, EVENT_GAIN_STRIP_HEIGHT,
-    EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, EVENT_TRIM_WIDTH, RenderFrame,
-    prepared_waveform_position,
+    EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, RenderFrame, prepared_waveform_position,
 };
 use crate::editor::{
     clip_automation::Span,
+    clip_boundary, clip_header_loop, clip_name,
+    tracks::{clip_waveform_body, narrow_clips},
+    trim::{self, loop_handles},
     waveform, waveform_frame,
     waveform_geometry::{WaveformMapping, WaveformWindow},
     waveform_musical_event,
@@ -130,11 +132,12 @@ pub(super) fn add_event_elements(
         spans.push(span);
     }
     let mut header_height = 0.;
-    let label_size = window.rem_size() * 0.75;
-    let font = window
-        .text_system()
-        .resolve_font(&gpui::font(theme::FONT_FAMILY));
-    let advance = window.text_system().ch_advance(font, label_size).ok();
+    let scale = window.scale_factor();
+    let stroke = 1.0 / scale.max(1.0);
+    let mut bars = narrow_clips::Bars::default();
+    let identity = frame.state.project.track(frame.track)?.color();
+    let parent_active = view.displayed_clip_active(frame.clip_id, frame.clip.active());
+    let parent_flavor = view.displayed_clip_flavor(frame.clip_id, frame.clip.flavor());
     let owner = frame.owner;
     let revision = frame.revision;
     for (index, event) in frame.preview.events.iter().enumerate() {
@@ -149,28 +152,32 @@ pub(super) fn add_event_elements(
             continue;
         };
         let event_id = event.id;
-        let event_active = event.active;
+        let event_active = parent_active && event.active;
         let selected = view.audio_detail.event.selected == Some(event.id);
         let width_fraction =
             (visible_end - visible_start) as f32 / frame.local.length.max(1) as f32;
         let event_pixel_width = width_fraction * frame.width;
+        let left = frame.frame_to_x(visible_start);
+        let retained = frame
+            .preview
+            .retained_source(event.source)
+            .map(|source| &source.clip);
+        let clip = retained.unwrap_or(frame.clip);
+        let flavor = retained.map_or(parent_flavor, |clip| clip.flavor());
+        let colors =
+            clip_boundary::audio_colors(active_theme, identity, flavor, event_active, selected);
+        let narrow = narrow_clips::is_narrow(event_pixel_width, scale);
+        let border = !narrow && hex_widgets::rectangle_border_width(event_pixel_width) > 0.;
         let mut element = div()
             .id(("audio-event", event.id))
             .debug_selector(move || format!("audio-event-{}", event_id))
             .absolute()
-            .top(px(EVENT_TOP))
-            .bottom(px(3.0))
-            .left(relative(frame.frame_to_x(visible_start)))
-            .w(relative(width_fraction))
+            .inset_0()
             .overflow_hidden()
-            .border_1()
-            .border_color(rgb(active_theme.color(if selected {
-                theme::PaletteRole::Secondary
-            } else {
-                theme::PaletteRole::Border
-            })))
-            .bg(rgb(active_theme.color(theme::PaletteRole::Clip)))
-            .opacity(if event.active { 1.0 } else { 0.5 })
+            .border_t_1()
+            .border_b_1()
+            .border_l(px(if border { stroke } else { 0. }))
+            .border_color(gpui::transparent_black())
             .cursor(gpui::CursorStyle::Arrow)
             .on_mouse_down(
                 gpui::MouseButton::Right,
@@ -200,7 +207,7 @@ pub(super) fn add_event_elements(
                     }
                     let editor = &mut view.audio_detail.event;
                     let content = editor.bounds.is_some_and(|bounds| {
-                        event.position.y >= bounds.top() + px(EVENT_TOP + fades::CONTENT_TOP)
+                        event.position.y > bounds.top() + px(EVENT_TOP + EVENT_TRIM_BOTTOM)
                     });
                     if editor.set_fade_hover(owner, revision, event_id, content) {
                         cx.notify();
@@ -239,7 +246,28 @@ pub(super) fn add_event_elements(
                 .end()
                 .is_some_and(|last| i128::from(end) <= last);
         // Keep the side strips below the header free for time selection.
-        let inset = px(EVENT_TRIM_WIDTH - EVENT_BORDER_WIDTH);
+        let trim = trim::handle_width(event_pixel_width);
+        let inset = px(trim);
+        if narrow {
+            bars.push(
+                f64::from(left)..f64::from(left + width_fraction),
+                colors.fill,
+                selected,
+            );
+            body = body.child(
+                element
+                    .top(px(EVENT_TOP))
+                    .bottom(px(3.))
+                    .left(relative(left))
+                    .w(relative(width_fraction))
+                    .cursor(if view.interaction.option_held {
+                        gpui::CursorStyle::DragCopy
+                    } else {
+                        gpui::CursorStyle::OpenHand
+                    }),
+            );
+            continue;
+        }
         element = element.child(
             div()
                 .absolute()
@@ -253,6 +281,9 @@ pub(super) fn add_event_elements(
                     gpui::CursorStyle::OpenHand
                 }),
         );
+        let wave = |surface: Div| {
+            clip_waveform_body(div().child(waveform::clip_waveform_activity(surface, event_active)))
+        };
         if let Some(pasted) = view
             .audio_detail
             .event
@@ -262,7 +293,7 @@ pub(super) fn add_event_elements(
             .and_then(|p| p.waveform.as_ref())
             .filter(|p| event.start >= p.start && event.end <= p.end)
         {
-            element = element.child(
+            element = element.child(wave(
                 waveform::waveform_source_segment_gain_view_cached(
                     Arc::clone(&pasted.waveform),
                     0,
@@ -271,10 +302,10 @@ pub(super) fn add_event_elements(
                     frame.clip_gain,
                     true,
                     Rc::clone(&view.audio_detail.waveform_geometry_cache),
-                    frame.ink,
+                    colors.waveform_ink,
                 )
                 .debug_selector(move || format!("audio-event-waveform-{event_id}")),
-            );
+            ));
         } else if let Some(placement) = frame.placement {
             if let Some(waveform) = placement.waveform(
                 *event,
@@ -287,9 +318,9 @@ pub(super) fn add_event_elements(
                         &view.timeline_caches.waveform_detail_cache,
                     )
                 }),
-                frame.ink,
+                colors.waveform_ink,
             ) {
-                element = element.child(waveform);
+                element = element.child(wave(waveform));
             }
         } else if let Some(original) =
             super::original_waveform_event(&frame.events.events, index, *event)
@@ -382,8 +413,6 @@ pub(super) fn add_event_elements(
                     Some((source, visible))
                 });
             let musical_window = musical_source.as_ref().filter(|_| event.active);
-            let waveform_active = frame.clip.active()
-                || (frame_window.is_none() && musical_window.is_none() && prepared.is_some());
             let displayed = if let Some(((waveform, projection), visible)) = frame_window {
                 Some(WaveformWindow {
                     waveform: Arc::clone(waveform),
@@ -417,43 +446,56 @@ pub(super) fn add_event_elements(
                     displayed.visible,
                     Rc::clone(&view.audio_detail.waveform_geometry_cache),
                     None,
-                    frame.ink,
+                    colors.waveform_ink,
                     transient_fade,
                 );
-                let waveform = waveform::clip_waveform_activity(body, waveform_active)
-                    .debug_selector(move || format!("audio-event-waveform-{event_id}"));
-                element = element.child(waveform);
+                let waveform =
+                    body.debug_selector(move || format!("audio-event-waveform-{event_id}"));
+                element = element.child(wave(waveform));
             }
         }
-        let label = if event_active {
-            format!("event {event_id}")
-        } else {
-            format!("inactive · event {event_id}")
-        };
-        // Include both borders and a three-pixel inset on either side.
-        if advance.is_some_and(|width| {
-            width * label.chars().count() as f32 + px(8.0) <= px(event_pixel_width)
-        }) {
-            element = element.child(
-                div()
-                    .debug_selector(move || {
-                        format!(
-                            "audio-event-{}-{}",
-                            event_id,
-                            if event_active { "active" } else { "inactive" }
-                        )
+        let tempo = frame.state.project.tempo_map();
+        let mut gradient = None;
+        if loop_handles::audio_repeats(clip) {
+            let at = if retained.is_some() {
+                frame
+                    .root
+                    .event_source_frame_at(event.source, event.source_start, tempo)
+                    .ok()
+                    .and_then(|offset| {
+                        offset
+                            .checked_add(visible_start.saturating_sub(frame.frame_at(event.start)?))
                     })
-                    .absolute()
-                    .top_0()
-                    .left(px(3.0))
-                    .text_size(label_size)
-                    .whitespace_nowrap()
-                    .text_color(rgb(active_theme.color(if event.active {
-                        theme::PaletteRole::Text
-                    } else {
-                        theme::PaletteRole::Muted
-                    })))
-                    .child(theme::text(label)),
+            } else {
+                Some(visible_start.saturating_sub(frame.first))
+            };
+            if let Some(a) = at.and_then(|offset| clip.start().checked_add(offset))
+                && let Some(b) = a.checked_add(visible_end - visible_start)
+            {
+                gradient = clip_header_loop::audio(clip, tempo, a..b, event_pixel_width * scale);
+                element = element.child(
+                    loop_handles::audio_markers(clip, &frame.state.project, a, b, active_theme)
+                        .opacity(theme::clip_detail_opacity(event_active)),
+                );
+            }
+        }
+        if !clip_name::notched_label_is_clipped(event_pixel_width, window.rem_size().into(), scale)
+        {
+            element = element.child(
+                clip_name::passive_name_header(
+                    active_theme,
+                    clip.name(),
+                    colors.header_fill,
+                    event_active,
+                    true,
+                )
+                .debug_selector(move || {
+                    format!(
+                        "audio-event-{}-{}",
+                        event_id,
+                        if event_active { "active" } else { "inactive" }
+                    )
+                }),
             );
         }
         let trim_corner = || {
@@ -565,7 +607,30 @@ pub(super) fn add_event_elements(
             frame.local.length,
             cx,
         ));
-        body = body.child(element);
+        body = body.child(
+            clip_boundary::backdrop_shell(
+                element,
+                left,
+                width_fraction,
+                clip_boundary::Backdrop {
+                    body: colors.fill,
+                    header: colors.header_fill,
+                    outline: colors.color,
+                    hover_outline: colors.hover,
+                    stroke,
+                    header_height: clip_name::CLIP_NAME_HEIGHT,
+                    header_gradient: gradient,
+                    notch: clip_boundary::Notch::new(show_right && border),
+                },
+                true,
+                move || format!("audio-event-trailing-{event_id}"),
+            )
+            .top(px(EVENT_TOP))
+            .bottom(px(3.)),
+        );
+    }
+    if let Some(layer) = bars.view(frame.track) {
+        body = body.child(layer.top(px(EVENT_TOP)).bottom(px(3.)));
     }
     if !spans.is_empty()
         && let Some(graph) = view.automation_graph(spans, cx)

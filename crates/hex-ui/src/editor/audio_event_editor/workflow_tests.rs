@@ -7,6 +7,41 @@ use hex_session::service::Request;
 use std::sync::Arc;
 
 #[gpui::test]
+fn events_use_arrangement_title_and_edge_geometry(cx: &mut TestAppContext) {
+    use crate::editor::clip_name::CLIP_NAME_HEIGHT;
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 48_000 },
+    );
+    let event = visual.debug_bounds("audio-event-1").unwrap();
+    let title = visual.debug_bounds("audio-event-1-active").unwrap();
+    assert_eq!(title.size.height, px(CLIP_NAME_HEIGHT));
+    assert!((title.left() - event.left()).abs() <= px(1.));
+    assert!((title.right() - event.right()).abs() <= px(1.));
+    let seam = visual.debug_bounds("audio-event-trailing-1").unwrap();
+    let second = visual.debug_bounds("audio-event-2").unwrap();
+    assert!((seam.left() - second.left()).abs() <= px(1.));
+    assert!(seam.size.width <= px(1.));
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::SetActive {
+            events: vec![1],
+            active: false,
+        },
+    );
+    assert_eq!(
+        visual.debug_bounds("audio-event-1-inactive").unwrap(),
+        title
+    );
+    assert_eq!(visual.debug_bounds("audio-event-trailing-1").unwrap(), seam);
+}
+
+#[gpui::test]
 fn narrow_event_hides_its_label_until_zoomed_in(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     edit(

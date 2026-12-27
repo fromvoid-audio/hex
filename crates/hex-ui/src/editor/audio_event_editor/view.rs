@@ -7,6 +7,10 @@ mod overlays;
 mod toolbar;
 
 use super::*;
+use crate::editor::clip_gain::{
+    STRIP_HEIGHT as EVENT_GAIN_STRIP_HEIGHT, STRIP_INSET as EVENT_GAIN_INNER_INSET,
+    STRIP_MIN_WIDTH as EVENT_GAIN_MIN_WIDTH,
+};
 use crate::theme;
 use gpui::{Context, Div, MouseButton, div, prelude::*, rgb};
 use std::borrow::Cow;
@@ -14,13 +18,9 @@ use std::borrow::Cow;
 const EVENT_RULER_HEIGHT: f32 = crate::editor::timeline_strip::RULER_HEIGHT;
 const EVENT_TOP: f32 = EVENT_RULER_HEIGHT + 1.0;
 const EVENT_BORDER_WIDTH: f32 = 1.0;
-const EVENT_TRIM_WIDTH: f32 = 6.0;
-// GPUI hitboxes include their bottom edge. Stop on the last header pixel.
-const EVENT_TRIM_BOTTOM: f32 = fades::CONTENT_TOP - 1.0;
-const EVENT_GAIN_STRIP_HEIGHT: f32 = 4.0;
-const EVENT_GAIN_INNER_INSET: f32 = 7.0;
+// Include the border around the caption, then yield to the fade handles.
+const EVENT_TRIM_BOTTOM: f32 = fades::CONTENT_TOP + EVENT_BORDER_WIDTH;
 const EVENT_GAIN_OUTER_INSET: f32 = EVENT_BORDER_WIDTH + EVENT_GAIN_INNER_INSET;
-const EVENT_GAIN_MIN_WIDTH: f32 = EVENT_GAIN_OUTER_INSET * 2.0 + 4.0;
 
 /// Single geometric source of truth shared by the painted top-edge gain strip
 /// and pointer hit-testing. Covers the 1 px top event border plus the 4 px
@@ -56,7 +56,7 @@ struct RenderFrame<'a> {
     viewport: Viewport,
     first: u64,
     width: f32,
-    ink: u32,
+    track: hex_project::TrackId,
 }
 
 impl RenderFrame<'_> {
@@ -80,7 +80,7 @@ pub(in crate::editor) fn view(
     view: &mut EditorView,
     render_window: &gpui::Window,
     cx: &mut Context<EditorView>,
-    ink: u32,
+    track: hex_project::TrackId,
     toolbar: gpui::Stateful<Div>,
 ) -> Option<gpui::Stateful<Div>> {
     let (clip_id, root, _) = view.event_context()?;
@@ -198,7 +198,7 @@ pub(in crate::editor) fn view(
         viewport,
         first,
         width,
-        ink,
+        track,
     };
 
     let active_theme = theme::ActiveTheme::get(cx);

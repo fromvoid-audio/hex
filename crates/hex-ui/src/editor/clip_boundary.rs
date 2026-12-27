@@ -75,6 +75,58 @@ impl gpui::Element for EdgeWitness {
     }
 }
 
+/// The same track, flavor and activity state must read identically in both lanes.
+pub(super) struct AudioColors {
+    pub header_fill: u32,
+    pub waveform_ink: u32,
+    pub fill: u32,
+    pub color: u32,
+    pub hover: u32,
+}
+
+pub(super) fn audio_colors(
+    active_theme: crate::theme::ActiveTheme,
+    identity: hex_project::ElementColor,
+    flavor: hex_project::ClipFlavor,
+    active: bool,
+    selected: bool,
+) -> AudioColors {
+    use crate::theme;
+    let header_fill = theme::clip_activity_fill(active_theme, identity, flavor, false, active);
+    let waveform_ink = theme::clip_waveform_ink(
+        active_theme,
+        identity,
+        theme::ClipWaveformBackground::Arrangement { flavor, selected },
+        active,
+    );
+    let fill = theme::arrangement_clip_activity_body_fill(header_fill, selected, active);
+    let color = theme::clip_activity_outline(
+        active_theme,
+        active,
+        if selected {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::ClipOutline
+        },
+    );
+    let hover = theme::clip_activity_outline(
+        active_theme,
+        active,
+        if selected {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Text
+        },
+    );
+    AudioColors {
+        header_fill,
+        waveform_ink,
+        fill,
+        color,
+        hover,
+    }
+}
+
 /// Per-render geometry shared by the backdrop and its independently raised edge.
 /// Resolve after layout, so a resize cannot leave a cached-width corner gap.
 #[derive(Clone, Default)]

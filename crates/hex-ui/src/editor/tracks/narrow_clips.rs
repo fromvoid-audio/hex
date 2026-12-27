@@ -17,14 +17,14 @@ struct Ink {
 }
 
 #[derive(Default)]
-pub(super) struct Bars(Vec<(Range<f64>, Ink)>);
+pub(in crate::editor) struct Bars(Vec<(Range<f64>, Ink)>);
 
 impl Bars {
-    pub(super) fn push(&mut self, span: Range<f64>, color: u32, selected: bool) {
+    pub(in crate::editor) fn push(&mut self, span: Range<f64>, color: u32, selected: bool) {
         self.0.push((span, Ink { color, selected }));
     }
 
-    pub(super) fn view(self, track: hex_project::TrackId) -> Option<Div> {
+    pub(in crate::editor) fn view(self, track: hex_project::TrackId) -> Option<Div> {
         (!self.0.is_empty()).then(|| {
             div()
                 .debug_selector(move || format!("narrow-clip-bars-{}", track.value()))

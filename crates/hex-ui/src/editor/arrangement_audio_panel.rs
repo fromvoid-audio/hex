@@ -86,12 +86,6 @@ pub(super) fn view(
         theme::ClipWaveformBackground::Source,
         active,
     );
-    let event_ink = theme::clip_waveform_ink(
-        active_theme,
-        identity,
-        theme::ClipWaveformBackground::Events,
-        active,
-    );
     let retained_source_count = clip
         .audio_edit()
         .and_then(|edit| edit.domain.events.as_ref())
@@ -400,7 +394,7 @@ pub(super) fn view(
             window,
             display_gain,
             waveform_ink,
-            event_ink,
+            track,
             grouped_audio,
         },
         cx,
