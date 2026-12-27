@@ -299,3 +299,46 @@ fn frozen_motion_holds_all_axes_and_reverse_resumes_from_the_current_phase() {
     render(&mut next, &mut [[0.; 2]; 512]);
     assert_ne!(next.band_levels(), frozen);
 }
+
+#[test]
+fn meter_tracks_the_processed_gains_and_resets_to_unavailable() {
+    let meter = hex_lattice::DeviceMeter::default();
+    let mut rt = runtime(48000, &[(1, 4.), (25, 1.), (41, 2.)]);
+    for n in [1, 17, 257, 1031] {
+        render(&mut rt, &mut tone(48000, 523., n));
+        rt.publish_meters(Some(&meter));
+        for (read, applied) in meter.wave_bank().unwrap().into_iter().zip(rt.band_levels()) {
+            assert!((read - applied).abs() <= 0.5 / 127.);
+        }
+    }
+    rt.reset();
+    rt.publish_meters(Some(&meter));
+    assert_eq!(meter.wave_bank(), None);
+}
+
+#[test]
+fn a_mix_change_between_motion_ticks_is_audible_and_recovers() {
+    struct Dip([ParameterId; 1]);
+    impl NativeParameterAutomation for Dip {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.0
+        }
+        fn value_at(&self, _: ParameterId, offset: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Float(if offset == 5 { 0. } else { 100. }))
+        }
+    }
+    let dip = Dip([ParameterId::from_static(24)]);
+    let state = DEFINITION.default_state().unwrap();
+    let mut automated = PreparedWaveBank::prepare_owned(&state, 48000, &dip.0)
+        .unwrap()
+        .create_inline_runtime();
+    let mut a = tone(48000, 1400., 64);
+    let mut b = a.clone();
+    automated
+        .process_block_with_automation(&mut a, None, &dip, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    render(&mut runtime(48000, &[]), &mut b);
+    assert_eq!(&a[..5], &b[..5]);
+    assert_ne!(a[5], b[5]);
+    assert!(a.iter().flatten().all(|v| v.is_finite()));
+}

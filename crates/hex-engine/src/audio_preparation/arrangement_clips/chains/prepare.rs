@@ -160,6 +160,7 @@ impl ChainCustody {
             let declick = device.state().type_id() == hex_devices::declick::TYPE_ID;
             let clipper = device.state().type_id() == hex_devices::clipper::TYPE_ID;
             let drum_bus = device.state().type_id() == hex_devices::drum_bus::TYPE_ID;
+            let wave_bank = device.state().type_id() == hex_devices::wave_bank::TYPE_ID;
             let transient_shaper =
                 device.state().type_id() == hex_devices::transient_shaper::TYPE_ID;
             let rattle = device.state().type_id() == hex_devices::rattle::RATTLE_TYPE_ID;
@@ -256,6 +257,11 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if transient_shaper {
                 hex_devices::transient_shaper::DEFINITION
+                    .migrate_state(device.state())
+                    .and_then(|state| state.with_host_metadata_from(device.state()))
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if wave_bank {
+                hex_devices::wave_bank::DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -421,6 +427,7 @@ impl ChainCustody {
                 || clipper
                 || drum_bus
                 || transient_shaper
+                || wave_bank
                 || eq
                 || eq_three
                 || redux
@@ -574,6 +581,16 @@ impl ChainCustody {
                 Some(
                     OwnedShared::new_owned(
                         hex_devices::transient_shaper::PreparedTransientShaper::prepare_owned(
+                            &migrated, rate, parameters,
+                        )
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                    )
+                    .into_owned_processor_parts_on_control(),
+                )
+            } else if wave_bank {
+                Some(
+                    OwnedShared::new_owned(
+                        hex_devices::wave_bank::PreparedWaveBank::prepare_owned(
                             &migrated, rate, parameters,
                         )
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?,

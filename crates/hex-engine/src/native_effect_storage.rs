@@ -132,6 +132,7 @@ pub(crate) fn pair_bytes(
         hex_devices::clipper::ClipperRuntime,
         hex_devices::drum_bus::DrumBusRuntime,
         hex_devices::transient_shaper::TransientShaperRuntime,
+        hex_devices::wave_bank::WaveBankRuntime,
         hex_devices::eq_three::EqThreeRuntime,
         hex_devices::redux::ReduxRuntime,
         hex_devices::erosion::ErosionRuntime,
@@ -193,6 +194,7 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::clipper::TYPE_ID
         || id == hex_devices::drum_bus::TYPE_ID
         || id == hex_devices::transient_shaper::TYPE_ID
+        || id == hex_devices::wave_bank::TYPE_ID
         || id == hex_devices::delay::TYPE_ID
         || id == hex_devices::grain_echo::TYPE_ID
         || id == hex_devices::filter_delay::FILTER_DELAY_TYPE_ID

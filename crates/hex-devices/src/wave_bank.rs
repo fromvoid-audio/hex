@@ -5,7 +5,7 @@ use crate::{
     inline_owned::InlinePreparedProcessor,
     scalar_effect::{
         PrepareScalars, ScalarEffectDefinition, float_parameter, parameter_index,
-        process_automated_scalars, scalar_semantics,
+        process_automated_scalars,
     },
 };
 
@@ -113,6 +113,12 @@ impl PrepareScalars<N> for PreparedWaveBank {
     const NAME: &'static str = "wave bank";
     const PARAMETERS: &'static [ParameterDescriptor; N] = &PARAMETERS;
     const ZERO_LATENCY_SOURCE_EFFECT: bool = true;
+    fn semantics_for(descriptor: ParameterDescriptor) -> ParameterSemantics {
+        ParameterSemantics {
+            smoothing: Self::SMOOTHING,
+            ..crate::parameter_binding::descriptor_envelope_semantics(descriptor)
+        }
+    }
     fn prepare_with_automation(
         authored: [f32; N],
         rate: u32,
@@ -147,8 +153,8 @@ impl PreparedNativeProcessor for PreparedWaveBank {
             .map(|index| Self::PARAMETERS[index])
     }
     fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
-        self.supports_parameter_automation(id)
-            .then_some(scalar_semantics(Self::SMOOTHING))
+        self.parameter_automation_descriptor(id)
+            .map(Self::semantics_for)
     }
     fn runtime_version(&self) -> u32 {
         1
@@ -208,7 +214,7 @@ impl WaveBankRuntime {
     ) {
         let g = &self.config.geometry;
         for (i, frame) in frames.iter_mut().enumerate() {
-            self.motion.tick(p, g, clock, offset + i);
+            self.motion.tick(p, g, clock, offset + i, i == 0);
             let wet = self.bank.process(*frame, g, &self.motion, self.config.rate);
             if !bypassed {
                 *frame = wet;
@@ -288,6 +294,11 @@ impl NativeProcessorRuntime for WaveBankRuntime {
     }
     fn reset(&mut self) {
         *self = self.config.create_inline_runtime();
+    }
+    fn publish_meters(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
+        if let Some(meter) = meter {
+            meter.observe_wave_bank(self.motion.started.then(|| self.band_levels()));
+        }
     }
     fn is_quiescent(&self) -> bool {
         self.bank.silent()

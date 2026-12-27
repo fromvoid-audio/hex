@@ -4583,6 +4583,7 @@ fn zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
     let effects = [
         hex_devices::eq_three::EQ_THREE_TYPE_ID,
         hex_devices::transient_shaper::TYPE_ID,
+        hex_devices::wave_bank::TYPE_ID,
         hex_devices::drum_bus::TYPE_ID,
         hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID,
         hex_devices::redux::REDUX_TYPE_ID,
@@ -4635,7 +4636,7 @@ fn zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
                     DeviceAutomationTarget::Parameter(desc.id),
                 )
             })
-            .expect("each of the 7 zero-latency effects has an automatable parameter")
+            .expect("each listed zero-latency effect has an automatable parameter")
             .id;
 
         for target in [
@@ -4767,4 +4768,40 @@ fn zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
         assert!(out.iter().flatten().all(|s| s.is_finite()));
         playback.clear_live_parameter_preview();
     }
+}
+
+#[test]
+fn wave_bank_source_modulation_reaches_audio_across_block_boundaries() {
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterId};
+    let mix = ParameterId::from_static(24);
+    let render = |enabled, block| {
+        let (editor, asset, device) = authored_modulated_suffix(
+            hex_devices::wave_bank::DEFINITION.default_state().unwrap(),
+            hex_project::DeviceAutomationTarget::Parameter(mix),
+            0.8,
+            enabled,
+        );
+        let project = editor.project();
+        assert!(crate::project_device_modulation_target_supported(
+            project, device, mix
+        ));
+        let media = BTreeMap::from([(asset, Audio::new(48000, vec![CLIP; WIDTH]).unwrap())]);
+        let revision = crate::PreparedRevision::prepare(
+            project,
+            &media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap();
+        let mut renderer = Renderer::new(revision.arrangement());
+        renderer.play();
+        let mut frames = [[0.; 2]; WIDTH];
+        for chunk in frames.chunks_mut(block) {
+            renderer.render(chunk).unwrap();
+        }
+        frames
+    };
+    let changed = render(true, 37);
+    assert_eq!(changed, render(true, WIDTH));
+    assert_ne!(changed, render(false, 37));
 }

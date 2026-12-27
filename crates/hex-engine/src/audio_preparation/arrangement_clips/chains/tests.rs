@@ -480,9 +480,10 @@ fn declick_catalog_insert_prepares_owned_track_effect_and_aligned_bypass() {
 }
 
 #[test]
-fn neutral_catalog_effects_prepare_owned_track_processors() {
+fn catalog_effects_prepare_owned_track_processors() {
     for id in [
         hex_devices::transient_shaper::TYPE_ID,
+        hex_devices::wave_bank::TYPE_ID,
         hex_devices::drum_bus::TYPE_ID,
     ] {
         use hex_project::{Command, Created, Editor, Project};
@@ -524,7 +525,12 @@ fn neutral_catalog_effects_prepare_owned_track_processors() {
         chain.begin_block();
         chain.process_block(&mut output).unwrap();
         chain.commit_block();
-        assert_eq!(output, input);
+        if id == hex_devices::wave_bank::TYPE_ID {
+            assert!(output.iter().flatten().all(|s| s.is_finite()));
+            assert_ne!(output, input);
+        } else {
+            assert_eq!(output, input);
+        }
     }
 }
 

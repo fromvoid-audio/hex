@@ -1,5 +1,5 @@
 //! Control rate motion. All four clocks use the same local musical time.
-//! Evaluate at fixed sample intervals across blocks, then interpolate every
+//! Evaluate on each control change or timed tick, then interpolate every
 //! gain at audio rate so fast sweeps and live edits have no control steps.
 use super::{Geometry, N};
 use hex_lattice::NativeInstrumentClock;
@@ -17,8 +17,9 @@ type Levels = [f64; 37];
 pub(super) struct Motion {
     cycles: [f64; 4],
     beat: Option<f64>,
-    started: bool,
+    pub(super) started: bool,
     remaining: u32,
+    previous: [f32; N],
     pub(super) levels: Levels,
     step: Levels,
 }
@@ -30,6 +31,7 @@ impl Default for Motion {
             beat: None,
             started: false,
             remaining: 0,
+            previous: [0.; N],
             levels: [0.; 37],
             step: [0.; 37],
         }
@@ -165,9 +167,14 @@ impl Motion {
         g: &Geometry,
         clock: Option<&dyn NativeInstrumentClock>,
         offset: usize,
+        span_start: bool,
     ) {
-        if self.remaining == 0 {
-            self.advance(p, g.interval, clock, offset);
+        // Constant spans stay on the normal motion clock. A short automation
+        // or modulation change between ticks still retargets the current ramp.
+        if self.remaining == 0 || (span_start && self.previous != *p) {
+            self.previous = *p;
+            let elapsed = g.interval * f64::from(g.stride - self.remaining) / f64::from(g.stride);
+            self.advance(p, elapsed, clock, offset);
             let targets = self.targets(p, g);
             if self.started {
                 let follow = |time: f64| 1. - (-g.interval / (0.001 * time)).exp();

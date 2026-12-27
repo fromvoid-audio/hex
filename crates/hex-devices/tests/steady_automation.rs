@@ -225,6 +225,14 @@ fn steady_automation_declick() {
 }
 
 #[test]
+fn steady_automation_wave_bank() {
+    use hex_devices::wave_bank;
+    effect(&wave_bank::DEFINITION, |state, rate, ids| {
+        Box::new(wave_bank::PreparedWaveBank::prepare_owned(state, rate, ids).unwrap())
+    });
+}
+
+#[test]
 fn steady_automation_transient_shaper() {
     effect(&transient_shaper::DEFINITION, |state, rate, ids| {
         Box::new(
