@@ -8,6 +8,70 @@ use super::{
     parameter, settings::decode,
 };
 
+#[test]
+fn stereo_sweep_follows_the_rendered_oscillator_in_quiet_blocks() {
+    let base = PHASER_FLANGER_DEFINITION.default_state().unwrap();
+    let meter = hex_lattice::DeviceMeter::default();
+    assert_eq!(meter.stereo_sweep(), None);
+    for mode in 0..=2 {
+        let state = PHASER_FLANGER_DEFINITION
+            .patch_parameter(&base, parameter::MODE, ParameterValue::Choice(mode))
+            .unwrap();
+        let prep = PhaserFlangerDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+        let mut rt = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        // Default sine, 0.5 Hz, quarter-cycle stereo offset. The channels
+        // exchange the base and upper excursion in half a second.
+        for (frame, count) in [(0, 1), (1, 24_000)] {
+            let mut frames = vec![[1e-6; 2]; count];
+            rt.process_block(&mut frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            rt.publish_meters(Some(&meter));
+            let (hz, notches) = meter.stereo_sweep().expect("active stereo sweep");
+            assert_eq!(notches > 0, mode == 0);
+            let [base, high] = match mode {
+                0 => [800., 800. * 1.25_f32.exp2()],
+                1 => [400., 400. / 1.425],
+                _ => [80., 1000. / 14.5],
+            };
+            assert!((hz[frame] - base).abs() < 0.1, "{hz:?}");
+            assert!((hz[1 - frame] - high).abs() < 0.1, "{hz:?}");
+        }
+        rt.reset();
+        rt.publish_meters(Some(&meter));
+        assert_eq!(meter.stereo_sweep(), None);
+    }
+}
+
+#[test]
+fn sweep_uses_the_selected_shape_and_depth_and_stops_at_zero() {
+    for amount in [0., 0.4, 1.] {
+        let mut state = PHASER_FLANGER_DEFINITION.default_state().unwrap();
+        for (id, value) in [
+            (parameter::LFO_AMOUNT, ParameterValue::Float(amount)),
+            (parameter::LFO_PHASE, ParameterValue::Float(0.)),
+            (parameter::LFO_SHAPE, ParameterValue::Choice(2)),
+            (parameter::LFO_RATE, ParameterValue::Float(2.)),
+        ] {
+            state = PHASER_FLANGER_DEFINITION
+                .patch_parameter(&state, id, value)
+                .unwrap();
+        }
+        let prep = PhaserFlangerDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+        let mut rt = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let meter = hex_lattice::DeviceMeter::default();
+        for (count, value) in [(1, -1.), (12_000, 0.)] {
+            rt.process_block(
+                &mut vec![[0.25; 2]; count],
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            );
+            rt.publish_meters(Some(&meter));
+            let (hz, notches) = meter.stereo_sweep().unwrap();
+            assert_eq!(notches, 3);
+            assert_eq!(hz[0], hz[1]);
+            assert!((hz[0] - 800. * (value * amount * 2.5).exp2()).abs() < 0.01);
+        }
+    }
+}
+
 fn sine_rms(state: &NativeDeviceState, sample_rate: u32, freq_hz: f64) -> f64 {
     let prep = PhaserFlangerDefinition::prepare_owned(state, sample_rate, &[]).unwrap();
     let mut rt = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);

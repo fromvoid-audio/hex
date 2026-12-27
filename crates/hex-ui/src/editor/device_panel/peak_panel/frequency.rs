@@ -1,5 +1,7 @@
 //! Frequency markers describe the controls, even with no audio. Measured
 //! spectra use the same horizontal axis and their own calibrated level scale.
+mod sweep;
+
 use super::*;
 use gpui::{Hsla, PathBuilder, canvas, point};
 use hex_devices::{eq_three, erosion, phaser_flanger};
@@ -169,6 +171,9 @@ pub(super) fn display(
         let points = guide(state, rate, true)?.curve;
         (!points.is_empty()).then(|| Shape::curve(points))
     });
+    let motion = (hex_devices::effect_panel_type(metadata.type_id)
+        == phaser_flanger::PHASER_FLANGER_TYPE_ID)
+        .then(|| sweep::overlay(view, cx, device, metadata.type_id, rate));
     let graph = div()
         .relative()
         .flex_1()
@@ -184,7 +189,8 @@ pub(super) fn display(
             .size_full(),
         )
         .children(marks)
-        .children(curve);
+        .children(curve)
+        .children(motion);
     let content = div()
         .flex()
         .flex_col()

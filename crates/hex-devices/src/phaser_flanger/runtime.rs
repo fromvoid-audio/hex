@@ -49,6 +49,8 @@ pub struct PhaserFlangerRuntime {
     phase_offset_cos: f64,
     static_coeff: f64,
     lfo_cycle: f64,
+    // Last rendered phaser centers in Hz or delay lengths in frames.
+    sweep: [f64; 2],
     lfo_osc: crate::quadrature::UnitPhasor,
     channels: [ChannelState; 2],
     silent_frames: u32,
@@ -79,6 +81,7 @@ impl crate::inline_owned::InlineRuntimeState for PhaserFlangerRuntime {
             phase_offset_cos,
             static_coeff,
             lfo_cycle,
+            sweep,
             lfo_osc,
             channels,
             silent_frames,
@@ -108,6 +111,7 @@ impl crate::inline_owned::InlineRuntimeState for PhaserFlangerRuntime {
         self.phase_offset_cos = *phase_offset_cos;
         self.static_coeff = *static_coeff;
         self.lfo_cycle = *lfo_cycle;
+        self.sweep = *sweep;
         self.lfo_osc = *lfo_osc;
         if skip_ring {
             for (dst, src) in self.channels.iter_mut().zip(channels.iter()) {
@@ -148,6 +152,7 @@ impl PhaserFlangerRuntime {
             phase_offset_cos,
             static_coeff: allpass_coeff_scaled(base.center_freq.value(), pi_over_sr, max_freq),
             lfo_cycle: 0.0,
+            sweep: [0.; 2],
             lfo_osc: crate::quadrature::UnitPhasor::zero(),
             channels: [
                 ChannelState::new(SH_SEEDS[0]),
@@ -160,6 +165,7 @@ impl PhaserFlangerRuntime {
 
     fn clear_history(&mut self) {
         self.lfo_cycle = 0.0;
+        self.sweep = [0.; 2];
         self.lfo_osc.reset();
         self.channels = [
             ChannelState::new(SH_SEEDS[0]),
@@ -294,17 +300,19 @@ impl PhaserFlangerRuntime {
             0 => {
                 // Phaser: LFO sweeps center frequency up to +/- 2.5 octaves.
                 let (c0, c1) = if p.lfo_amount == 0.0 {
+                    self.sweep = [p.center_freq; 2];
                     (p.static_coeff, p.static_coeff)
                 } else {
                     let oct_ln2 = p.lfo_amount * (2.5 * std::f64::consts::LN_2);
                     let f0 = p.center_freq * (lfo[0] * oct_ln2).exp();
                     let c0 = allpass_coeff_scaled(f0, pi_over_sr, max_freq);
-                    let c1 = if lfo[1] == lfo[0] {
-                        c0
+                    let (f1, c1) = if lfo[1] == lfo[0] {
+                        (f0, c0)
                     } else {
                         let f1 = p.center_freq * (lfo[1] * oct_ln2).exp();
-                        allpass_coeff_scaled(f1, pi_over_sr, max_freq)
+                        (f1, allpass_coeff_scaled(f1, pi_over_sr, max_freq))
                     };
+                    self.sweep = [f0, f1];
                     (c0, c1)
                 };
                 (
@@ -321,6 +329,7 @@ impl PhaserFlangerRuntime {
                 } else {
                     (p.delay_ms * (1.0 + depth * lfo[1])).max(0.05) * ms_to_frames
                 };
+                self.sweep = [d0, d1];
                 (
                     self.channels[0].process_delay_mode(dry0, d0, p.feedback),
                     self.channels[1].process_delay_mode(dry1, d1, p.feedback),
@@ -336,6 +345,7 @@ impl PhaserFlangerRuntime {
                 } else {
                     (base_ms + depth * lfo[1]).max(1.0) * ms_to_frames
                 };
+                self.sweep = [d0, d1];
                 (
                     self.channels[0].process_delay_mode(dry0, d0, 0.0),
                     self.channels[1].process_delay_mode(dry1, d1, 0.0),
@@ -672,6 +682,23 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         self.clear_history();
         self.silent_frames = 0;
     }
+    fn publish_meters(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
+        let Some(meter) = meter else { return };
+        let rate = f64::from(self.base.sample_rate);
+        if self.history_clear {
+            meter.observe_stereo_sweep([0.; 2], 0);
+        } else if self.mode == 0 {
+            let centers = self.sweep.map(|hz| hz.clamp(20., rate * 0.45) as f32);
+            meter.observe_stereo_sweep(centers, (self.notches + 1) as u8);
+        } else {
+            meter.observe_stereo_sweep(
+                self.sweep.map(|frames| {
+                    (rate / frames.clamp(1., (super::DELAY_RING_LEN - 4) as f64)) as f32
+                }),
+                0,
+            );
+        }
+    }
     fn is_quiescent(&self) -> bool {
         self.history_clear || self.channels.iter().all(ChannelState::is_clear)
     }
@@ -691,6 +718,7 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         };
         self.channels = previous.channels;
         self.lfo_cycle = previous.lfo_cycle;
+        self.sweep = previous.sweep;
         self.lfo_osc = previous.lfo_osc;
         self.silent_frames = previous.silent_frames;
         self.history_clear =
