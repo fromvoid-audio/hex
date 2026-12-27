@@ -989,6 +989,113 @@ fn native_moves_wait_for_the_exact_audio_receipt_and_preserve_noops() {
 }
 
 #[test]
+fn playing_removal_history_restores_tracks_only_after_confirmation() {
+    let (service, fixture, _) = service();
+    let run = |request| {
+        service.submit(request).unwrap();
+        receive(&service)
+    };
+    let keys = run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "keys".into(),
+        },
+    )));
+    let instrument = run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track: keys.state.project.tracks()[0].id(),
+            state: NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![1])
+                .unwrap(),
+        },
+    )));
+    assert!(!instrument.request_complete);
+    install_candidate(&service, &fixture);
+    let added = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "removed".into(),
+        },
+    )));
+    let Some(Created::Track(track)) = added.created else {
+        panic!("track")
+    };
+    let adding = run(Request::AddNativeDevice {
+        track,
+        class: hex_engine::NativeDeviceClass::Effect,
+        type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+            "hex.limiter",
+        )),
+        before: None,
+    });
+    assert!(!adding.request_complete);
+    let before = install_candidate(&service, &fixture);
+    fixture.lock().unwrap().playing = true;
+    let removing = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::RemoveTracks(vec![track]),
+    )));
+    assert!(!removing.request_complete);
+    let removed = install_candidate(&service, &fixture);
+    assert!(removed.state.project.track(track).is_none());
+    let predecessor = fixture.lock().unwrap().active;
+    let undo = || {
+        let pending = run(Request::Undo);
+        assert!(!pending.request_complete, "Undo bypassed the graph receipt");
+        assert_eq!(pending.state.project, removed.state.project);
+        let mut guard = fixture.lock().unwrap();
+        guard.offer_deadline = Some(Instant::now() + Duration::from_secs(3));
+        guard
+            .candidate
+            .as_ref()
+            .unwrap()
+            .state
+            .store(REFUSED, Ordering::Release);
+        drop(guard);
+        let offer = receive(&service).device_insert_confirmation.unwrap();
+        assert_eq!(offer.operation(), GraphEditOperation::RestoreTrack);
+        offer
+    };
+    assert!(undo().cancel());
+    let cancelled = receive(&service);
+    assert_eq!(cancelled.state.revision, removed.state.revision);
+    assert_eq!(cancelled.state.project, removed.state.project);
+    assert!(!cancelled.state.can_redo);
+    assert_eq!(fixture.lock().unwrap().active, predecessor);
+    let restored = confirm_and_install(&service, &fixture, &undo());
+    assert_eq!(restored.state.project, before.state.project);
+    assert!(restored.state.can_redo);
+    let pending = run(Request::Redo);
+    assert!(!pending.request_complete);
+    assert_eq!(pending.state.project, before.state.project);
+    assert_eq!(
+        install_candidate(&service, &fixture).state.project,
+        removed.state.project
+    );
+}
+
+#[test]
+fn playing_removal_history_waits_for_main_effect_restoration() {
+    let (service, fixture, _) = service();
+    insert_utility(&service);
+    let before = install_candidate(&service, &fixture);
+    let device = before.state.project.main_devices()[0].id();
+    fixture.lock().unwrap().playing = true;
+    let apply = |request| {
+        service.submit(request).unwrap();
+        let pending = receive(&service);
+        assert!(
+            !pending.request_complete,
+            "premature completion {:?}",
+            pending.status
+        );
+        install_candidate(&service, &fixture)
+    };
+    let removed = apply(Request::Edit(Command::from(
+        hex_project::DeviceCommand::RemoveDevice(device),
+    )));
+    assert!(removed.state.project.main_devices().is_empty());
+    assert_eq!(apply(Request::Undo).state.project, before.state.project);
+    assert_eq!(apply(Request::Redo).state.project, removed.state.project);
+}
+
+#[test]
 fn playing_utility_removal_history_waits_for_each_install() {
     let (service, fixture, _) = service();
     let run = |request| {

@@ -205,6 +205,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
                         Some(GraphEditOperation::RemoveTrack) => {
                             "stop playback to remove this track"
                         }
+                        Some(GraphEditOperation::RestoreTrack) => {
+                            "stop playback to undo track removal"
+                        }
                         None => reason.message(),
                     }
                     .into(),

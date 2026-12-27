@@ -4253,6 +4253,14 @@ fn confirmed_track_and_return_latency_inserts_keep_playing_vst3_instrument_gates
         crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter")).unwrap();
 
     for target in [
+        // Undoing a track deletion can restore both the latency and the
+        // track itself, shifting the playing instrument's row.
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "restored".into(),
+            before_track: Some(instrument_track),
+            slot: hex_project::TrackDeviceSlot::Effect,
+            state: limiter.clone(),
+        }),
         Command::from(hex_project::DeviceCommand::InsertDevice {
             track: audio_track,
             before: None,
