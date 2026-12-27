@@ -70,12 +70,8 @@ impl EditorView {
                 .child(step(field.plus_id(), "+", plus_hint, 1))
         };
         let looping = source_values.looping;
-        let source = div().id("midi-source-controls").w(px(crate::editor::midi_canvas::MIDI_SOURCE_COLUMN_WIDTH)).flex_shrink_0().overflow_y_scroll()
+        let source = div().id("midi-source-scroll").w_full().min_h_0().flex_1().overflow_y_scroll()
             .flex().flex_col().gap(px(3.)).p(px(6.))
-            .border_r_1().border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
-            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
-            .debug_selector(|| "midi-source-controls".into())
-            .children(self.clip_automation_button(cx))
             .children(has_arrangement_clip.then(|| stepper(SourceField::ArrangementLength,
                 "clip length", source_values.arrangement_length,
                 "shorten arrangement length by one midi grid step",

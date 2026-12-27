@@ -31,8 +31,7 @@ fn gesture_bounds_from(bounds: Bounds<gpui::Pixels>) -> [f32; 4] {
     ]
 }
 
-pub(super) const MIDI_SOURCE_COLUMN_WIDTH: f32 = 218.;
-const MIDI_TOOLBAR_HEIGHT: f32 = 28.0;
+const MIDI_TOOLBAR_HEIGHT: f32 = super::clip_chrome::TOOLBAR_HEIGHT;
 const PANEL_TOP_BORDER: f32 = 1.0;
 const NOTE_GRID_BORDER: f32 = 1.0;
 pub(super) const NOTE_ROW_INSET: f32 = 0.5;

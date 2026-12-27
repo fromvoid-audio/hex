@@ -131,22 +131,6 @@ pub(super) fn view(
             .to_string_lossy()
             .into_owned()
     };
-    let details = div()
-        .h(px(view.audio_detail.detail_body_height))
-        .w_full()
-        .flex_shrink_0()
-        .flex()
-        .bg(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Surface,
-        )))
-        .border_t_1()
-        .border_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::Border,
-        )))
-        .debug_selector(|| "arrangement-audio-clip-view".into());
-
     let width = view
         .audio_detail
         .detail_resize
@@ -165,18 +149,9 @@ pub(super) fn view(
         false,
         active,
     );
-    let title_bar = div()
-        .h(px(28.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(8.))
-        .bg(rgb(fill))
-        .text_color(rgb(theme::clip_activity_text(active_theme, fill, active)))
-        .text_xs()
-        .debug_selector(|| "audio-clip-title".into())
-        .children(view.clip_automation_button(cx))
+    let kind = super::clip_chrome::Content::Audio;
+    let title_bar = view
+        .clip_editor_title(kind, fill, active, cx)
         .child(
             div()
                 .id("audio-clip-name")
@@ -364,15 +339,8 @@ pub(super) fn view(
                     cx,
                 ));
     }
-    let controls = div()
-        .id("arrangement-audio-controls")
-        .w(px(width))
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .h_full()
-        .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
-        .debug_selector(|| "arrangement-audio-controls".into())
+    let controls = view
+        .clip_editor_inspector(kind, width, cx)
         .child(title_bar)
         .child(switches)
         .child(
@@ -399,16 +367,11 @@ pub(super) fn view(
         },
         cx,
     )?;
-    let divider = view
-        .inspector_splitter_input(cx)
-        .handle(
-            "audio-inspector-resize".into(),
-            hex_widgets::SplitterHandleConfig::thin(
-                hex_widgets::SplitterAxis::Horizontal,
-                theme::workspace_gutter_fill(active_theme),
-            ),
-        )
-        .w(px(super::clip_detail_resize::DIVIDER))
-        .hover(|style| style.bg(border));
-    Some(details.child(controls).child(divider).child(panel))
+    Some(view.clip_editor_frame(
+        kind,
+        view.audio_detail.detail_body_height,
+        controls,
+        panel,
+        cx,
+    ))
 }

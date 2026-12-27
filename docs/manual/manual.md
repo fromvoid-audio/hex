@@ -365,7 +365,9 @@ each strip lists the track's devices, sends, pan, fader and peak level. click a 
 
 ![the audio clip editor.](images/audio.png)
 
-select an audio clip to open its editor. **events** shows the pieces inside the clip and **source** shows the original file.
+select an audio clip to open the clip editor. **events** shows the pieces inside the clip and **source** shows the original file.
+
+drag the divider beside the inspector to make more room for controls or for the timeline. the width carries over when you switch between audio and midi. press `escape` during a drag to restore the previous width.
 
 - the loop brace sets the repeating part, and the play start marker sets the first sound you hear.
 - the inspector on the left shows the clip's length, source range, pitch and warp settings.
@@ -409,7 +411,7 @@ right-click a clip and choose **preview silence removal…** to cut out the quie
 
 ![the piano roll.](images/midi.png)
 
-press `command+shift+m` to create a midi clip on the selected track, then click it to open the piano roll.
+press `command+shift+m` to create a midi clip on the selected track, then click it to open the piano roll in the same clip editor. the inspector on the left shows source and loop settings.
 
 - drag empty space in the piano roll or velocity lane to select time across both lanes. hold `2` to start over a note or stem.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.

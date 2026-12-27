@@ -17,6 +17,14 @@ struct PianoView {
     pitch: super::PitchViewport,
     note_fit: bool,
 }
+pub(super) fn note_rows(low: u8, high: u8) -> Option<super::PitchViewport> {
+    let occupied = u16::from(high.checked_sub(low)?) + 1;
+    let rows = (occupied + 4).clamp(12, 128) as u8;
+    let low = (i16::from(low) - (i16::from(rows) - occupied as i16) / 2)
+        .clamp(0, 128 - i16::from(rows)) as u8;
+    super::PitchViewport::from_rows(low, rows)
+}
+
 fn bounded_piano_view(prior: PianoView, length: u64) -> PianoView {
     let minimum = (BeatTime::ONE.raw() / 16).max(1).min(length.max(1));
     let span = prior
@@ -105,14 +113,10 @@ impl EditorView {
             super::midi_scene::zoom_limit(length),
             minimum,
         )?;
-        let occupied = u16::from(high) - u16::from(low) + 1;
-        let rows = (occupied + 4).clamp(12, 128) as u8;
-        let low = (i16::from(low) - (i16::from(rows) - occupied as i16) / 2)
-            .clamp(0, 128 - i16::from(rows)) as u8;
         Some(PianoView {
             start: i128::from(time.start),
             span: BeatTime::from_raw(time.length),
-            pitch: super::PitchViewport::from_rows(low, rows)?,
+            pitch: note_rows(low, high)?,
             note_fit: true,
         })
     }

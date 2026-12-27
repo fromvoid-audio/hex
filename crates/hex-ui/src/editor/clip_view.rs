@@ -332,10 +332,10 @@ impl EditorView {
                 });
         let natural = if has_session_audio {
             super::session_audio_panel::DETAIL_HEIGHT
-        } else if selected_midi {
-            CLIP_DETAIL_BODY_HEIGHT + self.midi_editor.velocity.visible_height()
         } else {
-            CLIP_DETAIL_BODY_HEIGHT
+            // Reserve the same space across clip switches and deselection.
+            // Expanding velocity must not shrink the piano or move its keys.
+            CLIP_DETAIL_BODY_HEIGHT + self.midi_editor.velocity.visible_height()
         };
         let minimum = if has_session_audio {
             super::session_audio_panel::DETAIL_HEIGHT

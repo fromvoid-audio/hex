@@ -138,6 +138,27 @@ impl EditorView {
             });
             self.midi_editor.piano_beat_start = i128::from(start);
             self.midi_editor.piano_beat_span = BeatTime::from_raw(end - start);
+            // Keep the familiar row scale if it shows material. On first open
+            // only, bring an entirely offscreen phrase into the same time view.
+            let mut range: Option<(u8, u8)> = None;
+            for note in source.notes().iter().filter(|note| {
+                note.start().raw() < end
+                    && note.start().raw().saturating_add(note.duration().raw()) > start
+            }) {
+                let pitch = note.pitch();
+                if self.midi_editor.piano_pitch.contains(pitch) {
+                    range = None;
+                    break;
+                }
+                let (low, high) = range.unwrap_or((pitch, pitch));
+                range = Some((low.min(pitch), high.max(pitch)));
+            }
+            if let Some((low, high)) = range
+                && let Some(viewport) = crate::editor::zoom_fit::note_rows(low, high)
+            {
+                self.midi_editor.piano_pitch = viewport;
+                self.midi_editor.piano_pitch_note_fit = true;
+            }
         } else if self.midi_editor.piano_pitch_grid_height != grid_height
             && !self.midi_editor.piano_pitch_note_fit
         {
@@ -410,14 +431,30 @@ impl EditorView {
             .absolute()
             .inset_0()])
             .children([self.piano_roll_playhead_element(cx)]);
-        let mut panel = div()
-            .h(px(self.piano_panel_height()))
-            .flex_shrink_0()
-            .flex()
-            .flex_row()
-            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
-            .border_t_1()
-            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)));
+        let width = self
+            .audio_detail
+            .detail_resize
+            .inspector_width(self.workspace_body_width(window));
+        let kind = crate::editor::clip_chrome::Content::Midi;
+        let (name, flavor, active) = if let Some(clip) = arrangement {
+            (clip.name(), clip.flavor(), clip.active())
+        } else {
+            let clip = state.project.session_midi_clip(clip_id)?;
+            (clip.name(), clip.flavor(), clip.active())
+        };
+        let owner = state.project.track(self.detail_midi_clip_owner_track()?)?;
+        let active = self.displayed_clip_active(clip_id, active);
+        let fill = theme::clip_activity_fill(
+            active_theme,
+            owner.color(),
+            self.displayed_clip_flavor(clip_id, flavor),
+            false,
+            active,
+        );
+        let title = self
+            .clip_editor_title(kind, fill, active, cx)
+            .child(div().min_w_0().flex_1().truncate().child(theme::text(name)))
+            .child(div().flex_shrink_0().child(theme::text("midi")));
         let target = chrome::MidiClipTarget {
             clip_id,
             revision,
@@ -445,18 +482,25 @@ impl EditorView {
             .children([self.piano_keys(key_width, cx)])
             .children([roll.children(self.time_selection_cursor_layer())]);
         let source_ruler = self.midi_source_ruler(window, key_width, cx);
-        panel = panel.child(source_column).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(toolbar)
-                .children([source_ruler])
-                .child(roll_area),
+        let inspector = self
+            .clip_editor_inspector(kind, width, cx)
+            .child(title)
+            .child(source_column);
+        let timeline = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .children([source_ruler])
+            .child(roll_area);
+        let panel =
+            self.clip_editor_frame(kind, self.piano_panel_height(), inspector, timeline, cx);
+        let velocity = self.velocity_lane(
+            width + crate::editor::clip_detail_resize::DIVIDER + key_width,
+            cx,
         );
-        let velocity = self.velocity_lane(key_width, cx);
         Some(
             div()
                 .flex()

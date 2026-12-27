@@ -82,8 +82,7 @@ impl EditorView {
                 r.generation != self.project_generation
                     || !r.gesture.matches_window(window)
                     || matches!(r.target, Target::Inspector(id) if !self.audio_detail.clip_view_open
-                        || self.mode != super::EditorMode::Arrangement
-                        || self.detail_audio_clip_data().map(|data| data.1) != Some(id))
+                        || self.clip_inspector_target() != Some(id))
                     || self.device_panel.active
                     || !self.focus.is_focused(window)
             })
@@ -179,6 +178,11 @@ impl EditorView {
             Self::inspector_splitter_event,
         )
     }
+    fn clip_inspector_target(&self) -> Option<hex_project::ClipId> {
+        self.detail_midi_clip_data()
+            .or_else(|| self.detail_audio_clip_data().map(|data| data.1))
+    }
+
     fn inspector_splitter_event(
         &mut self,
         event: SplitterEvent,
@@ -188,7 +192,7 @@ impl EditorView {
         let SplitterEvent::Begin(gesture) = event else {
             return self.clip_detail_splitter_event(event, window, cx);
         };
-        let Some((_, id, ..)) = self.detail_audio_clip_data() else {
+        let Some(id) = self.clip_inspector_target() else {
             return false;
         };
         let state = &self.audio_detail.detail_resize;

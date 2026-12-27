@@ -38,6 +38,8 @@ pub enum ScreenshotShowcaseView {
     Arrangement,
     /// Compare the same audio in both editors at the same frames per pixel.
     AudioEvents,
+    /// Compare the note inspector and velocity lane with the audio editor.
+    MidiNotes,
     Console,
     /// One built-in device or modulator from the gallery project.
     Device,
@@ -48,10 +50,11 @@ impl ScreenshotShowcaseView {
         match value {
             "arrangement" => Ok(Self::Arrangement),
             "audio-events" => Ok(Self::AudioEvents),
+            "midi-notes" => Ok(Self::MidiNotes),
             "console" => Ok(Self::Console),
             "device" => Ok(Self::Device),
             _ => Err(format!(
-                "unknown screenshot view '{value}' (expected 'arrangement', 'audio-events', 'console' or 'device')"
+                "unknown screenshot view '{value}' (expected 'arrangement', 'audio-events', 'midi-notes', 'console' or 'device')"
             )),
         }
     }
@@ -60,6 +63,7 @@ impl ScreenshotShowcaseView {
         match self {
             Self::Arrangement => "arrangement",
             Self::AudioEvents => "audio-events",
+            Self::MidiNotes => "midi-notes",
             Self::Console => "console",
             Self::Device => "device",
         }
@@ -280,6 +284,7 @@ fn capture_populated_window(
                 view.mode = match view_mode {
                     ScreenshotShowcaseView::Arrangement
                     | ScreenshotShowcaseView::AudioEvents
+                    | ScreenshotShowcaseView::MidiNotes
                     | ScreenshotShowcaseView::Device => EditorMode::Arrangement,
                     ScreenshotShowcaseView::Console => EditorMode::Session,
                 };
@@ -300,13 +305,19 @@ fn capture_populated_window(
                 view.error = None;
                 view.status = "ready".into();
                 view.viewport = Some(super::viewport::Viewport::fit(total_frames));
-                if view_mode == ScreenshotShowcaseView::AudioEvents
-                    && let Some((track, clip)) = view.state.as_ref().and_then(|state| {
-                        state.project.tracks().iter().find_map(|track| {
-                            track.clips().first().map(|clip| (track.id(), clip.id()))
-                        })
+                if matches!(
+                    view_mode,
+                    ScreenshotShowcaseView::AudioEvents | ScreenshotShowcaseView::MidiNotes
+                ) && let Some((track, clip)) = view.state.as_ref().and_then(|state| {
+                    state.project.tracks().iter().find_map(|track| {
+                        let clip = if view_mode == ScreenshotShowcaseView::MidiNotes {
+                            track.midi_clips().first()?.id()
+                        } else {
+                            track.clips().first()?.id()
+                        };
+                        Some((track.id(), clip))
                     })
-                {
+                }) {
                     view.select_track(track, window);
                     view.set_detail_context(Some(clip));
                     view.device_panel.active = false;
@@ -319,7 +330,27 @@ fn capture_populated_window(
 
     // Pass 1 warms layout/bounds caches (timeline lane bounds, device panel geometry);
     // Pass 2 renders the settled GPU scene directly to an offscreen RGBA8 buffer.
-    if view_mode == ScreenshotShowcaseView::AudioEvents {
+    if view_mode == ScreenshotShowcaseView::MidiNotes {
+        cx.update_window(handle.into(), |_, window, cx| window.capture_frame_rgba(cx))
+            .map_err(|error| error.to_string())??;
+        handle
+            .update(cx, |view, _, cx| {
+                let clip = view.detail_midi_clip_data()?;
+                let note = view
+                    .state
+                    .as_ref()?
+                    .project
+                    .midi_source(clip)?
+                    .notes()
+                    .first()?
+                    .id();
+                view.midi_editor.selection.set_single(note);
+                cx.notify();
+                Some(())
+            })
+            .map_err(|error| error.to_string())?
+            .ok_or("missing showcase MIDI note")?;
+    } else if view_mode == ScreenshotShowcaseView::AudioEvents {
         cx.update_window(handle.into(), |_, window, cx| window.capture_frame_rgba(cx))
             .map_err(|error| error.to_string())??;
         handle
@@ -415,6 +446,10 @@ mod tests {
         assert_eq!(
             ScreenshotShowcaseView::parse("audio-events"),
             Ok(ScreenshotShowcaseView::AudioEvents)
+        );
+        assert_eq!(
+            ScreenshotShowcaseView::parse("midi-notes"),
+            Ok(ScreenshotShowcaseView::MidiNotes)
         );
         assert!(ScreenshotShowcaseView::parse("mixer").is_err());
     }
