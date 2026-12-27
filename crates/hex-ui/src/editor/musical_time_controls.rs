@@ -1,4 +1,4 @@
-//! Editor controls for arrangement snap density and meter.
+//! Editor controls for arrangement snap density, meter and playhead follow.
 use super::musical_time::AdaptiveGridDensity;
 use crate::theme;
 use gpui::{Context, Div, Window, div, prelude::*, px};
@@ -98,7 +98,36 @@ impl super::EditorView {
                 |view, _, _| view.cycle_meter(),
                 cx,
             ))
+            .child(self.follow_playhead_button(cx))
             .child(self.waveform_zoom_control(cx))
+    }
+
+    fn follow_playhead_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let mut style = theme::action_style(active_theme);
+        if self.timeline_nav.follow_playhead {
+            let control = theme::control_style(active_theme);
+            style = style.with_state_colors(control.accent, control.accent_text);
+        }
+        hex_widgets::toggle_action(theme::text("follow playhead"), style)
+            .id("follow playhead")
+            .debug_selector(|| "follow playhead".into())
+            .h(px(super::arrangement::ARRANGEMENT_RULER_CONTROL_HEIGHT))
+            .px_1()
+            .text_xs()
+            .whitespace_nowrap()
+            .tooltip(|_, cx| {
+                cx.new(|_| super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::control("follow playhead"),
+                    description: "scroll the arrangement with playback at the current zoom".into(),
+                })
+                .into()
+            })
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.timeline_nav.follow_playhead = !view.timeline_nav.follow_playhead;
+                view.follow_arrangement_playhead(cx);
+                cx.notify();
+            }))
     }
 
     fn time_button(
