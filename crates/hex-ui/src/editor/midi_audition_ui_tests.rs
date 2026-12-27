@@ -386,6 +386,11 @@ fn click_chord_and_marquee_prepare_once_with_exact_velocities_but_disabled_paint
     });
     let start = position(&mut visual, &editor, 0.5, 65);
     let end = position(&mut visual, &editor, 3.5, 59);
+    let shift = Modifiers {
+        platform: true,
+        control: true,
+        ..shift
+    };
     visual.simulate_mouse_down(start, MouseButton::Left, shift);
     visual.simulate_mouse_move(end, Some(MouseButton::Left), shift);
     visual.run_until_parked();
@@ -470,6 +475,8 @@ fn physical_keys_defer_the_latest_selection_and_stale_preparation_or_focus_canno
     let [start, one, both] = marquee_points(&mut visual, &editor, false);
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Modifiers::default()
     };
     visual.simulate_mouse_down(start, MouseButton::Left, shift);
@@ -735,6 +742,8 @@ fn configured_controller_keeps_its_root_during_note_and_marquee_audition(cx: &mu
     let [start, _, both] = marquee_points(&mut visual, &editor, false);
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Default::default()
     };
     visual.simulate_mouse_down(start, MouseButton::Left, shift);
@@ -887,6 +896,8 @@ fn held_marquees_select_and_audition_only_new_contacts_without_release_or_repain
     toggle(&mut visual);
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Modifiers::default()
     };
     for velocity in [false, true] {
@@ -973,6 +984,8 @@ fn canceling_held_marquee_revokes_unreceived_real_preparation_and_restores_basel
     toggle(&mut visual);
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Modifiers::default()
     };
     for velocity in [false, true] {
@@ -1017,6 +1030,8 @@ fn marquee_audition_off_is_silent_and_new_contact_overflow_refuses_whole_batch(
     let (mut visual, editor, _environment, clip) = authored(cx);
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Modifiers::default()
     };
     let [start, one, _] = marquee_points(&mut visual, &editor, false);
@@ -1084,6 +1099,8 @@ fn explicit_note_actions_adopt_live_membership_and_retire_both_pointer_owners(
     });
     let shift = Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Modifiers::default()
     };
     for group in [false, true] {
@@ -1162,6 +1179,8 @@ fn real_project_replacement_cancels_live_marquee_without_reviving_old_selection_
         let [start, one, _] = marquee_points(&mut visual, &editor, velocity);
         let shift = Modifiers {
             shift: true,
+            platform: true,
+            control: true,
             ..Modifiers::default()
         };
         visual.simulate_mouse_down(start, MouseButton::Left, shift);

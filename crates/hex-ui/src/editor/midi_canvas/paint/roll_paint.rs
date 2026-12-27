@@ -146,6 +146,15 @@ pub(super) fn paint_roll_content(
             }
         };
         window.set_cursor_style(cursor, hitbox);
+    } else if hover_allowed {
+        window.set_cursor_style(
+            if draw_mode || window.modifiers().secondary() {
+                gpui::CursorStyle::Crosshair
+            } else {
+                gpui::CursorStyle::IBeam
+            },
+            hitbox,
+        );
     }
     if let Some((first, last)) = draw_time {
         let end = beat_start.saturating_add(i128::from(beat_span.raw()));

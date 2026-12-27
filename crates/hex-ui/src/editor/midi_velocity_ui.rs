@@ -459,7 +459,7 @@ impl EditorView {
                         window.set_cursor_style(
                             if gesture.is_some() || hovered.is_some() {
                                 gpui::CursorStyle::ResizeUpDown
-                            } else if marquee.is_some() || window.modifiers().shift {
+                            } else if marquee.is_some() || window.modifiers().secondary() {
                                 gpui::CursorStyle::Crosshair
                             } else {
                                 gpui::CursorStyle::IBeam
@@ -598,21 +598,6 @@ impl EditorView {
                                 {
                                     return;
                                 }
-                                if view.interaction.time_selection_key_held {
-                                    view.cancel_all_midi_marquees();
-                                    view.midi_editor.focus.focus(window);
-                                    if view.begin_midi_velocity_time_selection(
-                                        captured.bounds,
-                                        f32::from(event.position.x),
-                                        event.modifiers.secondary(),
-                                        window,
-                                        cx,
-                                    ) {
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                    return;
-                                }
                                 let position = [
                                     f32::from(event.position.x - bounds.origin.x),
                                     f32::from(event.position.y - bounds.origin.y),
@@ -627,8 +612,26 @@ impl EditorView {
                                             && (at[1] - position[1]).abs() <= 3.0
                                     })
                                     .map(|(_, _, id)| id);
-                                let Some(id) = down_scene.hit(position, [width, height], after)
-                                else {
+                                let hit = down_scene.hit(position, [width, height], after);
+                                if view.interaction.time_selection_key_held
+                                    || (hit.is_none() && !event.modifiers.secondary())
+                                {
+                                    view.cancel_midi_audition();
+                                    view.cancel_all_midi_marquees();
+                                    view.midi_editor.focus.focus(window);
+                                    if view.begin_midi_velocity_time_selection(
+                                        captured.bounds,
+                                        f32::from(event.position.x),
+                                        event.modifiers.secondary(),
+                                        window,
+                                        cx,
+                                    ) {
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                    return;
+                                }
+                                let Some(id) = hit else {
                                     view.cancel_midi_note_gesture();
                                     view.midi_editor.focus.focus(window);
                                     view.cancel_midi_audition();

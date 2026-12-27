@@ -32,9 +32,11 @@ fn range(
         })
     }
 }
-fn shift() -> Modifiers {
+fn additive_marquee() -> Modifiers {
     Modifiers {
         shift: true,
+        platform: true,
+        control: true,
         ..Default::default()
     }
 }
@@ -71,9 +73,9 @@ fn marquees_own_input_and_keep_live_selection_through_completed_paints_and_relea
         let baseline = editor.read_with(&visual, |v, _| v.midi_editor.selection.ids().to_vec());
         let (down, end) = range(&editor, &mut visual, velocity);
         let outside = point(px(640.), px(10.));
-        visual.simulate_mouse_down(down, MouseButton::Left, shift());
+        visual.simulate_mouse_down(down, MouseButton::Left, additive_marquee());
         assert!(editor.read_with(&visual, |v, _| held(v, velocity)));
-        visual.simulate_mouse_down(outside, MouseButton::Right, shift());
+        visual.simulate_mouse_down(outside, MouseButton::Right, additive_marquee());
         visual.simulate_event(ScrollWheelEvent {
             position: outside,
             delta: ScrollDelta::Lines(point(0., 1.)),
@@ -84,10 +86,10 @@ fn marquees_own_input_and_keep_live_selection_through_completed_paints_and_relea
             0,
             "velocity={velocity}: exclusive before motion"
         );
-        visual.simulate_mouse_move(outside, Some(MouseButton::Left), shift());
+        visual.simulate_mouse_move(outside, Some(MouseButton::Left), additive_marquee());
         repaint(&editor, &mut visual);
         assert_eq!(visual.rendered_cursor_style(), Some(CursorStyle::Crosshair));
-        visual.simulate_mouse_move(end, Some(MouseButton::Left), shift());
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), additive_marquee());
         for _ in 0..3 {
             repaint(&editor, &mut visual);
             let n = editor.read_with(&visual, |v, _| {
@@ -100,8 +102,8 @@ fn marquees_own_input_and_keep_live_selection_through_completed_paints_and_relea
             assert_eq!(selected_handles(&mut visual), n);
         }
         let selected = editor.read_with(&visual, |v, _| v.midi_editor.selection.ids().to_vec());
-        visual.simulate_mouse_up(end, MouseButton::Left, shift());
-        visual.simulate_mouse_up(outside, MouseButton::Right, shift());
+        visual.simulate_mouse_up(end, MouseButton::Left, additive_marquee());
+        visual.simulate_mouse_up(outside, MouseButton::Right, additive_marquee());
         for _ in 0..3 {
             repaint(&editor, &mut visual);
             editor.read_with(&visual, |v, _| {
@@ -112,7 +114,7 @@ fn marquees_own_input_and_keep_live_selection_through_completed_paints_and_relea
             assert!(!visual.update(|w, _| w.is_pointer_dragging()));
         }
         assert_eq!(actions.get(), 0);
-        visual.simulate_mouse_down(outside, MouseButton::Right, shift());
+        visual.simulate_mouse_down(outside, MouseButton::Right, additive_marquee());
         assert_eq!(actions.get(), 1);
     }
 }
@@ -157,15 +159,15 @@ fn marquee_loss_restores_owned_baseline_but_preserves_newer_selection(cx: &mut T
             });
             let (down, end) = range(&editor, &mut visual, velocity);
             let outside = point(px(640.), px(10.));
-            visual.simulate_mouse_down(down, MouseButton::Left, shift());
-            visual.simulate_mouse_move(end, Some(MouseButton::Left), shift());
+            visual.simulate_mouse_down(down, MouseButton::Left, additive_marquee());
+            visual.simulate_mouse_move(end, Some(MouseButton::Left), additive_marquee());
             repaint(&editor, &mut visual);
             assert!(
                 editor.read_with(&visual, |v, _| v.midi_editor.selection.len()
                     > baseline.len())
             );
             match loss {
-                "button" => visual.simulate_mouse_move(outside, None, shift()),
+                "button" => visual.simulate_mouse_move(outside, None, additive_marquee()),
                 "escape" => visual.simulate_keystrokes("escape"),
                 "focus" | "invalid" => visual.update(|w, cx| {
                     if loss == "focus" {
@@ -175,7 +177,7 @@ fn marquee_loss_restores_owned_baseline_but_preserves_newer_selection(cx: &mut T
                             gpui::PlatformInput::MouseMove(MouseMoveEvent {
                                 position: point(end.x, px(f32::NAN)),
                                 pressed_button: Some(MouseButton::Left),
-                                modifiers: shift(),
+                                modifiers: additive_marquee(),
                             }),
                             cx,
                         );
@@ -184,7 +186,7 @@ fn marquee_loss_restores_owned_baseline_but_preserves_newer_selection(cx: &mut T
                         gpui::PlatformInput::MouseUp(MouseUpEvent {
                             position: outside,
                             button: MouseButton::Left,
-                            modifiers: shift(),
+                            modifiers: additive_marquee(),
                             click_count: 1,
                         }),
                         cx,
@@ -222,7 +224,7 @@ fn marquee_loss_restores_owned_baseline_but_preserves_newer_selection(cx: &mut T
             }
             repaint(&editor, &mut visual);
             if loss != "focus" && loss != "invalid" {
-                visual.simulate_mouse_up(outside, MouseButton::Left, shift());
+                visual.simulate_mouse_up(outside, MouseButton::Left, additive_marquee());
             }
             assert_eq!(
                 actions.get(),
@@ -249,25 +251,87 @@ fn marquee_dispatch_repaint_latency(cx: &mut TestAppContext) {
         let (mut visual, editor, _environment, _clip) = setup(cx);
         let _actions = host(&mut visual, &editor, false);
         let (down, end) = range(&editor, &mut visual, velocity);
-        visual.simulate_mouse_down(down, MouseButton::Left, shift());
+        visual.simulate_mouse_down(down, MouseButton::Left, additive_marquee());
         let mut samples = Vec::new();
         for n in 0..144 {
             let start = Instant::now();
             visual.simulate_mouse_move(
                 end + point(px((n % 8) as f32), px(0.)),
                 Some(MouseButton::Left),
-                shift(),
+                additive_marquee(),
             );
             repaint(&editor, &mut visual);
             if n >= 16 {
                 samples.push(start.elapsed().as_secs_f64() * 1_000_000.);
             }
         }
-        visual.simulate_mouse_up(end, MouseButton::Left, shift());
+        visual.simulate_mouse_up(end, MouseButton::Left, additive_marquee());
         samples.sort_by(f64::total_cmp);
         println!(
             "marquee_repaint_us velocity={velocity} p50={} p95={} max={} tracks=1 clips=1 notes=3 warmups=16 samples=128",
             samples[64], samples[121], samples[127]
         );
+    }
+}
+
+#[gpui::test]
+fn empty_space_selects_shared_midi_time_and_command_drag_selects_contacts(cx: &mut TestAppContext) {
+    for velocity in [false, true] {
+        let cx = &mut cx.new_app();
+        let (mut visual, editor, _environment, _clip) = setup(cx);
+        let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+        let surface = if velocity {
+            "midi-velocity-lane"
+        } else {
+            "midi-note-roll"
+        };
+        let b = visual.debug_bounds(surface).unwrap();
+        let at = |beat: f32| point(b.left() + b.size.width * (beat / 4.), b.top() + px(2.));
+        let (down, up) = if velocity {
+            (at(1.5), at(0.25))
+        } else {
+            (at(0.25), at(1.5))
+        };
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        let span = Some((BeatTime::ONE.raw() / 4, 3 * BeatTime::ONE.raw() / 2));
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.midi_time_selection_bounds(),
+                span,
+                "live time on {surface}"
+            );
+            assert!(!held(v, velocity));
+        });
+        painted_time_in_lane(&mut visual);
+        visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.midi_time_selection_bounds(), span);
+            assert!(v.midi_editor.selection.is_empty());
+            assert_eq!(v.midi_editor.marker, Some(BeatTime::ONE.raw() / 4));
+        });
+        let (start, end) = range(&editor, &mut visual, velocity);
+        let command = Modifiers {
+            platform: true,
+            control: true,
+            ..Modifiers::default()
+        };
+        visual.simulate_mouse_down(start, MouseButton::Left, command);
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), command);
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert!(held(v, velocity));
+            assert!(v.midi_time_selection_bounds().is_none());
+            assert_eq!(v.midi_editor.selection.len(), if velocity { 2 } else { 1 });
+        });
+        visual.simulate_mouse_up(end, MouseButton::Left, command);
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert!(!held(v, velocity));
+            assert_eq!(v.midi_editor.selection.len(), if velocity { 2 } else { 1 });
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        });
     }
 }
