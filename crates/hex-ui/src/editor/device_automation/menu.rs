@@ -104,6 +104,11 @@ impl EditorView {
             }
         }
         self.open_automation_menu(position, actions, window, cx);
+        let recall = hex_project::SceneRecallTarget::Device(device, kind);
+        let recall = self.control_recall_item(recall, position);
+        if let Some(menu) = &mut self.interaction.context_menu {
+            menu.items.extend(recall);
+        }
         if utility_mode {
             self.append_utility_mode_choice(
                 device,

@@ -223,6 +223,7 @@ mod platform {
         let mut inputs = Vec::with_capacity(sources.len());
         for (port_index, source) in sources.iter().enumerate() {
             let mut reader = crate::motion::Reader::default();
+            let mut pads = crate::pads::Reader::new(source.unique_id().unwrap_or_default());
             let counter = Arc::clone(&activity);
             let port_name = format!("hex midi activity monitor {port_index}");
             let input = client
@@ -230,7 +231,9 @@ mod platform {
                     // Wait-free CoreMIDI Mach callback: zero mutexes, zero allocations.
                     let mut active = false;
                     for packet in packets.iter().take(crate::framing::CALLBACK_PACKETS) {
-                        reader.observe(&counter, packet.data());
+                        pads.observe(&counter.pads, packet.data(), |bytes| {
+                            reader.observe(&counter, bytes);
+                        });
                         active |= crate::framing::packet_has_midi_activity(packet.data());
                     }
                     if active {
@@ -352,6 +355,7 @@ mod platform {
                 let signal_epoch = Arc::clone(&pump_signal_epoch);
                 let stop_flag = Arc::clone(&pump_stop);
                 let mut reader = crate::motion::Reader::default();
+                let mut pads = crate::pads::Reader::new(source.unique_id().unwrap_or_default());
                 let counter = Arc::clone(activity);
                 let port_name = format!("hex controller input {port_index}");
                 let input = client
@@ -365,13 +369,13 @@ mod platform {
                         let mut saw_activity = false;
                         for packet in packets.iter() {
                             let data = packet.data();
-                            reader.observe(&counter, data);
                             if !saw_activity && crate::framing::packet_has_midi_activity(data) {
                                 saw_activity = true;
                             }
-                            if queue.enqueue_packet(packet.timestamp(), data) {
-                                pushed = true;
-                            }
+                            pads.observe(&counter.pads, data, |bytes| {
+                                reader.observe(&counter, bytes);
+                                pushed |= queue.enqueue_packet(packet.timestamp(), bytes);
+                            });
                         }
                         if saw_activity {
                             counter.count.fetch_add(1, Ordering::Relaxed);

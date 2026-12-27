@@ -225,3 +225,118 @@ fn a_console_clip_starts_the_next_one_without_callback_allocation_or_drop() {
     callback.begin_block();
     control.reclaim();
 }
+
+#[test]
+fn a_scene_that_recalls_and_morphs_values_allocates_nothing_on_callback() {
+    use hex_devices::utility::{UTILITY_DEFINITION, parameter};
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_project::{DeviceAutomationTarget, SceneRecallTarget, SceneRecallValue};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let mut run = |command: Command| editor.execute(command).unwrap();
+    let Created::Track(track) = run(Command::from(TrackCommand::AddTrack {
+        name: "audio".into(),
+    })) else {
+        panic!("track")
+    };
+    let Created::Device(device) = run(Command::from(hex_project::DeviceCommand::InsertDevice {
+        track,
+        before: None,
+        state: UTILITY_DEFINITION.default_state().unwrap(),
+    })) else {
+        panic!("device")
+    };
+    let Created::Asset(asset) = run(Command::from(ClipCommand::AddAsset {
+        path: "memory/tone.wav".into(),
+        sample_rate: 48_000,
+        frames: 480,
+    })) else {
+        panic!("asset")
+    };
+    let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.5; 2]; 480]).unwrap())]);
+    let targets = [
+        SceneRecallTarget::Gain(track),
+        SceneRecallTarget::Mute(track),
+        SceneRecallTarget::Device(device, DeviceAutomationTarget::HostOutputGain),
+        SceneRecallTarget::Device(device, DeviceAutomationTarget::Parameter(parameter::GAIN)),
+    ];
+    // At once, over a bar, then back from the middle of that bar.
+    let scenes = [(0, 0.5), (1, 0.1), (1, 0.4)].map(|(morph_bars, value)| {
+        let Created::Scene(scene) = run(Command::from(ClipCommand::AddScene {
+            name: "scene".into(),
+        })) else {
+            panic!("scene")
+        };
+        let Created::SessionClip(clip) = run(Command::from(ClipCommand::CreateSessionAudioClip {
+            track,
+            scene,
+            name: "tone".into(),
+            asset,
+            source_start: 0,
+            source_end: 480,
+        })) else {
+            panic!("clip")
+        };
+        run(Command::from(ClipCommand::SetSessionAudioClipLoop {
+            clip,
+            loop_range: Some(SessionAudioLoop::new(0, 480).unwrap()),
+        }));
+        let values = targets.map(|target| {
+            let mute = matches!(target, SceneRecallTarget::Mute(_));
+            let value = if mute { 0.0 } else { value };
+            SceneRecallValue { target, value }
+        });
+        run(Command::from(ClipCommand::SetSceneRecall {
+            scene,
+            values: values.into(),
+            morph_bars,
+        }));
+        scene
+    });
+    let revision = Arc::new(
+        // As in the app, where every control accepts live input.
+        PreparedRevision::prepare_with_armed_automation_tracks(
+            editor.project(),
+            &media,
+            Arc::new(SineTable::new()),
+            None,
+            &Default::default(),
+            &[track],
+        )
+        .unwrap(),
+    );
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control
+        .publish(Playback::try_from_prepared_with_session(revision).unwrap())
+        .unwrap();
+    let mut output = [[0.0; 2]; 480];
+    // A bar is 200 blocks.
+    for (index, (scene, blocks)) in scenes.into_iter().zip([10, 100, 210]).enumerate() {
+        control
+            .launch_and_play_with_ticket(SessionPlaybackCommand::LaunchScene {
+                scene,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        for block in 0..blocks {
+            let measured = measure(|| {
+                callback.begin_block();
+                callback.render(&mut output).unwrap();
+            });
+            assert_eq!(
+                (
+                    measured.count_total,
+                    measured.bytes_total,
+                    measured.count_current,
+                    measured.bytes_current
+                ),
+                (0, 0, 0, 0),
+                "scene {index}, block {block}"
+            );
+        }
+        let morph = control.status.scene_morph();
+        assert_eq!(morph.is_some(), index == 1, "scene {index}: {morph:?}");
+    }
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}

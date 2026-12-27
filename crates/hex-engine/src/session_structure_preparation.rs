@@ -333,6 +333,7 @@ impl SessionStructureConstruction {
                     id: scene.id(),
                     name: String::new(),
                     follow_action: scene.follow_action(),
+                    lead_in: crate::session_inventory::scene_lead_in::prepare(project, scene.id()),
                 },
                 disposal: Disposal::Unstarted,
                 #[cfg(test)]

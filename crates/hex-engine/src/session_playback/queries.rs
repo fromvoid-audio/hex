@@ -86,30 +86,7 @@ impl SessionPlayback {
             return None;
         }
         let next_scene = self.revision.session().next_scene_after(scene)?;
-        let meter = self.revision.session().meter_map();
-        let start_pos = meter.position(launch_beat).ok()?;
-        let offset_in_bar = launch_beat
-            .raw()
-            .saturating_sub(start_pos.bar_start().raw());
-        let mut target_bar_start = start_pos.bar_start();
-        for _ in 0..after_bars {
-            target_bar_start = meter.position(target_bar_start).ok()?.bar_end()?;
-        }
-        let target_pos = meter.position(target_bar_start).ok()?;
-        let target_beat = if offset_in_bar == 0 {
-            target_bar_start
-        } else {
-            let max_end = target_pos
-                .bar_end()
-                .map_or(u64::MAX, BeatTime::raw)
-                .saturating_sub(1);
-            BeatTime::from_raw(
-                target_bar_start
-                    .raw()
-                    .saturating_add(offset_in_bar)
-                    .min(max_end),
-            )
-        };
+        let target_beat = self.beat_after_bars(launch_beat, after_bars)?;
         let trigger_frame =
             crate::MidiTiming::beat_to_frame(&self.timing_view(), target_beat).ok()?;
         Some(PendingSceneFollow {
@@ -119,6 +96,28 @@ impl SessionPlayback {
             trigger_beat: target_beat,
             note_chase,
         })
+    }
+
+    /// The same place `bars` later. A place past the end of a shorter bar moves
+    /// to that bar's end.
+    pub(super) fn beat_after_bars(&self, beat: BeatTime, bars: u16) -> Option<BeatTime> {
+        let meter = self.revision.session().meter_map();
+        let start_pos = meter.position(beat).ok()?;
+        let offset_in_bar = beat.raw().saturating_sub(start_pos.bar_start().raw());
+        let mut target_bar_start = start_pos.bar_start();
+        for _ in 0..bars {
+            target_bar_start = meter.position(target_bar_start).ok()?.bar_end()?;
+        }
+        if offset_in_bar == 0 {
+            return Some(target_bar_start);
+        }
+        let target_pos = meter.position(target_bar_start).ok()?;
+        let max_end = target_pos
+            .bar_end()
+            .map_or(u64::MAX, BeatTime::raw)
+            .saturating_sub(1);
+        let target = target_bar_start.raw().saturating_add(offset_in_bar);
+        Some(BeatTime::from_raw(target.min(max_end)))
     }
 
     /// Structural work admitted for the actual runtime's Session MIDI templates.

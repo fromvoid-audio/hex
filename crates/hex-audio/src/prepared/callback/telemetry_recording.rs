@@ -911,6 +911,10 @@ impl Callback {
             .status()
             .recording_source
             .publish(self.recording_source());
+        let active = self.custody.active().and_then(ActivePublication::current);
+        self.transport
+            .status()
+            .publish_scene_morph(active.and_then(|active| active.playback.scene_morph()));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let native_revision = self
             .plugins

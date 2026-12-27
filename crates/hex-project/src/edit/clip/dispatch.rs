@@ -99,6 +99,10 @@ impl Project {
             | ClipCommand::MoveScene { .. }
             | ClipCommand::RenameScene { .. }
             | ClipCommand::SetSceneFollowAction { .. }
+            | ClipCommand::SetSceneLeadIn { .. }
+            | ClipCommand::SetSceneRecall { .. }
+            | ClipCommand::SetConsolePad(..)
+            | ClipCommand::RemoveConsolePad(..)
             | ClipCommand::SetClipFollowAction { .. }
             | ClipCommand::RemoveScene(_)
             | ClipCommand::CreateSessionMidiClip { .. }

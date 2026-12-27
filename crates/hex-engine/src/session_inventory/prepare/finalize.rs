@@ -59,6 +59,7 @@ impl PreparedSessionInventory {
                 id: scene.id(),
                 name: clone_string(scene.name())?,
                 follow_action: scene.follow_action(),
+                lead_in: scene_lead_in::prepare(project, scene.id()),
             });
         }
 

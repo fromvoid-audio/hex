@@ -10,6 +10,7 @@ impl SessionStructureConstruction {
             id: r.value.id,
             name: String::new(),
             follow_action: r.value.follow_action,
+            lead_in: r.value.lead_in,
         })
     }
     pub(crate) fn assembly_track_targets(

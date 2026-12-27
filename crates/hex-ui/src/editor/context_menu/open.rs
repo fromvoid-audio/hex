@@ -87,6 +87,10 @@ impl EditorView {
         }];
         if let Some(scene) = scene.flatten() {
             items.extend(scene_follow_items(self.project_generation, revision, scene));
+            items.extend(self.scene_lead_in_item(scene, position));
+            items.extend(self.scene_recall_values_item(scene, position));
+            let launch = hex_project::ConsolePadAction::LaunchScene(scene.id());
+            items.extend(self.console_pad_items(launch));
         }
         let previous_focus = self
             .interaction
@@ -465,7 +469,9 @@ impl EditorView {
         };
         let active_theme = crate::theme::ActiveTheme::get(cx);
         self.open_track_context_menu(position, Some(track), window, cx);
+        let recall = self.track_recall_item(track, position);
         if let Some(menu) = &mut self.interaction.context_menu {
+            menu.items.extend(recall);
             menu.items.push(MenuItem {
                 label: shortcut!("rename track · ", cmd, "+r"),
                 swatch: None,
@@ -645,8 +651,12 @@ impl EditorView {
                 });
             }
             let follow = self.clip_follow_item(clip, position);
+            let pads = follow
+                .is_some()
+                .then(|| self.console_pad_items(hex_project::ConsolePadAction::LaunchClip(clip)));
             if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.extend(follow);
+                menu.items.extend(pads.into_iter().flatten());
             }
             let mut entries = vec![
                 (

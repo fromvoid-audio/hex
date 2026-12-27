@@ -364,6 +364,8 @@ impl NativeRuntimeChain {
         Ok(true)
     }
 
+    /// Whether the processor can take each operation. A bypassed or powered-off
+    /// one can: it passes its input through and leaves them without effect.
     fn validate_entry_transient_batch(
         entry: &RuntimeEntry,
         batch: &NativeTransientBatch,
@@ -371,9 +373,6 @@ impl NativeRuntimeChain {
         batch.validate_structure()?;
         if batch.is_empty() {
             return Ok(());
-        }
-        if entry.powered_off(entry.committed_bypass_ramp) {
-            return Err(DeviceContractError::UnsupportedProcessingClass);
         }
         for op in batch.iter() {
             match op.target() {
@@ -397,16 +396,6 @@ impl NativeRuntimeChain {
                 }
                 target @ (hex_lattice_contract::DeviceAutomationTarget::HostInputGain
                 | hex_lattice_contract::DeviceAutomationTarget::HostOutputGain) => {
-                    let bypassed_for_batch = match batch
-                        .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
-                        .and_then(NativeTransientOperation::value)
-                    {
-                        Some(NativeTransientValue::HostBypass(bypassed)) => bypassed,
-                        _ => entry.bypassed && !entry.automation.has_host_bypass(),
-                    };
-                    if bypassed_for_batch {
-                        return Err(DeviceContractError::UnsupportedProcessingClass);
-                    }
                     if target == hex_lattice_contract::DeviceAutomationTarget::HostOutputGain
                         && matches!(entry.runtime, RuntimeOwnership::Foreign(_))
                     {
@@ -435,6 +424,29 @@ impl NativeRuntimeChain {
         Ok(())
     }
 
+    /// Whether `batch` would stay without effect because the processor is off,
+    /// or because its host gains are bypassed once the batch applies.
+    fn entry_ignores_transient_batch(entry: &RuntimeEntry, batch: &NativeTransientBatch) -> bool {
+        use hex_lattice_contract::DeviceAutomationTarget as Target;
+        if batch.is_empty() {
+            return false;
+        }
+        if entry.powered_off(entry.committed_bypass_ramp) {
+            return true;
+        }
+        let bypassed = match batch
+            .operation_for(Target::HostBypass)
+            .and_then(NativeTransientOperation::value)
+        {
+            Some(NativeTransientValue::HostBypass(bypassed)) => bypassed,
+            _ => entry.bypassed && !entry.automation.has_host_bypass(),
+        };
+        let gain = |op: NativeTransientOperation| {
+            matches!(op.target(), Target::HostInputGain | Target::HostOutputGain)
+        };
+        bypassed && batch.iter().any(gain)
+    }
+
     /// Validate a bounded multi-parameter live transient batch against the
     /// exact prepared current target without mutating the chain.
     ///
@@ -456,6 +468,9 @@ impl NativeRuntimeChain {
         };
         if matching.next().is_some() {
             return Err(DeviceContractError::InvalidDescriptor);
+        }
+        if Self::entry_ignores_transient_batch(entry, &batch) {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
         }
         Self::validate_entry_transient_batch(entry, &batch)?;
         Ok(true)
@@ -635,8 +650,13 @@ impl NativeRuntimeChain {
                         && entry.owner == batch.identity.owner()
                         && entry.device_id == batch.identity.device_id()
                 });
-                if input.is_some() && batch.is_some() {
-                    return Err(DeviceContractError::InvalidDescriptor);
+                // The output gain has its own stage, so it can join a batch for
+                // the rest of the processor. Anything else has one source.
+                if let (Some(input), Some(batch)) = (input, batch) {
+                    let output = hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
+                    if input.target() != output || batch.operation_for(output).is_some() {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
                 }
                 if let Some(operation) = input {
                     if !entry

@@ -572,6 +572,21 @@ pub enum ClipCommand {
         scene: crate::SceneId,
         action: crate::SceneFollowAction,
     },
+    /// Map a MIDI pad to a console action, replacing the earlier pad of both.
+    SetConsolePad(crate::ConsolePad),
+    RemoveConsolePad(crate::ConsolePadAction),
+    /// Replace the mixer and device values a console scene sets when it starts,
+    /// and the bars it takes to reach them. At `0` they apply at once.
+    SetSceneRecall {
+        scene: crate::SceneId,
+        values: Vec<crate::SceneRecallValue>,
+        morph_bars: u16,
+    },
+    /// Set or clear the clip that plays right before a console scene starts.
+    SetSceneLeadIn {
+        scene: crate::SceneId,
+        clip: Option<ClipId>,
+    },
     /// Set or clear what a console clip starts after a number of passes.
     SetClipFollowAction {
         clip: ClipId,

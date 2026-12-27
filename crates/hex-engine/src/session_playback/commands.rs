@@ -190,6 +190,7 @@ impl SessionPlayback {
             }
             SessionPlaybackCommand::Stop => {
                 self.route_state.pending_scene_follow = None;
+                self.route_state.recall.cancel_queued();
                 self.end_paused_source_interval();
                 self.clear_gain_recording_override();
                 self.invalidate_native_parameter_input();
@@ -199,6 +200,7 @@ impl SessionPlayback {
             }
             SessionPlaybackCommand::Seek(frame) => {
                 self.route_state.pending_scene_follow = None;
+                self.route_state.recall.cancel_queued();
                 self.seek(frame)?;
                 self.clear_gain_recording_override();
                 self.invalidate_native_parameter_input();
@@ -214,6 +216,10 @@ impl SessionPlayback {
                         changed |= route.pending.take().is_some();
                     }
                 }
+                changed |= scene_lead_in::drop_orphans(&mut self.route_state.routes);
+                self.route_state
+                    .recall
+                    .drop_orphan(&self.route_state.routes);
                 if changed {
                     self.advance_route_state_generation();
                 }

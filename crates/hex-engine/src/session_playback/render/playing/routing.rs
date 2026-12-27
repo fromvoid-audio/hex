@@ -188,6 +188,7 @@ impl SessionPlayback {
         }
         std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
         self.route_state.pending_scene_follow = self.scratch.pending_scene_follow;
+        self.route_state.recall = self.scratch.recall;
         std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
         std::mem::swap(
             &mut self.route_state.suppressions,
@@ -328,6 +329,14 @@ impl SessionPlayback {
             .min()
     }
 
+    /// [`Self::next_route_change`], or the next step of a running scene morph.
+    pub(in crate::session_playback) fn next_render_change(&self, frame: u64) -> Option<u64> {
+        self.next_route_change(frame, self.clocks.anchor)
+            .into_iter()
+            .chain(self.scratch.recall.next_step())
+            .min()
+    }
+
     pub(in crate::session_playback) fn retained_scene_follow(
         &self,
         pending: Option<PendingSceneFollow>,
@@ -432,9 +441,13 @@ impl SessionPlayback {
                     target,
                     scene: Some(follow.next_scene),
                     current_reservation: None,
+                    leads_into: None,
                 });
             }
         }
+        self.scratch
+            .recall
+            .start(Some(follow.next_scene), Some(follow.trigger_beat));
         self.scratch.pending_scene_follow =
             self.plan_scene_follow(follow.next_scene, follow.trigger_beat, follow.note_chase);
     }
@@ -479,6 +492,7 @@ impl SessionPlayback {
             else {
                 continue;
             };
+            self.scratch.recall.route_applied(&pending);
             let owner = self.scratch.routes[index].owner;
             let current_plan = self
                 .scratch
@@ -639,6 +653,7 @@ impl SessionPlayback {
                 }
             }
         }
+        self.sync_scene_recall(performance_frame, arrangement_frame);
         Ok((captured_release, applied_route))
     }
 }

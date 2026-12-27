@@ -25,7 +25,7 @@ pub(crate) mod wave_precompute;
 pub use foreign_programs::CompiledVst3DeviceState;
 use hex_project::{
     AssetId, Device, DeviceId, MAX_CLIPS, MAX_DEVICES_PER_TRACK, MAX_TRACKS, MidiSourceIdentity,
-    Project, TrackId,
+    Project, SceneId, TrackId,
 };
 #[cfg(test)]
 pub(crate) use prepare::RegistrySamplerPrepareInputs;
@@ -193,9 +193,20 @@ pub struct PreparedRevision {
     pub(crate) scalar_automation: Option<Box<[crate::scalar_automation::PreparedBinding]>>,
     pub(crate) foreign_automation: crate::foreign_automation::Programs,
     pub(crate) wave_precompute: wave_precompute::WaveParallelPrecompute,
+    /// Apart from the console inventory, which outlives an edited control.
+    pub(crate) scene_recalls: Vec<crate::scene_recall::PreparedSceneRecall>,
 }
 
 impl PreparedRevision {
+    /// The values `scene` sets when it starts.
+    pub(crate) fn scene_recall(
+        &self,
+        scene: SceneId,
+    ) -> Option<&crate::scene_recall::PreparedSceneRecall> {
+        let mut recalls = self.scene_recalls.iter();
+        recalls.find(|recall| recall.scene == scene)
+    }
+
     pub(crate) fn refresh_wave_precompute(&mut self) {
         self.wave_precompute = wave_precompute::WaveParallelPrecompute::compute(
             self.arrangement(),
