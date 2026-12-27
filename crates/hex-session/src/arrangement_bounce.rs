@@ -21,6 +21,7 @@ mod group_instruments;
 mod isolate;
 mod media;
 mod merge_into;
+mod normalize;
 pub(crate) mod parallel;
 mod paste_clipboard;
 mod sample_collection;

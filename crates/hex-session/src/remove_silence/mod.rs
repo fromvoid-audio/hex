@@ -717,6 +717,19 @@ mod tests {
         }
     }
 
+    fn normalize(
+        session: &mut Session,
+        targets: &[hex_project::NormalizeTarget],
+        directory: &std::path::Path,
+        cancelled: &(impl Fn() -> bool + Sync),
+    ) -> Result<(), String> {
+        session
+            .normalize_audio_with(targets, directory, None, None, cancelled, |input| {
+                crate::import_batch::prepare_asset_free(input, &mut || Ok(()))
+            })
+            .map(|_| ())
+    }
+
     #[test]
     fn normalize_measures_one_event_or_the_playing_clip_and_preserves_history() {
         let mut session = Session::new(48000, 16, 1_000_000).unwrap();
@@ -732,22 +745,129 @@ mod tests {
             .unwrap();
         let before = session.project().clip(clip).unwrap().clone();
         let first = before.audio_events().events[0].id;
-        assert!(session.normalize_audio(clip, Some(99), || false).is_err());
-        assert!(session.normalize_audio(clip, None, || true).is_err());
-        let command = session
-            .normalize_audio(clip, Some(first), || false)
-            .unwrap();
-        session.command(command).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let target = |event| hex_project::NormalizeTarget { clip, event };
+        assert!(normalize(&mut session, &[target(Some(99))], dir.path(), &|| false).is_err());
+        assert!(normalize(&mut session, &[target(None)], dir.path(), &|| true).is_err());
+        normalize(&mut session, &[target(Some(first))], dir.path(), &|| false).unwrap();
         let events = session.project().clip(clip).unwrap().audio_events();
-        assert_eq!(events.events[0].gain.millidb(), 12041);
+        let asset = events
+            .retained_source(events.events[0].source)
+            .expect("normalize must publish a new sample")
+            .clip
+            .asset();
+        assert_ne!(asset, before.asset());
+        assert_eq!(events.events[0].gain.millidb(), 0);
+        let sample = session.audio(asset).unwrap();
+        assert_eq!(sample.frames(), &[[0., -1.]; 256]);
         assert_eq!(events.events[1].gain.millidb(), 0);
         assert!(session.undo());
         assert_eq!(session.project().clip(clip).unwrap(), &before);
-        let command = session.normalize_audio(clip, None, || false).unwrap();
-        session.command(command).unwrap();
-        assert_eq!(session.project().clip(clip).unwrap().gain().millidb(), 6020);
+        assert!(session.redo());
+        assert_eq!(session.audio(asset).unwrap().frames()[0], [0., -1.]);
+        assert!(session.undo());
+        normalize(&mut session, &[target(None)], dir.path(), &|| false).unwrap();
+        let result = session.project().clip(clip).unwrap();
+        assert_eq!(result.gain().millidb(), 0);
+        let sample = session.audio(result.asset()).unwrap();
+        assert_eq!(sample.frames()[400], [1., 0.]);
+        assert_eq!(sample.frames()[0], [0., -0.5]);
         assert!(session.undo());
         assert_eq!(session.project().clip(clip).unwrap(), &before);
+    }
+
+    #[test]
+    fn normalize_writes_independent_quiet_files_and_rolls_back_late_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new(48000, 16, 1_000_000).unwrap();
+        let mut samples = vec![[0.00001, -0.00002]; 9600];
+        samples[4800..].fill([-0.5, 0.125]);
+        let original = prepared_import("/tmp/quiet.wav", 48000, samples.clone());
+        let clip = imported_clip_id(session.import_prepared_revision(original, None).unwrap().0);
+        session
+            .command(
+                ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: hex_project::AudioEventEdit::Split { at: 4800 },
+                }
+                .into(),
+            )
+            .unwrap();
+        let before = session.project().clone();
+        let target = |id| hex_project::NormalizeTarget {
+            clip,
+            event: Some(id),
+        };
+        let targets = [target(2), target(1)];
+        let check = |session: &Session| {
+            assert_eq!(session.project(), &before);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+            assert_eq!(
+                session
+                    .audio(before.clip(clip).unwrap().asset())
+                    .unwrap()
+                    .frames(),
+                samples
+            );
+        };
+        let error = normalize(&mut session, &[target(1), target(99)], dir.path(), &|| {
+            false
+        })
+        .unwrap_err();
+        assert!(error.contains("missing"), "{error}");
+        check(&session);
+        let refused =
+            session.normalize_audio_with::<()>(&targets, dir.path(), None, None, &|| false, |_| {
+                Err(SessionError::Invalid("publication refused"))
+            });
+        assert!(refused.unwrap_err().contains("publication refused"));
+        check(&session);
+        let cancel_after_first = || {
+            std::fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|s| s == "wav"))
+        };
+        assert!(
+            normalize(&mut session, &targets, dir.path(), &cancel_after_first)
+                .unwrap_err()
+                .contains("cancel")
+        );
+        check(&session);
+        let occupied = dir.path().join("existing.wav");
+        std::fs::write(&occupied, b"untouched").unwrap();
+        assert!(
+            session
+                .write_normalized_sample(target(1), &occupied, &|| false)
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"untouched");
+        normalize(&mut session, &targets, dir.path(), &|| false).unwrap();
+        let result = session.project().clip(clip).unwrap();
+        let events = result.audio_events();
+        let ids = events
+            .events
+            .iter()
+            .map(|event| events.retained_source(event.source).unwrap().clip.asset())
+            .collect::<Vec<_>>();
+        assert_ne!(ids[0], ids[1]);
+        for (id, expected) in ids.into_iter().zip([[0.5, -1.], [-1., 0.25]]) {
+            let path = session.project().asset(id).unwrap().path();
+            let decoded =
+                hex_media::decode_wav_file(path, hex_media::Limits::new(100000, 5000)).unwrap();
+            assert_eq!(decoded.frames(), 4800);
+            assert!(
+                decoded
+                    .audio()
+                    .frames()
+                    .iter()
+                    .all(|sample| *sample == expected)
+            );
+        }
+        assert!(session.undo());
+        assert_eq!(session.project().clip(clip), before.clip(clip));
+        assert!(session.redo());
+        assert_eq!(session.project().clip(clip).unwrap().audio_events(), events);
     }
 
     #[test]
@@ -782,20 +902,27 @@ mod tests {
             else {
                 panic!("clip")
             };
-            let result = session.normalize_audio(clip, None, || false);
+            let dir = tempfile::tempdir().unwrap();
+            let result = normalize(
+                &mut session,
+                &[hex_project::NormalizeTarget { clip, event: None }],
+                dir.path(),
+                &|| false,
+            );
             if start == 100 {
-                session.command(result.unwrap()).unwrap();
-                assert_eq!(
-                    session
-                        .project()
-                        .session_audio_clip(clip)
-                        .unwrap()
-                        .gain()
-                        .millidb(),
-                    6020
-                );
+                result.unwrap();
+                let target = session.project().session_audio_clip(clip).unwrap();
+                assert_eq!(target.gain().millidb(), 0);
+                let audio = session.audio(target.asset()).unwrap();
+                assert_eq!(audio.frames().len(), 412);
+                assert_eq!(audio.frames()[100], [1.; 2]);
             } else {
-                assert!(result.unwrap_err().to_string().contains("silent"));
+                assert!(result.unwrap_err().contains("silent"));
+                assert_eq!(
+                    session.project().session_audio_clip(clip).unwrap().asset(),
+                    asset
+                );
+                assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
             }
         }
     }
@@ -1476,11 +1603,42 @@ mod tests {
             }))
             .unwrap();
 
-        let normalized = session.normalize_audio(clip, None, || false).unwrap();
-        assert!(matches!(
-            normalized.as_clip(),
-            Some(ClipCommand::SetAudioClipGain { millidb: 10308, .. })
-        ));
+        let original = std::fs::read(dir.path().join("streamed-edited.wav")).unwrap();
+        normalize(
+            &mut session,
+            &[hex_project::NormalizeTarget { clip, event: None }],
+            dir.path(),
+            &|| false,
+        )
+        .unwrap();
+        let normalized = session.project().clip(clip).unwrap();
+        assert_eq!(normalized.gain().millidb(), 0);
+        assert!(session.verified_sources.contains_key(&normalized.asset()));
+        let path = session.project().asset(normalized.asset()).unwrap().path();
+        let decoded =
+            hex_media::decode_wav_file(path, hex_media::Limits::new(1024 * 1024, 50000)).unwrap();
+        // The 480-frame ramp starts 50 frames into the clip. Verify the
+        // full envelope, including its offset and the silent center.
+        assert_eq!(decoded.frames(), samples.len());
+        assert_eq!(decoded.audio().frames()[530], [1.; 2]);
+        for (frame, (actual, source)) in decoded.audio().frames().iter().zip(&samples).enumerate() {
+            let expected = if *source == 0 {
+                0.0
+            } else {
+                envelope.gain_at(frame as u64)
+            };
+            assert!(
+                actual
+                    .iter()
+                    .all(|v| (*v - expected).abs() <= 2.0 * f32::EPSILON),
+                "at {frame}: {actual:?} vs {expected}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(dir.path().join("streamed-edited.wav")).unwrap(),
+            original
+        );
+        assert!(session.undo());
 
         let plans = session
             .plan_remove_clip_silence(&[clip], None, SilenceScanConfig::default(), || false)

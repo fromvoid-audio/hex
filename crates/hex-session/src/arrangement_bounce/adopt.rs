@@ -35,14 +35,47 @@ impl Session {
             previous,
             auto_color_group_tracks,
         } = input;
+        if prepared.is_empty()
+            && !(in_place && (target.is_whole_track() || target.is_consolidate()))
+        {
+            return Err(SessionError::Invalid("bounce media count differs"));
+        }
+        self.adopt_rendered_media_with(
+            Command::from(hex_project::ClipCommand::CommitArrangementBounce {
+                target,
+                in_place,
+                adoption,
+                files,
+            })
+            .with_auto_group_color(auto_color_group_tracks),
+            prepared,
+            previous,
+            prepare,
+        )
+    }
+
+    /// Check the exact file order before binding the new asset IDs in allocation order.
+    pub(super) fn adopt_rendered_media_with<T>(
+        &mut self,
+        command: Command,
+        prepared: Vec<PreparedBounceMedia>,
+        previous: Option<&hex_engine::PreparedRevision>,
+        prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
+    ) -> Result<(Created, T), SessionError> {
         enum AdoptedEntry {
             Resident(ResidentAsset),
             Verified(VerifiedAudioFile),
         }
-        if prepared.len() != files.len()
-            || (prepared.is_empty()
-                && !(in_place && (target.is_whole_track() || target.is_consolidate())))
-        {
+        let files: Vec<_> = match command.unwrap_auto_group_color().as_clip() {
+            Some(hex_project::ClipCommand::CommitArrangementBounce { files, .. }) => {
+                files.iter().map(|f| (f.path.as_path(), f.frames)).collect()
+            }
+            Some(hex_project::ClipCommand::CommitNormalizedAudio(files)) => {
+                files.iter().map(|f| (f.path.as_path(), f.frames)).collect()
+            }
+            _ => return Err(SessionError::Invalid("expected a rendered media edit")),
+        };
+        if files.len() != prepared.len() {
             return Err(SessionError::Invalid("bounce media count differs"));
         }
         let resident_count = prepared
@@ -60,12 +93,12 @@ impl Session {
         let mut total_frames = self.resident_frames;
         let mut total_bins = self.resident_waveform_bins;
         let mut total_bytes = self.resident_waveform_bytes;
-        for (member, file) in prepared.into_iter().zip(&files) {
+        for (member, (path, frames)) in prepared.into_iter().zip(files) {
             match member {
                 PreparedBounceMedia::Resident(member) => {
                     if member.audio.sample_rate() != self.project().sample_rate()
-                        || member.waveform.source_frames() as u64 != file.frames
-                        || member.path != file.path
+                        || member.waveform.source_frames() as u64 != frames
+                        || member.path != path
                     {
                         return Err(SessionError::Invalid(
                             "bounce decoded media differs from output",
@@ -109,14 +142,14 @@ impl Session {
                         source_audio: member.source_audio,
                         audio: member.audio,
                         waveform: member.waveform,
-                        frames: file.frames,
+                        frames,
                         file_identity: member.file_identity,
                     }));
                 }
                 PreparedBounceMedia::Verified(source) => {
                     if !source.matches_asset_format(self.project().sample_rate())
-                        || source.source_frames() != file.frames
-                        || source.path() != file.path
+                        || source.source_frames() != frames
+                        || source.path() != path
                     {
                         return Err(SessionError::Invalid(
                             "bounce verified media differs from output",
@@ -162,53 +195,44 @@ impl Session {
         let wake = &self.wake_signal;
         // Unloaded project assets are absent from the media bank, but still predate the bounce.
         let original = self.editor.project_arc();
-        let (created, (ids, artifact)) = self.editor.execute_prepared(
-            Command::from(hex_project::ClipCommand::CommitArrangementBounce {
-                target,
-                in_place,
-                adoption,
-                files,
-            })
-            .with_auto_group_color(auto_color_group_tracks),
-            |candidate| {
-                let mut ids = candidate
-                    .assets()
-                    .filter(|a| original.asset(a.id()).is_none() && !media.contains_key(&a.id()))
-                    .map(|a| a.id())
-                    .collect::<Vec<_>>();
-                ids.sort();
-                if ids.len() != entries.len() {
-                    return Err(SessionError::Invalid(
-                        "bounce candidate asset count differs",
-                    ));
-                }
-                for (id, entry) in ids.iter().zip(&entries) {
-                    match entry {
-                        AdoptedEntry::Resident(r) => {
-                            media.insert(*id, r.audio.clone());
-                        }
-                        AdoptedEntry::Verified(v) => {
-                            media.verified.insert(*id, v.clone());
-                        }
+        let (created, (ids, artifact)) = self.editor.execute_prepared(command, |candidate| {
+            let mut ids = candidate
+                .assets()
+                .filter(|a| original.asset(a.id()).is_none() && !media.contains_key(&a.id()))
+                .map(|a| a.id())
+                .collect::<Vec<_>>();
+            ids.sort();
+            if ids.len() != entries.len() {
+                return Err(SessionError::Invalid(
+                    "bounce candidate asset count differs",
+                ));
+            }
+            for (id, entry) in ids.iter().zip(&entries) {
+                match entry {
+                    AdoptedEntry::Resident(r) => {
+                        media.insert(*id, r.audio.clone());
+                    }
+                    AdoptedEntry::Verified(v) => {
+                        media.verified.insert(*id, v.clone());
                     }
                 }
-                let artifact = prepare(import_batch::Preparation {
-                    project: candidate,
-                    media: &media,
-                    native: crate::service::NativeSamplerSources::Committed(native),
-                    table,
-                    transforms,
-                    waveforms: &waveforms,
-                    legacy: &legacy,
-                    limits,
-                    max_frames,
-                    shutdown,
-                    wake,
-                    previous,
-                })?;
-                Ok::<_, SessionError>((ids, artifact))
-            },
-        )?;
+            }
+            let artifact = prepare(import_batch::Preparation {
+                project: candidate,
+                media: &media,
+                native: crate::service::NativeSamplerSources::Committed(native),
+                table,
+                transforms,
+                waveforms: &waveforms,
+                legacy: &legacy,
+                limits,
+                max_frames,
+                shutdown,
+                wake,
+                previous,
+            })?;
+            Ok::<_, SessionError>((ids, artifact))
+        })?;
         *self.audio_clip_waveforms.get_mut() = waveforms.into_inner();
         for (id, entry) in ids.into_iter().zip(entries) {
             match entry {

@@ -163,3 +163,62 @@ fn resident_replacement_reuses_the_original_after_importing_a_new_file() {
     assert_eq!(restored.project.assets().count(), 2);
     assert_eq!(decodes.get(), 1);
 }
+
+#[test]
+fn normalize_publishes_to_the_resident_sink_once_and_preserves_history() {
+    let dir = TestDir::new();
+    let path = dir.0.join("quiet.wav");
+    let bytes = wav_mono(&[1, -2, 3, -4]);
+    fs::write(&path, &bytes).unwrap();
+    fs::write(dir.0.join(".hex-project"), []).unwrap();
+    let service = import_service();
+    let next = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let run = |request| {
+        service.submit(request).unwrap();
+        let event = next();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event
+    };
+    next();
+    run(Request::Import(path.clone()));
+    let file = dir.0.join("quiet.hex");
+    let original = run(Request::SaveNew(file));
+    let before = &original.state.project.tracks()[0].clips()[0];
+    let request = || Request::NormalizeAudio {
+        project_generation: 0,
+        revision: original.state.revision,
+        clip: before.id(),
+        event: None,
+    };
+    let rendered = run(request());
+    assert_eq!(rendered.state.revision, original.state.revision + 1);
+    let clip = rendered.state.project.clip(before.id()).unwrap();
+    assert_ne!(clip.asset(), before.asset());
+    assert_eq!(clip.gain().millidb(), 0);
+    let output = rendered.state.project.asset(clip.asset()).unwrap().path();
+    assert!(output.starts_with(dir.0.canonicalize().unwrap()));
+    let sample =
+        hex_media::decode_wav_file(output, hex_media::Limits::new(1_000_000, 256)).unwrap();
+    assert_eq!(
+        sample.audio().frames(),
+        &[[0.25; 2], [-0.5; 2], [0.75; 2], [-1.; 2]]
+    );
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    service.submit(request()).unwrap();
+    let stale = next();
+    assert!(stale.error.unwrap().contains("project changed"));
+    assert_eq!(stale.state.revision, rendered.state.revision);
+    assert_eq!(
+        run(Request::Undo).state.project.clip(before.id()),
+        Some(before)
+    );
+    assert_eq!(
+        run(Request::Redo).state.project.clip(before.id()),
+        Some(clip)
+    );
+}

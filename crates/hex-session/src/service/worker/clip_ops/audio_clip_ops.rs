@@ -3,6 +3,7 @@ use super::super::*;
 use std::ops::ControlFlow;
 
 mod import_requests;
+mod normalize;
 mod processing;
 
 /// Decode and convert `path` for a resident import, bounded by the remaining
@@ -304,6 +305,22 @@ pub(crate) fn import_to_session(
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
+        Request::NormalizeAudio {
+            project_generation,
+            revision,
+            clip,
+            event,
+        } => {
+            if let Err(reason) = normalize::normalize(
+                ctx,
+                project_generation,
+                revision,
+                &[hex_project::NormalizeTarget { clip, event }],
+            ) {
+                ctx.outcome.error = Some(reason);
+            }
+            ControlFlow::Continue(())
+        }
         Request::GroupAudioEvents { .. }
         | Request::ReplaceClipSampleFile { .. }
         | Request::InsertProjectSample { .. }
