@@ -207,3 +207,141 @@ fn current_read_failure_notifies_without_partial_audio_or_identity_fault() {
             && source_unchanged
     );
 }
+
+/// The edit asks for pages ahead of its callback. When one of those cannot be
+/// read, it still applies on the pages that its callback plays.
+#[test]
+fn an_edit_applies_when_a_page_beyond_its_callback_cannot_be_read() {
+    let _serial = serial();
+    const LEVEL: hex_engine::Frame = [0.25; 2];
+    let project = readiness::project_with_frames(16_384);
+    let asset = project.assets().next().unwrap().id();
+    let wav = stream_fixture::Wav::with_frames(16_384);
+    let definition = wav.definition(asset, 11);
+    let metadata = definition.metadata.clone();
+    // This page needs a new raw read, as in the test above.
+    let key = hex_stream::PageKey {
+        source: metadata.key(),
+        page_index: 3,
+    };
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 2,
+        editor_revision: 7,
+    };
+    let next_context = hex_engine::AudioSourceContext {
+        editor_revision: 8,
+        ..context
+    };
+    let mut first = stream_fixture::owner_with_context(&project, metadata.clone(), Some(context));
+    let mut editor = hex_project::Editor::new(project, 8).unwrap();
+    editor
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "next".into(),
+            },
+        ))
+        .unwrap();
+    let mut second =
+        stream_fixture::owner_with_context(editor.project(), metadata, Some(next_context));
+    let (mut control, mut data, errors, mut retirement) = anchored();
+    // Reserve for the larger graph as well.
+    let first_limits = reservation(&mut first);
+    let mut limits = reservation(&mut second);
+    limits.max_retained_data_bytes += first_limits.max_retained_data_bytes;
+    limits.max_construction_peak_data_bytes += first_limits.max_construction_peak_data_bytes;
+    control
+        .configure_audio_candidate_publication(limits)
+        .unwrap();
+    control.configure_audio_candidate_streaming(2).unwrap();
+    let (gate, entered, release) = hex_stream::test_support::PageGate::new(key);
+    let domain = control
+        .begin_audio_candidate_domain_preparation_with_gate(
+            hex_stream::StreamConfig::with_pool_pages(4),
+            vec![definition],
+            hex_stream::StreamReadinessReservation {
+                extents_per_role: 2,
+            },
+            gate.with_read_failure_after(0),
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while control
+        .poll_audio_candidate_domain_preparation(domain)
+        .unwrap()
+        != crate::AudioCandidateDomainPreparationProgress::Ready
+    {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    data.owner_mut()
+        .unwrap()
+        .run(|callback, _| callback.begin_block());
+    let stage = |control: &mut Control, owner| {
+        control
+            .stage_eligible_audio_candidate(
+                owner,
+                vec![domain],
+                PublicationPolicy::InheritRuntime,
+                context.project_generation,
+            )
+            .unwrap_or_else(|error| panic!("{}", error.reason))
+    };
+    let first_ticket = stage(&mut control, first);
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut block = |frames: usize| {
+        let mut pcm = [LEVEL; 64];
+        let count = allocation_counter::measure(|| {
+            data.owner_mut().unwrap().run(|callback, _| {
+                callback.begin_block();
+                callback.render(&mut pcm[..frames]).unwrap();
+            })
+        });
+        assert_eq!((count.count_total, count.count_current), (0, 0));
+        pcm
+    };
+    while block(64) != [LEVEL; 64] {
+        assert!(std::time::Instant::now() < deadline, "clip did not play");
+        std::thread::yield_now();
+    }
+    // The full window reaches the unreadable page. The next callbacks do not.
+    let page = 3 * hex_engine::STREAM_PAGE_FRAMES as u64;
+    while let left @ 1.. = page - 224 - control.status.position.load(Acquire) {
+        block(left.min(64) as usize);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let second_ticket = stage(&mut control, second);
+    assert_eq!(block(32), [LEVEL; 64]);
+    assert_eq!(
+        control.status.applied_audio_source().unwrap().context,
+        context,
+        "the edit asks for the page first"
+    );
+    entered
+        .recv_timeout(std::time::Duration::from_millis(250))
+        .unwrap();
+    release.send(()).unwrap();
+    while control.status.applied_audio_source().unwrap().context != next_context {
+        // Give the reader ample time to report the failure.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(block(32), [LEVEL; 64]);
+        assert_eq!(control.status.rejected_revision(), None);
+        assert!(control.status.position.load(Acquire) < page);
+    }
+
+    crate::lifecycle::test_dispose_backend(
+        &mut Some(()),
+        &mut false,
+        &mut false,
+        &mut retirement,
+        |_| Ok(()),
+    )
+    .unwrap();
+    drop(data);
+    drop(errors);
+    let _ = retirement.advance().unwrap();
+    drop(recover(&mut control, &first_ticket));
+    drop(recover(&mut control, &second_ticket));
+    drop(control);
+    finish(&mut retirement);
+}
