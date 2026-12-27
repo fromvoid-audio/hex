@@ -1,5 +1,6 @@
 //! Captured beat offsets and accents are independent of their source clip.
 //! Pool order is user-visible. Snapshots and Undo share the immutable hit lists.
+mod perform;
 use crate::{BeatTime, Invalid, Project};
 use std::sync::Arc;
 
@@ -101,6 +102,11 @@ impl GroovePool {
 #[derive(Clone, Debug)]
 pub enum GrooveEdit {
     Add(Groove),
+    /// Apply one stored performance to distinct independent arrangement clips.
+    Apply {
+        original: Groove,
+        clips: Vec<crate::ClipId>,
+    },
     Update {
         original: Groove,
         name: String,
@@ -124,6 +130,10 @@ impl Project {
         };
         match edit {
             GrooveEdit::Add(entry) => entries.push(entry),
+            GrooveEdit::Apply { original, clips } => {
+                find(&original)?;
+                return self.perform_groove(&original, &clips);
+            }
             GrooveEdit::Update {
                 original,
                 name,

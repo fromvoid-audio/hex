@@ -1,7 +1,7 @@
 //! A copied groove stores sixteenth-note deviations and exact rhythmic gates.
 //! Each destination note is edited once, even when its source repeats.
 mod gate;
-use super::quantize::{first_onset, preserve_gates, shifted_note_start};
+use super::quantize::preserve_gates;
 use crate::{
     context_menu::MenuItem,
     editor::{EditorView, ViewState, context_menu::EditorContextAction},
@@ -83,7 +83,7 @@ impl Template {
         };
         let mut template = Self::new(length);
         for note in clip.notes().iter().filter(|n| n.active()) {
-            if let Some(hit) = first_onset(playback, note.start(), note.duration())? {
+            if let Some(hit) = playback.first_onset(note.start(), note.duration())? {
                 template.add(
                     hit.timeline_start().raw(),
                     note.velocity(),
@@ -171,7 +171,7 @@ impl Template {
         let mut changes = Vec::new();
         let playback = clip.source_playback()?;
         for note in clip.notes().iter().filter(|n| n.active()) {
-            let Some(hit) = first_onset(playback, note.start(), note.duration())? else {
+            let Some(hit) = playback.first_onset(note.start(), note.duration())? else {
                 continue;
             };
             let raw = hit.timeline_start().raw();
@@ -182,7 +182,9 @@ impl Template {
             let delta = (i128::from(line) * i128::from(STEP) + offset - i128::from(raw))
                 * i128::from(strength)
                 / 100;
-            let start = shifted_note_start(playback, note, hit, delta)?.unwrap_or(note.start());
+            let start = playback
+                .shifted_note_start(note, hit, delta)?
+                .unwrap_or(note.start());
             let amount = u32::from(strength);
             let velocity =
                 ((u32::from(note.velocity()) * (100 - amount) + u32::from(accent) * amount + 50)

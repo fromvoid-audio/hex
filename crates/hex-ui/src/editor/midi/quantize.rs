@@ -7,7 +7,7 @@ use super::super::{
 };
 use hex_project::{
     BeatTime, ClipId, Command, Invalid, MidiClip, MidiCommand, MidiNote, MidiNoteInsert,
-    MidiNoteOccurrence, MidiNoteUpdate, MidiSource, MidiSourcePlayback, Project,
+    MidiNoteUpdate, MidiSource, Project,
 };
 use hex_session::service::Request;
 
@@ -109,7 +109,7 @@ fn arrangement_updates(
         .map_err(Invalid)?;
     let playback = clip.source_playback()?;
     quantized_updates(clip.source(), clip.notes().len(), |note| {
-        let Some(onset) = first_onset(playback, note.start(), note.duration())? else {
+        let Some(onset) = playback.first_onset(note.start(), note.duration())? else {
             return Ok(None);
         };
         let absolute = clip
@@ -122,12 +122,7 @@ fn arrangement_updates(
             return Ok(None);
         }
         let candidate = |line: BeatTime| {
-            shifted_note_start(
-                playback,
-                note,
-                onset,
-                i128::from(line.raw()) - i128::from(absolute),
-            )
+            playback.shifted_note_start(note, onset, i128::from(line.raw()) - i128::from(absolute))
         };
         if let Some(start) = candidate(snapped)? {
             return Ok(Some(start));
@@ -138,50 +133,6 @@ fn arrangement_updates(
             None => Ok(None),
         }
     })
-}
-
-// One authored note can play many times. Use its first real onset, skipping
-// a gate chased at the trim boundary, without expanding repeated clips.
-pub(super) fn first_onset(
-    playback: MidiSourcePlayback,
-    start: BeatTime,
-    duration: BeatTime,
-) -> Result<Option<MidiNoteOccurrence>, Invalid> {
-    Ok(playback
-        .note_occurrences(start, duration)?
-        .iter()
-        .take(2)
-        .find(|hit| !hit.starts_inside_gate()))
-}
-
-pub(super) fn shifted_note_start(
-    playback: MidiSourcePlayback,
-    note: &MidiNote,
-    onset: MidiNoteOccurrence,
-    delta: i128,
-) -> Result<Option<BeatTime>, Invalid> {
-    let source_delta = if playback.playback_reversed() {
-        -delta
-    } else {
-        delta
-    };
-    let Ok(raw) = u64::try_from(i128::from(note.start().raw()) + source_delta) else {
-        return Ok(None);
-    };
-    if raw
-        .checked_add(note.duration().raw())
-        .is_none_or(|end| end > playback.source_length().raw())
-    {
-        return Ok(None);
-    }
-    let start = BeatTime::from_raw(raw);
-    let valid = first_onset(playback, start, note.duration())?.is_some_and(|hit| {
-        hit.iteration() == onset.iteration()
-            && hit.gate_duration() >= onset.gate_duration()
-            && i128::from(hit.timeline_start().raw())
-                == i128::from(onset.timeline_start().raw()) + delta
-    });
-    Ok(valid.then_some(start))
 }
 
 fn quantized_updates(
