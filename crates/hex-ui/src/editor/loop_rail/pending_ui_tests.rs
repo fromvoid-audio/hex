@@ -161,6 +161,222 @@ fn painted_guides(visual: &mut VisualTestContext) -> [Bounds<gpui::Pixels>; 2] {
     })
 }
 
+fn toggle_follow(editor: &Entity<EditorView>, visual: &mut VisualTestContext, checked: bool) {
+    let position = painted_range(visual).center();
+    visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&*visual, |view, _| {
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("scope bar menu");
+        assert_eq!(menu.items[0].label, "follow scope bar");
+        assert_eq!(menu.items[0].checked, checked);
+    });
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn follow_scope_bar_menu_toggles_the_start_and_indicator_without_editing(cx: &mut TestAppContext) {
+    let region = LoopRegion::new(48_000, 144_000, false).unwrap();
+    let (_environment, editor, mut visual) = fixture(cx, region);
+    let bar = painted_range(&mut visual);
+    let revision = editor.update(&mut visual, |view, _| {
+        view.interaction.play_start_at_beginning = true;
+        assert_eq!(view.playback_start_frame(), 0);
+        view.state.as_ref().unwrap().revision
+    });
+    let outside = rail_point(&mut visual, 0.75);
+    visual.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.context_menu.is_none())
+    });
+
+    for checked in [false, true] {
+        toggle_follow(&editor, &mut visual, checked);
+        visual.simulate_mouse_move(outside, None, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_none());
+            assert_eq!(view.state.as_ref().unwrap().revision, revision);
+            assert_eq!(
+                view.state.as_ref().unwrap().project.loop_region(),
+                Some(region)
+            );
+            assert_eq!(
+                view.playback_start_frame(),
+                if checked { 0 } else { region.start() }
+            );
+            assert!(view.test_probes.last_transport_command.is_none());
+        });
+        assert_eq!(painted_range(&mut visual), bar);
+        let ordinary = theme::scope_bar_fill(&visual, false, false).hsla().into();
+        assert_eq!(
+            visual.rendered_background("loop-rail-range") == Some(ordinary),
+            checked
+        );
+        let arrow = visual.debug_bounds("scope-follow-play");
+        assert_eq!(arrow.is_some(), !checked);
+        if let Some(arrow) = arrow {
+            assert!(arrow.left() >= bar.left() && arrow.right() <= bar.left() + px(12.));
+            let dot = visual.debug_bounds("loop-binary-length-marker").unwrap();
+            assert!(arrow.right() <= dot.left());
+        }
+    }
+}
+
+#[gpui::test]
+fn follow_scope_bar_restarts_outside_and_preserves_a_running_loop_inside(cx: &mut TestAppContext) {
+    use crate::editor::worker_ui_fixture;
+    use hex_project::TrackCommand;
+    use std::sync::atomic::Ordering::Acquire;
+
+    cx.update(crate::editor::bind_editor_keys);
+    let mut fixture = worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![
+            Command::from(TrackCommand::AddTrack {
+                name: "scope".into(),
+            }),
+            Command::from(TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 48_000,
+                enabled: false,
+            }),
+        ],
+        false,
+        true,
+    );
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    let editor = &fixture.editor;
+    editor.update(&mut visual, |view, cx| {
+        view.viewport = Some(Viewport {
+            start: 0,
+            length: 384_000,
+        });
+        view.interaction.locked_play_start = Some(crate::editor::edit_cursor::EditCursor::new(
+            None,
+            1_000,
+            view.project_generation,
+        ));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    toggle_follow(editor, &mut visual, false);
+    editor.update(&mut visual, |view, _| {
+        view.toggle_play_with_clip_cursor(Some(2_000))
+    });
+    for _ in 0..376 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(&mut visual, |view, cx| {
+        view.tick(cx);
+        assert_eq!(
+            view.cursor_position(),
+            48_064,
+            "start at the scope and play past its end"
+        );
+    });
+
+    // Let the real worker install each edit. Count rendered frames to distinguish
+    // uninterrupted playback from a restart, independently of worker scheduling.
+    for (start, enabled, restart) in [
+        (40_000, false, true),
+        (72_000, false, true),
+        (72_000, true, false),
+        (60_000, true, false),
+        (120_000, true, true),
+        (24_000, true, true),
+    ] {
+        let region = LoopRegion::new(start, start + 24_000, enabled).unwrap();
+        let before = editor.update(&mut visual, |view, _| {
+            assert!(view.submit_loop_preview(view.project_generation, region));
+            view.cursor_position()
+        });
+        let deadline = crate::test_wait::hang_deadline();
+        let mut elapsed = 0;
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            elapsed += 64;
+            let settled = editor.update(&mut visual, |view, cx| {
+                view.tick(cx);
+                let state = view.state.as_ref().unwrap();
+                assert!(view.audio_status().unwrap().playing.load(Acquire));
+                assert!(view.error.is_none(), "{:?}", view.error);
+                state.project.loop_region() == Some(region)
+                    && view.applied_project_revision() == Some(state.revision)
+                    && view.audio_pub.deferred_metadata_seek.is_none()
+            });
+            if settled {
+                break;
+            }
+            assert!(Instant::now() < deadline, "scope did not settle");
+            std::thread::yield_now();
+        }
+        let position = editor.read_with(&visual, |view, _| {
+            assert_eq!(view.seek_pending(), restart, "new scope {region:?}");
+            view.cursor_position()
+        });
+        if restart {
+            // A running seek lands exactly after the 128-frame transport
+            // fade at 48 kHz. Command admission precedes that boundary.
+            for _ in 0..2 {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            }
+            editor.update(&mut visual, |view, cx| {
+                view.tick(cx);
+                assert_eq!(view.cursor_position(), start, "new scope {region:?}");
+                assert!(!view.seek_pending());
+            });
+        } else {
+            assert_eq!(position, before + elapsed, "inside the moved loop");
+            for _ in 0..375 {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            }
+            assert_eq!(
+                editor.read_with(&visual, |v, _| v.cursor_position()),
+                position
+            );
+        }
+    }
+    // Stop wins even if the scope edit has reached the worker but not the UI.
+    let moved = LoopRegion::new(96_000, 120_000, true).unwrap();
+    editor.update(&mut visual, |view, _| {
+        assert!(view.submit_loop_preview(view.project_generation, moved));
+        view.stop_from_transport();
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        if editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            let state = view.state.as_ref().unwrap();
+            state.project.loop_region() == Some(moved)
+                && view.applied_project_revision() == Some(state.revision)
+                && !view.audio_status().unwrap().playing.load(Acquire)
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "stop and move did not settle");
+        std::thread::yield_now();
+    }
+    editor.update(&mut visual, |view, _| {
+        assert!(!view.seek_pending() && !view.desired_playing(false));
+        assert_eq!(view.playback_start_frame(), moved.start());
+        view.toggle_play();
+    });
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    assert_eq!(
+        editor.read_with(&visual, |v, _| v.cursor_position()),
+        moved.start() + 64
+    );
+    fixture.finish(cx);
+}
+
 #[gpui::test]
 fn toggles_display_the_requested_state_while_the_real_response_is_held(cx: &mut TestAppContext) {
     let old = LoopRegion::new(24_000, 48_000, false).unwrap();
@@ -605,6 +821,7 @@ fn active_loop_retires_on_real_revision_or_document_replacement(cx: &mut TestApp
     for replace in [false, true] {
         let (_environment, editor, mut visual) =
             fixture(cx, LoopRegion::new(24_000, 48_000, true).unwrap());
+        toggle_follow(&editor, &mut visual, false);
         begin_paint(&editor, &mut visual);
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(if replace {
@@ -620,6 +837,7 @@ fn active_loop_retires_on_real_revision_or_document_replacement(cx: &mut TestApp
         });
         pump(&editor, &mut visual);
         let expected = editor.read_with(&visual, |v, _| {
+            assert_eq!(v.interaction.scope_follow.enabled(), !replace);
             assert!(
                 v.interaction.loop_rail_gesture.is_none() && v.interaction.pending_loop.is_none()
             );

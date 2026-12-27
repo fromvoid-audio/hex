@@ -358,8 +358,8 @@ impl EditorView {
 
     /// A Stop reset supplies absolute frame zero until the next selection
     /// intent or project replacement. It leaves the edit cursor, ranges, clip
-    /// selection, play-start lock and loop intact. The reset wins over all of
-    /// those sources, including a loop whose start is later in the song.
+    /// selection, play-start lock and loop intact. Only explicit scope follow
+    /// takes precedence over that reset.
     pub(super) fn playback_start_frame(&self) -> u64 {
         self.playback_start_frame_with_section_override(None)
     }
@@ -373,6 +373,12 @@ impl EditorView {
         section: Option<u64>,
         clip_cursor: Option<u64>,
     ) -> u64 {
+        if self.mode == EditorMode::Arrangement
+            && self.interaction.scope_follow.enabled()
+            && let Some(region) = self.state().and_then(|state| state.project.loop_region())
+        {
+            return region.start();
+        }
         if self.interaction.play_start_at_beginning {
             return 0;
         }

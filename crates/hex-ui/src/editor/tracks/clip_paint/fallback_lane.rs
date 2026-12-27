@@ -169,7 +169,7 @@ impl EditorView {
                             fill: theme::clip_activity_fill(
                                 active_theme,
                                 track.color(),
-                                clip.flavor(),
+                                self.displayed_clip_flavor(clip.id(), clip.flavor()),
                                 false,
                                 active,
                             ),
@@ -237,7 +237,7 @@ impl EditorView {
             let header_fill = theme::clip_activity_fill(
                 active_theme,
                 track.color(),
-                clip.flavor(),
+                self.displayed_clip_flavor(clip.id(), clip.flavor()),
                 false,
                 active,
             );

@@ -17,11 +17,32 @@ mod pending;
 pub(super) use geometry::binary_duration;
 use geometry::{EditMode, region_edit_mode, stepped_start};
 
+/// Follow is local to the open document. A committed move may need to wait
+/// for its audio revision before seeking, but never starts a stopped transport.
+#[derive(Default)]
+pub(super) enum ScopeFollow {
+    #[default]
+    Off,
+    On,
+    AwaitingAudio(super::audio_admission::ProjectRevision),
+}
+
+impl ScopeFollow {
+    pub(super) fn enabled(&self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    pub(super) fn toggle(&mut self) {
+        *self = if self.enabled() { Self::Off } else { Self::On };
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PendingLoop {
     generation: u64,
     region: LoopRegion,
     toggle: bool,
+    follow_move: bool,
     remaining: Option<usize>,
     // Selection intent for automatic focus after a successful section-loop ACK.
     focus_intent: Option<u64>,
@@ -458,6 +479,21 @@ pub(super) fn view(
                 .flex_1()
                 .min_w_0()
                 .cursor(view.interaction.loop_rail_cursor)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                        let x = f32::from(event.position.x);
+                        if view.loop_rail_hover_allowed()
+                            && view.interaction.loop_rail_gesture.is_none()
+                            && let Some(bounds) = view.interaction.loop_rail_bounds
+                            && let Some(region) = shown_region
+                            && region_edit_mode(region, viewport, bounds, x).is_some()
+                        {
+                            cx.stop_propagation();
+                            view.open_scope_bar_menu(event.position, window, cx);
+                        }
+                    }),
+                )
                 .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
                     if *hovered {
                         if let Some(bounds) = view.interaction.loop_rail_bounds
@@ -485,13 +521,20 @@ pub(super) fn view(
                 }))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("scope bar"),
-                        description: shortcut!("drag empty rail to set scope · drag scope bar to move · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · ", cmd, "-click toggles · ", cmd, "-drag is free").into(),
+                        description: shortcut!("drag empty rail to set scope · drag scope bar to move · right-click bar to follow · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · ", cmd, "-click toggles · ", cmd, "-drag is free").into(),
                     })
                     .into()
                 })
                 .child(loop_grid_layer(active_theme, grid, viewport, window.scale_factor()))
                 .children(shown_region.and_then(|region| {
-                    loop_region_bar(active_theme, region, viewport, &state.project, bar_hovered)
+                    loop_region_bar(
+                        active_theme,
+                        region,
+                        viewport,
+                        &state.project,
+                        bar_hovered,
+                        view.interaction.scope_follow.enabled(),
+                    )
                 }))
                 .children(view.arrangement_focus_tints().iter().filter_map(|tint| {
                     let start = tint.start_frame.max(viewport.start);
@@ -692,6 +735,7 @@ fn loop_region_bar(
     viewport: Viewport,
     project: &hex_project::Project,
     hovered: bool,
+    following: bool,
 ) -> Option<Div> {
     let viewport_end = viewport.end()?;
     if viewport.length == 0 {
@@ -706,6 +750,7 @@ fn loop_region_bar(
         ((i128::from(region.start()) - i128::from(viewport.start)) as f64) / viewport.length as f64;
     let raw_end =
         ((i128::from(region.end()) - i128::from(viewport.start)) as f64) / viewport.length as f64;
+    let start_visible = region.start() >= viewport.start && region.start() < viewport_end;
     Some(
         super::timeline_strip::loop_range(
             active_theme,
@@ -716,12 +761,34 @@ fn loop_region_bar(
             super::timeline_strip::ScopeMarkers::Arrangement,
         )?
         .debug_selector(|| "loop-rail-range".into())
+        .when(following, |bar| {
+            bar.bg(rgb(active_theme.color(theme::PaletteRole::Success)))
+                .overflow_hidden()
+                .when(start_visible, |bar| {
+                    bar.child(
+                        div()
+                            .debug_selector(|| "scope-follow-play".into())
+                            .absolute()
+                            .left(px(1.0))
+                            .top_0()
+                            .size(px(9.0))
+                            .child(
+                                gpui::svg()
+                                    .path("icons/transport/play.svg")
+                                    .size_full()
+                                    .text_color(rgb(
+                                        active_theme.color(theme::PaletteRole::Background)
+                                    )),
+                            ),
+                    )
+                })
+        })
         .children(
-            (region.start() >= viewport.start && binary_duration(project, region)).then(|| {
+            (start_visible && binary_duration(project, region)).then(|| {
                 div()
                     .debug_selector(|| "loop-binary-length-marker".into())
                     .absolute()
-                    .left(px(4.0))
+                    .left(px(if following { 11.0 } else { 4.0 }))
                     .top_0()
                     .size(px(5.0))
                     .rounded_full()
