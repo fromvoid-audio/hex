@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = GROOVE_POOL_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = GROOVE_LINKS_SCHEMA_VERSION;
+/// Only live groove assignments require schema 190.
+pub const GROOVE_LINKS_SCHEMA_VERSION: u32 = 190;
 /// Only a nonempty groove pool requires schema 189.
 pub const GROOVE_POOL_SCHEMA_VERSION: u32 = 189;
 /// Schema 188 carries a frozen scene metronome. Projects without one keep

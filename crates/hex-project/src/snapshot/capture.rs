@@ -134,6 +134,18 @@ impl Project {
         aliases: crate::ClipAliasesSnapshot,
     ) -> Snapshot {
         let mut snapshot = self.capture_snapshot(tracks, &crate::SessionGrid::default(), aliases);
+        if snapshot.groove_pool.has_links() && tracks.len() != self.tracks().len() {
+            let ids = tracks
+                .iter()
+                .flat_map(|t| {
+                    t.clips()
+                        .iter()
+                        .map(|c| c.id().value())
+                        .chain(t.midi_clips().iter().map(|c| c.id().value()))
+                })
+                .collect();
+            snapshot.groove_pool.retain_links(&ids);
+        }
         snapshot.track_sounds.clear();
         for section in &mut snapshot.arrangement_sections {
             section.linked_scene = None;

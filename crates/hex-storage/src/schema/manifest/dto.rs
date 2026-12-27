@@ -10,7 +10,7 @@ use super::devices::{
     read_main_devices, read_midi_routes, read_mixer_automation, read_return_feeds, read_sections,
     read_sidechains, read_track_io,
 };
-use super::groove::{GrooveDto, read_pool};
+use super::groove::{GrooveDto, read_links, read_pool};
 use super::scene_metronome::SceneMetronomeDto;
 use super::{SliceSeq, bounded, required_option};
 use crate::StorageError;
@@ -144,6 +144,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) scene_metronome: Option<SceneMetronomeDto<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) groove_pool: Vec<GrooveDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) groove_links: Vec<(u64, usize)>,
     pub(super) loop_region: Option<LoopRegionDto>,
     pub(super) tempo_points: SliceSeq<'a, TempoPoint, TempoPointDto>,
     pub(super) meter_points: SliceSeq<'a, MeterPoint, MeterPointDto>,
@@ -816,6 +818,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) scene_metronome: Option<SceneMetronomeDto<'a>>,
     #[serde(default, deserialize_with = "read_pool")]
     pub(super) groove_pool: Vec<GrooveDto>,
+    #[serde(default, deserialize_with = "read_links")]
+    pub(super) groove_links: Vec<(u64, usize)>,
     #[serde(deserialize_with = "required_option")]
     pub(super) loop_region: Option<LoopRegionDto>,
     #[serde(deserialize_with = "read_tempo_points")]

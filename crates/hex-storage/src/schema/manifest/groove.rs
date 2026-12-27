@@ -1,4 +1,5 @@
 //! Schema 189 stores one cycle per named performance in exact beat units.
+//! Schema 190 adds pairs of placement ID and pool index. Earlier projects have no links.
 //! Older schemas and projects with no entries use an empty pool in memory.
 use super::{bounded, invalid};
 use crate::StorageError;
@@ -31,6 +32,16 @@ pub(super) fn read_pool<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<GrooveDto
         ));
     }
     Ok(entries)
+}
+
+pub(super) fn read_links<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(u64, usize)>, D::Error> {
+    let links = bounded(d, hex_project::MAX_CLIPS)?;
+    if links.is_empty() {
+        return Err(serde::de::Error::custom(
+            "empty groove links must be omitted",
+        ));
+    }
+    Ok(links)
 }
 
 impl From<&Groove> for GrooveDto {

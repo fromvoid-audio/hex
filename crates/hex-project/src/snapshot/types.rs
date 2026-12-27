@@ -381,7 +381,7 @@ impl Snapshot {
     /// This is not a decoder repair or validation substitute. Admit the resulting
     /// snapshot through Project::from_snapshot before preparing playback.
     pub fn retain_clip_aliases_after_projection(&mut self) {
-        if self.aliases.members.is_empty() {
+        if self.aliases.members.is_empty() && !self.groove_pool.has_links() {
             return;
         }
         let mut live = BTreeSet::new();
@@ -398,6 +398,7 @@ impl Snapshot {
                 }
             }
         }
+        self.groove_pool.retain_links(&live);
         live.extend(
             self.session
                 .cells

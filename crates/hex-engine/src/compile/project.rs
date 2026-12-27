@@ -44,6 +44,11 @@ pub(super) fn compile_project_inner<'a>(
     ),
     Invalid,
 > {
+    // Resolve borrowed media against the original asset inventory. Only
+    // the authored placements are projected, once, on the control thread.
+    let assets = snapshot;
+    let performed = snapshot.groove_playback().map_err(|e| Invalid(e.0))?;
+    let snapshot = performed.as_ref();
     let super::CompileOptions {
         sine_table: _prepared_sine_table,
         registry,
@@ -214,7 +219,7 @@ pub(super) fn compile_project_inner<'a>(
         let (clips, has_streamed_clips) = clips::compile_track_clips(
             track,
             clips::TrackClipsContext {
-                snapshot,
+                snapshot: assets,
                 project_rate,
                 any_offline_assets,
                 transforms,

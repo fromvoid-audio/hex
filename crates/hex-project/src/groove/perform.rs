@@ -1,7 +1,7 @@
 //! Control-side performance shared by clip playback and destructive commit.
 use super::*;
 use crate::{ClipGain, ClipId, MidiNote, MidiSourcePlayback};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 struct Pattern {
     step: u64,
@@ -186,19 +186,8 @@ impl Project {
         groove: &Groove,
         clips: &[ClipId],
     ) -> Result<(), Invalid> {
-        if clips.is_empty()
-            || clips.len() > crate::MAX_CLIPS
-            || clips.iter().collect::<BTreeSet<_>>().len() != clips.len()
-        {
-            return Err(Invalid("choose distinct clips for the groove"));
-        }
         let pattern = Pattern::new(groove);
         for &id in clips {
-            if self.clip_alias(id).is_some() {
-                return Err(Invalid(
-                    "make the clip independent before applying a groove",
-                ));
-            }
             if let Some(clip) = self.midi_clip(id) {
                 let playback = clip.source_playback()?;
                 pattern.midi(playback, &mut self.midi_source_mut(id)?.notes)?;
