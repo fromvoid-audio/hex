@@ -10,10 +10,10 @@
 //! staged across contiguous graph segments until the complete physical callback
 //! passes final host conversion; only then may it reach a worker.
 //! Malformed output or saturation revokes the entire one-shot exchange.
-//! Native PCM workers may conceal up to `MAX_CONCEALED_OUTPUT_GAPS` consecutive
-//! missing replies and discard their late output. The audio host uses aligned dry
-//! input for effects and silence for instruments. No stale-buffer replay, waiting,
-//! waking, allocation or DSP rollback occurs; persistent misses still revoke the epoch.
+//! Native PCM workers may run late while the backlog stays within
+//! `MAX_CONCEALED_OUTPUT_GAPS`. The audio host uses aligned dry input for
+//! effects and silence for instruments until a current reply arrives.
+//! There is no stale-buffer replay, waiting, waking, allocation or DSP rollback.
 //! A one-slot atomic observation reports the first accepted concealed quantum
 //! and worker phase; a boolean records additional gaps while the slot is busy.
 //! The callback performs one bounded publication attempt only after host-format
@@ -70,8 +70,8 @@ pub const MAX_EVENTS: usize = 64;
 /// the smaller generic event bound.
 pub const MAX_IDENTIFIED_INPUT_NOTES: usize = 160;
 pub const QUEUE_CAPACITY: usize = 64;
-/// Maximum consecutive missing native PCM replies concealed before revoking
-/// the transport epoch with [`Fault::MissingOutput`].
+/// Maximum outstanding concealed native PCM replies. At the limit the
+/// worker must deliver the current reply or fail with [`Fault::MissingOutput`].
 ///
 /// Two pipeline quanta plus sixty concealed quanta (62) fit in the 64-slot
 /// bounded rings with two slots of headroom: ~174 ms at 44.1 kHz / 128 frames,
@@ -254,7 +254,6 @@ struct State {
     output_event_cursor: usize,
     output_parameter_cursor: usize,
     output_gap: bool,
-    consecutive_output_gaps: u8,
     next_output_reply: u64,
     parameter_capacity: usize,
 }
@@ -388,8 +387,7 @@ pub fn channel_from_completed_prefix(
 }
 
 /// The native instance wire carries PCM, parameter observations, and validated
-/// output MIDI events. Up to twelve consecutive deadline misses conceal their
-/// quanta while preserving ordered input, fixed 2Q alignment of later replies,
+/// output MIDI events. Concealment preserves ordered input, fixed 2Q alignment
 /// and release MIDI events from discarded stale replies. A late reply never
 /// acknowledges audio, editor gestures or manual parameters.
 pub fn native_pcm_channel_from_completed_prefix(
@@ -462,7 +460,6 @@ fn channel_with_policy(
                 output_event_cursor: 0,
                 output_parameter_cursor: 0,
                 output_gap: false,
-                consecutive_output_gaps: 0,
                 next_output_reply: completed_blocks,
                 parameter_capacity: MAX_PARAMETER_POINTS,
             },
