@@ -2,7 +2,7 @@
 #![allow(irrefutable_let_patterns)]
 
 #[cfg(target_os = "macos")]
-use super::window_buffers::{WindowBuffers, wait_until_scheduled};
+use super::window_tiles::{ChangedTile, WindowTiles, wait_until_scheduled};
 use super::{BladeAtlas, BladeContext};
 use crate::{
     ALL_DRAW_ORDERS, Background, Bounds, DevicePixels, DrawOrder, DrawStats, GpuSpecs,
@@ -374,7 +374,7 @@ pub struct BladeRenderer {
     picture: Option<RetainedPicture>,
     /// Used for opaque windows. The surface shows frames without it.
     #[cfg(target_os = "macos")]
-    window_buffers: Option<WindowBuffers>,
+    window_tiles: Option<WindowTiles>,
     rendering_parameters: RenderingParameters,
 }
 
@@ -454,7 +454,7 @@ impl BladeRenderer {
             latest_content: None,
             picture: None,
             #[cfg(target_os = "macos")]
-            window_buffers: None,
+            window_tiles: None,
             rendering_parameters,
         })
     }
@@ -524,7 +524,7 @@ impl BladeRenderer {
             self.wait_for_gpu();
             self.discard_picture();
             #[cfg(target_os = "macos")]
-            self.discard_window_buffers();
+            self.discard_window_tiles();
             self.surface_config.transparent = transparent;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
@@ -638,7 +638,7 @@ impl BladeRenderer {
         self.wait_for_gpu();
         self.discard_picture();
         #[cfg(target_os = "macos")]
-        self.discard_window_buffers();
+        self.discard_window_tiles();
         self.atlas.destroy();
         self.gpu.destroy_sampler(self.atlas_sampler);
         self.instance_belt.destroy(&self.gpu);
@@ -685,38 +685,33 @@ impl BladeRenderer {
         self.last_sync_point = Some(sync_point);
     }
 
-    /// Updates one of the window's own buffers and shows it. Only the areas that
-    /// changed since that buffer was last shown are drawn. Returns whether the
-    /// frame is shown.
+    /// Draws the areas that changed since the last frame and shows the window
+    /// tiles that contain them. Returns whether the frame is shown.
     #[cfg(target_os = "macos")]
     fn draw_changes(&mut self, scene: &Scene) -> bool {
         let gpu::SurfaceConfig {
             size, transparent, ..
         } = self.surface_config;
+        let format = self.surface.info().format;
         if transparent
             || size.width == 0
             || size.height == 0
-            || self.surface.info().format != gpu::TextureFormat::Bgra8Unorm
+            || format != gpu::TextureFormat::Bgra8Unorm
         {
             return false;
         }
         self.wait_for_gpu();
-        let buffers = self
-            .window_buffers
-            .get_or_insert_with(|| WindowBuffers::new(size));
-        if buffers.size() != size {
-            buffers.resize(&self.gpu, size);
-        }
-        let (index, view, before) = match buffers.acquire(&self.gpu) {
-            Ok(buffer) => buffer,
-            Err(error) => {
-                log::warn!("showing frames without window buffers: {error:#}");
-                self.discard_window_buffers();
-                return false;
+        let (mut window, outdated) = match self.window_tiles.take() {
+            Some(window) if window.size() == size => (window, None),
+            outdated => {
+                let picture =
+                    create_window_texture(&self.gpu, "window", format, size.width, size.height);
+                (WindowTiles::new(size, picture), outdated)
             }
         };
 
         self.command_encoder.start();
+        self.command_encoder.init_texture(window.picture.0);
         self.atlas.before_frame(&mut self.command_encoder, scene);
         let retained = self.update_picture(scene);
         let shown = retained.and_then(|(content, _)| {
@@ -725,13 +720,15 @@ impl BladeRenderer {
         });
         let changes = shown
             .as_ref()
-            .zip(before)
-            .and_then(|(after, before)| after.damage_since(&before));
-        self.stats.updated_pixels += match &changes {
-            Some(areas) => areas.iter().map(PixelArea::pixels).sum(),
-            None => self.stats.window_pixels,
-        };
-        self.encode_window(scene, retained, view, changes.as_deref());
+            .zip(window.shown.as_ref())
+            .and_then(|(after, before)| after.damage_since(before));
+        window.shown = shown;
+        self.encode_window(scene, retained, window.picture.1, changes.as_deref());
+        let changed = window.acquire(&self.gpu, changes.as_deref());
+        for tile in changed.iter().flatten() {
+            self.stats.updated_pixels += tile.area.pixels();
+            self.encode_tile(tile, window.picture.1);
+        }
 
         let sync_point = self.gpu.submit(&mut self.command_encoder);
         self.instance_belt.flush(&sync_point);
@@ -741,18 +738,77 @@ impl BladeRenderer {
         if !scheduled {
             self.wait_for_gpu();
         }
-        if let Some(mut buffers) = self.window_buffers.take() {
-            buffers.present(index, shown, self.layer());
-            self.window_buffers = Some(buffers);
+        let shown = match changed {
+            Ok(changed) => {
+                window.present(&changed, self.layer());
+                self.window_tiles = Some(window);
+                true
+            }
+            Err(error) => {
+                log::warn!("showing a frame without window tiles: {error:#}");
+                self.wait_for_gpu();
+                window.destroy(&self.gpu);
+                false
+            }
+        };
+        // The previous size stays on screen until something replaces it.
+        if let Some(outdated) = outdated {
+            outdated.destroy(&self.gpu);
         }
-        true
+        shown
     }
 
-    /// The GPU must have finished every frame that drew into the buffers.
+    /// Copies a tile of the window's picture into the tile's buffer.
     #[cfg(target_os = "macos")]
-    fn discard_window_buffers(&mut self) {
-        if let Some(buffers) = self.window_buffers.take() {
-            buffers.destroy(&self.gpu);
+    fn encode_tile(&mut self, tile: &ChangedTile, picture: gpu::TextureView) {
+        let gpu::Extent { width, height, .. } = self.surface_config.size;
+        let viewport_size = [width as f32, height as f32];
+        let sprite = PathSprite {
+            bounds: tile.area.bounds(),
+        };
+        let instance_buf = unsafe { self.instance_belt.alloc_typed(&[sprite], &self.gpu) };
+        let mut pass = self.command_encoder.render(
+            "window tile",
+            gpu::RenderTargetSet {
+                colors: &[gpu::RenderTarget {
+                    view: tile.view,
+                    init_op: gpu::InitOp::DontCare,
+                    finish_op: gpu::FinishOp::Store,
+                }],
+                depth_stencil: None,
+            },
+        );
+        let mut encoder = pass.with(&self.pipelines.picture);
+        // The shader takes texture positions from window positions, so draw in
+        // those and move the tile to the origin of its buffer.
+        encoder.set_viewport(&gpu::Viewport {
+            x: -tile.area.left,
+            y: -tile.area.top,
+            w: viewport_size[0],
+            h: viewport_size[1],
+            depth: 0.0..1.0,
+        });
+        encoder.bind(
+            0,
+            &ShaderPathsData {
+                globals: GlobalParams {
+                    viewport_size,
+                    premultiplied_alpha: 0,
+                    pad: 0,
+                },
+                t_sprite: picture,
+                s_sprite: self.atlas_sampler,
+                b_path_sprites: instance_buf,
+            },
+        );
+        encoder.draw(0, 4, 0, 1);
+    }
+
+    /// The GPU must have finished every frame that used the tiles.
+    #[cfg(target_os = "macos")]
+    fn discard_window_tiles(&mut self) {
+        if let Some(window) = self.window_tiles.take() {
+            window.destroy(&self.gpu);
         }
     }
 
@@ -1660,15 +1716,15 @@ impl RenderingParameters {
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 impl crate::TestAppContext {
     /// Draws a moving playhead, box, shadow and curve over unchanged content into
-    /// the buffers of a view that is in no window. Every frame must have the same
+    /// the tiles of a view that is in no window. Every frame must have the same
     /// pixels as a complete drawing, and small changes must stay small.
-    pub fn verify_window_buffer_updates() -> anyhow::Result<()> {
+    pub fn verify_window_tile_updates() -> anyhow::Result<()> {
         use crate::{ContentMask, Hsla, PathBuilder, PathStyle, Primitive, StrokeOptions};
         use crate::{hsla, point, px, size};
         use objc::{class, msg_send, rc::StrongPtr, sel, sel_impl};
 
-        const WIDTH: f32 = 1600.0;
-        const HEIGHT: f32 = 1000.0;
+        const WIDTH: f32 = 2000.0;
+        const HEIGHT: f32 = 1100.0;
         let area = |x: f32, y: f32, width: f32, height: f32| Bounds {
             origin: point(ScaledPixels(x), ScaledPixels(y)),
             size: size(ScaledPixels(width), ScaledPixels(height)),
@@ -1764,10 +1820,10 @@ impl crate::TestAppContext {
             partial.wait_for_gpu();
             updates.push(partial.stats.updated_pixels - before);
             let shown = partial
-                .window_buffers
+                .window_tiles
                 .as_ref()
-                .and_then(WindowBuffers::presented_pixels)
-                .ok_or_else(|| anyhow::anyhow!("frame {frame} was not shown from a buffer"))?;
+                .and_then(WindowTiles::presented_pixels)
+                .ok_or_else(|| anyhow::anyhow!("frame {frame} was not shown in tiles"))?;
             let (_view, mut complete) = renderer();
             let (_, _, expected) = complete
                 .render_to_rgba(&scene)
@@ -1790,10 +1846,10 @@ impl crate::TestAppContext {
         }
         partial.destroy();
         let window_pixels = (WIDTH * HEIGHT) as u64;
-        // The first frames fill the picture and each buffer.
-        let small = updates[8..]
+        // The first frames store the picture.
+        let small = updates[2..]
             .iter()
-            .all(|pixels| *pixels < window_pixels / 4);
+            .all(|pixels| *pixels < window_pixels / 2);
         anyhow::ensure!(small, "small changes redrew the window: {updates:?}");
         Ok(())
     }
