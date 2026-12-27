@@ -284,7 +284,7 @@ when a split or overlap cuts through a fade, the remaining part keeps its shape.
 
 turn on **follow playhead** beside the meter in the arrangement ruler to scroll with playback at the current zoom. the playhead moves to the center, then the tracks scroll beneath it. turn it off to keep the view where it is.
 
-- `z` fits the selection. press it again to go back.
+- `z` fits the selection. when you select time in an automation lane, `z` fits just that range, even if it contains no points. press `z` again to go back.
 - `command+=` and `command+-` zoom. `command+0` shows the whole song.
 - hold `shift+z` for a temporary close-up at the pointer.
 - `option+left` and `option+right` scroll.
