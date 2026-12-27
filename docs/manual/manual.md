@@ -544,6 +544,7 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 - switch between **crest** and **shaded** to highlight peaks or see the shape between them.
 - select tracks to see their measured activity in **b**. the surface height still shows the whole mix. where tracks overlap, the strongest one supplies the color. hover a name to trace just that track. a group and its members can carry the same sound, so their highlights can overlap.
 - drag a highlighted area or its track name up or down to change gain. selected tracks move together as they do in the mixer. release to finish one edit or press `escape` to cancel. drag outside the highlights to rotate. `shift`-drag always moves the camera. **freeze** holds the picture and disables gain dragging.
+- turn **highlights** off to hide track colors and names and disable gain dragging in **b**. turn it back on to see the measured activity again, even while frozen. hex remembers your choice.
 - **match rms** lines up the display levels after each side has at least one second of signal. **trim a** adjusts the reference display. neither changes the audio.
 - choose **pop out** to keep terrain beside the spectrum and **dock** to bring it back. click **spectrum** to leave terrain.
 

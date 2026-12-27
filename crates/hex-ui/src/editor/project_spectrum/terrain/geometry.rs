@@ -164,6 +164,9 @@ impl Surface {
     }
 
     pub fn track_at(&self, x: f32, y: f32, count: usize) -> Option<u64> {
+        if self.colors.is_empty() {
+            return None;
+        }
         let t = (x.clamp(0., 1.) * (count - 1) as f32).round() as usize;
         let idx = (self.columns.len() + t).checked_sub(count)?;
         let (id, _) = self
