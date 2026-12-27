@@ -170,7 +170,8 @@ fn pack_metronome(settings: MetronomeSettings) -> u16 {
         MetronomeSound::KickHat => 2,
         MetronomeSound::Custom => 3,
     };
-    u16::from_le_bytes([settings.volume_percent(), sound])
+    // Keep sound and gain in one atomic update. Two low bits select the voice.
+    (settings.volume_percent() << 2) | sound
 }
 
 impl Status {
@@ -183,8 +184,9 @@ impl Status {
     }
 
     pub fn metronome_settings(&self) -> MetronomeSettings {
-        let [volume, sound] = self.metronome_settings.load(Relaxed).to_le_bytes();
-        let sound = match sound {
+        let settings = self.metronome_settings.load(Relaxed);
+        let volume = settings >> 2;
+        let sound = match settings & 3 {
             1 => MetronomeSound::Click,
             2 => MetronomeSound::KickHat,
             3 => MetronomeSound::Custom,
@@ -819,6 +821,24 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metronome_level_round_trips_above_two_hundred_percent() {
+        let status = Status::default();
+        for sound in [
+            MetronomeSound::Wood,
+            MetronomeSound::Click,
+            MetronomeSound::KickHat,
+            MetronomeSound::Custom,
+        ] {
+            for level in [0, 100, 200, 201, 255, 256, 399, 400, 401, u16::MAX] {
+                status.set_metronome_settings(MetronomeSettings::new(sound, level));
+                let restored = status.metronome_settings();
+                assert_eq!(restored.sound, sound);
+                assert_eq!(restored.volume_percent(), level.min(400));
+            }
+        }
+    }
 
     #[test]
     fn status_publishes_rejected_revision_atomically() {

@@ -18,6 +18,7 @@ pub struct Callback {
     pub(in crate::prepared) capture: CaptureAndPreview,
     pub(in crate::prepared) transport: TransportAndDiagnostics,
     pub(in crate::prepared) scene_metronome: scene_metronome::Callback,
+    pub(super) monitor_ceiling: super::monitor_ceiling::MonitorCeiling,
     pub(in crate::prepared) audition_stop: transport_fade::AuditionStop,
     #[cfg(test)]
     pub(in crate::prepared) test_hooks: CallbackTestHooks,
@@ -197,6 +198,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             taps: live_taps,
             return_tap,
             scene_metronome: callback_scene,
+            monitor_ceiling: super::monitor_ceiling::MonitorCeiling::new(rate),
             audition_stop: transport_fade::AuditionStop::default(),
             custody: PublicationCustody::new(incoming, returning, candidate_root),
             plugins: NativePluginBank::new(
@@ -333,6 +335,8 @@ impl Callback {
         };
         let (control, callback, worker) = hex_plugin_host::transport::channel(binding, quantum)
             .map_err(|_| Invalid("invalid output transport configuration"))?;
+        self.monitor_ceiling
+            .prepare_delay(callback.latency_frames());
         self.plugins.set_output_transport(Some(Box::new(callback)));
         Ok((control, worker))
     }
@@ -392,9 +396,14 @@ impl Callback {
         input[..frames.len()].copy_from_slice(frames);
         // This finite stereo-output profile has no MIDI destination. Refuse
         // output events rather than silently claiming they reached a device.
-        transport
+        let staged = transport
             .stage(&input[..frames.len()], &[], frames)
-            .is_ok_and(|events| events.as_slice().is_empty())
+            .is_ok_and(|events| events.as_slice().is_empty());
+        if staged {
+            // The output processor replaces the mix prepared by render().
+            self.monitor_ceiling.process(frames);
+        }
+        staged
     }
 
     pub(crate) fn finish_output_transport(&mut self, accepted: bool) -> OutputTransportDelivery {

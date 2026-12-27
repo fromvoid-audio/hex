@@ -52,7 +52,7 @@ impl EditorView {
             if event.phase != NumericEventPhase::Begin {
                 let sound = view.audio_pub.metronome_settings.sound;
                 view.audio_pub.metronome_settings =
-                    MetronomeSettings::new(sound, event.value as u8);
+                    MetronomeSettings::new(sound, event.value as u16);
                 view.sync_metronome_settings();
             }
         })

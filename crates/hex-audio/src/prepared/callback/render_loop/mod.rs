@@ -124,6 +124,19 @@ impl Callback {
             } else {
                 self.scene_metronome.reset_gain();
             }
+            let monitoring = self
+                .custody
+                .active()
+                .and_then(ActivePublication::current)
+                .is_some_and(|active| {
+                    (active.playback.playing() || matches!(block, Some((_, _, true))))
+                        && active.playback.metronome_enabled()
+                });
+            self.monitor_ceiling.set_enabled(monitoring);
+            // A bridged output is limited after its final processor instead.
+            if self.output_transport_quantum().is_none() {
+                self.monitor_ceiling.process(output);
+            }
             self.flush_session_route_transitions();
         }
         self.publish_audible_position();

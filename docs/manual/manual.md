@@ -215,7 +215,7 @@ move the bar during playback to restart at its new start when you release it. if
 
 right-click the play button for **note chase**, which plays notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
 
-click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose **wood**, **click** or **kick + hat**. 100% is the original level. **kick + hat** plays a kick on each beat and a hat halfway between beats. the metronome stays out of exports.
+click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose **wood**, **click** or **kick + hat**. volume ranges from 0% to 400%. 100% is the original level. during metronome playback, hex limits the combined listening mix to −1 dbfs. the ceiling does not affect exports. **kick + hat** plays a kick on each beat and a hat halfway between beats. the metronome stays out of exports.
 
 to use your own rhythm, right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding anything to the project.
 

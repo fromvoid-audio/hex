@@ -1261,6 +1261,23 @@ fn scene_metronome_follows_the_audible_loop_and_retires_off_callback() {
     });
     assert_eq!((stats.count_total, stats.count_current), (0, 0));
     assert_eq!(output[0], [0.03, -0.03]);
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::new(MetronomeSound::Custom, 400));
+    let stats = allocation_counter::measure(|| {
+        callback.begin_block();
+        callback.render(&mut output).unwrap();
+    });
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.count_current,
+            stats.bytes_total,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(output[3998], [0.24, -0.24]);
     control.reclaim();
     control.stop();
     callback.begin_block();
@@ -1278,4 +1295,125 @@ fn scene_metronome_follows_the_audible_loop_and_retires_off_callback() {
     control.request_shutdown();
     callback.begin_block();
     control.reclaim();
+}
+
+#[test]
+fn metronome_limits_the_combined_monitor_mix_without_touching_ordinary_playback() {
+    use hex_engine::playback::{MetronomeLoop, MetronomeSettings, MetronomeSound};
+    use hex_project::{BeatTime, ClipCommand, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(8_000).unwrap(), 4).unwrap();
+    let Created::Imported { asset, .. } = editor
+        .execute(
+            ClipCommand::ImportPreparedAudioTrack {
+                name: "monitor".into(),
+                path: "monitor.wav".into(),
+                source_sample_rate: 8_000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("expected track")
+    };
+    let mut samples = vec![[0.5, -0.5]; 1024];
+    samples[12] = [0.25, -1.25];
+    let revision = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            editor.project(),
+            &std::collections::BTreeMap::from([(
+                asset,
+                hex_engine::Audio::new(8_000, samples.clone()).unwrap(),
+            )]),
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let render = |sound, enabled, size| {
+        let (mut control, mut callback) = channel(8_000).unwrap();
+        control
+            .publish(Playback::from_prepared(Arc::clone(&revision)))
+            .unwrap();
+        callback.begin_block();
+        if sound == MetronomeSound::Custom {
+            let mut pcm = vec![[0.; 2]; 4000];
+            pcm[0] = [0.125, -0.0625];
+            control
+                .scene_metronome
+                .install(
+                    MetronomeLoop::new(
+                        hex_engine::Audio::new(8000, pcm).unwrap(),
+                        editor.project().tempo_map(),
+                        BeatTime::ZERO,
+                        BeatTime::ONE,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        control
+            .status
+            .set_metronome_settings(MetronomeSettings::new(sound, 400));
+        control
+            .action_with_ticket(PlaybackAction::SetMetronome(enabled))
+            .unwrap();
+        control.command(PlaybackCommand::Play).unwrap();
+        let mut output = vec![[0.; 2]; 1024];
+        let mut delivered = vec![[0_f32; 2]; 1024];
+        let stats = allocation_counter::measure(|| {
+            for (index, (block, target)) in output
+                .chunks_mut(size)
+                .zip(delivered.chunks_mut(size))
+                .enumerate()
+            {
+                callback.begin_block();
+                let result = callback.render(block);
+                assert!(crate::device::finish_host_chunk(
+                    &mut callback,
+                    target.as_flattened_mut(),
+                    block,
+                    2,
+                    &result,
+                    (index * size) as u64,
+                    std::time::Instant::now()
+                ));
+            }
+        });
+        assert_eq!(
+            (
+                stats.count_total,
+                stats.count_current,
+                stats.bytes_total,
+                stats.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(output, delivered);
+        control.request_shutdown();
+        callback.begin_block();
+        control.reclaim();
+        delivered
+    };
+    use MetronomeSound::{Click, Custom, KickHat, Wood};
+    let ceiling = 10_f32.powf(-1. / 20.);
+    assert_eq!(render(Wood, false, 127), samples);
+    for sound in [Wood, Click, KickHat, Custom] {
+        let frames = render(sound, true, 127);
+        assert!(
+            frames.iter().flatten().all(|v| v.abs() <= ceiling),
+            "{sound:?} {:?}",
+            frames[0]
+        );
+        assert!((frames[0][0] - ceiling).abs() < 2e-6);
+        assert_eq!(frames, render(sound, true, 31));
+        assert_eq!(frames[1023], samples[1023]);
+        if sound == Custom {
+            assert!((frames[0][1] + 0.75 * ceiling).abs() < 2e-6);
+            assert!(frames[1][0] < 0.5 && frames[1][0] > 0.);
+            assert!((frames[12][1] + ceiling).abs() < 2e-6);
+        }
+    }
 }

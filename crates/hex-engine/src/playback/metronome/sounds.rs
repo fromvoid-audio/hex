@@ -16,20 +16,20 @@ pub enum MetronomeSound {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetronomeSettings {
     pub sound: MetronomeSound,
-    volume_percent: u8,
+    volume_percent: u16,
 }
 
 impl MetronomeSettings {
-    pub const MAX_VOLUME: u8 = 200;
+    pub const MAX_VOLUME: u16 = 400;
 
-    pub fn new(sound: MetronomeSound, volume_percent: u8) -> Self {
+    pub fn new(sound: MetronomeSound, volume_percent: u16) -> Self {
         Self {
             sound,
             volume_percent: volume_percent.min(Self::MAX_VOLUME),
         }
     }
 
-    pub fn volume_percent(self) -> u8 {
+    pub fn volume_percent(self) -> u16 {
         self.volume_percent
     }
 
