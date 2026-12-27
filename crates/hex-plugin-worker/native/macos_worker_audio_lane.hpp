@@ -224,12 +224,22 @@ struct AudioLane {
                     state.page_stage.load(std::memory_order_acquire) == PageFailed)) {
                 state.phase.store(1, std::memory_order_release); // receiving a complete frame
                 state.worker_in_poll.store(true, std::memory_order_release);
-                deadline.before_read(state.channel, state.wake_pipe.fds[0]);
                 bool audio_ready = false;
                 while (!audio_ready && !state.done.load(std::memory_order_acquire)) {
                     pollfd inputs[2] = {{state.channel, POLLIN, 0}, {state.wake_pipe.fds[0], POLLIN, 0}};
-                    const int ready = ::poll(inputs, 2, -1);
-                    if (ready < 0 && errno == EINTR) continue;
+                    // Control wakes and interruptions must keep the original
+                    // audio expiry. Only a PCM reply extends the live window.
+                    const int timeout = deadline.poll_timeout_ms();
+                    const int ready = ::poll(inputs, 2, timeout);
+                    if (ready < 0) {
+                        if (errno == EINTR) continue;
+                        state.worker_failure.store(ProtocolFailure);
+                        break;
+                    }
+                    if (ready == 0) {
+                        deadline.leave();
+                        continue;
+                    }
                     if (inputs[1].revents & POLLIN) {
                         state.wake_pipe.drain();
                         edits.drain_edit_boundaries();
@@ -238,14 +248,17 @@ struct AudioLane {
                         if (state.boundary_waiter.load(std::memory_order_seq_cst))
                             state.boundary_done_pipe.signal();
                         if (state.done.load(std::memory_order_acquire)) break;
-                        if (!(inputs[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+                        if (!(inputs[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+                            if (timeout == 0) deadline.leave();
+                            continue;
+                        }
                     }
                     audio_ready = true;
                 }
                 state.worker_in_poll.store(false, std::memory_order_seq_cst);
                 if (state.boundary_waiter.load(std::memory_order_seq_cst))
                     state.boundary_done_pipe.signal();
-                if (state.done.load(std::memory_order_acquire)) break;
+                if (!audio_ready || state.done.load(std::memory_order_acquire)) break;
                 const auto* active_shm = state.shm_ring.active() ? &state.shm_ring : nullptr;
                 const auto received = packet.read(state.channel, state.config, state.blocks, state.frames, true, nullptr, active_shm);
                 if (received == 2 || received == 3) { deadline.end_stream(); deadline.leave(); }

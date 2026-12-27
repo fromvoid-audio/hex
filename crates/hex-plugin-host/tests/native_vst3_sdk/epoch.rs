@@ -34,7 +34,9 @@ fn excess_live_children_keep_processing_and_reaped_child_returns_scheduling_slot
     // exceed macOS's default RLIMIT_NOFILE = 256), then verify real live child
     // admission up to the exact cap, overflow fallback, and slot return on reap.
     let _reserved = (0..cap - 2)
-        .map(|_| crate::native::deadline::Permit::reserve_for_test().expect("test permit within cap"))
+        .map(|_| {
+            crate::native::deadline::Permit::reserve_for_test().expect("test permit within cap")
+        })
         .collect::<Vec<_>>();
     let mut admitted = (1..=2_u64).map(launch).collect::<Vec<_>>();
     assert!(
@@ -109,9 +111,10 @@ fn live_deadline_preserves_pcm_across_idle_and_same_child_quiescence() {
             assert_eq!(output, [input[0] * gain, input[1] * gain]);
         }
         if sequence == 0 {
-            // More than two 256-frame periods at the admitted rate. The
-            // next request goes through the idle reader on the same child.
-            std::thread::sleep(Duration::from_millis(24));
+            // Cross the helper's full live window, including the two pipeline
+            // blocks and the concealment allowance, before resuming on this child.
+            let window = period * (2 + u32::from(crate::transport::MAX_CONCEALED_OUTPUT_GAPS));
+            std::thread::sleep(window.max(Duration::from_millis(80)) + period);
         }
     }
     let stopped = instance.quiesce_retained_on_control().unwrap();
@@ -149,6 +152,7 @@ fn live_deadline_admits_all_low_latency_rates_and_quanta_through_control_polls()
     let case = Case::new();
     for (sample_rate, quantum) in [
         (44_100.0, 64_u16),
+        (44_100.0, 128),
         (44_100.0, 256),
         (48_000.0, 64),
         (48_000.0, 128),
@@ -181,7 +185,9 @@ fn live_deadline_admits_all_low_latency_rates_and_quanta_through_control_polls()
         // Periodic control poll (editor visibility) interleaved mid-stream must
         // keep the plugin live without demoting/revoking its epoch.
         instance
-            .begin_controller_request_on_worker(crate::protocol::ControllerRequest::EditorVisibility)
+            .begin_controller_request_on_worker(
+                crate::protocol::ControllerRequest::EditorVisibility,
+            )
             .unwrap();
         let until = std::time::Instant::now() + Duration::from_secs(2);
         loop {
@@ -201,7 +207,10 @@ fn live_deadline_admits_all_low_latency_rates_and_quanta_through_control_polls()
         let retired = instance.stop_and_reap_on_control().unwrap();
         assert!(retired.status.success());
         let terminal = retired.terminal.unwrap();
-        assert_eq!((terminal.blocks, terminal.frames), (2, u64::from(quantum) * 2));
+        assert_eq!(
+            (terminal.blocks, terminal.frames),
+            (2, u64::from(quantum) * 2)
+        );
     }
 }
 

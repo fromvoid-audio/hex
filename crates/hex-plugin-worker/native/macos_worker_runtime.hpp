@@ -83,24 +83,13 @@ public:
 
     void end_stream() { live_until_ = {}; }
 
-    void before_read(int channel, int wake_fd = -1) {
-        if (idle_.count() == 0) return;
-        auto now = std::chrono::steady_clock::now();
-        if (live_until_ <= now) { leave(); return; }
-        enter();
-        if (!active_) return;
-        while (true) {
-            now = std::chrono::steady_clock::now();
-            if (live_until_ <= now) { leave(); return; }
-            const auto wait = std::chrono::ceil<std::chrono::milliseconds>(live_until_ - now);
-            pollfd inputs[2] = {{channel, POLLIN, 0}, {wake_fd, POLLIN, 0}};
-            const nfds_t count = wake_fd >= 0 ? 2 : 1;
-            const int ready = ::poll(inputs, count, static_cast<int>(wait.count()));
-            if (ready > 0 && ((inputs[0].revents & POLLIN) || (wake_fd >= 0 && (inputs[1].revents & POLLIN)))) return;
-            if (ready < 0 && errno == EINTR) continue;
-            leave();
-            return;
-        }
+    // Let the lane's single poll check for queued audio at the current
+    // priority even if a scheduling stall outlasted the live window.
+    int poll_timeout_ms() const {
+        if (!active_) return -1;
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= live_until_) return 0;
+        return static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(live_until_ - now).count());
     }
 
     void leave() {
