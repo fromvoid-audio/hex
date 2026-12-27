@@ -1585,5 +1585,5 @@ fn replacing_a_terrain_image_preserves_in_flight_textures() {
 #[cfg(target_os = "macos")]
 #[test]
 fn small_live_updates_leave_the_rest_of_the_window_alone() {
-    TestAppContext::verify_window_buffer_updates().expect("offscreen window buffers");
+    TestAppContext::verify_window_tile_updates().expect("offscreen window tiles");
 }

@@ -1006,6 +1006,9 @@ impl BladeRenderer {
         target_view: gpu::TextureView,
         changes: Option<&[PixelArea]>,
     ) {
+        if changes.is_some_and(<[_]>::is_empty) {
+            return;
+        }
         let (orders, background) = match (retained, changes) {
             (None, _) => (ALL_DRAW_ORDERS, Backdrop::Transparent),
             (Some((content, picture)), None) => {
@@ -1818,6 +1821,16 @@ impl crate::TestAppContext {
             let before = partial.stats.updated_pixels;
             partial.draw(&scene);
             partial.wait_for_gpu();
+            // Showing the same frame again changes nothing.
+            let updated = partial.stats.updated_pixels;
+            if frame >= 2 {
+                partial.draw(&scene);
+                partial.wait_for_gpu();
+            }
+            anyhow::ensure!(
+                partial.stats.updated_pixels == updated,
+                "frame {frame} was drawn twice"
+            );
             updates.push(partial.stats.updated_pixels - before);
             let shown = partial
                 .window_tiles
