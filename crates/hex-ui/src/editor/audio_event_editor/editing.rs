@@ -260,10 +260,36 @@ impl EditorView {
         {
             return;
         }
-        let Some((start, end)) = self.event_range().filter(|(start, end)| start < end) else {
+        let Some(windows) = self.event_windows() else {
             return;
         };
-        self.event_commit(AudioEventEdit::GroupRange { start, end });
+        let (Some(&(start, _)), Some(&(_, end))) = (windows.first(), windows.last()) else {
+            return;
+        };
+        if windows.len() > 1 {
+            let Some(clip) = self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.clip(self.detail_clip_id()?))
+            else {
+                return;
+            };
+            let Ok(source) = clip.editable_audio_events_view() else {
+                return;
+            };
+            if source.events.iter().any(|e| {
+                e.start < end && e.end > start && !self.audio_detail.event.contains_event(e.id)
+            }) {
+                self.error = Some(
+                    "the group would cover unselected audio · select the full range to include it"
+                        .into(),
+                );
+                return;
+            }
+        }
+        if start < end {
+            self.event_commit(AudioEventEdit::GroupRange { start, end });
+        }
     }
 
     pub(super) fn event_delete(&mut self) {

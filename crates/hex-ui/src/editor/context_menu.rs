@@ -64,6 +64,7 @@ pub(super) struct ClipAliasAction {
 
 #[derive(Clone)]
 pub(super) enum EditorContextAction {
+    AudioEvent(super::audio_event_editor::EventAction),
     TakeLane {
         track: TrackId,
         generation: u64,

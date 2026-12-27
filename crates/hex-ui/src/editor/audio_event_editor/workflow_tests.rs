@@ -5665,3 +5665,169 @@ fn separated_event_levels_move_together_and_fades_skip_authored_edges(cx: &mut T
         *faded
     );
 }
+
+#[gpui::test]
+fn event_menu_groups_selected_headers_across_silence_and_preserves_a_time_edit(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Delete {
+            start: 24_000,
+            end: 48_000,
+        },
+    );
+    focus_events(&mut visual);
+    editor.update(&mut visual, |view, _| {
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        view.audio_detail
+            .event
+            .select_events(events.events.iter().map(|event| event.id));
+    });
+    let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let at = point(body.left() + body.size.width * 0.125, body.top() + px(42.0));
+    let menu_action = |visual: &mut VisualTestContext, label: &str| {
+        visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        let index = editor.read_with(visual, |v, _| {
+            let items = &v.interaction.context_menu.as_ref().unwrap().items;
+            items
+                .iter()
+                .position(|item| item.label == label)
+                .expect("event command")
+        });
+        visual.simulate_keystrokes(&format!("{}enter", "down ".repeat(index)));
+        pump(&editor, visual);
+    };
+    menu_action(&mut visual, "group");
+    editor.read_with(&visual, |view, _| {
+        let parent = view.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let events = parent.audio_events();
+        assert_eq!(events.events.len(), 1, "{:?}", view.error);
+        let grouped = &events.events[0];
+        assert_eq!(
+            (parent.duration(), grouped.start, grouped.end),
+            (96_000, 0, 96_000)
+        );
+        assert_eq!(view.audio_detail.event.selected, Some(grouped.id));
+        let inner = events
+            .retained_source(grouped.source)
+            .unwrap()
+            .clip
+            .audio_events();
+        assert_eq!(
+            inner
+                .events
+                .iter()
+                .map(|e| (e.start, e.end))
+                .collect::<Vec<_>>(),
+            [(0, 24_000), (48_000, 96_000)]
+        );
+    });
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.range = Some((6_000, 18_000))
+    });
+    menu_action(&mut visual, "toggle active");
+    editor.read_with(&visual, |v, _| {
+        let events = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        assert_eq!(
+            events
+                .events
+                .iter()
+                .map(|e| (e.start, e.end, e.active))
+                .collect::<Vec<_>>(),
+            [(0, 6000, true), (6000, 18000, false), (18000, 96000, true)],
+            "{:?}",
+            v.error
+        );
+    });
+}
+
+#[gpui::test]
+fn grouping_headers_leaves_intervening_unselected_events_alone(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [24_000, 48_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.select_events([1, 3])
+    });
+    visual.simulate_keystrokes("g");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.edit_pending());
+        assert!(v.audio_detail.event.pending.is_none());
+        let events = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        assert_eq!(events.events.len(), 3);
+        assert!(v.error.as_ref().is_some_and(|e| e.contains("unselected")));
+    });
+}
+
+#[gpui::test]
+fn event_menu_cannot_delete_a_later_selection(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 24000 },
+    );
+    focus_events(&mut visual);
+    visual.update(|window, cx| {
+        editor.update(cx, |v, cx| {
+            v.audio_detail.event.select_only(Some(1));
+            let (_, action) = v
+                .event_menu_actions()
+                .into_iter()
+                .find(|(label, _)| *label == "delete")
+                .unwrap();
+            assert!(action.current(v));
+            v.advance_audio_event_selection_intent();
+            v.audio_detail.event.select_only(Some(2));
+            assert!(!action.current(v));
+            action.run(v, window, cx);
+            assert!(v.audio_detail.event.pending.is_none());
+            assert!(!v.edit_pending());
+        });
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .audio_events()
+                .events
+                .len(),
+            2
+        )
+    });
+}
