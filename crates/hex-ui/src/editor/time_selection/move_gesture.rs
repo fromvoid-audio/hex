@@ -772,6 +772,7 @@ impl EditorView {
                 (first_track, last_track, start_frame, end_frame)
             }
         };
+        let source = self.duplicate_selection_snapshot();
         self.interaction.time_selection = Some(TimeSelection {
             anchor_track: Some(first_track),
             end_track: Some(last_track),
@@ -787,6 +788,9 @@ impl EditorView {
             self.selected_track = Some(last_track);
         }
         self.selected_clip = None;
+        if pending.keyboard.is_some() {
+            self.remember_time_duplicate(event, source);
+        }
         repeats
     }
 

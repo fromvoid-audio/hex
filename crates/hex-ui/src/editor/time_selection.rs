@@ -3,12 +3,14 @@
 mod clipboard;
 mod convert;
 mod duplicate;
+mod duplicate_history;
 mod gestures;
 mod hit_test;
 mod move_gesture;
 mod overlay;
 
 use super::{EditorView, pending_edit::Receipt};
+pub(super) use duplicate_history::TimeDuplicate;
 use hex_project::{ClipId, TrackId};
 use hex_widgets::RangeSelectionZones;
 use std::time::Instant;
