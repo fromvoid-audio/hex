@@ -66,7 +66,12 @@ fn narrow_event_hides_its_label_until_zoomed_in(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn right_click_normalize_targets_only_the_clicked_event(cx: &mut TestAppContext) {
-    let (_files, mut visual, editor, clip) = open(cx);
+    let (files, mut visual, editor, clip) = open(cx);
+    std::fs::write(files.root().join(".hex-project"), []).unwrap();
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::SaveNew(files.root().join("normalize.hex"))))
+    });
+    pump(&editor, &mut visual);
     edit(
         &mut visual,
         &editor,
@@ -88,7 +93,19 @@ fn right_click_normalize_targets_only_the_clicked_event(cx: &mut TestAppContext)
     editor.read_with(&visual, |v, _| {
         let target = v.state.as_ref().unwrap().project.clip(clip).unwrap();
         let events = target.audio_events();
-        assert_eq!(events.events[0].gain.millidb(), 12041, "{:?}", v.error);
+        let asset = |index: usize| {
+            events
+                .retained_source(events.events[index].source)
+                .unwrap()
+                .clip
+                .asset()
+        };
+        assert_ne!(asset(0), target.asset());
+        assert_eq!(asset(1), target.asset());
+        assert_eq!(events.events[0].gain.millidb(), 0, "{:?}", v.error);
+        let file = v.state.as_ref().unwrap().project.asset(asset(0)).unwrap();
+        assert_eq!(file.playback_frames(), 24000);
+        assert!(file.path().is_file());
         assert_eq!(events.events[1].gain.millidb(), 0);
         assert_eq!(target.gain().millidb(), 0);
     });

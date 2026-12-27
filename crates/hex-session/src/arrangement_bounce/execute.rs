@@ -53,7 +53,7 @@ fn bounce_paths(
         .collect()
 }
 
-fn cleanup_failed_bounce(published: Vec<PathBuf>) {
+pub(super) fn cleanup_failed_bounce(published: Vec<PathBuf>) {
     // All workers have joined. Only delete destinations the exporter
     // successfully created. Leave any exporter-owned recovery file alone.
     for path in published {
