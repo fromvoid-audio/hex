@@ -20,7 +20,7 @@ use crate::{Invalid, Project};
 
 impl Project {
     pub(crate) fn apply(&mut self, command: Command) -> Result<Created, Invalid> {
-        match command {
+        let created = match command {
             Command::Track(cmd) => self.apply_track_command(*cmd),
             Command::Clip(cmd) => self.apply_clip_command(*cmd),
             Command::Midi(cmd) => self.apply_midi_command(*cmd),
@@ -28,7 +28,9 @@ impl Project {
             Command::Section(cmd) => self.apply_section_command(*cmd),
             Command::Routing(cmd) => self.apply_routing_command(*cmd),
             Command::Automation(cmd) => self.apply_automation_command(*cmd),
-        }
+        }?;
+        self.retain_groove_links();
+        Ok(created)
     }
 
     fn apply_section_command(&mut self, command: SectionCommand) -> Result<Created, Invalid> {

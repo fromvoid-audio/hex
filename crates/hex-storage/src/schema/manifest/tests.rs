@@ -5215,3 +5215,65 @@ fn groove_pool_upgrades_only_a_saved_copy_and_newer_edits_do_not_change_it() {
     assert_eq!(crate::load(&saved).unwrap(), recalled);
     assert_eq!(std::fs::read(old).unwrap(), historical);
 }
+
+#[test]
+fn groove_links_save_reopen_and_validate_every_reference() {
+    use hex_project::{ClipCommand, Groove, GrooveEdit, TrackCommand};
+    let mut e = Editor::new(Project::new(48000).unwrap(), 6).unwrap();
+    let Created::Imported { clip, .. } = e
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "events".into(),
+                path: "unavailable.wav".into(),
+                sample_rate: 48000,
+                frames: 24000,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let g = Groove {
+        name: "late".into(),
+        cycle: BeatTime::ONE,
+        hits: vec![(BeatTime::from_raw(320000), 97)].into(),
+        settings: Default::default(),
+    };
+    e.execute(TrackCommand::EditGroove(GrooveEdit::Add(g.clone())).into())
+        .unwrap();
+    let older = encode(e.project()).unwrap();
+    assert!(!crate::decode(&older).unwrap().has_groove_links());
+    e.execute(
+        TrackCommand::EditGroove(GrooveEdit::Assign {
+            groove: Some(g.clone()),
+            clips: vec![clip],
+        })
+        .into(),
+    )
+    .unwrap();
+    let bytes = encode(e.project()).unwrap();
+    let restored = crate::decode(&bytes).unwrap();
+    assert_eq!(&restored, e.project());
+    assert_eq!(restored.groove_for_clip(clip), Some(&g));
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["version"], 190);
+    let id = clip.value();
+    let mut invalid = json.clone();
+    for pairs in [
+        serde_json::json!([]),
+        serde_json::json!([[id, 0], [id, 0]]),
+        serde_json::json!([[id, 1]]),
+        serde_json::json!([[999999, 0]]),
+    ] {
+        invalid["project"]["groove_links"] = pairs;
+        assert!(crate::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+    let mut old = json;
+    old["version"] = 189.into();
+    old["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "groove_links");
+    assert!(crate::decode(&serde_json::to_vec(&old).unwrap()).is_err());
+}

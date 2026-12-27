@@ -1,5 +1,6 @@
 //! Captured beat offsets and accents are independent of their source clip.
 //! Pool order is user-visible. Snapshots and Undo share the immutable hit lists.
+mod links;
 mod perform;
 use crate::{BeatTime, Invalid, Project};
 use std::sync::Arc;
@@ -76,7 +77,10 @@ impl Groove {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GroovePool(Arc<[Groove]>);
+pub struct GroovePool {
+    entries: Arc<[Groove]>,
+    links: Arc<std::collections::BTreeMap<crate::ClipId, usize>>,
+}
 
 impl GroovePool {
     pub fn new(entries: Vec<Groove>) -> Result<Self, Invalid> {
@@ -89,11 +93,14 @@ impl GroovePool {
                 return Err(Invalid("choose a unique groove name"));
             }
         }
-        Ok(Self(entries.into()))
+        Ok(Self {
+            entries: entries.into(),
+            ..Default::default()
+        })
     }
 
     pub fn entries(&self) -> &[Groove] {
-        &self.0
+        &self.entries
     }
 }
 
@@ -102,6 +109,11 @@ impl GroovePool {
 #[derive(Clone, Debug)]
 pub enum GrooveEdit {
     Add(Groove),
+    Assign {
+        groove: Option<Groove>,
+        clips: Vec<crate::ClipId>,
+    },
+    Commit(Vec<crate::ClipId>),
     /// Apply one stored performance to distinct independent arrangement clips.
     Apply {
         original: Groove,
@@ -121,6 +133,7 @@ impl Project {
     }
 
     pub(crate) fn edit_groove(&mut self, edit: GrooveEdit) -> Result<(), Invalid> {
+        let mut removed = None;
         let mut entries = self.grooves().to_vec();
         let find = |original: &Groove| {
             self.grooves()
@@ -129,9 +142,21 @@ impl Project {
                 .ok_or(Invalid("groove changed · select it again"))
         };
         match edit {
+            GrooveEdit::Assign { groove, clips } => {
+                let index = groove.as_ref().map(find).transpose()?;
+                return self.set_groove(clips, index);
+            }
+            GrooveEdit::Commit(clips) => return self.commit_grooves(&clips),
             GrooveEdit::Add(entry) => entries.push(entry),
             GrooveEdit::Apply { original, clips } => {
                 find(&original)?;
+                self.check_groove_selection(&clips)?;
+                if clips
+                    .iter()
+                    .any(|id| self.groove_for_clip(*id).is_some() || self.clip_alias(*id).is_some())
+                {
+                    return Err(Invalid("use an independent clip without a groove link"));
+                }
                 return self.perform_groove(&original, &clips);
             }
             GrooveEdit::Update {
@@ -144,10 +169,23 @@ impl Project {
                 entry.settings = settings;
             }
             GrooveEdit::Remove(original) => {
-                entries.remove(find(&original)?);
+                let index = find(&original)?;
+                entries.remove(index);
+                removed = Some(index);
             }
         }
-        self.groove_pool = GroovePool::new(entries)?;
+        self.groove_pool.entries = GroovePool::new(entries)?.entries;
+        if let Some(removed) = removed {
+            Arc::make_mut(&mut self.groove_pool.links).retain(|_, i| {
+                if *i == removed {
+                    return false;
+                }
+                if *i > removed {
+                    *i -= 1;
+                }
+                true
+            });
+        }
         Ok(())
     }
 }

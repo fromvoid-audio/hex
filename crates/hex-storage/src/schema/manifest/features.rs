@@ -530,6 +530,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "groove_links",
+        crate::GROOVE_LINKS_SCHEMA_VERSION,
+        "older schema cannot save clip groove links",
+        |project| project.has_groove_links(),
+        ManifestGate::Dto {
+            refusal: "schemas before 190 cannot carry clip groove links",
+            present: |body| !body.groove_links.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
         "groove_pool",
         crate::GROOVE_POOL_SCHEMA_VERSION,
         "older schema cannot save the groove pool",

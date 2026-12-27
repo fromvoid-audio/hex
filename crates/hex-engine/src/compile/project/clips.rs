@@ -15,7 +15,7 @@ pub(super) struct TrackClipsContext<'a, 'b, F> {
 }
 
 pub(super) fn compile_track_clips<'a, F>(
-    track: &'a hex_project::Track,
+    track: &hex_project::Track,
     ctx: TrackClipsContext<'a, '_, F>,
 ) -> Result<(Vec<crate::Clip>, bool), Invalid>
 where

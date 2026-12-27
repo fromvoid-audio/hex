@@ -241,3 +241,87 @@ fn an_adjacent_muted_event_blocks_movement_without_losing_its_source_or_changing
     assert_eq!((first.start, first.end), (6000, 7500));
     assert!((first.gain.linear() - 0.75).abs() < 0.0001);
 }
+
+#[test]
+fn links_play_from_authored_material_commit_only_one_and_recall_the_rest() {
+    let (mut e, midi, audio) = fixture();
+    let before = e.project().clone();
+    let edit = |op| TrackCommand::EditGroove(op).into();
+    e.execute(edit(GrooveEdit::Assign {
+        groove: Some(source()),
+        clips: vec![midi, audio],
+    }))
+    .unwrap();
+    let authored = e.project().clone();
+    assert_eq!(authored.midi_clip(midi), before.midi_clip(midi));
+    assert_eq!(authored.clip(audio), before.clip(audio));
+    let heard = authored.groove_playback().unwrap().into_owned();
+    assert_ne!(heard.midi_clip(midi), before.midi_clip(midi));
+    assert_ne!(heard.clip(audio), before.clip(audio));
+    let change = |original: Groove, timing| GrooveEdit::Update {
+        settings: GrooveSettings {
+            timing,
+            ..original.settings
+        },
+        name: original.name.to_string(),
+        original,
+    };
+    e.execute(edit(change(source(), 80))).unwrap();
+    assert_ne!(
+        e.project().groove_playback().unwrap().clip(audio),
+        heard.clip(audio)
+    );
+    e.execute(edit(change(e.project().grooves()[0].clone(), 50)))
+        .unwrap();
+    assert_eq!(e.project().groove_playback().unwrap().as_ref(), &heard);
+    e.execute(edit(GrooveEdit::Commit(vec![midi]))).unwrap();
+    assert_eq!(e.project().midi_clip(midi), heard.midi_clip(midi));
+    assert!(e.project().groove_for_clip(midi).is_none());
+    assert_eq!(e.project().groove_for_clip(audio), Some(&source()));
+    assert_eq!(e.project().groove_playback().unwrap().as_ref(), &heard);
+    let restored = Project::from_snapshot(e.project().snapshot()).unwrap();
+    assert_eq!(&restored, e.project());
+    assert!(e.undo());
+    assert_eq!(e.project(), &authored);
+    assert!(e.redo());
+    e.execute(edit(GrooveEdit::Assign {
+        groove: None,
+        clips: vec![audio],
+    }))
+    .unwrap();
+    assert_eq!(
+        e.project().groove_playback().unwrap().clip(audio),
+        before.clip(audio)
+    );
+    e.execute(edit(GrooveEdit::Remove(source()))).unwrap();
+    assert_eq!(e.project().midi_clip(midi), heard.midi_clip(midi));
+    assert!(!e.project().has_groove_links());
+}
+
+#[test]
+fn removing_a_groove_or_clip_preserves_the_other_assignments_and_bounce_scope() {
+    let (mut e, midi, audio) = fixture();
+    let mut second = source();
+    second.name = "second".into();
+    let edit = |op| TrackCommand::EditGroove(op).into();
+    e.execute(edit(GrooveEdit::Add(second.clone()))).unwrap();
+    for (clip, g) in [(midi, source()), (audio, second.clone())] {
+        e.execute(edit(GrooveEdit::Assign {
+            groove: Some(g),
+            clips: vec![clip],
+        }))
+        .unwrap();
+    }
+    let track = e.project().tracks()[0].id();
+    let subset = e.project().snapshot_for_track_bounce(track).unwrap();
+    let bounced = Project::from_snapshot(subset).unwrap();
+    assert_eq!(bounced.groove_for_clip(midi), Some(&source()));
+    assert_eq!(bounced.groove_for_clip(audio), None);
+    e.execute(edit(GrooveEdit::Remove(source()))).unwrap();
+    assert_eq!(e.project().groove_for_clip(midi), None);
+    assert_eq!(e.project().groove_for_clip(audio), Some(&second));
+    e.execute(ClipCommand::RemoveClip(audio).into()).unwrap();
+    assert!(!e.project().has_groove_links());
+    assert!(e.undo());
+    assert_eq!(e.project().groove_for_clip(audio), Some(&second));
+}

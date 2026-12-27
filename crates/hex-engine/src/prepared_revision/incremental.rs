@@ -108,6 +108,13 @@ impl PreparedRevision {
         {
             return Ok(None);
         }
+        // Classification and partial MIDI compilation must observe the
+        // same timing and dynamics as the full arrangement compiler.
+        let previous = previous_project
+            .groove_playback()
+            .map_err(|e| Invalid(e.0))?;
+        let current = project.groove_playback().map_err(|e| Invalid(e.0))?;
+        let (previous_project, project) = (previous.as_ref(), current.as_ref());
         let Some(delta) = classify_delta(previous_project, project, previous_revision) else {
             return Ok(None);
         };
@@ -685,6 +692,133 @@ mod tests {
         let mut out = vec![[0.0; 2]; frames];
         playback.render(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn linked_grooves_render_both_kinds_of_clip_exactly_as_committed() {
+        use hex_project::{
+            AudioEventEdit, ClipCommand, Groove, GrooveEdit, MidiCommand, MidiNoteInsert,
+            TrackCommand,
+        };
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+        let Created::Imported {
+            clip: audio, asset, ..
+        } = editor
+            .execute(
+                ClipCommand::ImportAudioTrack {
+                    name: "events".into(),
+                    path: "events.wav".into(),
+                    sample_rate: 48000,
+                    frames: 12000,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        for (start, end) in [(0, 6000), (9000, 12000)] {
+            editor
+                .execute(
+                    ClipCommand::EditAudioEvents {
+                        clip: audio,
+                        operation: AudioEventEdit::Delete { start, end },
+                    }
+                    .into(),
+                )
+                .unwrap();
+        }
+        let Created::Track(track) = editor
+            .execute(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "tone".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::test_instrument_state().unwrap(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let tick = |n| BeatTime::from_raw(BeatTime::ONE.raw() / 32 * n);
+        let Created::Clip(midi) = editor
+            .execute(
+                MidiCommand::PlaceMidiClipWithNotes {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::ONE,
+                    notes: vec![MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ZERO,
+                        duration: tick(2),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("midi")
+        };
+        let groove = Groove {
+            name: "late".into(),
+            cycle: BeatTime::ONE,
+            hits: vec![(tick(1), 100), (tick(9), 50)].into(),
+            settings: Default::default(),
+        };
+        let edit = |op| TrackCommand::EditGroove(op).into();
+        editor
+            .execute(edit(GrooveEdit::Add(groove.clone())))
+            .unwrap();
+        let media = std::collections::BTreeMap::from([(
+            asset,
+            crate::Audio::new(48000, vec![[0.5, -0.25]; 12000]).unwrap(),
+        )]);
+        let table = Arc::new(crate::SineTable::new());
+        let prepare =
+            |p: &Project| PreparedRevision::prepare(p, &media, table.clone(), None).unwrap();
+        let play = |p: &Project| render_revision(Arc::new(prepare(p)), 12000);
+        let authored = editor.project().clone();
+        let initial = prepare(&authored);
+        let plain = play(&authored);
+        editor
+            .execute(edit(GrooveEdit::Assign {
+                groove: Some(groove.clone()),
+                clips: vec![midi, audio],
+            }))
+            .unwrap();
+        let linked = editor.project().clone();
+        let heard = play(&linked);
+        assert!(plain[..750].iter().any(|f| *f != [0.; 2]));
+        assert!(heard[..750].iter().all(|f| *f == [0.; 2]));
+        assert_ne!(heard[6800..8700], plain[6800..8700]);
+        if let Some(updated) =
+            PreparedRevision::try_prepare_resident_incremental(&authored, &linked, &initial)
+                .unwrap()
+        {
+            assert_eq!(render_revision(Arc::new(updated), 12000), heard);
+        }
+        editor
+            .execute(edit(GrooveEdit::Commit(vec![audio, midi])))
+            .unwrap();
+        assert_eq!(play(editor.project()), heard);
+        assert!(editor.undo());
+        editor
+            .execute(edit(GrooveEdit::Update {
+                original: groove.clone(),
+                name: "straight".into(),
+                settings: hex_project::GrooveSettings {
+                    timing: 0,
+                    accent: 0,
+                    ..Default::default()
+                },
+            }))
+            .unwrap();
+        assert_eq!(play(editor.project()), plain);
     }
 
     #[test]
