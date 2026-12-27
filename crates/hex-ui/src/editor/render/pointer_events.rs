@@ -410,6 +410,9 @@ impl EditorView {
                 // A fresh primary press cannot coexist with an unretired clip press.
                 if event.button == MouseButton::Left {
                     view.interaction.pointer_down = None;
+                    if view.clear_scope_selection() {
+                        cx.notify();
+                    }
                 }
                 super::super::device_panel::capture_navigation_pointer_down(
                     view, event, window, cx,

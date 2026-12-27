@@ -57,6 +57,7 @@ impl EditorView {
     pub(in crate::editor) fn loop_request_complete(&mut self, event: &Event) -> bool {
         if event.project_replaced {
             self.interaction.scope_follow = ScopeFollow::Off;
+            self.clear_scope_selection();
         }
         let Some(pending) = self.interaction.pending_loop.as_mut() else {
             return false;
@@ -90,6 +91,19 @@ impl EditorView {
         )
     }
 
+    // Keep at most one outstanding move and the most recent repeated-key
+    // destination. Never replace another gesture's worker receipt.
+    pub(super) fn submit_scope_nudge(&mut self, region: LoopRegion) {
+        if self.interaction.pending_loop.is_none()
+            && !self.submit_loop_preview(self.project_generation, region)
+        {
+            return;
+        }
+        if let Some(pending) = self.interaction.pending_loop.as_mut() {
+            pending.keyboard_target = Some(region);
+        }
+    }
+
     pub(in crate::editor) fn toggle_loop(&mut self) {
         if self.audio_pub.recovery.holds_loop_region() {
             return;
@@ -119,6 +133,7 @@ impl EditorView {
         self.interaction.pending_loop = Some(PendingLoop {
             generation,
             region,
+            keyboard_target: None,
             follow_move: self.following_running_scope()
                 && self
                     .state()
@@ -229,6 +244,12 @@ impl EditorView {
         }
         if let Some(launch) = pending.launch {
             self.section_loop_committed(launch);
+        } else if let Some(target) = pending.keyboard_target
+            && target != pending.region
+            && !self.edit_pending()
+            && self.state().and_then(|state| state.project.loop_region()) == Some(pending.region)
+        {
+            self.submit_scope_nudge(target);
         } else if pending.follow_move
             && self.following_running_scope()
             && let Some(state) = self.state()

@@ -180,6 +180,64 @@ fn toggle_follow(editor: &Entity<EditorView>, visual: &mut VisualTestContext, ch
 }
 
 #[gpui::test]
+fn selected_scope_bar_follows_the_drawn_grid_and_keeps_follow_feedback(cx: &mut TestAppContext) {
+    let region = LoopRegion::new(0, 192_000, true).unwrap();
+    let (_environment, editor, mut visual) = fixture(cx, region);
+    toggle_follow(&editor, &mut visual, false);
+    let outside = rail_point(&mut visual, 0.9);
+    let bar = painted_range(&mut visual);
+    let width = f32::from(
+        visual
+            .debug_bounds("arrangement-loop-rail")
+            .unwrap()
+            .size
+            .width,
+    );
+    let grid_start = editor.update(&mut visual, |view, cx| {
+        view.timeline_nav.snap_grid = SnapGrid::Adaptive;
+        cx.notify();
+        let state = view.state.as_ref().unwrap();
+        crate::editor::musical_time::grid_lines(
+            &state.project,
+            view.visible_viewport(state.timeline_frames),
+            width,
+            SnapGrid::Adaptive,
+        )
+        .into_iter()
+        .find(|line| line.frame > 0)
+        .unwrap()
+        .frame
+    });
+    visual.simulate_mouse_move(outside, None, Modifiers::default());
+    visual.run_until_parked();
+    let idle = visual.rendered_background("loop-rail-range").unwrap();
+    visual.simulate_mouse_move(bar.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    assert_ne!(visual.rendered_background("loop-rail-range"), Some(idle));
+    visual.simulate_click(bar.center(), Modifiers::default());
+    visual.simulate_mouse_move(outside, None, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("scope-bar-selection"), Some(bar));
+    assert!(visual.debug_bounds("scope-follow-play").is_some());
+    visual.simulate_keystrokes("right");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.playback_start_frame(), grid_start);
+    });
+    visual.simulate_keystrokes("up");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().project.loop_region(),
+            Some(LoopRegion::new(grid_start + 192_000, grid_start + 384_000, true).unwrap())
+        );
+    });
+    visual.simulate_keystrokes("tab tab");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("scope-bar-selection").is_none());
+}
+
+#[gpui::test]
 fn follow_scope_bar_menu_toggles_the_start_and_indicator_without_editing(cx: &mut TestAppContext) {
     let region = LoopRegion::new(48_000, 144_000, false).unwrap();
     let (_environment, editor, mut visual) = fixture(cx, region);
