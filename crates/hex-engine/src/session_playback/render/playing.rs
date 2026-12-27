@@ -97,6 +97,8 @@ impl SessionPlayback {
             .extend_from_slice(&self.route_state.releases);
         self.scratch.release_order = self.route_state.release_order;
         self.scratch.pending_scene_follow = self.route_state.pending_scene_follow;
+        self.scratch.recall = self.route_state.recall;
+        self.sync_scene_recall();
         self.scratch
             .releases
             .retain(|entry| entry.end_frame() > self.clocks.performance_frame);

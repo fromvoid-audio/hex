@@ -173,6 +173,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) scene_lead_ins: Vec<SceneLeadInDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) scene_recalls: Vec<SceneRecallDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) console_pads: Vec<ConsolePadDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
@@ -651,6 +653,116 @@ where
     bounded(deserializer, hex_project::MAX_CONSOLE_PADS)
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SceneRecallTargetDto {
+    Gain(u64),
+    Balance(u64),
+    Mute(u64),
+    Send { track: u64, to: u64 },
+    Parameter { device: u64, id: u32 },
+    InputGain(u64),
+    OutputGain(u64),
+    Bypass(u64),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneRecallValueDto {
+    target: SceneRecallTargetDto,
+    value: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SceneRecallDto {
+    scene: u64,
+    #[serde(deserialize_with = "read_scene_recall_values")]
+    values: Vec<SceneRecallValueDto>,
+}
+
+impl SceneRecallDto {
+    pub(super) fn from_model(
+        entry: hex_project::SceneRecallSnapshot,
+    ) -> Result<Self, StorageError> {
+        use SceneRecallTargetDto as Dto;
+        use hex_lattice_contract::DeviceAutomationTarget as Control;
+        use hex_project::SceneRecallTarget as Target;
+        let values = entry.values.into_iter().map(|value| {
+            let target = match value.target {
+                Target::Gain(track) => Dto::Gain(track),
+                Target::Balance(track) => Dto::Balance(track),
+                Target::Mute(track) => Dto::Mute(track),
+                Target::Send(track, to) => Dto::Send { track, to },
+                Target::Device(device, Control::Parameter(id)) => Dto::Parameter {
+                    device,
+                    id: id.value(),
+                },
+                Target::Device(device, Control::HostInputGain) => Dto::InputGain(device),
+                Target::Device(device, Control::HostOutputGain) => Dto::OutputGain(device),
+                Target::Device(device, Control::HostBypass) => Dto::Bypass(device),
+                Target::Device(_, Control::Vst3 { .. }) => {
+                    return Err(StorageError::Invalid(
+                        "scenes cannot set plug-in parameters",
+                    ));
+                }
+            };
+            Ok(SceneRecallValueDto {
+                target,
+                value: value.value,
+            })
+        });
+        Ok(Self {
+            scene: entry.scene,
+            values: values.collect::<Result<_, _>>()?,
+        })
+    }
+
+    pub(super) fn into_model(self) -> Result<hex_project::SceneRecallSnapshot, StorageError> {
+        use SceneRecallTargetDto as Dto;
+        use hex_lattice_contract::DeviceAutomationTarget as Control;
+        use hex_project::SceneRecallTarget as Target;
+        let values = self.values.into_iter().map(|value| {
+            let target = match value.target {
+                Dto::Gain(track) => Target::Gain(track),
+                Dto::Balance(track) => Target::Balance(track),
+                Dto::Mute(track) => Target::Mute(track),
+                Dto::Send { track, to } => Target::Send(track, to),
+                Dto::Parameter { device, id } => {
+                    let id = hex_lattice_contract::ParameterId::new(id)
+                        .map_err(|_| StorageError::Invalid("invalid scene value parameter"))?;
+                    Target::Device(device, Control::Parameter(id))
+                }
+                Dto::InputGain(device) => Target::Device(device, Control::HostInputGain),
+                Dto::OutputGain(device) => Target::Device(device, Control::HostOutputGain),
+                Dto::Bypass(device) => Target::Device(device, Control::HostBypass),
+            };
+            Ok(hex_project::SceneRecallValueSnapshot {
+                target,
+                value: value.value,
+            })
+        });
+        Ok(hex_project::SceneRecallSnapshot {
+            scene: self.scene,
+            values: values.collect::<Result<_, StorageError>>()?,
+        })
+    }
+}
+
+fn read_scene_recall_values<'de, D>(deserializer: D) -> Result<Vec<SceneRecallValueDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SCENE_RECALL_VALUES)
+}
+
+fn read_scene_recalls<'de, D>(deserializer: D) -> Result<Vec<SceneRecallDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_SCENES)
+}
+
 fn read_scene_lead_ins<'de, D>(deserializer: D) -> Result<Vec<SceneLeadInDto>, D::Error>
 where
     D: Deserializer<'de>,
@@ -733,6 +845,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
     #[serde(default, deserialize_with = "read_clip_follow_actions")]
     pub(super) clip_follow_actions: Vec<ClipFollowActionDto>,
+    #[serde(default, deserialize_with = "read_scene_recalls")]
+    pub(super) scene_recalls: Vec<SceneRecallDto>,
     #[serde(default, deserialize_with = "read_console_pads")]
     pub(super) console_pads: Vec<ConsolePadDto>,
     #[serde(default, deserialize_with = "read_scene_lead_ins")]

@@ -2286,3 +2286,98 @@ fn console_scene_menu_picks_the_clip_that_leads_in(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds(badge).is_some());
     assert!(project(&editor, cx).playable_lead_in(scene).is_none());
 }
+
+#[gpui::test]
+fn track_and_scene_menus_choose_the_values_a_scene_recalls(cx: &mut TestAppContext) {
+    use hex_project::{SceneRecallTarget, SceneRecallValue};
+    let (handle, editor, track, scene, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let origin = gpui::point(gpui::px(200.0), gpui::px(200.0));
+    let recall = |cx: &mut TestAppContext| {
+        let project = project(&editor, cx);
+        let mut scenes = project.scenes().iter();
+        let found = scenes.find(|item| item.id() == scene).unwrap();
+        found.recall().to_vec()
+    };
+    let gain = |cx: &mut TestAppContext, gain| {
+        let command = hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(track, gain)],
+        };
+        history(&editor, cx, Request::Edit(Command::from(command)));
+    };
+    let choose = |cx: &mut TestAppContext, visual: &mut VisualTestContext, starts: &[&str]| {
+        for start in starts {
+            visual.run_until_parked();
+            let row = editor.read_with(cx, |view, _| {
+                let items = &view.interaction.context_menu.as_ref().unwrap().items;
+                let labels: Vec<_> = items
+                    .iter()
+                    .map(crate::editor::context_menu::context_item_label)
+                    .collect();
+                let row = labels.iter().position(|label| label.starts_with(start));
+                row.unwrap_or_else(|| panic!("{start} is not in {labels:?}"))
+            });
+            for _ in 0..row {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
+        }
+        receive_worker(&editor, cx);
+        visual.run_until_parked();
+    };
+    let stored = |value| {
+        let target = SceneRecallTarget::Gain(track);
+        vec![SceneRecallValue { target, value }]
+    };
+    let before = project(&editor, cx);
+    let track_name = before.track(track).unwrap().name().to_owned();
+    let scene_name = content_scene_name(&before, scene);
+    let control = format!("{track_name} gain · ");
+
+    gain(cx, 0.5);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(origin, track, window, cx)
+        })
+    });
+    choose(
+        cx,
+        &mut visual,
+        &["recall mix with scene…", &scene_name, &control],
+    );
+    assert_eq!(recall(cx), stored(0.5));
+
+    // The scene keeps its value when the control moves, until it is updated.
+    gain(cx, 0.25);
+    assert_eq!(recall(cx), stored(0.5));
+    let open_scene = |cx: &mut TestAppContext, visual: &mut VisualTestContext| {
+        let _ = cx;
+        let target = bounds(visual, format!("console-scene-menu-{}", scene.value())).center();
+        visual.simulate_mouse_down(target, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(target, MouseButton::Right, Modifiers::default());
+    };
+    open_scene(cx, &mut visual);
+    choose(
+        cx,
+        &mut visual,
+        &["recalled values…", "store the current values"],
+    );
+    assert_eq!(recall(cx), stored(0.25));
+
+    // A value whose track is gone is still listed, and can be dropped.
+    let remove = hex_project::TrackCommand::RemoveTrack(track);
+    history(&editor, cx, Request::Edit(Command::from(remove)));
+    assert_eq!(recall(cx), stored(0.25));
+    visual.run_until_parked();
+    open_scene(cx, &mut visual);
+    choose(cx, &mut visual, &["recalled values…", "removed track gain"]);
+    assert_eq!(recall(cx), []);
+    history(&editor, cx, Request::Undo);
+    assert_eq!(recall(cx), stored(0.25));
+}
+
+fn content_scene_name(project: &hex_project::Project, scene: hex_project::SceneId) -> String {
+    let mut scenes = project.scenes().iter();
+    let found = scenes.find(|item| item.id() == scene).unwrap();
+    found.name().to_owned()
+}

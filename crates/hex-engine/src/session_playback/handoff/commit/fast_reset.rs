@@ -256,6 +256,13 @@ impl SessionPlayback {
         self.route_state
             .routes
             .copy_from_slice(&self.scratch.routes);
+        self.route_state.recall = previous
+            .route_state
+            .recall
+            .continued(&previous.revision, &self.revision);
+        self.route_state
+            .recall
+            .drop_orphan(&self.route_state.routes);
         self.capture_gain.capture_epoch = recipient_epoch;
         self.clocks.authored_epoch = authored_clock_epoch;
         previous.capture_gain.capture_epoch = donor_epoch;

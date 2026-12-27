@@ -56,6 +56,7 @@ impl SessionPlayback {
             .releases
             .extend_from_slice(&self.route_state.releases);
         self.scratch.release_order = self.route_state.release_order;
+        self.scratch.recall = self.route_state.recall;
         self.scratch.suppressions.clear();
         self.scratch.suppressions.extend(
             self.route_state
@@ -355,6 +356,9 @@ impl SessionPlayback {
             _ => return Err(SessionPlaybackError::InvalidCommand),
         }
         scene_lead_in::drop_orphans(&mut self.scratch.routes);
+        self.scratch
+            .recall
+            .planned(command, immediate, &self.scratch.routes);
         self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
         self.scratch.releases.sort_unstable_by_key(|entry| {
             (
@@ -403,6 +407,7 @@ impl SessionPlayback {
         );
         self.route_state.release_order = self.scratch.release_order;
         self.route_state.transitions.commit_scratch();
+        self.route_state.recall = self.scratch.recall;
         if route_changed {
             self.advance_route_state_generation();
         }

@@ -11,7 +11,7 @@ use super::dto::{
     AutoFirstSectionDto, AutomationModeEntryDto, AutomationWriteStyleDto, ClipFollowActionDto,
     DeviceChainOutSectionDto, DocumentDe, DocumentSer, FocalRangeDto, GroupTrackLimitDto,
     MarkTypeDto, ProjectSer, ReferenceTrackDto, SceneFollowActionDto, SceneLeadInDto,
-    TrackFocalRangesDto, TrackMidiProcessorSer,
+    SceneRecallDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
@@ -136,6 +136,11 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .into_iter()
             .map(ClipFollowActionDto::new)
             .collect(),
+        scene_recalls: project
+            .scene_recalls()
+            .into_iter()
+            .map(SceneRecallDto::from_model)
+            .collect::<Result<_, _>>()?,
         console_pads: project
             .snapshot_console_pads()
             .into_iter()
@@ -487,6 +492,11 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .clip_follow_actions
             .into_iter()
             .map(ClipFollowActionDto::into_snapshot)
+            .collect::<Result<_, _>>()?,
+        scene_recalls: body
+            .scene_recalls
+            .into_iter()
+            .map(SceneRecallDto::into_model)
             .collect::<Result<_, _>>()?,
         console_pads: body.console_pads.into_iter().map(Into::into).collect(),
         scene_lead_ins: body

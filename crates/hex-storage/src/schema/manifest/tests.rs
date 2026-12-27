@@ -3094,6 +3094,11 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
         hex_project::MAX_CONSOLE_PADS,
     );
     check_bounded(
+        "scene_recalls",
+        serde_json::json!({ "scene": 1, "values": [] }),
+        hex_project::MAX_SCENES,
+    );
+    check_bounded(
         "scene_lead_ins",
         serde_json::json!({ "scene": 1, "clip": 2 }),
         hex_project::MAX_SCENES,
@@ -4909,5 +4914,67 @@ fn schema185_console_pads_round_trip_and_refuse_a_downgrade() {
     json["version"] = (crate::CONSOLE_PADS_SCHEMA_VERSION - 1).into();
     let capabilities = json["capabilities"].as_array_mut().unwrap();
     capabilities.retain(|capability| capability != "console_pads");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema186_scene_values_round_trip_and_refuse_a_downgrade() {
+    use hex_project::{ClipCommand, SceneRecallTarget as Target, SceneRecallValue};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut run = |command: Command| editor.execute(command).unwrap();
+    let add_track = hex_project::TrackCommand::AddTrack {
+        name: "lead".into(),
+    };
+    let Created::Track(track) = run(Command::from(add_track)) else {
+        panic!("track")
+    };
+    let add_return = hex_project::TrackCommand::AddReturnTrack {
+        name: "room".into(),
+    };
+    let Created::ReturnTrack(to) = run(Command::from(add_return)) else {
+        panic!("return")
+    };
+    let add_device = hex_project::DeviceCommand::InsertDevice {
+        track,
+        before: None,
+        state: NativeDeviceState::new(DeviceTypeId::new("hex.utility").unwrap(), 1, vec![])
+            .unwrap(),
+    };
+    let Created::Device(device) = run(Command::from(add_device)) else {
+        panic!("device")
+    };
+    let add_scene = ClipCommand::AddScene {
+        name: "drop".into(),
+    };
+    let Created::Scene(scene) = run(Command::from(add_scene)) else {
+        panic!("scene")
+    };
+    let targets = [
+        Target::Gain(track),
+        Target::Balance(track),
+        Target::Mute(track),
+        Target::Send(track, to),
+        Target::Device(
+            device,
+            DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1)),
+        ),
+        Target::Device(device, DeviceAutomationTarget::HostInputGain),
+        Target::Device(device, DeviceAutomationTarget::HostOutputGain),
+        Target::Device(device, DeviceAutomationTarget::HostBypass),
+    ];
+    let values = targets.map(|target| SceneRecallValue { target, value: 0.7 });
+    run(Command::from(ClipCommand::SetSceneRecall {
+        scene,
+        values: values.into(),
+    }));
+    let project = editor.project();
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::SCENE_RECALL_SCHEMA_VERSION);
+    assert_eq!(&crate::decode(&encoded).unwrap(), project);
+
+    json["version"] = (crate::SCENE_RECALL_SCHEMA_VERSION - 1).into();
+    let capabilities = json["capabilities"].as_array_mut().unwrap();
+    capabilities.retain(|capability| capability != "scene_recall");
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }

@@ -291,6 +291,9 @@ impl EditorView {
             EditorContextAction::SceneLeadIn(action) => {
                 self.choose_scene_lead_in(action, window, cx)
             }
+            EditorContextAction::SceneRecall(action) => {
+                self.choose_scene_recall(action, window, cx)
+            }
             EditorContextAction::ConsolePad(action) => self.choose_console_pad(action, cx),
             EditorContextAction::PlaceIcon { path, id } => {
                 self.set_browser_place_icon(path, id, cx)
@@ -802,6 +805,7 @@ impl EditorView {
                 }
                 EditorContextAction::ClipFollow(action) => self.clip_follow_is_stale(action),
                 EditorContextAction::SceneLeadIn(action) => self.scene_lead_in_is_stale(action),
+                EditorContextAction::SceneRecall(action) => self.scene_recall_is_stale(action),
                 EditorContextAction::ConsolePad(action) => self.console_pad_item_is_stale(action),
                 EditorContextAction::InsertTrack(action) => {
                     action.generation != self.project_generation
@@ -933,6 +937,7 @@ impl EditorView {
                             | EditorContextAction::MoveTracksToGroup(_)
                             | EditorContextAction::ClipFollow(_)
                             | EditorContextAction::SceneLeadIn(_)
+                            | EditorContextAction::SceneRecall(_)
                     )
                 })
             {
@@ -974,6 +979,9 @@ pub(in super::super) fn context_item_label(
     match &item.action {
         EditorContextAction::Tags(action) => action.label(),
         EditorContextAction::SceneLeadIn(action) => {
+            action.label().unwrap_or_else(|| item.label.into())
+        }
+        EditorContextAction::SceneRecall(action) => {
             action.label().unwrap_or_else(|| item.label.into())
         }
         EditorContextAction::ClipFollow(action) => {

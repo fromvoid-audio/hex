@@ -4,8 +4,10 @@ mod clip_color;
 use clip_color::ClipColorChoice;
 mod clip_follow;
 mod scene_lead_in;
+mod scene_recall;
 pub(super) use clip_follow::ClipFollowMenuAction;
 pub(super) use scene_lead_in::SceneLeadInMenuAction;
+pub(super) use scene_recall::SceneRecallMenuAction;
 mod dispatch;
 mod move_to_group;
 mod open;
@@ -199,6 +201,7 @@ pub(super) enum EditorContextAction {
     },
     ClipFollow(ClipFollowMenuAction),
     SceneLeadIn(SceneLeadInMenuAction),
+    SceneRecall(SceneRecallMenuAction),
     ConsolePad(super::controller_input::ConsolePadMenuAction),
     UtilityMode(UtilityModeAction),
     AddModulator(device_panel::AddModulatorAction),

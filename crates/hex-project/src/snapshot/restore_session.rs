@@ -73,6 +73,7 @@ pub(super) fn restore_session(
             name: scene.name,
             follow_action: crate::SceneFollowAction::None,
             lead_in: None,
+            recall: crate::session::scene_recall::none(),
         });
     }
     if scene_follow_actions.len() > crate::MAX_SCENES {

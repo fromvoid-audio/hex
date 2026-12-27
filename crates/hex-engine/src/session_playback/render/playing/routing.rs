@@ -188,6 +188,7 @@ impl SessionPlayback {
         }
         std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
         self.route_state.pending_scene_follow = self.scratch.pending_scene_follow;
+        self.route_state.recall = self.scratch.recall;
         std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
         std::mem::swap(
             &mut self.route_state.suppressions,
@@ -436,6 +437,7 @@ impl SessionPlayback {
                 });
             }
         }
+        self.scratch.recall.start(Some(follow.next_scene));
         self.scratch.pending_scene_follow =
             self.plan_scene_follow(follow.next_scene, follow.trigger_beat, follow.note_chase);
     }
@@ -480,6 +482,7 @@ impl SessionPlayback {
             else {
                 continue;
             };
+            self.scratch.recall.route_applied(&pending);
             let owner = self.scratch.routes[index].owner;
             let current_plan = self
                 .scratch
@@ -640,6 +643,7 @@ impl SessionPlayback {
                 }
             }
         }
+        self.sync_scene_recall();
         Ok((captured_release, applied_route))
     }
 }
