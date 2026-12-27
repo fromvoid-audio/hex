@@ -214,10 +214,20 @@ impl EditorView {
     /// Publish immediately on edit and restore the same preferences after
     /// output recovery, even when the metronome is currently off.
     pub(in crate::editor) fn sync_metronome_settings(&self) {
-        if let Some(status) = self.audio_status()
-            && status.metronome_settings() != self.audio_pub.metronome_settings
+        let mut settings = self.audio_pub.metronome_settings;
+        if settings.sound == hex_engine::playback::MetronomeSound::Custom
+            && let Some(output) = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.output_identity())
+            && !self.audio_pub.scene_metronome.installed_on(output)
         {
-            status.set_metronome_settings(self.audio_pub.metronome_settings);
+            settings = hex_engine::playback::MetronomeSettings::new(settings.sound, 0);
+        }
+        if let Some(status) = self.audio_status()
+            && status.metronome_settings() != settings
+        {
+            status.set_metronome_settings(settings);
         }
     }
 

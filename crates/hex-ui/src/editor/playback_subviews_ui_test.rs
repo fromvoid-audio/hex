@@ -3342,3 +3342,45 @@ fn follow_playhead_scrolls_the_arrangement_at_the_audible_frame_only_while_enabl
     tick(&mut visual, true, 288_000);
     assert_eq!(viewport(&visual), extended);
 }
+
+#[gpui::test]
+fn restored_scene_metronome_reinstalls_on_each_new_output(cx: &mut TestAppContext) {
+    use hex_engine::playback::MetronomeSound;
+    use hex_project::{MetronomePrint, SceneMetronome};
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let print = MetronomePrint::new(
+        vec![[0.1, -0.1]; 24_000],
+        project.project().tempo_map().clone(),
+        BeatTime::ZERO,
+        BeatTime::ONE,
+    )
+    .unwrap();
+    project.set_scene_metronome(SceneMetronome::new("beat", print.into(), true).unwrap());
+    let (handle, editor) = open_hosted_editor_window(cx, project.project().clone());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| view.restore_scene_metronome());
+    let mut previous = None;
+    for _ in 0..2 {
+        let guard = attach_metronome_output(&editor, &mut visual);
+        editor.update(&mut visual, |view, _| {
+            view.poll_scene_metronome();
+            let id = view
+                .audio
+                .as_ref()
+                .unwrap()
+                .control
+                .output_identity()
+                .unwrap();
+            assert_ne!(Some(id), previous);
+            previous = Some(id);
+            assert!(view.audio_pub.scene_metronome.installed_on(id));
+            let settings = view.audio_status().unwrap().metronome_settings();
+            assert_eq!(settings.sound, MetronomeSound::Custom);
+            assert_eq!(settings.volume_percent(), 100);
+            assert!(!view.metronome_enabled());
+            view.audio.take().unwrap().control.close();
+        });
+        drop(guard);
+    }
+}

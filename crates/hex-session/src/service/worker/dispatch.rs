@@ -408,6 +408,7 @@ impl WorkerLoop {
                 | Request::SaveCurrent
                 | Request::SaveCurrentWithFormatUpgrade { .. }
                 | Request::SaveDefaultTemplate
+                | Request::SetSceneMetronome { .. }
                 | Request::SetAutomationWriteStyle { .. }
                 | Request::ResetDefaultTemplate
                 | Request::SaveCommittedParameterCopy { .. }

@@ -740,6 +740,11 @@ pub enum Request {
         project_generation: u64,
         path: PathBuf,
     },
+    /// Store the independent scene print and whether the custom sound is selected.
+    SetSceneMetronome {
+        project_generation: u64,
+        scene: hex_project::SceneMetronome,
+    },
     /// Save how released automation moves end with the project. A preference:
     /// it marks the project unsaved but adds no Undo step and no audio work.
     SetAutomationWriteStyle {

@@ -329,10 +329,14 @@ mod tests {
     use super::*;
     use crate::service::{Event, Request, Service};
     fn next(service: &Service) -> Event {
+        let event = receive(service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event
+    }
+    fn receive(service: &Service) -> Event {
         let deadline = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
         loop {
             if let Ok(event) = service.try_event() {
-                assert!(event.error.is_none(), "{:?}", event.error);
                 return event;
             }
             assert!(std::time::Instant::now() < deadline);
@@ -418,9 +422,40 @@ mod tests {
         assert_eq!(console.sample(beat)[1], 0.);
         assert!(render(row, before.revision - 1, false).is_err());
         assert!(render(row, before.revision, true).is_err());
+        // Installing the chosen print is a separate document preference. Undo
+        // the source cell and reopen the saved song without re-rendering it.
+        let saved =
+            hex_project::SceneMetronome::new("beat", Arc::clone(console.print()), true).unwrap();
+        let select = |scene| Request::SetSceneMetronome {
+            project_generation: 0,
+            scene,
+        };
+        service.submit(select(saved.clone())).unwrap();
+        let selected = next(&service);
+        assert!(selected.state.unsaved);
+        assert_eq!(selected.state.revision, before.revision);
+        assert_eq!(selected.state.project.scene_metronome(), Some(&saved));
         service.submit(Request::Undo).unwrap();
-        assert!(next(&service).state.project.session_cells().is_empty());
-        assert!(console.sample(beat)[0] > 0.02);
+        let undone = next(&service);
+        assert!(undone.state.project.session_cells().is_empty());
+        assert_eq!(undone.state.project.scene_metronome(), Some(&saved));
+        let path = dir.path().join("printed.hex");
+        service.submit(Request::SaveNew(path.clone())).unwrap();
+        assert!(!next(&service).state.unsaved);
+        service.submit(Request::Open(path)).unwrap();
+        let opened = next(&service);
+        assert!(opened.project_replaced && opened.state.project.session_cells().is_empty());
+        let restored = opened.state.project.scene_metronome().unwrap();
+        assert_eq!(restored, &saved);
+        let playback =
+            hex_engine::playback::MetronomeLoop::from_print(Arc::clone(restored.print())).unwrap();
+        for phase in [0, beat, beat + 1, 1 << 32, u64::MAX] {
+            assert_eq!(playback.sample(phase), console.sample(phase));
+        }
+        service.submit(select(saved.with_selected(false))).unwrap();
+        let stale = receive(&service);
+        assert!(stale.error.is_some());
+        assert_eq!(stale.state.project.scene_metronome(), Some(&saved));
     }
 
     #[test]

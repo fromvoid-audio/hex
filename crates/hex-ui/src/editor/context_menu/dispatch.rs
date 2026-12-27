@@ -29,12 +29,7 @@ impl EditorView {
                 cx.notify();
             }
             EditorContextAction::Metronome { sound, .. } => {
-                if self.audio_pub.scene_metronome.pending() {
-                    self.audio_pub.scene_metronome.cancel();
-                    self.status = "metronome capture cancelled".into();
-                }
-                self.audio_pub.metronome_settings.sound = sound;
-                self.sync_metronome_settings();
+                self.choose_metronome_sound(sound);
             }
             EditorContextAction::RestartAudioEngine => {
                 self.recover_audio();
