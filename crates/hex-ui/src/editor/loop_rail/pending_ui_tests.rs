@@ -370,6 +370,57 @@ fn follow_scope_bar_click_resets_the_cursor_without_unlocking_or_playing(cx: &mu
 }
 
 #[gpui::test]
+fn double_click_scope_bar_toggles_once_and_preserves_follow_and_lock(cx: &mut TestAppContext) {
+    let region = LoopRegion::new(48_000, 144_000, false).unwrap();
+    let (_environment, editor, mut visual) = fixture(cx, region);
+    toggle_follow(&editor, &mut visual, false);
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.lock_play_start(Some(24_000), cx));
+    });
+    let bar = painted_range(&mut visual);
+    let position = bar.center();
+    for enabled in [true, false] {
+        visual.simulate_click(position, Modifiers::default());
+        visual.simulate_event(gpui::MouseDownEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state().unwrap().project.loop_region(),
+                Some(LoopRegion::new(region.start(), region.end(), enabled).unwrap())
+            );
+            assert!(view.interaction.scope_follow.enabled());
+            assert_eq!(view.playback_start_frame(), 24_000);
+            assert_eq!(view.project_point_cursor().unwrap().frame, region.start());
+        });
+        assert_eq!(visual.debug_bounds("scope-bar-selection"), Some(bar));
+    }
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state()
+                .unwrap()
+                .project
+                .loop_region()
+                .unwrap()
+                .enabled()
+        );
+    });
+}
+
+#[gpui::test]
 fn follow_scope_bar_restarts_outside_and_preserves_a_running_loop_inside(cx: &mut TestAppContext) {
     use crate::editor::worker_ui_fixture;
     use hex_project::TrackCommand;

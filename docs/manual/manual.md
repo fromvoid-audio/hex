@@ -205,7 +205,7 @@ tracks run from top to bottom and time runs from left to right.
 - `option`-click or `option`-drag in the ruler to set the lock without starting playback. drag the locked marker to move it.
 - `u` or `command+u` releases the lock. use `command+u` while the computer midi keyboard is on.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
-- `w` loops the selection. `command+l` switches an existing loop on or off. `[` and `]` set its start and end.
+- `w` loops the selection. double-click the scope bar or press `command+l` to switch an existing loop on or off. `[` and `]` set its start and end.
 
 click the scope bar above the tracks to select it and place the cursor at its start. a bright outline stays on the bar after you move the pointer away. **←** and **→** move to the previous or next grid line. **↑** moves forward by the full scope length and **↓** moves back by the same amount. press **escape** or click elsewhere to deselect.
 

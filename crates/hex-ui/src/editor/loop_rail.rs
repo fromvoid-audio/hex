@@ -309,15 +309,12 @@ impl EditorView {
         changed
     }
 
-    fn finish_loop_rail_gesture(
-        &mut self,
-        position: gpui::Point<gpui::Pixels>,
-        modifiers: Modifiers,
-    ) -> bool {
+    fn finish_loop_rail_gesture(&mut self, event: &MouseUpEvent) -> bool {
         if self.interaction.loop_rail_gesture.is_none() {
             return false;
         }
-        self.update_loop_rail_gesture(position, modifiers);
+        let modifiers = event.modifiers;
+        self.update_loop_rail_gesture(event.position, modifiers);
         let Some(gesture) = self.interaction.loop_rail_gesture.take() else {
             return true;
         };
@@ -354,6 +351,14 @@ impl EditorView {
         {
             self.interaction.scope_selected = true;
             self.clear_automation_range();
+            if event.click_count == 2 {
+                self.toggle_loop();
+                // The cursor placed below is a newer play start. Keep it when
+                // the worker confirms Loop, just like a later ruler click.
+                if let Some(pending) = self.interaction.pending_loop.as_mut() {
+                    pending.start_intent = self.interaction.selection_intent_epoch;
+                }
+            }
             self.place_locator_play_start(region.start());
             return true;
         }
@@ -606,7 +611,7 @@ pub(super) fn view(
                 }))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("scope bar"),
-                        description: shortcut!("click to select · ←/→ move by grid · ↑/↓ move by length · drag to set or move · right-click to follow · [/] sets start/end · shift-click selects time · shift-drag steps scope length · ", cmd, "-click toggles · ", cmd, "-drag is free").into(),
+                        description: shortcut!("click to select · double-click or ", cmd, "-click toggles loop · ←/→ move by grid · ↑/↓ move by length · drag to set or move · right-click to follow · [/] sets start/end · shift-click selects time · shift-drag steps scope length · ", cmd, "-drag is free").into(),
                     })
                     .into()
                 })
@@ -733,10 +738,7 @@ pub(super) fn view(
                                         let finished = if !view.focus.is_focused(window) {
                                             view.cancel_loop_rail_gesture()
                                         } else {
-                                            view.finish_loop_rail_gesture(
-                                                event.position,
-                                                event.modifiers,
-                                            )
+                                            view.finish_loop_rail_gesture(event)
                                         };
                                         if finished {
                                             view.update_loop_rail_hover_at(
