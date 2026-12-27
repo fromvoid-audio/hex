@@ -268,6 +268,8 @@ press `d` or `command+d` to duplicate a time selection on the selected tracks. t
 
 ## fades
 
+new clip and event fades start with an s-curve, including automatic fades at cuts. double-click the diamond to make a fade straight.
+
 hold `f` to show fade handles on audio clips. drag a corner for the length and the diamond for the curve.
 
 - select time over a clip edge and press `option+f` to fit a fade to the range. select across a join for a crossfade.

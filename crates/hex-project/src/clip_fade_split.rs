@@ -85,8 +85,12 @@ pub(crate) fn with_cut_fade(
     if length == 0 || (existing > 0 || floor > 0) && !cropped_sliver {
         return Ok(shape);
     }
+    // Only the replacement edge gets fresh, centered S-curve controls.
+    let mut laws = shape.curve_laws();
+    laws[usize::from(!incoming)] = crate::ClipFade::DEFAULT_S_CURVE;
+    let shape = shape.straighten_ramp(!incoming);
     let shape = if cropped_sliver {
-        shape.straighten_ramp(!incoming).with_endpoint_floors(
+        shape.with_endpoint_floors(
             if incoming { 0 } else { shape.in_floor() },
             if incoming { shape.out_floor() } else { 0 },
         )?
@@ -102,7 +106,7 @@ pub(crate) fn with_cut_fade(
         .with_shape(0, 0, shape.in_curve(), shape.out_curve())?
         .with_curve_positions(shape.in_position(), shape.out_position())?
         .with_endpoint_floors(shape.in_floor(), shape.out_floor())?
-        .with_curve_laws(shape.curve_laws()))
+        .with_curve_laws(laws))
 }
 
 pub(crate) fn fade_unfaded(
@@ -126,7 +130,8 @@ pub(crate) fn fade_unfaded(
         if length == 0 {
             continue;
         }
-        let fade = crate::ClipFade::new(clip.duration(), 0, length, length)?;
+        let fade = crate::ClipFade::new(clip.duration(), 0, length, length)?
+            .with_curve_laws([crate::ClipFade::DEFAULT_S_CURVE; 2]);
         let clip = clip.with_authored_outer_fade(project.tempo_map(), fade)?;
         crate::audio_edit::validate_clip(project, &clip)?;
         prepared.push(clip);
