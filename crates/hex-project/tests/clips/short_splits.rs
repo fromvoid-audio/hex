@@ -196,3 +196,182 @@ fn a_cut_at_the_minimum_survives_rounding_to_a_whole_frame() {
         assert_eq!(clips.len(), count, "{at}");
     }
 }
+
+#[test]
+fn range_mute_cleans_only_new_fragments_on_a_mixed_selection_and_undoes_once() {
+    let (mut editor, audio) = fixture(false, 48_000);
+    let add_track = |editor: &mut Editor, name: &str| {
+        let Created::Track(track) = editor
+            .execute(TrackCommand::AddTrack { name: name.into() }.into())
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        track
+    };
+    let midi = add_track(&mut editor, "midi");
+    let short = add_track(&mut editor, "whole");
+    editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track: midi,
+                start: beat(START),
+                length: beat(48_000),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            ClipCommand::ImportPreparedAudioClip {
+                track: short,
+                start: START + 1_000,
+                path: "short.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 120,
+                playback_frames: 120,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = editor.project().clone();
+    let range = TimeRange::new(vec![audio, midi, short], START + 749, START + 47_250).unwrap();
+    let toggle = |active| {
+        Command::from(ClipCommand::SetTimeRangeActive {
+            range: range.clone(),
+            active,
+        })
+    };
+    run(&mut editor, toggle(false)).unwrap();
+    let after = editor.project().clone();
+    for track in [audio, midi] {
+        assert_eq!(pieces(&after, track), [(749, 47_250), (47_250, 48_000)]);
+        let t = after.track(track).unwrap();
+        let states = t
+            .clips()
+            .iter()
+            .map(|c| c.active())
+            .chain(t.midi_clips().iter().map(|c| c.active()))
+            .collect::<Vec<_>>();
+        assert_eq!(states, [false, true]);
+    }
+    let head = &after.track(audio).unwrap().clips()[0];
+    assert_eq!(head.id(), before.track(audio).unwrap().clips()[0].id());
+    assert_eq!(head.source_offset(), 749);
+    let note = &after.track(midi).unwrap().midi_clips()[0];
+    assert_eq!(note.id(), before.track(midi).unwrap().midi_clips()[0].id());
+    assert_eq!(
+        after
+            .tempo_map()
+            .beat_to_frame(note.playback_offset())
+            .unwrap(),
+        749
+    );
+    assert_eq!(pieces(&after, short), [(1_000, 1_120)]);
+    assert_eq!(after.time_range_has_active_clips(&range), Ok(Some(false)));
+    assert!(!editor.next_undo_is_clip_split());
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+    assert!(editor.redo());
+    assert_eq!(editor.project().tracks(), after.tracks());
+    run(&mut editor, toggle(true)).unwrap();
+    for track in [audio, midi, short] {
+        let t = editor.project().track(track).unwrap();
+        assert!(t.clips().iter().all(|c| c.active()) && t.midi_clips().iter().all(|c| c.active()));
+    }
+}
+
+#[test]
+fn range_mute_drops_short_middle_and_tail_but_keeps_exact_minimum_on_either_edge() {
+    for midi in [false, true] {
+        for (start, end, expected) in [
+            (750, 47_251, vec![(0, 750, true), (750, 47_251, false)]),
+            (
+                24_000,
+                24_749,
+                vec![(0, 24_000, true), (24_749, 48_000, true)],
+            ),
+            (
+                24_000,
+                24_750,
+                vec![
+                    (0, 24_000, true),
+                    (24_000, 24_750, false),
+                    (24_750, 48_000, true),
+                ],
+            ),
+        ] {
+            let (mut editor, track) = fixture(midi, 48_000);
+            let range = TimeRange::new(vec![track], START + start, START + end).unwrap();
+            run(
+                &mut editor,
+                ClipCommand::SetTimeRangeActive {
+                    range,
+                    active: false,
+                }
+                .into(),
+            )
+            .unwrap();
+            let t = editor.project().track(track).unwrap();
+            let active = t
+                .clips()
+                .iter()
+                .map(|c| c.active())
+                .chain(t.midi_clips().iter().map(|c| c.active()));
+            assert_eq!(
+                pieces(editor.project(), track)
+                    .into_iter()
+                    .zip(active)
+                    .map(|((a, b), active)| (a, b, active))
+                    .collect::<Vec<_>>(),
+                expected,
+                "midi {midi}"
+            );
+        }
+    }
+}
+
+#[test]
+fn range_mute_preserves_an_unsplittable_clip_without_blocking_a_whole_clip_on_another_track() {
+    let (mut editor, track) = fixture(false, 1_000);
+    let Created::Track(other) = editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "other".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track: other,
+                start: beat(START + 1_000),
+                length: beat(12_000),
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = editor.project().clone();
+    let range = TimeRange::new(vec![track, other], START + 500, START + 24_000).unwrap();
+    run(
+        &mut editor,
+        ClipCommand::SetTimeRangeActive {
+            range,
+            active: false,
+        }
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(
+        editor.project().track(track).unwrap().clips(),
+        before.track(track).unwrap().clips()
+    );
+    assert!(!editor.project().track(other).unwrap().midi_clips()[0].active());
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+}

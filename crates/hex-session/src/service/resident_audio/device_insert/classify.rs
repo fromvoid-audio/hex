@@ -71,7 +71,13 @@ pub(super) fn staged_resident_operation(
     command: &Command,
     proposal: bool,
 ) -> Option<Operation> {
-    if let Some(hex_project::ClipCommand::SetTimeRangeActive { range, .. }) = command.as_clip()
+    // Range activation must still stage held notes when a cut is too short.
+    let cut = match command.as_clip() {
+        Some(hex_project::ClipCommand::SplitWithoutShortPieces(inner)) => inner.as_ref(),
+        _ => command,
+    };
+    if let Some(hex_project::ClipCommand::SetTimeRangeActive { range, .. }) =
+        cut.unwrap_auto_group_color().unwrap_locked().as_clip()
         && range.tracks().iter().any(|id| {
             project
                 .track(*id)

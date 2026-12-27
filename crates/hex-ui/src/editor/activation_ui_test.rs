@@ -329,3 +329,41 @@ fn activation_header_mute_applies_selection_atomically_and_rejects_deselected_fo
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
     });
 }
+
+#[gpui::test]
+fn activation_keyboard_removes_subminimum_cut_edges_and_can_unmute(cx: &mut TestAppContext) {
+    let (handle, editor, audio, _, _files) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click(&mut visual, audio, false);
+    let track = editor.update(&mut visual, |v, _| {
+        let track = v.state.as_ref().unwrap().project.tracks()[0].id();
+        v.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 47_999,
+            end_frame: 1,
+        });
+        track
+    });
+    for (key, active) in [("c", false), ("/", true)] {
+        visual.simulate_keystrokes(key);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let clips = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .clips();
+            assert_eq!(clips.len(), 1);
+            let clip = &clips[0];
+            assert_eq!(
+                (clip.id(), clip.start(), clip.duration(), clip.active()),
+                (audio, 1, 47_998, active)
+            );
+        });
+    }
+}
