@@ -11,6 +11,7 @@ pub(super) fn restore_session(
     scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
     clip_follow_actions: Vec<crate::ClipFollowActionSnapshot>,
     scene_lead_ins: Vec<crate::SceneLeadInSnapshot>,
+    console_pads: Vec<crate::ConsolePadSnapshot>,
     tracks: &[Track],
     ctx: &mut RestoreCtx<'_>,
 ) -> Result<crate::SessionGrid, Invalid> {
@@ -279,9 +280,14 @@ pub(super) fn restore_session(
         });
     }
 
-    let mut grid = crate::SessionGrid { scenes, cells };
+    let mut grid = crate::SessionGrid {
+        scenes,
+        cells,
+        pads: Vec::new(),
+    };
     crate::session::clip_follow::restore(&mut grid, &clip_follow_actions)?;
     crate::session::scene_lead_in::restore(&mut grid, &scene_lead_ins)?;
+    crate::session::console_pads::restore(&mut grid, console_pads)?;
     Ok(grid)
 }
 

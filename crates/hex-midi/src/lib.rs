@@ -21,6 +21,7 @@ mod native;
 mod note_events;
 mod output;
 mod output_native;
+mod pads;
 mod timebase;
 mod wake;
 mod worker;
@@ -54,6 +55,7 @@ pub use output::{
     OutputMessage, OutputPort, OutputProducer, OutputSendError, OutputWorker,
     TimestampedOutputMessage,
 };
+pub use pads::{MAX_PADS, Pad, PadControl};
 pub use timebase::{MachTimebase, MonotonicTimestampClock, TimedPacket, TimestampedNoteEvent};
 pub use worker::{Command, Event, Handle, Port, Sink, Worker};
 

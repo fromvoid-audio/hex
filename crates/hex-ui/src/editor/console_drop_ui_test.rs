@@ -523,6 +523,7 @@ fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAp
                 "next scene after 32 bars",
                 "next scene after 64 bars",
                 "lead in with…",
+                "map a midi pad…",
             ]
         );
     });

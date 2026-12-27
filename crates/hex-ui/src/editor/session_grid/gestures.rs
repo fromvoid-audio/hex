@@ -116,6 +116,42 @@ impl EditorView {
         }
     }
 
+    /// Do what a console button does, for a MIDI pad.
+    pub(in crate::editor) fn trigger_console_action(
+        &mut self,
+        action: hex_project::ConsolePadAction,
+    ) {
+        use hex_project::ConsolePadAction as Action;
+        let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
+            return;
+        };
+        let quantization = self.session_grid.quantization;
+        match action {
+            Action::LaunchScene(scene) => self.launch_scene(scene, revision, quantization),
+            Action::LaunchClip(clip) => {
+                let cells = self
+                    .state
+                    .iter()
+                    .flat_map(|state| state.project.session_cells());
+                let cell = cells
+                    .into_iter()
+                    .find(|cell| cell.content().clip_id() == Some(clip));
+                if let Some(track) = cell.map(|cell| cell.track()) {
+                    self.launch_clip(track, clip, revision, quantization);
+                }
+            }
+            Action::LaunchSelected => self.launch_session_selection(),
+            Action::StopAll => self.queue_session_command(
+                SessionPlaybackCommand::StopAllClips { quantization },
+                revision,
+            ),
+            Action::CancelQueued => self.queue_session_command(
+                SessionPlaybackCommand::CancelPending { track: None },
+                revision,
+            ),
+        }
+    }
+
     pub(in crate::editor) fn duplicate_selected_scene(&mut self) {
         let Some((scene, revision, generation)) =
             self.session_grid.selected_scene.and_then(|scene| {

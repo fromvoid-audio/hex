@@ -291,6 +291,7 @@ impl EditorView {
             EditorContextAction::SceneLeadIn(action) => {
                 self.choose_scene_lead_in(action, window, cx)
             }
+            EditorContextAction::ConsolePad(action) => self.choose_console_pad(action, cx),
             EditorContextAction::PlaceIcon { path, id } => {
                 self.set_browser_place_icon(path, id, cx)
             }
@@ -801,6 +802,7 @@ impl EditorView {
                 }
                 EditorContextAction::ClipFollow(action) => self.clip_follow_is_stale(action),
                 EditorContextAction::SceneLeadIn(action) => self.scene_lead_in_is_stale(action),
+                EditorContextAction::ConsolePad(action) => self.console_pad_item_is_stale(action),
                 EditorContextAction::InsertTrack(action) => {
                     action.generation != self.project_generation
                         || self.state.as_ref().is_none_or(|state| {

@@ -257,6 +257,7 @@ impl EditorView {
                     .opacity(if can_move_down { 1.0 } else { 0.45 }),
                 );
         }
+        row = row.children(self.console_pad_prompt(cx));
         row = row.child(self.session_icon(
             active_theme,
             "×",

@@ -3,6 +3,7 @@
 //! Held snapshots remain a separate step-entry query, never a live-note scheduler.
 mod activity;
 mod auto_map;
+mod console_pads;
 mod menu_ui;
 mod monitoring;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -17,6 +18,8 @@ mod step_ui_tests;
 mod tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod ui_tests;
+
+pub(super) use console_pads::ConsolePadMenuAction;
 
 use super::EditorView;
 use crate::theme;
@@ -86,6 +89,7 @@ pub(super) struct ControllerInput {
     reconnect_at: Option<std::time::Instant>,
     blocked_for_streaming: bool,
     activity: activity::MidiActivityIndicator,
+    pads: console_pads::ConsolePads,
     menu_focus: Option<FocusHandle>,
     previous_focus: Option<FocusHandle>,
 }

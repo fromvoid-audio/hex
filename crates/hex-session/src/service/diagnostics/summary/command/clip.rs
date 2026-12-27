@@ -473,6 +473,12 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             };
             describe!("set_scene_follow_action"; ["scene" => scene.value(), "after_bars" => after_bars]; omitted="")
         }
+        ClipCommand::SetConsolePad(pad) => {
+            describe!("set_console_pad"; ["channel" => pad.channel]; omitted="port,port_name,control,action")
+        }
+        ClipCommand::RemoveConsolePad(_) => {
+            describe!("remove_console_pad"; []; omitted="action")
+        }
         ClipCommand::SetSceneLeadIn { scene, clip } => {
             let clip = clip.map(|clip| clip.value());
             describe!("set_scene_lead_in"; ["scene" => scene.value(), "clip" => clip]; omitted="")

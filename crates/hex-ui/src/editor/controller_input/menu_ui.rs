@@ -347,6 +347,7 @@ impl EditorView {
                     .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(text))
             }))
+            .children(self.console_pad_rows(cx))
             .children(
                 self.recording
                     .controller_input

@@ -88,6 +88,8 @@ impl EditorView {
         if let Some(scene) = scene.flatten() {
             items.extend(scene_follow_items(self.project_generation, revision, scene));
             items.extend(self.scene_lead_in_item(scene, position));
+            let launch = hex_project::ConsolePadAction::LaunchScene(scene.id());
+            items.extend(self.console_pad_items(launch));
         }
         let previous_focus = self
             .interaction
@@ -646,8 +648,12 @@ impl EditorView {
                 });
             }
             let follow = self.clip_follow_item(clip, position);
+            let pads = follow
+                .is_some()
+                .then(|| self.console_pad_items(hex_project::ConsolePadAction::LaunchClip(clip)));
             if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.extend(follow);
+                menu.items.extend(pads.into_iter().flatten());
             }
             let mut entries = vec![
                 (

@@ -136,6 +136,11 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .into_iter()
             .map(ClipFollowActionDto::new)
             .collect(),
+        console_pads: project
+            .snapshot_console_pads()
+            .into_iter()
+            .map(Into::into)
+            .collect(),
         scene_lead_ins: project
             .scene_lead_ins()
             .into_iter()
@@ -483,6 +488,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .into_iter()
             .map(ClipFollowActionDto::into_snapshot)
             .collect::<Result<_, _>>()?,
+        console_pads: body.console_pads.into_iter().map(Into::into).collect(),
         scene_lead_ins: body
             .scene_lead_ins
             .into_iter()

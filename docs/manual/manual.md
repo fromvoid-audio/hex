@@ -622,6 +622,12 @@ press `space` in a plug-in window to play and stop. you can turn that off under 
 
 **auto map** links any cc knob on your controller to the control you clicked last. click a parameter, turn the knob, then click another. switch it off from the midi menu in the status bar.
 
+**pads** can launch and stop in the console. choose your midi input first, then right-click a scene or clip, choose **map a midi pad…** and press the pad. a button that sends a cc works too. the midi menu in the status bar lists every pad and has the ones that launch the selection, stop all clips and cancel queued launches. click a line to press another pad, or **×** to remove it.
+
+- a mapped pad no longer plays the instrument. every other key and pad does.
+- launches wait for the launch quantization, as with a click, and are recorded in a jam.
+- the pads are saved in the project and stay with their scene or clip when you move it. on another computer they look for a midi input with the same name.
+
 # instruments
 
 an instrument turns midi notes into sound. a track has one. drag it from the browser onto a track, or click **+** in the device chain.
