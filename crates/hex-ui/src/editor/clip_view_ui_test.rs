@@ -222,9 +222,14 @@ fn midi_clip_view_toggle_preserves_selection_and_moves_focus_out_of_hidden_roll(
     visual.run_until_parked();
     editor.read_with(cx, |view, _| assert!(view.midi_editor.step.enabled));
     assert!(visual.debug_bounds("midi-note-roll").is_some());
-    // A selected note adds editing tools beyond the narrow viewport.
+    // Selection actions stay in the inspector while a narrow tool strip scrolls independently.
     let delete = "delete selected note · backspace";
-    let before = visual.debug_bounds(delete).unwrap();
+    assert!(inspector.contains(&visual.debug_bounds(delete).unwrap().center()));
+    visual.simulate_resize(gpui::size(px(660.), px(800.)));
+    visual.run_until_parked();
+    let toolbar = visual.debug_bounds("midi-editor-toolbar").unwrap();
+    let octave = "raise piano roll pitch range";
+    let before = visual.debug_bounds(octave).unwrap();
     assert!(before.right() > toolbar.right());
     visual.simulate_event(gpui::ScrollWheelEvent {
         position: toolbar.center(),
@@ -232,7 +237,15 @@ fn midi_clip_view_toggle_preserves_selection_and_moves_focus_out_of_hidden_roll(
         ..Default::default()
     });
     visual.run_until_parked();
-    assert!(visual.debug_bounds(delete).unwrap().left() < before.left());
+    assert!(visual.debug_bounds(octave).unwrap().left() < before.left());
+    assert!(
+        visual
+            .debug_bounds("midi-source-controls")
+            .unwrap()
+            .contains(&visual.debug_bounds(delete).unwrap().center())
+    );
+    visual.simulate_resize(gpui::size(px(900.), px(800.)));
+    visual.run_until_parked();
     let open_panel = visual.debug_bounds("clip-view").expect("open detail panel");
     assert!(f32::from(open_panel.size.height) >= 213.0);
 
@@ -1598,4 +1611,95 @@ fn audio_inspector_drag_clamps_reflows_and_restores_width(cx: &mut TestAppContex
         &before,
         view.state.as_ref().unwrap()
     )));
+}
+
+#[gpui::test]
+fn midi_inspector_follows_clip_note_group_and_time_without_moving_the_grid(
+    cx: &mut TestAppContext,
+) {
+    use hex_project::{BeatTime, Editor, MidiCommand};
+    cx.update(super::bind_editor_keys);
+    let (project, track, _, clip) = clip_drag_ui_test::midi_project();
+    let note = project.midi_source(clip).unwrap().notes()[0].id();
+    let mut model = Editor::new(project, 8).unwrap();
+    model
+        .execute(Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ONE,
+            duration: BeatTime::ONE,
+            pitch: 67,
+            velocity: 72,
+            channel: 0,
+        }))
+        .unwrap();
+    let (handle, editor) =
+        clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1500.), px(860.)));
+    editor.update(&mut visual, |v, cx| {
+        v.selected_track = Some(track);
+        v.selected_clip = Some(clip);
+        v.audio_detail.clip_view_open = true;
+        v.device_panel.active = false;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let roll = visual.debug_bounds("midi-note-roll").unwrap();
+    let inspector = visual.debug_bounds("midi-source-controls").unwrap();
+    let grid = visual.debug_bounds("zoom piano roll in").unwrap();
+    assert!(visual.debug_bounds("selected note velocity up 8").is_none());
+    editor.update(&mut visual, |v, cx| {
+        v.select_all_midi_notes();
+        cx.notify()
+    });
+    visual.run_until_parked();
+    let group = visual.debug_bounds("selected notes velocity up 8").unwrap();
+    assert!(inspector.contains(&group.center()));
+    assert_eq!(visual.debug_bounds("zoom piano roll in").unwrap(), grid);
+    editor.update(&mut visual, |v, cx| {
+        v.select_midi_time_range(clip, 0, BeatTime::ONE.raw())
+            .unwrap();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("selected notes velocity up 8")
+            .is_none()
+    );
+    assert!(inspector.contains(&visual.debug_bounds("midi-time-inspector").unwrap().center()));
+    editor.update(&mut visual, |v, cx| {
+        v.clear_midi_time_selection();
+        v.midi_editor.selection.set_single(note);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("midi-note-roll").unwrap(), roll);
+    assert_eq!(visual.debug_bounds("zoom piano roll in").unwrap(), grid);
+    for id in [
+        "selected note up one semitone",
+        "lengthen selected note one grid",
+        "selected note velocity up 8",
+        "delete selected note · backspace",
+    ] {
+        let control = visual.debug_bounds(id).unwrap();
+        assert!(inspector.contains(&control.center()), "{id} {control:?}");
+    }
+    let up = visual
+        .debug_bounds("selected note velocity up 8")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(up, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    editor.read_with(cx, |view, _| {
+        let edit = view
+            .test_probes
+            .last_enqueued_edit
+            .as_ref()
+            .and_then(|c| c.as_midi());
+        assert!(matches!(
+            edit,
+            Some(MidiCommand::UpdateMidiNote { note: id, velocity: 108, .. }) if *id == note
+        ));
+    });
 }

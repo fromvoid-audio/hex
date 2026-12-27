@@ -12,22 +12,40 @@ pub(super) struct MidiClipTarget {
     pub generation: u64,
 }
 
-pub(super) struct MidiToolbarState {
-    pub arrangement: bool,
-    pub target: MidiClipTarget,
-    pub selection_epoch: u64,
-    pub grid: crate::editor::midi_drag::MidiGrid,
-    pub selected: Option<hex_project::NoteId>,
-    pub group_selected: bool,
-    pub status: String,
+#[derive(Clone, Copy)]
+pub(super) enum Scope {
+    Clip,
+    Time {
+        first: u64,
+        last: u64,
+    },
+    Note {
+        id: hex_project::NoteId,
+        pitch: u8,
+        start: i128,
+        length: u64,
+        velocity: u8,
+    },
+    Notes(usize),
+}
+
+fn column() -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .flex_shrink_0()
+        .gap(px(1.))
 }
 
 impl EditorView {
-    pub(super) fn midi_source_column(
+    pub(super) fn midi_inspector_body(
         &self,
         target: MidiClipTarget,
         source_values: crate::editor::midi_source_controls::SourceValues,
         has_arrangement_clip: bool,
+        scope: Scope,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -36,6 +54,9 @@ impl EditorView {
             revision,
             generation,
         } = target;
+        let wide = width >= crate::editor::clip_detail_resize::TWO_COLUMNS;
+        let border = rgb(active_theme.color(theme::PaletteRole::Border));
+        let compact = wide && !matches!(scope, Scope::Clip);
         let stepper = |field: SourceField, label, value, minus_hint, plus_hint| {
             let step = |id, symbol, hint, delta| {
                 self.midi_button_with_id(
@@ -49,6 +70,7 @@ impl EditorView {
                     }),
                 )
                 .w(px(22.))
+                .h(px(20.))
             };
             div()
                 .flex()
@@ -70,26 +92,36 @@ impl EditorView {
                 .child(step(field.plus_id(), "+", plus_hint, 1))
         };
         let looping = source_values.looping;
-        let source = div().id("midi-source-scroll").w_full().min_h_0().flex_1().overflow_y_scroll()
-            .flex().flex_col().gap(px(3.)).p(px(6.))
-            .children(has_arrangement_clip.then(|| stepper(SourceField::ArrangementLength,
-                "clip length", source_values.arrangement_length,
-                "shorten arrangement length by one midi grid step",
-                "lengthen arrangement length by one midi grid step")))
-            .child(stepper(SourceField::SourceLength, "source length", source_values.source_length,
+        let source = column()
+            .children(has_arrangement_clip.then(|| {
+                stepper(
+                    SourceField::ArrangementLength,
+                    "clip length",
+                    source_values.arrangement_length,
+                    "shorten arrangement length by one midi grid step",
+                    "lengthen arrangement length by one midi grid step",
+                )
+            }))
+            .child(stepper(
+                SourceField::SourceLength,
+                if compact { "extent" } else { "source length" },
+                source_values.source_length,
                 "shorten source extent by one midi grid step · authored notes and scope markers are retained",
-                "extend source extent by one midi grid step"))
-            .child(stepper(SourceField::SourceStart, "start", source_values.source_start,
-                "move source start earlier by one midi grid step", "move source start later by one midi grid step"));
+                "extend source extent by one midi grid step",
+            ))
+            .child(stepper(
+                SourceField::SourceStart,
+                "start",
+                source_values.source_start,
+                "move source start earlier by one midi grid step",
+                "move source start later by one midi grid step",
+            ));
         let loop_header = div()
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_between()
-            .mt(px(2.))
-            .pt(px(5.))
-            .border_t_1()
-            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .h(px(20.))
             .child(clip_chrome::label(active_theme, "loop"))
             .child(
                 self.midi_button_with_id(
@@ -108,9 +140,10 @@ impl EditorView {
                         cx.notify();
                     }),
                 )
-                .w(px(46.)),
+                .w(px(46.))
+                .h(px(20.)),
             );
-        source
+        let cycle = column()
             .child(loop_header)
             .child(stepper(
                 SourceField::LoopStart,
@@ -125,35 +158,74 @@ impl EditorView {
                 source_values.loop_end,
                 "move retained scope end earlier by one midi grid step",
                 "move retained scope end later by one midi grid step",
-            ))
+            ));
+        let stack = |top: gpui::Div, bottom: gpui::Div| {
+            column()
+                .child(top)
+                .child(div().h(px(1.)).bg(border))
+                .child(bottom)
+        };
+        let pair = |left: gpui::Div, right: gpui::Div| {
+            div()
+                .flex()
+                .min_w_0()
+                .flex_shrink_0()
+                .child(left.flex_1().pr(px(6.)).border_r_1().border_color(border))
+                .child(right.w(px((width * 0.52).round())).pl(px(6.)))
+        };
+        let (key, body) = match scope {
+            Scope::Clip => (
+                "midi-source-scroll",
+                if wide {
+                    pair(source, cycle)
+                } else {
+                    stack(source, cycle)
+                },
+            ),
+            _ => {
+                let focus = self.midi_selection_controls(target, scope, cx);
+                let timing = stack(source, cycle);
+                (
+                    if matches!(scope, Scope::Time { .. }) {
+                        "midi-range-scroll"
+                    } else {
+                        "midi-selection-scroll"
+                    },
+                    if wide {
+                        pair(focus, timing)
+                    } else {
+                        stack(focus, timing)
+                    },
+                )
+            }
+        };
+        div()
+            .id(key)
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(6.))
+            .py(px(2.))
+            .child(body)
     }
 
     pub(super) fn midi_editor_toolbar(
         &self,
-        toolbar: MidiToolbarState,
+        clip_id: hex_project::ClipId,
+        arrangement: bool,
+        grid: crate::editor::midi_drag::MidiGrid,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
-        let MidiToolbarState {
-            target:
-                MidiClipTarget {
-                    clip_id,
-                    revision,
-                    generation,
-                },
-            selection_epoch,
-            grid,
-            selected,
-            arrangement,
-            group_selected,
-            status,
-        } = toolbar;
         let action = theme::action_style(active_theme);
         let mode = |enabled| clip_chrome::mode_style(active_theme, enabled);
         let divider = || clip_chrome::divider(active_theme);
         let label = |text| clip_chrome::label(active_theme, text);
-        let toolbar = clip_chrome::toolbar("midi-editor-toolbar", MIDI_TOOLBAR_HEIGHT)
-            .px_1()
+        clip_chrome::toolbar("midi-editor-toolbar", MIDI_TOOLBAR_HEIGHT)
+            .px(px(3.))
+            .gap(px(2.))
+            .border_b_1()
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .children(self.pattern_available().then(|| self.pattern_switch(clip_id, false, cx)))
             .children(arrangement.then(|| self.midi_button_with_id(
                 mode(self.midi_editor.references.enabled),
@@ -225,6 +297,7 @@ impl EditorView {
                     cx.notify();
                 }),
             ))
+            .child(div().flex_1())
             .child(divider())
             .child(self.midi_button(
                 mode(self.midi_editor.pan.enabled),
@@ -274,8 +347,8 @@ impl EditorView {
                     cx.notify();
                 }),
             ))
-            .child(self.zoom_fit_button(crate::editor::zoom_fit::Target::Midi, false, cx))
-            .child(self.zoom_fit_button(crate::editor::zoom_fit::Target::Midi, true, cx))
+            .child(self.zoom_fit_button(crate::editor::zoom_fit::Target::Midi, false, cx).rounded(px(2.)))
+            .child(self.zoom_fit_button(crate::editor::zoom_fit::Target::Midi, true, cx).rounded(px(2.)))
             .child(divider())
             .child(label("octave"))
             .child(self.midi_button(
@@ -297,7 +370,81 @@ impl EditorView {
                     v.midi_editor.piano_pitch = v.midi_editor.piano_pitch.scroll_rows(12).0;
                     cx.notify();
                 }),
-            ));
+            ))
+    }
+
+    fn midi_selection_controls(
+        &self,
+        target: MidiClipTarget,
+        scope: Scope,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let action = theme::action_style(active_theme);
+        let MidiClipTarget {
+            clip_id,
+            generation,
+            revision,
+        } = target;
+        let selection_epoch = self.midi_editor.selection.epoch();
+        let value = |label, text: String| {
+            div()
+                .flex()
+                .h(px(20.))
+                .min_w_0()
+                .items_center()
+                .gap(px(4.))
+                .child(clip_chrome::label(active_theme, label))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_right()
+                        .text_xs()
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+                        .child(theme::text(text)),
+                )
+        };
+        let (heading, selected, pitch, length, velocity) = match scope {
+            Scope::Clip => return column(),
+            Scope::Time { first, last } => {
+                return column()
+                    .debug_selector(|| "midi-time-inspector".into())
+                    .child(clip_chrome::label(active_theme, "time selection"))
+                    .child(value("start", format!("{}b", beat_label(first))))
+                    .child(value("end", format!("{}b", beat_label(last))))
+                    .child(value("length", format!("{}b", beat_label(last - first))));
+            }
+            Scope::Note {
+                id,
+                pitch,
+                start,
+                length,
+                velocity,
+            } => (
+                format!("note · {}b", beat_label(start)),
+                Some(id),
+                pitch.to_string(),
+                format!("{}b", source_beat_label(length)),
+                velocity.to_string(),
+            ),
+            Scope::Notes(count) => (
+                format!("{count} notes"),
+                None,
+                "±1".into(),
+                "1 grid".into(),
+                "±8".into(),
+            ),
+        };
+        let group_selected = selected.is_none();
+        let current = move |view: &EditorView| {
+            view.detail_midi_clip_data() == Some(clip_id)
+                && view.project_generation == generation
+                && view.state.as_ref().is_some_and(|s| s.revision == revision)
+                && view.midi_editor.selection.epoch() == selection_epoch
+                && view.midi_time_selection_bounds().is_none()
+        };
         let adjust = |symbol, single_hint, group_hint, parameter| {
             self.midi_button(
                 action,
@@ -308,6 +455,9 @@ impl EditorView {
                     single_hint
                 },
                 cx.listener(move |view, _, _, cx| {
+                    if !current(view) {
+                        return;
+                    }
                     if group_selected {
                         view.adjust_selected_group(
                             parameter,
@@ -329,71 +479,101 @@ impl EditorView {
                     cx.notify();
                 }),
             )
+            .w(px(22.))
+            .h(px(20.))
         };
-        toolbar
-            .when(selected.is_some() || group_selected, |row| {
-                row.child(divider())
-                    .child(label("pitch"))
-                    .child(adjust(
-                        "−",
-                        "selected note down one semitone",
-                        "selected notes down one semitone",
-                        GroupParameter::Pitch(-1),
-                    ))
-                    .child(adjust(
-                        "+",
-                        "selected note up one semitone",
-                        "selected notes up one semitone",
-                        GroupParameter::Pitch(1),
-                    ))
-                    .child(divider())
-                    .child(label("length"))
-                    .child(adjust(
-                        "−",
-                        "shorten selected note one grid",
-                        "shorten selected notes one grid",
-                        GroupParameter::Duration(-1),
-                    ))
-                    .child(adjust(
-                        "+",
-                        "lengthen selected note one grid",
-                        "lengthen selected notes one grid",
-                        GroupParameter::Duration(1),
-                    ))
-                    .child(divider())
-                    .child(label("velocity"))
-                    .child(adjust(
-                        "−",
-                        "selected note velocity down 8",
-                        "selected notes velocity down 8",
-                        GroupParameter::Velocity(-8),
-                    ))
-                    .child(adjust(
-                        "+",
-                        "selected note velocity up 8",
-                        "selected notes velocity up 8",
-                        GroupParameter::Velocity(8),
-                    ))
-                    .child(self.midi_button(
-                        action,
-                        "delete",
-                        "delete selected note · backspace",
-                        cx.listener(|v, _, _, cx| {
-                            v.remove_selected_note();
-                            cx.notify();
-                        }),
-                    ))
-            })
-            .child(div().flex_1())
+
+        let row = |label, reading, minus: Stateful<gpui::Div>, plus: Stateful<gpui::Div>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(value(label, reading).flex_1().pr(px(4.)))
+                .child(minus)
+                .child(plus)
+        };
+        column()
+            .debug_selector(|| "midi-note-inspector".into())
             .child(
                 div()
-                    .pl(px(4.))
-                    .min_w_0()
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_xs()
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                    .child(theme::text(status)),
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+                            .child(theme::text(heading)),
+                    )
+                    .child(
+                        self.midi_button(
+                            action,
+                            "delete",
+                            if group_selected {
+                                "delete selected notes · backspace"
+                            } else {
+                                "delete selected note · backspace"
+                            },
+                            cx.listener(move |view, _, _, cx| {
+                                if current(view) {
+                                    view.remove_selected_note();
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .h(px(20.)),
+                    ),
             )
+            .child(row(
+                "pitch",
+                pitch,
+                adjust(
+                    "−",
+                    "selected note down one semitone",
+                    "selected notes down one semitone",
+                    GroupParameter::Pitch(-1),
+                ),
+                adjust(
+                    "+",
+                    "selected note up one semitone",
+                    "selected notes up one semitone",
+                    GroupParameter::Pitch(1),
+                ),
+            ))
+            .child(row(
+                "length",
+                length,
+                adjust(
+                    "−",
+                    "shorten selected note one grid",
+                    "shorten selected notes one grid",
+                    GroupParameter::Duration(-1),
+                ),
+                adjust(
+                    "+",
+                    "lengthen selected note one grid",
+                    "lengthen selected notes one grid",
+                    GroupParameter::Duration(1),
+                ),
+            ))
+            .child(row(
+                "velocity",
+                velocity,
+                adjust(
+                    "−",
+                    "selected note velocity down 8",
+                    "selected notes velocity down 8",
+                    GroupParameter::Velocity(-8),
+                ),
+                adjust(
+                    "+",
+                    "selected note velocity up 8",
+                    "selected notes velocity up 8",
+                    GroupParameter::Velocity(8),
+                ),
+            ))
     }
 }
