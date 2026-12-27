@@ -68,6 +68,23 @@ pub(crate) fn place_batch(
     place_batch_with_fades(project, incoming, cuts, &[], None)
 }
 
+/// Replace exact placements with independent clipboard copies. An empty
+/// clipboard row still removes its targets. Never cut an unselected neighbor.
+pub(crate) fn replace_selected(
+    project: &mut Project,
+    incoming: Vec<ClipGroupPreview>,
+    selected: &BTreeSet<ClipId>,
+) -> Result<Created, Invalid> {
+    Ok(batch::apply_with_cuts(
+        project,
+        incoming,
+        batch::Mode::ReplaceSelected(selected),
+        &[],
+        &[],
+    )?
+    .created)
+}
+
 /// Destination cuts are overwrites, one rectangle per track. Source clears
 /// preserve surrounding material even when both rectangles share a track.
 pub(crate) fn place_batch_with_fades(

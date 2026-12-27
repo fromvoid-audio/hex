@@ -152,6 +152,7 @@ impl Command {
                 | ClipCommand::DeleteTimeRange { .. }
                 | ClipCommand::PasteTimeRange { .. }
                 | ClipCommand::PasteClips { .. }
+                | ClipCommand::PasteOverClips { .. }
                 | ClipCommand::PasteClipsInto { .. }
                 | ClipCommand::PasteTimeRangeOnSourceTracks { .. }
                 | ClipCommand::PasteTimeRangeInto { .. }

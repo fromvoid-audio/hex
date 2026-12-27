@@ -2,6 +2,7 @@
 use super::{
     EditorMode, EditorView, ViewState,
     musical_time::{GridLine, SnapGrid},
+    session_navigation::Direction,
     viewport::Viewport,
 };
 use crate::theme;
@@ -43,6 +44,8 @@ pub(super) struct PendingLoop {
     region: LoopRegion,
     toggle: bool,
     follow_move: bool,
+    // Key repeats may update this destination while the first move is in flight.
+    keyboard_target: Option<LoopRegion>,
     remaining: Option<usize>,
     // Selection intent for automatic focus after a successful section-loop ACK.
     focus_intent: Option<u64>,
@@ -343,6 +346,14 @@ impl EditorView {
             self.toggle_loop();
             return true;
         }
+        if !gesture.click_disqualified
+            && !gesture.toggle_on_click
+            && !modifiers.modified()
+            && !matches!(gesture.mode, EditMode::Paint { .. })
+        {
+            self.interaction.scope_selected = true;
+            return true;
+        }
         if matches!(gesture.mode, EditMode::Move { .. }) && !gesture.moved {
             return true;
         }
@@ -361,6 +372,72 @@ impl EditorView {
 
     pub(super) fn cancel_loop_rail_gesture(&mut self) -> bool {
         self.interaction.loop_rail_gesture.take().is_some()
+    }
+
+    /// Once the bar owns the arrows, even a blocked move or a timeline
+    /// boundary must not pass the keystroke through to a clip or track.
+    pub(super) fn move_selected_scope(
+        &mut self,
+        direction: Direction,
+        window: &gpui::Window,
+    ) -> bool {
+        if !self.interaction.scope_selected
+            || self.mode != EditorMode::Arrangement
+            || !self.focus.is_focused(window)
+            || !self.loop_shortcut_clear()
+        {
+            return false;
+        }
+        let target = self
+            .interaction
+            .pending_loop
+            .and_then(|pending| pending.keyboard_target);
+        if target.is_none() && self.loop_edit_gates().iter().any(|(_, active)| *active) {
+            return true;
+        }
+        let Some(state) = self.state() else {
+            return true;
+        };
+        let Some(region) = target.or_else(|| state.project.loop_region()) else {
+            return true;
+        };
+        let length = region.end() - region.start();
+        let start = match direction {
+            Direction::Up => region.start().checked_add(length),
+            Direction::Down => Some(region.start().saturating_sub(length)),
+            Direction::Left | Direction::Right => {
+                let right = direction == Direction::Right;
+                let grid = self.timeline_nav.snap_grid;
+                if grid.is_off() {
+                    if right {
+                        region.start().checked_add(self.step_frames())
+                    } else {
+                        Some(region.start().saturating_sub(self.step_frames()))
+                    }
+                } else {
+                    self.interaction.loop_rail_bounds.and_then(|bounds| {
+                        grid.adjacent_frame(
+                            &state.project,
+                            region.start(),
+                            self.visible_viewport(state.timeline_frames),
+                            f32::from(bounds.size.width),
+                            right,
+                        )
+                    })
+                }
+            }
+        };
+        if let Some(start) = start.filter(|&start| start != region.start())
+            && let Some(end) = start.checked_add(length)
+            && let Ok(next) = LoopRegion::new(start, end, region.enabled())
+        {
+            self.submit_scope_nudge(next);
+        }
+        true
+    }
+
+    pub(super) fn clear_scope_selection(&mut self) -> bool {
+        std::mem::take(&mut self.interaction.scope_selected)
     }
 
     pub(super) fn clear_loop_rail_hover(&mut self) -> bool {
@@ -440,6 +517,11 @@ pub(super) fn displayed_region(view: &EditorView, state: &ViewState) -> Option<L
     });
     gesture
         .and_then(|gesture| gesture.preview)
+        .or_else(|| {
+            view.interaction
+                .pending_loop
+                .and_then(|pending| pending.keyboard_target)
+        })
         .or_else(|| view.pending_loop_region())
         .or(current_region)
 }
@@ -521,7 +603,7 @@ pub(super) fn view(
                 }))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("scope bar"),
-                        description: shortcut!("drag empty rail to set scope · drag scope bar to move · right-click bar to follow · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · ", cmd, "-click toggles · ", cmd, "-drag is free").into(),
+                        description: shortcut!("click to select · ←/→ move by grid · ↑/↓ move by length · drag to set or move · right-click to follow · [/] sets start/end · shift-click selects time · shift-drag steps scope length · ", cmd, "-click toggles · ", cmd, "-drag is free").into(),
                     })
                     .into()
                 })
@@ -534,6 +616,7 @@ pub(super) fn view(
                         &state.project,
                         bar_hovered,
                         view.interaction.scope_follow.enabled(),
+                        view.interaction.scope_selected,
                     )
                 }))
                 .children(view.arrangement_focus_tints().iter().filter_map(|tint| {
@@ -736,6 +819,7 @@ fn loop_region_bar(
     project: &hex_project::Project,
     hovered: bool,
     following: bool,
+    selected: bool,
 ) -> Option<Div> {
     let viewport_end = viewport.end()?;
     if viewport.length == 0 {
@@ -757,32 +841,44 @@ fn loop_region_bar(
             raw_start,
             raw_end,
             region.enabled(),
-            hovered,
+            hovered || selected,
             super::timeline_strip::ScopeMarkers::Arrangement,
         )?
         .debug_selector(|| "loop-rail-range".into())
         .when(following, |bar| {
-            bar.bg(rgb(active_theme.color(theme::PaletteRole::Success)))
-                .overflow_hidden()
-                .when(start_visible, |bar| {
-                    bar.child(
-                        div()
-                            .debug_selector(|| "scope-follow-play".into())
-                            .absolute()
-                            .left(px(1.0))
-                            .top_0()
-                            .size(px(9.0))
-                            .child(
-                                gpui::svg()
-                                    .path("icons/transport/play.svg")
-                                    .size_full()
-                                    .text_color(rgb(
-                                        active_theme.color(theme::PaletteRole::Background)
-                                    )),
-                            ),
-                    )
-                })
+            let mut fill = rgb(active_theme.color(theme::PaletteRole::Success));
+            if hovered || selected {
+                let mut highlight = rgb(active_theme.color(theme::PaletteRole::Text));
+                highlight.a = 0.28;
+                fill = fill.blend(highlight);
+            }
+            bar.bg(fill).overflow_hidden().when(start_visible, |bar| {
+                bar.child(
+                    div()
+                        .debug_selector(|| "scope-follow-play".into())
+                        .absolute()
+                        .left(px(1.0))
+                        .top_0()
+                        .size(px(9.0))
+                        .child(
+                            gpui::svg()
+                                .path("icons/transport/play.svg")
+                                .size_full()
+                                .text_color(
+                                    rgb(active_theme.color(theme::PaletteRole::Background)),
+                                ),
+                        ),
+                )
+            })
         })
+        .children(selected.then(|| {
+            div()
+                .debug_selector(|| "scope-bar-selection".into())
+                .absolute()
+                .inset_0()
+                .border_1()
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+        }))
         .children(
             (start_visible && binary_duration(project, region)).then(|| {
                 div()
@@ -807,6 +903,9 @@ pub(super) fn cancel_stale(
     revision: u64,
     loop_region: Option<LoopRegion>,
 ) -> bool {
+    if loop_region.is_none() {
+        view.clear_scope_selection();
+    }
     if view.interaction.loop_rail_gesture.is_some_and(|gesture| {
         gesture.generation != generation
             || gesture.revision != revision

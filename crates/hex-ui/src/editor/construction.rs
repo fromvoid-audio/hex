@@ -599,6 +599,7 @@ impl EditorView {
             view.midi_editor.step.cancel_pending();
             view.invalidate_hardware_step();
             if view.cancel_loop_rail_gesture()
+                | view.clear_scope_selection()
                 | view.cancel_locked_play_start_drag()
                 | view.cancel_focal_transient()
                 | view.cancel_merge_bounce_hold(true)

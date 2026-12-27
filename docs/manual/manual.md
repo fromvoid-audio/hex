@@ -207,7 +207,9 @@ tracks run from top to bottom and time runs from left to right.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
 - `w` loops the selection. `command+l` switches an existing loop on or off. `[` and `]` set its start and end.
 
-right-click the scope bar above the tracks and choose **follow scope bar**. a play arrow marks the start. each time you press play, playback starts there, even if you've locked a different start. with loop off, playback continues past the end of the bar.
+click the scope bar above the tracks to select it. a bright outline stays on the bar after you move the pointer away. **←** and **→** move to the previous or next grid line. **↑** moves forward by the full scope length and **↓** moves back by the same amount. press **escape** or click elsewhere to deselect.
+
+right-click the scope bar and choose **follow scope bar**. a play arrow marks the start. each time you press play, playback starts there, even if you've locked a different start. with loop off, playback continues past the end of the bar.
 
 move the bar during playback to restart at its new start when you release it. if loop is on and the playhead stays inside the moved bar, playback continues to the new end and wraps to the new start. choose **follow scope bar** again to return to your usual play start.
 
@@ -258,7 +260,7 @@ press `d` or `command+d` to duplicate a time selection on the selected tracks. t
 
 - `command+v` pastes at the cursor. with a time range selected, it repeats the copy until the range is full.
 - tap `v` during playback to paste at the position you hear. **in** on the toolbar sets how the placement snaps.
-- `command+y` pastes over the whole selection, gaps included.
+- `command+y` starts the copy again at the left edge of each selected clip and fills just that clip. gaps and unselected clips stay in place. to fill across gaps, select time first with `y`, then press `command+y`.
 - `shift+v` pastes as audio.
 
 ## brushes
@@ -267,6 +269,8 @@ press `d` or `command+d` to duplicate a time selection on the selected tracks. t
 - hold `5` and drag to mute or unmute a span.
 
 ## fades
+
+new clip and event fades start with an s-curve, including automatic fades at cuts. double-click the diamond to make a fade straight.
 
 hold `f` to show fade handles on audio clips. drag a corner for the length and the diamond for the curve.
 

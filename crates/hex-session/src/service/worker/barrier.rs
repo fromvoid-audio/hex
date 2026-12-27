@@ -308,6 +308,7 @@ impl WorkerLoop {
             Request::PasteTimeRange { .. }
                 | Request::PasteInPlace { .. }
                 | Request::PasteTimeRangeInto(_)
+                | Request::PasteOverClips(_)
                 | Request::InsertTimeRange { .. }
         );
         let section_copy = matches!(

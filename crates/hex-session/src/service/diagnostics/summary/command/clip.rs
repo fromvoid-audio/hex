@@ -107,6 +107,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("paste_clips"; ["track" => track.value(), "frame" => frame, "insert" => insert]; omitted="clipboard")
         }
+        ClipCommand::PasteOverClips { clips, .. } => {
+            describe!("paste_over_clips"; ["clip_count" => clips.len()]; omitted="clipboard,clips")
+        }
         ClipCommand::PasteClipsInto { target, .. } => {
             describe!("paste_clips_into"; ["track_count" => target.tracks().len(), "start" => target.start(), "end" => target.end()]; omitted="clipboard")
         }

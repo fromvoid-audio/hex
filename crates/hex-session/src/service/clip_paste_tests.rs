@@ -421,6 +421,25 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
         points.as_slice()
     );
 
+    let destinations = filled
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .filter(|clip| clip.start() >= BeatTime::from_quarters(4).unwrap())
+        .map(|clip| clip.id())
+        .collect::<Vec<_>>();
+    assert_eq!(destinations.len(), 2);
+    let over = run(&service, Request::PasteOverClips(destinations));
+    assert!(over.error.is_none(), "{:?}", over.error);
+    assert_eq!(over.state.revision, filled.state.revision + 1);
+    assert_eq!(
+        over.state.project.track(track).unwrap().gain_envelope(),
+        points.as_slice()
+    );
+
     // Unlocked mode: Cut clears [0, 2 beats) (leaving only the suffix anchor at beat 2)
     // and Paste carries the captured ramp onto [2, 4 beats).
     service.set_automation_locked(false);
@@ -457,6 +476,27 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
     assert_eq!(after_paste[1].beat, BeatTime::from_quarters(2).unwrap());
     assert_eq!(after_paste[1].incoming_gain, Some(0.75));
     assert_eq!(after_paste[1].gain, 0.25);
+
+    // Every selected placement starts the copied envelope at its own left edge.
+    let destinations = pasted_unlocked
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .filter(|clip| clip.start() >= BeatTime::from_quarters(4).unwrap())
+        .map(|clip| clip.id())
+        .collect::<Vec<_>>();
+    assert_eq!(destinations.len(), 2);
+    let over = run(&service, Request::PasteOverClips(destinations));
+    assert!(over.error.is_none(), "{:?}", over.error);
+    let envelope = over.state.project.track(track).unwrap().gain_envelope();
+    for start in [4, 6] {
+        assert!(envelope.iter().any(
+            |point| point.beat == BeatTime::from_quarters(start).unwrap() && point.gain == 0.25
+        ));
+    }
 }
 
 #[test]

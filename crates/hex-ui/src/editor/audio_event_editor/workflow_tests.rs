@@ -1696,6 +1696,10 @@ fn option_f_fades_only_the_selected_event_and_preserves_existing_fades(cx: &mut 
         let fade = events.events[1].fade.expect("selected event fades");
         assert_eq!(fade.source_start(), 48000);
         assert_eq!(
+            fade.shape().curve_laws(),
+            [hex_project::ClipFade::DEFAULT_S_CURVE; 2]
+        );
+        assert_eq!(
             (fade.shape().fade_in(), fade.shape().fade_out()),
             (576, 576)
         );
@@ -1754,6 +1758,10 @@ fn event_split_uses_committed_auto_fade_in_preview_and_history(cx: &mut TestAppC
             if enabled {
                 for sample in [47999, 48000] {
                     assert!(pcm[sample][0].abs() < level * 0.01);
+                }
+                // 144 frames into each 576-frame ramp, close to a quarter.
+                for sample in [47999 - 144, 48000 + 144] {
+                    assert!((pcm[sample][0] / level - 0.15625).abs() < 0.003);
                 }
             } else {
                 assert_eq!(pcm[48000][0], level);
