@@ -19,7 +19,7 @@ pub(in crate::editor) struct CatalogBarrierState {
     refusal: Option<&'static str>,
 }
 
-fn stamps(request: &Request) -> Option<(u64, u64)> {
+pub(in crate::editor) fn stamps(request: &Request) -> Option<(u64, u64)> {
     match request {
         Request::InsertEffectBusDevice {
             project_generation,
