@@ -60,6 +60,10 @@ impl GainDrag {
 }
 
 impl Terrain {
+    pub(super) fn can_drag_gain(&self) -> bool {
+        !self.frozen && !self.pan_mode
+    }
+
     pub(super) fn press_gain(
         &mut self,
         track: TrackId,
@@ -67,7 +71,7 @@ impl Terrain {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gain_drag.is_some() || self.frozen {
+        if self.gain_drag.is_some() || !self.can_drag_gain() {
             return;
         }
         let Some(owner) = self.editor.upgrade() else {
