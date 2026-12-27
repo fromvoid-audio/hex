@@ -1,7 +1,8 @@
 //! One accepted loop intent, correlated with the existing worker FIFO.
 //! Section focus is a view-only consequence of its successful canonical install,
 //! guarded by the captured selection intent and current stable section scope.
-use super::{EditorView, LoopRegion, PendingLoop};
+use super::{EditorMode, EditorView, LoopRegion, PendingLoop, ScopeFollow};
+use crate::editor::audio_admission::{AdmissionState, ProjectRevision};
 use crate::editor::section_launch::CapturedSectionLaunch;
 use hex_project::Command;
 use hex_session::service::{Event, Request};
@@ -54,6 +55,9 @@ impl EditorView {
     /// Earlier completions advance the count, never retire our displayed range.
     /// The caller clears a matching terminal only after installing its state.
     pub(in crate::editor) fn loop_request_complete(&mut self, event: &Event) -> bool {
+        if event.project_replaced {
+            self.interaction.scope_follow = ScopeFollow::Off;
+        }
         let Some(pending) = self.interaction.pending_loop.as_mut() else {
             return false;
         };
@@ -115,6 +119,14 @@ impl EditorView {
         self.interaction.pending_loop = Some(PendingLoop {
             generation,
             region,
+            follow_move: self.following_running_scope()
+                && self
+                    .state()
+                    .and_then(|state| state.project.loop_region())
+                    .is_some_and(|old| {
+                        old.start() != region.start()
+                            || (region.enabled() && old.end() != region.end())
+                    }),
             toggle: matches!(
                 command.as_track(),
                 Some(hex_project::TrackCommand::ToggleLoopRegion)
@@ -212,15 +224,22 @@ impl EditorView {
         let Some(pending) = self.interaction.pending_loop.take() else {
             return;
         };
-        if succeeded
-            && pending.generation == self.project_generation
-            && let Some(launch) = pending.launch
-        {
-            self.section_loop_committed(launch);
+        if !succeeded || pending.generation != self.project_generation {
+            return;
         }
-        if succeeded
-            && pending.generation == self.project_generation
-            && pending.start_intent.is_some()
+        if let Some(launch) = pending.launch {
+            self.section_loop_committed(launch);
+        } else if pending.follow_move
+            && self.following_running_scope()
+            && let Some(state) = self.state()
+            && state.project.loop_region() == Some(pending.region)
+        {
+            self.interaction.scope_follow = ScopeFollow::AwaitingAudio(ProjectRevision {
+                generation: pending.generation,
+                revision: state.revision,
+            });
+        }
+        if pending.start_intent.is_some()
             && pending.start_intent == self.interaction.selection_intent_epoch
             && self
                 .state
@@ -231,9 +250,7 @@ impl EditorView {
         {
             self.interaction.selection_loop_start = Some((epoch, pending.region));
         }
-        if !succeeded
-            || self.mode != super::EditorMode::Arrangement
-            || pending.generation != self.project_generation
+        if self.mode != EditorMode::Arrangement
             || pending.focus_intent.is_none()
             || pending.focus_intent != self.interaction.selection_intent_epoch
             || self
@@ -247,5 +264,57 @@ impl EditorView {
             return;
         }
         self.enable_arrangement_focus_strict();
+    }
+
+    fn following_running_scope(&self) -> bool {
+        self.interaction.scope_follow.enabled()
+            && self.mode == EditorMode::Arrangement
+            && self
+                .audio_status()
+                .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
+            && self.desired_playing(true)
+            && self.audio_pub.deferred_record_pause.is_none()
+            && !self.persistence.opening_project
+            && !self.persistence.close_prompt_open
+    }
+
+    /// A scope edit and its audio handoff can finish in either order. Decide
+    /// once, against the running cursor of the newly installed range.
+    pub(in crate::editor) fn tick_scope_follow(&mut self) -> bool {
+        let ScopeFollow::AwaitingAudio(project) = self.interaction.scope_follow else {
+            return false;
+        };
+        let current = self.state().filter(|state| {
+            self.project_generation == project.generation && state.revision == project.revision
+        });
+        let region = current.and_then(|state| state.project.loop_region());
+        let rejected = self
+            .audio_pub
+            .audio_admission
+            .current()
+            .is_some_and(|admission| {
+                admission.project == project
+                    && matches!(admission.state, AdmissionState::Rejected(_))
+            });
+        if !self.following_running_scope()
+            || region.is_none()
+            || rejected
+            || self.section_launch_waiting()
+        {
+            self.interaction.scope_follow = ScopeFollow::On;
+            return false;
+        }
+        if self.applied_project_revision() != Some(project.revision) {
+            return false;
+        }
+        self.interaction.scope_follow = ScopeFollow::On;
+        if let Some(region) = region
+            && !(region.enabled()
+                && (region.start()..region.end()).contains(&self.cursor_position()))
+        {
+            self.request_seek(region.start());
+            return true;
+        }
+        false
     }
 }

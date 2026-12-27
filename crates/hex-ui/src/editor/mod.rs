@@ -661,6 +661,9 @@ enum TogglePlayTarget {
     /// Only the matching proposal terminal can advance this intent.
     DeviceProposal {
         output: u64,
+        /// Playback interrupted for this insertion also resumes on cancellation
+        /// if the original revision is still current.
+        resume_revision: Option<u64>,
     },
     CommittedDevice {
         output: u64,

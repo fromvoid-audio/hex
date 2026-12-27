@@ -261,6 +261,7 @@ impl EditorView {
                         revision: event.state.revision,
                     });
                     let tempo = event.state.project.tempo_map();
+                    let source = self.duplicate_selection_snapshot();
                     if kind == "duplicate"
                         && let Some(selection) = self.interaction.time_selection.as_mut()
                         && let (Ok(start_frame), Ok(end_frame)) = (
@@ -270,6 +271,7 @@ impl EditorView {
                     {
                         selection.anchor_frame = start_frame;
                         selection.end_frame = end_frame;
+                        self.remember_time_duplicate(event, source);
                     } else if kind == "paste"
                         && let Ok(end_frame) = tempo.beat_to_frame(created_section.end())
                     {

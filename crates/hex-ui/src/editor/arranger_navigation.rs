@@ -4,7 +4,8 @@
 //! retires obsolete offscreen tail. Captured resize viewports stay with trim's
 //! receipt owner through its exact terminal; they are never adopted as canonical
 //! tail. Clip editors keep their own source clocks.
-use super::{EditorView, ViewState, viewport::Viewport};
+use super::{EditorMode, EditorView, ViewState, viewport::Viewport};
+use std::sync::atomic::Ordering::Acquire;
 
 // The existing ViewState timeline query supplies two trailing seconds and an
 // eight-second minimum. Add only the difference here; do not change that
@@ -120,6 +121,64 @@ impl EditorView {
         });
         self.timeline_nav.arranger_navigation.retained = viewport.end().unwrap_or(normal);
         self.viewport = (viewport != Viewport::fit(normal)).then_some(viewport);
+    }
+
+    /// Follow the same latency-compensated frame as the playhead overlay.
+    /// Only a changed viewport needs to invalidate the cached Arrangement.
+    pub(super) fn follow_arrangement_playhead(&mut self, cx: &gpui::App) -> bool {
+        if !self.timeline_nav.follow_playhead
+            || self.mode != EditorMode::Arrangement
+            || !self.audio_status().is_some_and(|status| {
+                status.playing.load(Acquire)
+                    && !status.output_closing()
+                    && !status.shutdown_complete.load(Acquire)
+            })
+            || self.has_output_fault()
+            || self.arrangement_gesture_owns_viewport(cx)
+        {
+            return false;
+        }
+        let Some(state) = &self.state else {
+            return false;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        // Keep the zoom and allow playback past the last clip. Only the
+        // transient navigation extent grows, including during recording.
+        let start = self
+            .audible_cursor_position()
+            .saturating_sub(viewport.length / 2)
+            .min(u64::MAX - viewport.length);
+        if start == viewport.start {
+            return false;
+        }
+        self.install_arranger_navigation(Viewport { start, ..viewport });
+        true
+    }
+
+    /// Pointer edits use the time mapping they started with. A held drag
+    /// can also own its own edge scrolling until release.
+    fn arrangement_gesture_owns_viewport(&self, cx: &gpui::App) -> bool {
+        let gesture = &self.interaction;
+        cx.has_active_drag()
+            || gesture.momentary_zoom.is_some()
+            || gesture.arrangement_pan.is_some()
+            || gesture.pointer_down.is_some()
+            || self.scrub_active()
+            || gesture.loop_rail_gesture.is_some()
+            || self.locked_play_start_drag_active()
+            || self.timeline_nav.sections.held()
+            || self.timeline_nav.locators.is_dragging()
+            || gesture.time_selection_gesture.is_some()
+            || gesture.time_range_move_gesture.is_some()
+            || gesture.active_clip_drag.is_some()
+            || gesture.active_trim_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || gesture.active_fade_drag.is_some()
+            || gesture.clip_paint_gesture.is_some()
+            || gesture.clip_gain.held()
+            || gesture.gain_brush.held()
+            || self.tracks.gain_lane.pointer_is_active()
+            || self.tracks.automation_view.devices.pointer_active()
     }
 
     pub(super) fn clear_retained_navigation(&mut self) {

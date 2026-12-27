@@ -3189,3 +3189,137 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
         assert!(!view.state().unwrap().unsaved);
     });
 }
+
+#[gpui::test]
+fn follow_playhead_scrolls_the_arrangement_at_the_audible_frame_only_while_enabled(
+    cx: &mut TestAppContext,
+) {
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (project, tracks, clip) = three_track_midi_project();
+    let (handle, editor) = open_hosted_editor_window(cx, project);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1360.0), px(640.0)));
+    visual.run_until_parked();
+    let _audio = attach_metronome_output(&editor, &mut visual);
+    let initial = Viewport {
+        start: 0,
+        length: 96_000,
+    };
+    editor.update(&mut visual, |view, cx| {
+        view.selected_track = Some(tracks[0]);
+        view.selected_clip = Some(clip);
+        let state = Arc::clone(view.state.as_ref().unwrap());
+        view.reconcile_arranger_navigation(&state, true, false);
+        view.install_arranger_navigation(initial);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let tick = |visual: &mut VisualTestContext, playing, audible: u64| {
+        editor.update(&mut *visual, |view, cx| {
+            let status = view.audio_status().unwrap();
+            status.playing.store(playing, Relaxed);
+            status.position.store(audible + 4_096, Relaxed);
+            status.audible_position.store(audible, Relaxed);
+            let frame = crate::editor::refresh::capture_audio_frame(status);
+            if view.observe_audio_frame_for_tick(Some(frame), false, false, Instant::now(), cx) {
+                cx.notify();
+            }
+        });
+        visual.run_until_parked();
+    };
+    let viewport = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            assert_eq!(view.selected_clip, Some(clip));
+            assert_eq!(view.selected_track, Some(tracks[0]));
+            assert_eq!(view.state.as_ref().unwrap().revision, 1);
+            assert!(!view.state.as_ref().unwrap().unsaved);
+            view.visible_viewport(TIMELINE_FRAMES)
+        })
+    };
+    let toggle = |visual: &mut VisualTestContext| {
+        let button = visual
+            .debug_bounds("follow playhead")
+            .expect("visible Arrangement follow toggle");
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    let centered = |visual: &mut VisualTestContext| {
+        let ruler = visual.debug_bounds("timeline-ruler").unwrap();
+        let x = editor.read_with(visual, |view, cx| {
+            view.audio_pub.playback_subviews.playhead_positions(cx)[0].unwrap()
+        });
+        assert!((x - f32::from(ruler.center().x)).abs() <= 1.0);
+    };
+    tick(&mut visual, true, 240_000);
+    assert_eq!(viewport(&visual), initial);
+    toggle(&mut visual);
+    assert_eq!(
+        viewport(&visual),
+        Viewport {
+            start: 192_000,
+            ..initial
+        }
+    );
+    centered(&mut visual);
+    tick(&mut visual, true, 241_000);
+    assert_eq!(
+        viewport(&visual),
+        Viewport {
+            start: 193_000,
+            ..initial
+        }
+    );
+    centered(&mut visual);
+    // A held pan owns the screen-to-time mapping. Resume on the next tick.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.begin_arrangement_pan(200.0, 100.0))
+    });
+    tick(&mut visual, true, 260_000);
+    assert_eq!(viewport(&visual).start, 193_000);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.cancel_arrangement_pan())
+    });
+    tick(&mut visual, true, 12_000);
+    assert_eq!(viewport(&visual), initial);
+    let renders = editor.read_with(&visual, |view, _| view.render_count);
+    tick(&mut visual, true, 13_000);
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        renders
+    );
+    tick(&mut visual, true, 180_000);
+    let stopped = Viewport {
+        start: 132_000,
+        ..initial
+    };
+    assert_eq!(viewport(&visual), stopped);
+    tick(&mut visual, false, 0);
+    assert_eq!(viewport(&visual), stopped);
+    // The Console has its own view. Following resumes at the new zoom even
+    // when recording would carry playback beyond the authored timeline.
+    let zoomed = Viewport {
+        start: 120_000,
+        length: 48_000,
+    };
+    editor.update(&mut visual, |view, cx| {
+        view.install_arranger_navigation(zoomed);
+        view.mode = EditorMode::Session;
+        cx.notify();
+    });
+    tick(&mut visual, true, 768_000);
+    assert_eq!(viewport(&visual), zoomed);
+    editor.update(&mut visual, |view, cx| {
+        view.mode = EditorMode::Arrangement;
+        cx.notify();
+    });
+    tick(&mut visual, true, 768_000);
+    let extended = Viewport {
+        start: 744_000,
+        ..zoomed
+    };
+    assert_eq!(viewport(&visual), extended);
+    centered(&mut visual);
+    toggle(&mut visual);
+    tick(&mut visual, true, 288_000);
+    assert_eq!(viewport(&visual), extended);
+}

@@ -520,6 +520,21 @@ fn first_clip_creates_a_section_and_time_shortcuts_edit_sections(cx: &mut TestAp
         let sel = view.interaction.time_selection.unwrap();
         assert_eq!((sel.anchor_frame, sel.end_frame), (288_000, 384_000));
     });
+    for (key, expected) in [
+        ("cmd-z", (192_000, 288_000)),
+        ("cmd-shift-z", (288_000, 384_000)),
+    ] {
+        visual.simulate_keystrokes(key);
+        acknowledge(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let sel = view.interaction.time_selection.unwrap();
+            assert_eq!((sel.anchor_frame, sel.end_frame), expected, "{key}");
+            assert_eq!(
+                (sel.anchor_track, sel.end_track),
+                (Some(track), Some(track))
+            );
+        });
+    }
 
     // Press Cmd+Shift+X (Cut Time) on [12, 16) -> closes gap back to 2 sections and updates clipboard.
     visual.simulate_keystrokes("cmd-shift-x");

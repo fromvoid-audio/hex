@@ -1088,6 +1088,153 @@ mod tests {
     }
 
     #[gpui::test]
+    fn limiter_on_refused_group_refreshes_at_the_playhead(cx: &mut TestAppContext) {
+        exercise_group_insert(cx, DuringRefresh::Continue);
+    }
+
+    #[gpui::test]
+    fn limiter_on_refused_group_respects_stop_during_refresh(cx: &mut TestAppContext) {
+        exercise_group_insert(cx, DuringRefresh::Stop);
+    }
+
+    #[gpui::test]
+    fn limiter_on_refused_group_can_be_cancelled_without_losing_playback(cx: &mut TestAppContext) {
+        exercise_group_insert(cx, DuringRefresh::Cancel);
+    }
+
+    enum DuringRefresh {
+        Continue,
+        Stop,
+        Cancel,
+    }
+
+    fn exercise_group_insert(cx: &mut TestAppContext, action: DuringRefresh) {
+        use hex_project::{Command, TrackCommand, TrackSelectionIds};
+        use std::sync::atomic::Ordering::{Acquire, Release};
+
+        let mut fixture = open_with_section_support(
+            cx,
+            ["first", "second"]
+                .map(|name| Command::from(TrackCommand::AddTrack { name: name.into() }))
+                .into(),
+            false,
+            true,
+        );
+        let editor = fixture.editor.clone();
+        let deadline = crate::test_wait::hang_deadline();
+        let mut drive_until = |cx: &mut TestAppContext, ready: &dyn Fn(&EditorView) -> bool| {
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                if editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    ready(view)
+                }) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{}",
+                    editor.read_with(cx, |view, _| format!("{} · {:?}", view.status, view.error))
+                );
+                std::thread::yield_now();
+            }
+        };
+        drive_until(cx, &|view| !view.settings.playback.loading);
+        editor.update(cx, |view, _| view.play_from(24_000));
+        drive_until(cx, &|view| {
+            view.audio_status().unwrap().playing.load(Acquire)
+        });
+        // Force just the grouping handoff to fail. The project already owns
+        // the group, but the currently audible graph cannot accept its devices.
+        fixture
+            .consume_next_inherited_candidate
+            .store(true, Release);
+        editor.update(cx, |view, _| {
+            let tracks = view.state.as_ref().unwrap().project.tracks();
+            assert!(
+                view.enqueue(Request::Edit(Command::from(TrackCommand::GroupTracks {
+                    tracks: TrackSelectionIds::new(&[tracks[0].id(), tracks[1].id()]).unwrap(),
+                    name: "bus".into(),
+                })))
+            );
+        });
+        drive_until(cx, &EditorView::paused_republish_waiting_for_current);
+        let limiter = hex_lattice_contract::DeviceTypeId::from_static("hex.limiter");
+        let (group, revision, frame) = editor.update(cx, |view, cx| {
+            let state = view.state.as_ref().unwrap();
+            let group = state
+                .project
+                .tracks()
+                .iter()
+                .find(|t| t.is_group())
+                .unwrap()
+                .id();
+            let revision = state.revision;
+            let frame = view.audio_status().unwrap().position.load(Acquire);
+            assert!(frame >= 24_000);
+            assert!(
+                view.enqueue_catalog_device(Request::LoadTrackCatalogDevice {
+                    project_generation: view.project_generation,
+                    revision,
+                    track: group,
+                    class: hex_engine::NativeDeviceClass::Effect,
+                    type_id: limiter,
+                    placement: hex_session::service::TrackCatalogPlacement::Insert { before: None },
+                    control: Arc::default(),
+                })
+            );
+            view.tick(cx);
+            assert!(
+                !view.desired_playing(true),
+                "still waiting for a manual pause: {}",
+                view.status
+            );
+            match action {
+                DuringRefresh::Continue => {}
+                DuringRefresh::Stop => view.stop(),
+                DuringRefresh::Cancel => view.cancel_plugin_effect(),
+            }
+            (group, revision, frame)
+        });
+        let stop = matches!(action, DuringRefresh::Stop);
+        let installed = !matches!(action, DuringRefresh::Cancel);
+        let expected = revision + u64::from(installed);
+        drive_until(cx, &|view| {
+            assert!(
+                view.device_panel.failed_plugin_proposal.is_none(),
+                "{} · {:?}",
+                view.status,
+                view.error
+            );
+            view.device_panel.pending_plugin_effect.is_none()
+                && view.applied_project_revision() == Some(expected)
+                && view.audio_status().unwrap().playing.load(Acquire) != stop
+                && !view.play_start_in_flight()
+        });
+        editor.read_with(cx, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(state.revision, expected);
+            let chain = state.project.track(group).unwrap().devices();
+            assert_eq!(chain.len(), usize::from(installed));
+            if installed {
+                assert_eq!(chain[0].state().type_id(), limiter);
+            }
+            assert!(!view.play_start_in_flight());
+            let position = view.audio_status().unwrap().position.load(Acquire);
+            if stop {
+                assert_eq!(position, 0);
+            } else {
+                assert!(
+                    position >= frame && position <= frame + 512,
+                    "{frame} → {position}"
+                );
+            }
+        });
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
     fn eq_waits_for_rejected_loop_republish_before_loading_once(cx: &mut TestAppContext) {
         exercise_paused_republish(cx, RecoveryCase::PauseWithEq);
     }
@@ -1244,7 +1391,7 @@ mod tests {
                         .as_ref()
                         .unwrap()
                         .status
-                        .contains("pause or stop")
+                        .contains("refreshing audio")
                 );
                 assert!(view.audio_status().unwrap().playing.load(Acquire));
             });

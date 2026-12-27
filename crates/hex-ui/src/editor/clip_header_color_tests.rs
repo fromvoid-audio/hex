@@ -839,3 +839,155 @@ fn clip_color_override_survives_track_recolor_until_reset(cx: &mut TestAppContex
         Some(gpui::rgb(0x0788ff).into())
     );
 }
+
+#[gpui::test]
+fn clip_color_live_range_preview_cancels_or_commits_one_edit(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    let mut visual = VisualTestContext::from_window(f.window, cx);
+    let edit = |v: &mut VisualTestContext, command| {
+        f.editor
+            .update(v, |view, _| assert!(view.enqueue(Request::Edit(command))));
+        pump(&f.editor, v);
+    };
+    edit(
+        &mut visual,
+        Command::from(hex_project::TrackCommand::AddTrack {
+            name: "colors".into(),
+        }),
+    );
+    let second = f.editor.read_with(&visual, |v, _| {
+        v.state()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|t| t.id() != f.track)
+            .unwrap()
+            .id()
+    });
+    for beat in [0, 3] {
+        edit(
+            &mut visual,
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track: second,
+                start: BeatTime::from_quarters(beat).unwrap(),
+                length: BeatTime::ONE,
+            }),
+        );
+    }
+    let (outside, inside) = f.editor.read_with(&visual, |v, _| {
+        let clips = v
+            .state()
+            .unwrap()
+            .project
+            .track(second)
+            .unwrap()
+            .midi_clips();
+        (clips[0].id(), clips[1].id())
+    });
+    let headers = [f.audio, f.midi, inside, outside].map(|clip| selector("clip-name", clip));
+    let range = super::super::time_selection::TimeSelection {
+        anchor_track: Some(f.track),
+        end_track: Some(second),
+        anchor_frame: 24_000,
+        end_frame: 160_000,
+    };
+    f.editor.update(&mut visual, |view, cx| {
+        view.interaction.edit_cursor = Some(super::super::edit_cursor::EditCursor::new(
+            Some(f.track),
+            range.anchor_frame,
+            view.project_generation,
+        ));
+        view.interaction.time_selection = Some(range);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let colors = |v: &mut VisualTestContext| headers.map(|h| v.rendered_background(h).unwrap());
+    let original = colors(&mut visual);
+    assert_ne!(original[0], original[1]);
+    let revision = f
+        .editor
+        .read_with(&visual, |v, _| v.state().unwrap().revision);
+    for cancel in [true, false] {
+        let p = visual.debug_bounds(headers[0]).unwrap().center();
+        visual.simulate_mouse_down(p, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(p, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        f.editor.update(&mut visual, |view, cx| {
+            view.tick_edit_cursor(std::time::Instant::now(), &*cx);
+            assert_eq!(view.interaction.time_selection, Some(range));
+        });
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        let field = visual.debug_bounds("clip-color-field").unwrap();
+        visual.simulate_mouse_down(field.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let first = colors(&mut visual);
+        f.editor.read_with(&visual, |v, _| {
+            assert_eq!(v.interaction.time_selection, Some(range));
+            let project = &v.state().unwrap().project;
+            let preview = |clip| v.displayed_clip_flavor(clip, project.clip_flavor(clip).unwrap());
+            assert_eq!(preview(f.audio), preview(f.midi));
+            assert_eq!(preview(f.audio), preview(inside));
+        });
+        assert_ne!(
+            first, original,
+            "the preview should reach the clips before release"
+        );
+        assert_eq!(first[0], first[1]);
+        assert_eq!(first[0], first[2]);
+        assert_eq!(
+            first[3], original[3],
+            "a clip ending at the left edge is outside"
+        );
+        let at = gpui::point(field.left() + gpui::px(10.), field.top() + gpui::px(10.));
+        visual.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        let picked = colors(&mut visual);
+        assert_ne!(picked, first);
+        assert_eq!(picked[0], picked[1]);
+        assert_eq!(picked[0], picked[2]);
+        assert_eq!(picked[3], original[3]);
+        visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        f.editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state().unwrap().revision, revision);
+            assert!(
+                v.interaction
+                    .context_menu
+                    .as_ref()
+                    .unwrap()
+                    .items
+                    .iter()
+                    .all(|i| i.label != "apply color")
+            );
+        });
+        if cancel {
+            visual.simulate_keystrokes("escape");
+        } else {
+            visual.simulate_click(
+                gpui::point(gpui::px(4.), gpui::px(4.)),
+                Modifiers::default(),
+            );
+        }
+        pump(&f.editor, &mut visual);
+        f.editor.read_with(&visual, |v, _| {
+            assert!(v.interaction.context_menu.is_none());
+            assert_eq!(v.state().unwrap().revision, revision + u64::from(!cancel));
+        });
+        if cancel {
+            assert_eq!(colors(&mut visual), original);
+            f.editor.read_with(&visual, |v, _| {
+                assert_eq!(v.interaction.time_selection, Some(range));
+            });
+        } else {
+            assert_eq!(colors(&mut visual), picked);
+            for (request, expected) in [(Request::Undo, original), (Request::Redo, picked)] {
+                f.editor
+                    .update(&mut visual, |v, _| assert!(v.enqueue(request)));
+                pump(&f.editor, &mut visual);
+                assert_eq!(colors(&mut visual), expected);
+            }
+        }
+    }
+}
