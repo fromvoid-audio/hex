@@ -160,7 +160,15 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(band(&mut visual, ids[0], outer).is_some());
 
-    assert_eq!(enclosure(&mut visual, inner), Some(inner_box));
+    // Selecting the group can change the height available above the detail panel.
+    let restored = enclosure(&mut visual, inner).unwrap();
+    assert_eq!(restored.origin, inner_box.origin);
+    assert_eq!(restored.size.width, inner_box.size.width);
+    assert_eq!(
+        restored.bottom(),
+        visual.debug_bounds("console-mixer-row").unwrap().bottom()
+            - (outer_box.bottom() - inner_box.bottom())
+    );
 
     // At minimum width, nested groups need room for indentation and the name.
     let resize = Box::leak(format!("console-column-resize-{}", inner.value()).into_boxed_str());
