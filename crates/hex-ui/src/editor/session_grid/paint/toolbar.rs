@@ -186,7 +186,7 @@ impl EditorView {
                             revision,
                         );
                     }
-                    view.set_mode(EditorMode::Arrangement);
+                    view.set_mode_revealing_track(EditorMode::Arrangement);
                     cx.notify();
                 }),
             ));

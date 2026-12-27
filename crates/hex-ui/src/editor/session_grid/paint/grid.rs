@@ -125,13 +125,15 @@ impl EditorView {
         self.session_grid
             .mixer_resize
             .update_horizontal_bounds(viewport_width, track_count);
-        if let Some(index) = pending_send.and_then(|(track, _)| {
+        let column_index = |track| {
             indices.iter().position(|&index| {
                 tracks
                     .get(index)
                     .is_some_and(|candidate| candidate.id() == track)
             })
-        }) {
+        };
+        let reveal = self.tracks.layout.pending_reveal_track.take();
+        if let Some(index) = pending_send.and_then(|(track, _)| column_index(track)) {
             let range = crate::editor::console_track_page::visible_track_range(
                 indices.len(),
                 self.session_grid.track_start,
@@ -140,6 +142,16 @@ impl EditorView {
             if index < range.start || index >= range.end {
                 self.session_grid.track_start = index.saturating_sub(visible_columns - 1);
                 self.session_grid.scroll_sub_px = 0.0;
+            }
+        } else if let Some(index) = reveal.and_then(column_index) {
+            // Use this frame's width, including any pinned returns. A partly
+            // scrolled column can be clipped at either side of the viewport.
+            let left = index as f32 * column_width;
+            let min_scroll = left - (viewport_width - column_width).max(0.0);
+            let current = self.console_scroll_px();
+            let scroll = current.clamp(min_scroll, left);
+            if scroll != current {
+                self.set_console_scroll_px(scroll, cx);
             }
         }
         self.clamp_console_horizontal_scroll();
