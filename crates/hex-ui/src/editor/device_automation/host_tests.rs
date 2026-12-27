@@ -3134,6 +3134,121 @@ fn asymmetric_bipolar_lanes_center_zero_db_vertically(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn automation_range_zoom_fits_the_drag_over_a_selected_clip_and_restores(cx: &mut TestAppContext) {
+    use crate::editor::{Viewport, time_selection::TimeSelection};
+    let (mut visual, editor, owner, track, device) = window(cx, "hex.saturator", Slot::Track);
+    let sample = crate::test_temp::TestTempFile::new("hex-automation-zoom", "wav");
+    crate::test_temp::write_silent_pcm16_wav(sample.path(), 192_000);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: sample.path().to_owned(),
+            track,
+            start: 0,
+        }));
+    });
+    pump(&mut visual, &editor);
+    let target = DeviceAutomationTarget::HostOutputGain;
+    header_assign(&mut visual, &editor, owner, target);
+    let prior = Viewport {
+        start: 0,
+        length: 192_000,
+    };
+    let clip = editor.update(&mut visual, |view, cx| {
+        let clip = view.state().unwrap().project.track(track).unwrap().clips()[0].id();
+        view.selected_clip = Some(clip);
+        view.viewport = Some(prior);
+        cx.notify();
+        clip
+    });
+    visual.run_until_parked();
+
+    for (a, b) in [(0.65, 0.45), (0.15, 0.35)] {
+        let height = editor.update(&mut visual, |view, _| {
+            view.interaction.time_selection = (a < b).then_some(TimeSelection {
+                anchor_track: Some(track),
+                end_track: Some(track),
+                anchor_frame: 0,
+                end_frame: 96_000,
+            });
+            view.track_body_height(track)
+        });
+        let from = lane_point(&mut visual, device, target, [a, 0.85]);
+        let to = lane_point(&mut visual, device, target, [b, 0.85]);
+        lane_drag(&mut visual, from, to, CMD);
+        let expected = editor.read_with(&visual, |view, _| {
+            let range = view.tracks.automation_view.devices.range.unwrap();
+            let tempo = view.state().unwrap().project.tempo_map();
+            let start = tempo.beat_to_frame(range.start).unwrap();
+            let end = tempo.beat_to_frame(range.end).unwrap();
+            assert!(0 < start && start < end && end < prior.length);
+            assert_eq!(view.selected_clip, Some(clip));
+            Viewport {
+                start,
+                length: end - start,
+            }
+        });
+        visual.simulate_keystrokes("z");
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.viewport, Some(expected));
+            assert!(view.track_body_height(track) > height);
+        });
+        visual.simulate_keystrokes("z");
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.viewport, Some(prior));
+            assert_eq!(view.track_body_height(track), height);
+            assert_eq!(view.selected_clip, Some(clip));
+        });
+    }
+
+    // A point click leaves no lane span to fit. The retained time selection wins again.
+    let blank = lane_point(&mut visual, device, target, [0.75, 0.85]);
+    visual.simulate_click(blank, CMD);
+    visual.simulate_keystrokes("z");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.viewport,
+            Some(Viewport {
+                start: 0,
+                length: 96_000
+            })
+        );
+    });
+}
+
+#[gpui::test]
+fn automation_range_zoom_on_pinned_lanes_leaves_track_heights_alone(cx: &mut TestAppContext) {
+    for slot in [Slot::Main, Slot::Return] {
+        let (mut visual, editor, owner, track, device) = window(cx, "hex.utility", slot);
+        let target = DeviceAutomationTarget::HostOutputGain;
+        header_assign(&mut visual, &editor, owner, target);
+        // Only the upper part of the Return lane is visible before scrolling.
+        let from = lane_point(&mut visual, device, target, [0.2, 0.2]);
+        let to = lane_point(&mut visual, device, target, [0.4, 0.2]);
+        if matches!(slot, Slot::Return) {
+            let visible = visual.debug_bounds("pinned-return-tracks").unwrap();
+            assert!(visible.contains(&from) && visible.contains(&to));
+        }
+        lane_drag(&mut visual, from, to, CMD);
+        let (height, start) = editor.read_with(&visual, |view, _| {
+            let range = view.tracks.automation_view.devices.range.unwrap();
+            let start = view
+                .state()
+                .unwrap()
+                .project
+                .tempo_map()
+                .beat_to_frame(range.start)
+                .unwrap();
+            (view.track_body_height(track), start)
+        });
+        visual.simulate_keystrokes("z");
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.viewport.map(|v| v.start), Some(start));
+            assert_eq!(view.track_body_height(track), height);
+        });
+    }
+}
+
+#[gpui::test]
 fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestAppContext) {
     let (mut visual, editor, owner, _, device) = window(cx, "hex.saturator", Slot::Track);
     let Owner::Track(track) = owner else {
