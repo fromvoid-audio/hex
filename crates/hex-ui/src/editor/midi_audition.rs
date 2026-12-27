@@ -262,7 +262,7 @@ impl EditorView {
     pub(super) fn blur_computer_keyboard(&mut self, window: &gpui::Window) {
         let entering_piano_roll = self.midi_editor.focus.is_focused(window);
         if !entering_piano_roll {
-            self.midi_editor.audition.nudge = None;
+            self.cancel_midi_nudge();
             self.cancel_pending_midi_edit_audition();
         }
         if entering_piano_roll {
@@ -437,17 +437,23 @@ impl EditorView {
         }
         let sounded = self.audition_midi_preview_bank(clip, bank);
         let mut notes = [(0, 0); MAX_NOTE_AUDITION_NOTES];
-        self.midi_editor.audition.nudge = notes.get_mut(..bank.len()).map(|slots| {
-            slots.copy_from_slice(bank);
+        let len = bank.len();
+        self.midi_editor.audition.nudge = (len <= notes.len()).then(|| {
+            notes[..len].copy_from_slice(bank);
             Nudge {
                 clip,
                 epoch,
                 notes,
-                len: bank.len(),
+                len,
                 released: false,
             }
         });
         sounded
+    }
+
+    /// Forget a held move whose key-up may never arrive, so the next press sounds.
+    pub(super) fn cancel_midi_nudge(&mut self) {
+        self.midi_editor.audition.nudge = None;
     }
 
     /// End a held arrow move. Its final pitch sounds after the last edit lands.

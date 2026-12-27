@@ -220,6 +220,17 @@ fn held_arrow_moves_audition_the_press_and_final_pitch_without_a_burst(cx: &mut 
         "unchanged pitch replayed"
     );
 
+    // Switching windows can swallow the key-up. The next press still sounds.
+    press(&mut visual, "down");
+    assert_audition_bank(&editor, &visual, &[(65, 37)]);
+    visual.deactivate_window();
+    pump(&editor, &mut visual);
+    visual.update(|window, _| window.activate_window());
+    pump(&editor, &mut visual);
+    press(&mut visual, "up");
+    assert_audition_bank(&editor, &visual, &[(66, 37)]);
+    release(&mut visual, "up");
+
     toggle(&mut visual);
     pump(&editor, &mut visual);
     for key in ["up", "up", "right", "right"] {
