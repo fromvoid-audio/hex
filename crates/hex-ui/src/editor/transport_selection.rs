@@ -147,7 +147,13 @@ impl EditorView {
                 .as_ref()
                 .and_then(|audio| audio.control.output_identity())
         {
-            self.defer_toggle_play(start_frame, TogglePlayTarget::DeviceProposal { output });
+            self.defer_toggle_play(
+                start_frame,
+                TogglePlayTarget::DeviceProposal {
+                    output,
+                    resume_revision: None,
+                },
+            );
             return;
         }
         // A refused republish cannot supply a new source. Let normal Play
