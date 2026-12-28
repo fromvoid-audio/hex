@@ -1944,6 +1944,100 @@ fn released_sample_drop_keeps_target_through_delayed_worker_repaints(cx: &mut Te
 }
 
 #[gpui::test]
+fn browser_gap_drop_replaces_preview_with_actual_track_under_scene_focus(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, MidiCommand, SectionCommand, TrackCommand};
+    let (handle, editor, first, _, _) = fixture(cx);
+    for name in ["hidden", "last"] {
+        history(
+            &editor,
+            cx,
+            Request::Edit(Command::from(TrackCommand::AddTrack { name: name.into() })),
+        );
+    }
+    let tracks = project(&editor, cx);
+    let hidden = tracks.tracks()[1].id();
+    let last = tracks.tracks()[2].id();
+    // Author the scene before placing clips so it won't auto-grow to include the drop.
+    let section = editor.read_with(cx, |view, _| Request::EditArrangementSection {
+        project_generation: view.project_generation,
+        revision: view.state.as_ref().unwrap().revision,
+        command: Command::from(SectionCommand::AddArrangementSection {
+            name: "opening".into(),
+            color: hex_project::ElementColor::Cyan,
+            start: BeatTime::ZERO,
+            end: BeatTime::ONE,
+        }),
+    });
+    history(&editor, cx, section);
+    for track in [first, last] {
+        history(
+            &editor,
+            cx,
+            Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            })),
+        );
+    }
+    let before = project(&editor, cx);
+    let section = before.arrangement_sections()[0].id();
+    editor.update(cx, |view, cx| {
+        view.mode = EditorMode::Arrangement;
+        view.timeline_nav.sections.select_single(section);
+        view.toggle_arrangement_focus();
+        view.viewport = Some(super::super::viewport::Viewport::fit(384_000));
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.arrangement_track_indices(), &[0, 2])
+    });
+    let lane = bounds(&mut visual, format!("arrangement-lane-{}", first.value()));
+    begin_browser(&mut visual, &editor);
+    let gap = point(lane.center().x, lane.bottom());
+    visual.simulate_mouse_move(gap, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("track-insert-preview").is_some());
+    visual.simulate_mouse_up(gap, MouseButton::Left, Modifiers::default());
+    receive_worker(&editor, cx);
+    visual.run_until_parked();
+    let after = project(&editor, cx);
+    assert_eq!(after.tracks().len(), 4);
+    let inserted = &after.tracks()[2];
+    assert_eq!(after.tracks()[3].id(), last);
+    assert!(inserted.clips()[0].start() > before.tempo_map().beat_to_frame(BeatTime::ONE).unwrap());
+    assert!(visual.debug_bounds("track-insert-preview").is_none());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.timeline_nav.sections.selected_ids(), &[section]);
+        assert!(view.arrangement_focus_ranges()[0].1 < inserted.clips()[0].start());
+        assert!(!view.arrangement_track_visible(hidden));
+        assert!(
+            view.arrangement_track_visible(inserted.id()),
+            "the imported row must replace its preview"
+        );
+        assert!(view.arrangement_clip_visible(inserted.clips()[0].id()));
+    });
+    let row = bounds(
+        &mut visual,
+        format!("arrangement-lane-{}", inserted.id().value()),
+    );
+    assert!(
+        visual
+            .debug_bounds("arrangement-content")
+            .unwrap()
+            .contains(&row.center())
+    );
+    history(&editor, cx, Request::Undo);
+    visual.run_until_parked();
+    restored(&project(&editor, cx), &before, after.next_identity());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.arrangement_track_indices(), &[0, 2])
+    });
+}
+
+#[gpui::test]
 fn new_track_sample_drop_retires_after_its_terminal_and_accepts_another(cx: &mut TestAppContext) {
     new_track_sample_drop_round_trip(cx, false, true);
 }
