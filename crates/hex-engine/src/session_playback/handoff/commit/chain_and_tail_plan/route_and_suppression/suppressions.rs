@@ -1,5 +1,6 @@
 //! Suppression extension, powered-off receiver tracking, and MIDI release handoff planning.
 
+use super::super::mutable_chase::OnsetPlan;
 use super::*;
 
 impl SessionPlayback {
@@ -28,7 +29,6 @@ impl SessionPlayback {
         let analytic_owner_matches = &timing.analytic_owner_matches;
         let source_handoff = &timing.source_handoff;
         let analytic_import_new_for_old = &timing.analytic_import_new_for_old;
-        let suppress_past_onsets = &chase.suppress_past_onsets;
         let newly_authored_notes = &chase.newly_authored_notes;
         let old_clock = previous.timing_view();
         let candidate_timing = timing.candidate_timing(&self.revision);
@@ -94,12 +94,19 @@ impl SessionPlayback {
                 &mut next_order,
             )?;
         }
-        for (new_index, suppress_past) in suppress_past_onsets
+        for (new_index, plan) in chase
+            .onsets
             .iter()
             .copied()
             .enumerate()
             .take(self.route_state.routes.len())
         {
+            let suppress_past = match plan {
+                // Existing suppressions were already copied with the routes.
+                OnsetPlan::CarryUnchanged => continue,
+                OnsetPlan::Check => false,
+                OnsetPlan::SuppressPast => true,
+            };
             let receiver = self
                 .revision
                 .source_routing()
