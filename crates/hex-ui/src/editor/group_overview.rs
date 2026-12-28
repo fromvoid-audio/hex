@@ -37,7 +37,7 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
                     let active_theme = theme::ActiveTheme::get(cx);
-                    let color = theme::section_colors(active_theme, track_color, false, false).0;
+                    let colors = theme::element_colors(active_theme, track_color);
                     let Some(group) = data.get(&track) else {
                         return;
                     };
@@ -71,10 +71,30 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
                                 } else {
                                     0.0
                                 },
-                                color,
+                                colors.muted,
                                 None,
                                 window,
                             );
+                            // One bracket per content span, including across nested rows.
+                            // A viewport edge isn't an end of the group.
+                            let stroke = 2.0_f32.min(height / 4.0).min(right - left);
+                            let cap = (height / 3.0).min(7.0);
+                            let mut paint = |x, y, w, h| {
+                                window.paint_quad(fill(
+                                    gpui::Bounds::new(
+                                        point(bounds.left() + px(x), bounds.top() + px(y)),
+                                        size(px(w), px(h)),
+                                    ),
+                                    rgb(colors.accent),
+                                ));
+                            };
+                            paint(left, 0.0, right - left, stroke);
+                            if block.start >= viewport.start {
+                                paint(left, stroke, stroke, cap);
+                            }
+                            if block.end <= limit && right - left > stroke {
+                                paint(right - stroke, stroke, stroke, cap);
+                            }
                         }
                     }
                     if group.rows.is_empty() {
@@ -95,8 +115,13 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
                         theme::PaletteRole::Background,
                     ));
                     for (index, row) in group.rows.iter().enumerate() {
-                        let y = inset + (index * slots / group.rows.len()) as f32 * row_height;
-                        let h = (row_height - pixel).max(pixel).min(height - inset - y);
+                        let row_top =
+                            inset + (index * slots / group.rows.len()) as f32 * row_height;
+                        let h = (row_height - pixel)
+                            .min(3.0)
+                            .max(pixel)
+                            .min(height - inset - row_top);
+                        let y = row_top + (row_height - h).max(0.0) / 2.0;
                         let first = row.partition_point(|span| span.end <= viewport.start);
                         for &span in row[first..].iter().take_while(|span| span.start < limit) {
                             if let Some((left, right)) = project_interval(span, viewport, width) {
@@ -188,12 +213,12 @@ mod tests {
                 name: "rhythm".into(),
             }),
         );
-        let (group, color, clips, original) = view.read_with(&visual, |v, cx| {
+        let (group, colors, clips, original) = view.read_with(&visual, |v, cx| {
             let project = &v.state.as_ref().unwrap().project;
             let track = &project.tracks()[0];
             (
                 track.id(),
-                theme::section_colors(cx, track.color(), false, false).0,
+                theme::element_colors(cx, track.color()),
                 ids.iter()
                     .map(|id| project.track(*id).unwrap().midi_clips()[0].id())
                     .collect::<Vec<_>>(),
@@ -226,14 +251,29 @@ mod tests {
                 let bounds = visual.debug_bounds(selector).unwrap();
                 let scale =
                     gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-                let fill_color: gpui::Background = rgb(color).into();
+                let fill_color: gpui::Background = rgb(colors.muted).into();
                 let blocks: Vec<_> = visual
                     .rendered_filled_quads(selector)
                     .into_iter()
                     .filter(|(_, c)| c == &fill_color)
                     .collect();
+                let rail: gpui::Background = rgb(colors.accent).into();
+                let brackets = visual
+                    .rendered_filled_quads(selector)
+                    .into_iter()
+                    .filter(|(_, c)| c == &rail)
+                    .map(|(b, _)| b)
+                    .collect::<Vec<_>>();
                 let clipped_end = viewport.length == 96_000;
+                // The rail continues offscreen. Draw end caps only at real block boundaries.
+                let visible_caps = usize::from(viewport.start == 0) + usize::from(!clipped_end);
+                assert_eq!(brackets.len(), 1 + visible_caps);
                 assert_eq!(blocks.len(), if clipped_end { 1 } else { 2 });
+                let block = blocks[0].0;
+                assert!(brackets.iter().any(|b| b.left() == block.left()
+                    && b.right() == block.right()
+                    && b.top() == block.top()
+                    && b.size.height / scale == 2.0));
                 let expected_width = if clipped_end {
                     1.0
                 } else if viewport.start == 0 {
@@ -286,7 +326,7 @@ mod tests {
             );
         }
         visual.run_until_parked();
-        let fill_color: gpui::Background = rgb(color).into();
+        let fill_color: gpui::Background = rgb(colors.muted).into();
         assert!(
             !visual
                 .rendered_filled_quads(selector)

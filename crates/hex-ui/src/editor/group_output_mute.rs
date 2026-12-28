@@ -529,10 +529,7 @@ impl EditorView {
         } else {
             1.0
         };
-        let (section_fill, _, section_border) =
-            theme::section_colors(active_theme, track.color(), false, false);
-        let (section_hover_fill, _, _) =
-            theme::section_colors(active_theme, track.color(), false, true);
+        let colors = theme::element_colors(active_theme, track.color());
         let muted_hover_fill =
             theme::clip_activity_fill(active_theme, track.color(), ClipFlavor::Muted, true, false);
 
@@ -546,7 +543,7 @@ impl EditorView {
             let hover_bg = if muted {
                 Hsla::from(rgb(muted_hover_fill)).alpha(0.36)
             } else {
-                Hsla::from(rgb(section_hover_fill)).alpha(0.65)
+                Hsla::from(rgb(colors.accent)).alpha(0.45)
             };
             bars.push(
                 div()
@@ -561,9 +558,8 @@ impl EditorView {
                     .h(px(top_bar_height))
                     .opacity(layer_opacity)
                     .when(!muted, |bar| {
-                        bar.bg(Hsla::from(rgb(section_fill)).alpha(0.45))
-                            .border_b(px(hairline))
-                            .border_color(Hsla::from(rgb(section_border)).alpha(0.55))
+                        bar.border_b(px(hairline))
+                            .border_color(Hsla::from(rgb(colors.muted_text)).alpha(0.28))
                     })
                     .cursor(if drag_available {
                         CursorStyle::OpenHand
