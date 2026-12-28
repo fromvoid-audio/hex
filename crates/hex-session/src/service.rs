@@ -31,7 +31,9 @@ pub use project_exports::latest_project_mix;
 mod library_save;
 mod saved_track;
 pub use hex_storage::library_item::Kind as LibraryItemKind;
-pub use hex_storage::project_folder::rename as rename_project_folder;
+pub use hex_storage::project_folder::{
+    is_root as is_project_folder, rename as rename_project_folder,
+};
 /// Save As filename admission for the recovery files storage keeps beside a project.
 pub use hex_storage::project_name;
 /// Verbatim spans keep paths case-sensitive in lowercase status and error text.

@@ -207,6 +207,14 @@ impl EditorView {
                         .items_center()
                         .gap_1()
                         .debug_selector(|| "browser-folder-context".into())
+                        .when(self.current_folder_target().is_some(), |header| {
+                            header.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                                    view.open_current_folder_menu(event, window, cx);
+                                }),
+                            )
+                        })
                         .child(div().flex_1().min_w_0().overflow_hidden().text_xs().child(
                             theme::text(if section == BrowserSection::All {
                                 std::borrow::Cow::Borrowed("all folders")
@@ -218,13 +226,29 @@ impl EditorView {
                                 std::borrow::Cow::Borrowed("folder")
                             }),
                         ))
+                        .when(self.current_folder_target().is_some(), |header| {
+                            header.child(
+                                self.browser_icon(
+                                    "+",
+                                    "new folder",
+                                    |view, window, cx| {
+                                        if let Some(path) = view.current_folder_target() {
+                                            view.begin_new_folder(path.to_owned(), window, cx);
+                                        }
+                                    },
+                                    cx,
+                                )
+                                .id("browser-new-folder")
+                                .debug_selector(|| "browser-new-folder".into()),
+                            )
+                        })
                         .child(folder_dialog),
                 );
         }
         if section != BrowserSection::Modulators {
             panel = panel
                 .child(self.browser_tag_selector(cx))
-                .children(self.preset_name_row(cx));
+                .children(self.new_entry_row(cx));
         }
         if section == BrowserSection::All {
             if self.browser.error_permission_denied {
@@ -548,7 +572,15 @@ impl EditorView {
                     .min_h_0()
                     .min_w_0()
                     .id("browser-files")
-                    .debug_selector(|| "browser-files".into());
+                    .debug_selector(|| "browser-files".into())
+                    .when(self.current_folder_target().is_some(), |files| {
+                        files.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                                view.open_current_folder_menu(event, window, cx);
+                            }),
+                        )
+                    });
                 if let BrowserSection::Place(place) = &self.browser.section
                     && !self.browser_place_unavailable()
                     && !self.browser_place_missing(place)

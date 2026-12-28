@@ -164,6 +164,16 @@ impl EditorView {
         }
     }
 
+    pub(super) fn reveal_created_folder(
+        &mut self,
+        parent: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.browser.tree.expanded.contains(parent) {
+            self.toggle_browser_folder(parent.to_owned(), true, cx);
+        }
+    }
+
     pub(super) fn expand_browser_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !self.browser.tree.expanded.contains(&path) {
             self.toggle_browser_folder(path, false, cx);

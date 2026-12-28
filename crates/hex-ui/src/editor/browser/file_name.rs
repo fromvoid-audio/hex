@@ -11,6 +11,10 @@ pub(super) struct Draft {
 }
 
 enum Target {
+    NewFolder {
+        directory: PathBuf,
+        generation: u64,
+    },
     Preset {
         directory: PathBuf,
         source: PresetSave,
@@ -82,15 +86,35 @@ impl EditorView {
         );
     }
 
+    pub(super) fn begin_new_folder(
+        &mut self,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.folder_edit_busy() {
+            return;
+        }
+        self.start_file_name(
+            "new folder",
+            "",
+            Target::NewFolder {
+                directory,
+                generation: self.browser.scan_generation(),
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn begin_file_rename(
         &mut self,
         entry: &LibraryEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if (entry.kind == EntryKind::Directory && self.browser.section != BrowserSection::Projects)
-            || self.browser.file_transfer_pending
-            || self.browser.collecting_samples
+        if (entry.kind == EntryKind::Directory && !self.can_edit_folder(&entry.path))
+            || self.folder_edit_busy()
         {
             return;
         }
@@ -142,9 +166,9 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn preset_name_row(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn new_entry_row(&self, cx: &Context<Self>) -> Option<Div> {
         let draft = self.browser.file_name.as_ref()?;
-        matches!(draft.target, Target::Preset { .. }).then(|| self.file_name_row(draft, cx))
+        (!matches!(draft.target, Target::Rename { .. })).then(|| self.file_name_row(draft, cx))
     }
 
     pub(super) fn rename_row(&self, path: &Path, cx: &Context<Self>) -> Option<Div> {
@@ -155,10 +179,12 @@ impl EditorView {
 
     fn file_name_row(&self, draft: &Draft, cx: &Context<Self>) -> Div {
         let preset = matches!(draft.target, Target::Preset { .. });
+        let folder = matches!(draft.target, Target::NewFolder { .. });
         let input = draft.input.clone();
         let editing = input.entity_id();
         let theme = theme::ActiveTheme::get(cx);
         let icon = match &draft.target {
+            Target::NewFolder { directory, .. } => file_icon(EntryKind::Directory, directory),
             Target::Preset {
                 source: PresetSave::Chain { .. },
                 ..
@@ -170,6 +196,8 @@ impl EditorView {
             .debug_selector(move || {
                 if preset {
                     "browser-preset-draft".into()
+                } else if folder {
+                    "browser-folder-draft".into()
                 } else {
                     "browser-file-rename".into()
                 }
@@ -224,7 +252,9 @@ impl EditorView {
         let name = file_name(raw, &draft.suffix)
             .ok_or("enter a valid file name without path separators")?;
         let path = match &draft.target {
-            Target::Preset { directory, .. } => directory.join(name),
+            Target::Preset { directory, .. } | Target::NewFolder { directory, .. } => {
+                directory.join(name)
+            }
             Target::Rename { source, .. } => source.with_file_name(name),
         };
         if self
@@ -236,6 +266,15 @@ impl EditorView {
             return Err("a file with that name already exists");
         }
         match &draft.target {
+            Target::NewFolder {
+                directory,
+                generation,
+            } => {
+                if !self.folder_target_current(directory, *generation, true, cx) {
+                    return Err("folder changed · choose it again");
+                }
+                self.change_folder(directory.clone(), folders::FolderChange::Create(path), cx);
+            }
             Target::Preset {
                 source: PresetSave::Unit(owner),
                 ..
@@ -285,11 +324,10 @@ impl EditorView {
                 kind,
                 generation,
             } => {
-                if self.browser.file_transfer_pending || self.browser.collecting_samples {
+                if self.folder_edit_busy() {
                     return Err("wait for the current file operation to finish");
                 }
-                if (*kind == EntryKind::Directory
-                    && self.browser.section != BrowserSection::Projects)
+                if (*kind == EntryKind::Directory && !self.can_edit_folder(source))
                     || *generation != self.browser.scan_generation()
                     || !self
                         .browser_visible_entries(cx)

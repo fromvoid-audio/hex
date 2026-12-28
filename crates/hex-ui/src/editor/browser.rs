@@ -14,6 +14,8 @@ mod file_move;
 mod library_items;
 pub(super) use library_items::LibraryDrag;
 mod file_name;
+mod folders;
+pub(super) use folders::FolderAction;
 mod folder_places;
 mod history;
 pub(in crate::editor) mod insertion;

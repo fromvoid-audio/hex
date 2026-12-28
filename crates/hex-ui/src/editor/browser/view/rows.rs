@@ -505,6 +505,9 @@ impl EditorView {
                         view.select_browser_row(current, gpui::Modifiers::default());
                     }
                     view.open_project_stage_menu(menu_path.clone(), event.position, window, cx);
+                    if view.browser.selected_indices.len() <= 1 {
+                        view.append_folder_actions(&menu_path);
+                    }
                     return;
                 }
                 view.browser.selected_index = current;
@@ -519,6 +522,9 @@ impl EditorView {
                         window,
                         cx,
                     );
+                }
+                if click_kind == EntryKind::Directory {
+                    view.append_folder_actions(&menu_path);
                 }
                 view.append_rating_menu(menu_path.clone(), click_kind);
             }),
