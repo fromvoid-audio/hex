@@ -4874,6 +4874,61 @@ fn live_solo_switch_changes_rendered_instrument_during_sustained_notes() {
 }
 
 #[test]
+fn deleting_a_hosted_track_with_effects_retires_only_its_instrument() {
+    let (mut editor, first) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let (_, second) = add_second_synth(&mut editor);
+    for effect in ["hex.utility", "hex.delay"] {
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static(effect))
+                    .unwrap(),
+            }))
+            .unwrap();
+    }
+    let before = prepare_instruments(&editor, first, Some(second), true, 1).unwrap();
+    let mut playing = SessionPlayback::new(before).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+    assert_eq!(endpoint.notes.len(), 2);
+
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTracks(
+            vec![track],
+        )))
+        .unwrap();
+    let after = prepare_instruments(&editor, second, None, true, 1).unwrap();
+    let mut next = SessionPlayback::new(after).unwrap();
+    next.handoff_policy.require_continuous_insert = true;
+    let mut blocks = 0;
+    while next.advance_native_removal_from(&mut playing).unwrap() == NativeRemovalProgress::Fading {
+        assert!(blocks < 8, "track fade did not finish");
+        endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+        blocks += 1;
+    }
+    let cursor = playing.performance_frame();
+    let report = next.try_inherit_state_live_from(&mut playing).unwrap();
+    assert!(blocks > 0);
+    assert!(!report.running_audio_restart);
+    assert!(next.playing());
+    assert_eq!(next.performance_frame(), cursor);
+    assert_eq!(
+        playing
+            .retired_foreign_instruments()
+            .map(|binding| binding.instance)
+            .collect::<Vec<_>>(),
+        [first.device_id()]
+    );
+    endpoint.notes.clear();
+    endpoint.render(&mut next, &mut [[0.0; 2]; 128]).unwrap();
+    assert!(endpoint.notes.is_empty());
+    assert_eq!(next.performance_frame(), cursor + 128);
+}
+
+#[test]
 fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_on_multi_track_project()
  {
     // 3-track project: track 0 has target VST3 instrument, track 1 has another
@@ -5458,6 +5513,37 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     let rev_initial = prepare_chain(&with_inst, 1, 1);
     let rev_removed = prepare_chain(&without_inst, 1, 2);
     let rev_undone = prepare_chain(&with_inst, 2, 3);
+
+    // Removing the entire chain changes the latency horizon. The live offer
+    // must keep its worker until the user accepts the transport cut.
+    let mut deleted = Editor::new(with_inst.clone(), 16).unwrap();
+    deleted
+        .execute(Command::from(hex_project::TrackCommand::RemoveTracks(
+            vec![track],
+        )))
+        .unwrap();
+    let after_delete = prepare_chain(deleted.project(), 1, 1);
+    let mut donor = SessionPlayback::new(Arc::clone(&rev_initial)).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    donor.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut donor, &mut [[0.0; 2]; 32]).unwrap();
+    let mut offer = SessionPlayback::new(Arc::clone(&after_delete)).unwrap();
+    offer.handoff_policy.require_continuous_insert = true;
+    assert!(matches!(
+        offer.try_inherit_state_live_from(&mut donor),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+    ));
+    assert!(donor.playing());
+    assert_eq!(donor.retired_foreign_instruments().count(), 0);
+    donor.set_playing_at_device_insert_cut(false);
+    SessionPlayback::new(after_delete)
+        .unwrap()
+        .try_inherit_state_at_device_insert_cut(&mut donor)
+        .unwrap();
+    assert_eq!(
+        donor.retired_foreign_instruments().next().unwrap().instance,
+        inst_id.device_id()
+    );
 
     // 1. Live playing: remove VST3 instrument -> confirmed cut -> undo re-attach -> confirmed cut.
     let mut playing = SessionPlayback::new(Arc::clone(&rev_initial)).unwrap();

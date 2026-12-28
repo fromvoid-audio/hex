@@ -154,6 +154,19 @@ impl PendingNativeRemoval {
         previous: &SessionPlayback,
     ) -> Option<hex_project::TrackId> {
         match self.transition {
+            // The whole instrument route has already faded. Its downstream
+            // effects must retire with the donor, not become audible tails.
+            RemovalTransition::Track(index)
+                if previous
+                    .revision
+                    .arrangement()
+                    .tracks()
+                    .get(index)?
+                    .foreign_instrument
+                    .is_some() =>
+            {
+                previous.route_state.routes.get(index).map(|route| route.id)
+            }
             RemovalTransition::Instrument(index)
             | RemovalTransition::Move(StagedTrackMove::Instrument(InstrumentTrackMove {
                 source: index,
