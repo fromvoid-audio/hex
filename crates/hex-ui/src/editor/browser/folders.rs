@@ -9,6 +9,7 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::editor) enum EntryAction {
     New,
+    Clipboard(CopyAction, EntryKind),
     Rename(EntryKind),
     Trash(EntryKind),
 }
@@ -17,7 +18,7 @@ impl EntryAction {
     fn kind(self) -> EntryKind {
         match self {
             Self::New => EntryKind::Directory,
-            Self::Rename(kind) | Self::Trash(kind) => kind,
+            Self::Rename(kind) | Self::Trash(kind) | Self::Clipboard(_, kind) => kind,
         }
     }
 
@@ -81,7 +82,10 @@ impl EditorView {
         cx: &App,
     ) -> bool {
         let kind = action.kind();
-        let create = action == EntryAction::New;
+        let create = matches!(
+            action,
+            EntryAction::New | EntryAction::Clipboard(CopyAction::Paste, EntryKind::Directory)
+        );
         !self.folder_edit_busy()
             && self.browser.scan_generation() == generation
             && !self.browser_place_unavailable()
@@ -121,6 +125,21 @@ impl EditorView {
         };
         for (label, action, enabled) in [
             ("new folder…", EntryAction::New, folder),
+            (
+                "duplicate",
+                EntryAction::Clipboard(CopyAction::Duplicate, kind),
+                editable,
+            ),
+            (
+                "copy",
+                EntryAction::Clipboard(CopyAction::Copy, kind),
+                editable,
+            ),
+            (
+                "paste",
+                EntryAction::Clipboard(CopyAction::Paste, kind),
+                folder && !self.browser.copied_entries.is_empty(),
+            ),
             ("rename…", EntryAction::Rename(kind), editable),
             ("move to trash…", EntryAction::Trash(kind), editable),
         ] {
@@ -150,6 +169,9 @@ impl EditorView {
         }
         match action {
             EntryAction::New => self.begin_new_folder(path, window, cx),
+            EntryAction::Clipboard(operation, kind) => {
+                self.copy_browser_items(operation, kind, path, cx);
+            }
             EntryAction::Rename(kind) => {
                 let entries = self.browser_visible_entries(cx);
                 if let Some(entry) = entries

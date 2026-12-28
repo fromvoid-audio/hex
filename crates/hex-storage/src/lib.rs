@@ -14,6 +14,8 @@
 //! Interrupted-save temporaries remain for deliberate inspection: their names and ages do not
 //! establish ownership or authorize deletion.
 pub mod automation_draft;
+mod browser_copy;
+pub use browser_copy::copy_browser_entry;
 pub mod device_packages;
 pub mod factory_library;
 mod files;

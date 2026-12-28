@@ -256,16 +256,15 @@ impl Render for EditorView {
             .when(key_context.contains("hex_browser"), |root| {
                 root.on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
-                    if view.browser_rating_key(event, window, cx) {
+                    if view.browser_rating_key(event, window, cx)
+                        || view.browser_copy_key(event, window, cx)
+                    {
                         cx.stop_propagation();
                         return;
                     }
-                    if key.key == "c"
-                        && (!key.modifiers.modified()
-                            || key.modifiers == gpui::Modifiers::secondary_key())
-                    {
+                    if key.key == "c" && !key.modifiers.modified() {
                         if !event.is_held {
-                            view.mark_browser_sample(!key.modifiers.modified(), window, cx);
+                            view.mark_browser_sample(true, window, cx);
                         }
                         cx.stop_propagation();
                     } else if key.key == "v"

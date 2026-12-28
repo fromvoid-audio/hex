@@ -31,6 +31,7 @@ pub use project_exports::latest_project_mix;
 mod library_save;
 pub use library_save::collect_library_item_media;
 mod saved_track;
+pub use hex_storage::copy_browser_entry;
 pub use hex_storage::library_item::Kind as LibraryItemKind;
 pub use hex_storage::project_folder::{
     is_root as is_project_folder, rename as rename_project_folder,

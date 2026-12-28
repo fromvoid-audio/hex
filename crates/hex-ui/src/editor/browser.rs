@@ -10,11 +10,13 @@ mod random_rank;
 
 mod audition;
 mod content;
+mod file_copy;
 mod file_move;
 mod library_items;
 pub(super) use library_items::LibraryDrag;
 mod file_name;
 mod folders;
+use file_copy::CopyAction;
 pub(super) use folders::EntryAction;
 mod folder_places;
 mod history;
@@ -354,6 +356,7 @@ pub(super) struct BrowserState {
     places_save_in_flight: bool,
     folder_bookmark_pending: bool,
     file_transfer_pending: bool,
+    copied_entries: Vec<(PathBuf, EntryKind)>,
     file_name: Option<file_name::Draft>,
     pub(in crate::editor) collecting_samples: bool,
     pending_places_save: Option<BrowserPlaces>,
@@ -491,6 +494,7 @@ impl BrowserState {
             places_save_in_flight: false,
             folder_bookmark_pending: false,
             file_transfer_pending: false,
+            copied_entries: Vec::new(),
             file_name: None,
             collecting_samples: false,
             pending_places_save: None,
