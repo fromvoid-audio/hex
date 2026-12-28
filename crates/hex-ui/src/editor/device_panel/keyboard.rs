@@ -138,10 +138,9 @@ fn clipboard(
     cx: &mut Context<EditorView>,
 ) {
     use hex_session::service::DeviceClipboardAction as Action;
-    if view.edit_pending()
-        || view.persistence.export_pending
-        || view.device_panel.has_pending_draft(cx)
-    {
+    // Background export owns its captured revision. Only a live edit or
+    // uncommitted control can make the current clipboard selection stale.
+    if view.edit_pending() || view.device_panel.has_pending_draft(cx) {
         view.error = Some("finish pending edits before copying devices".into());
         cx.notify();
         return;
@@ -323,7 +322,6 @@ fn duplicate(
         return;
     }
     if view.edit_pending()
-        || view.persistence.export_pending
         || view.device_panel.pending_duplicate.is_some()
         || view.device_panel.has_pending_draft(cx)
     {

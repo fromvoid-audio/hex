@@ -36,6 +36,76 @@ fn settled(view: &EditorView) -> bool {
 }
 
 #[gpui::test]
+fn device_clipboard_follows_committed_settings_while_export_runs(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, _, source, device, parameter, original) = actor_utility_fixture();
+    apply(
+        &service,
+        Request::SetDeviceParameter {
+            device,
+            parameter,
+            value: ParameterValue::Bool(!original),
+        },
+    );
+    let state = apply(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "destination".into(),
+        })),
+    )
+    .state;
+    let destination = state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.id() != source)
+        .unwrap()
+        .id();
+    let (handle, editor) = actor_editor_window(cx, service, state, source);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    // The export lane has accepted its snapshot. The editor uses a separate
+    // pending flag until the asynchronous completion arrives.
+    editor.update(cx, |view, _| view.persistence.export_pending = true);
+    visual.run_until_parked();
+    click_device(&mut visual, device, Modifiers::default());
+    visual.simulate_keystrokes("cmd-c");
+    pump_until(&editor, cx, settled);
+    editor.update(cx, |view, cx| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        view.selected_track = Some(destination);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let end = center(
+        &mut visual,
+        format!("device-drop-end-{}", destination.value()),
+    );
+    visual.simulate_click(end, Modifiers::default());
+    visual.simulate_keystrokes("cmd-v");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    let pasted = chain(&editor, cx, destination);
+    assert_eq!(pasted.len(), 1);
+    editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_ne!(pasted[0], device);
+        assert_eq!(
+            project.device(pasted[0]).unwrap().state(),
+            project.device(device).unwrap().state()
+        );
+        assert!(view.persistence.export_pending);
+    });
+    click_device(&mut visual, pasted[0], Modifiers::default());
+    visual.simulate_keystrokes("d");
+    pump_until(&editor, cx, settled);
+    assert_eq!(chain(&editor, cx, destination).len(), 2);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    assert_eq!(chain(&editor, cx, destination), pasted);
+}
+
+#[gpui::test]
 fn device_d_duplicates_single_and_group_in_place_selects_copies_and_undoes(
     cx: &mut TestAppContext,
 ) {
