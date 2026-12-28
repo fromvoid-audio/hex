@@ -1120,6 +1120,28 @@ fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut 
         visual.run_until_parked();
     };
     assert_eq!(status(&visual), (false, false, 0));
+    // The test executor cannot run a background job until this update returns.
+    // Even with the Arrangement idle, one job should hold the decoded reference
+    // ahead of the callback. Repeated ticks must not queue additional PCM owners.
+    let (pcm, owners) = editor.update(&mut visual, |view, cx| {
+        let pcm = view.device_panel.reference_player.audio.clone().unwrap();
+        let owners = Arc::strong_count(&pcm);
+        let control = &mut view.audio.as_mut().unwrap().control;
+        control.reference_set_playing(true).unwrap();
+        view.tick_reference_player(cx);
+        view.tick_reference_player(cx);
+        assert_eq!(
+            Arc::strong_count(&pcm),
+            owners + 1,
+            "one background read-ahead"
+        );
+        let control = &mut view.audio.as_mut().unwrap().control;
+        control.reference_set_playing(false).unwrap();
+        view.tick_reference_player(cx);
+        (pcm, owners)
+    });
+    visual.run_until_parked();
+    assert_eq!(Arc::strong_count(&pcm), owners);
     click(&mut visual, "reference-waveform");
     assert_eq!(status(&visual), (true, true, 2400));
     // Let the A/B crossfade reach the non-silent half of the source.
