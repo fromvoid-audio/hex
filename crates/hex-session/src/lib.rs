@@ -43,6 +43,7 @@ mod bounce_path;
 pub use arrangement_bounce::{StreamedBounceRequest, StreamedBouncer};
 pub mod arrangement_seek;
 mod audio_sources;
+pub mod beat_detection;
 pub mod bounded_worker;
 mod clip_conversion;
 mod native_assets;
