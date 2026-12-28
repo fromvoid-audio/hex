@@ -9,11 +9,9 @@ pub(super) enum Mode {
 }
 
 pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui::App) -> gpui::Div {
-    let in_spectrum = matches!(mode, Mode::Spectrum);
     let button = |id: &'static str, label, tooltip| {
         super::super::waveform::button(cx, label, tooltip, (id, 0))
             .w(px(76.0))
-            .when(in_spectrum, |b| b.w_auto().px_1().text_size(px(9.5)))
             .flex_shrink_0()
             .whitespace_nowrap()
             .debug_selector(move || id.into())
@@ -25,7 +23,7 @@ pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui:
         .flex_shrink_0()
         .items_center()
         .h(px(22.0))
-        .when(in_spectrum, |row| {
+        .when(matches!(mode, Mode::Spectrum), |row| {
             let terrain_editor = editor.clone();
             let spectrogram_editor = editor.clone();
             row.child(
@@ -34,6 +32,7 @@ pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui:
                     "spectrogram",
                     "show mix frequencies over time",
                 )
+                .w(px(88.0))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = spectrogram_editor.update(cx, |view, cx| view.show_spectrogram(cx));
@@ -45,6 +44,7 @@ pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui:
                     "terrain",
                     "compare the reference and mix over time",
                 )
+                .w(px(60.0))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = terrain_editor.update(cx, |view, cx| view.show_terrain(true, cx));
@@ -145,7 +145,7 @@ impl EditorView {
         let spectrum_w = remaining_w - waveform_w;
         let has_reference = self.has_reference_track();
         let show_analyzer_pills =
-            full_plot && spectrum_w >= if has_reference { 480.0 } else { 420.0 };
+            full_plot && spectrum_w >= if has_reference { 520.0 } else { 464.0 };
 
         let mut panel = div()
             .relative()
