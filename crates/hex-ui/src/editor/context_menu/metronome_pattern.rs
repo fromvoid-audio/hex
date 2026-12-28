@@ -1,4 +1,6 @@
 //! The grid edits a local draft. Only Use Pattern changes the monitor output.
+mod presets;
+
 use super::EditorView;
 use crate::theme::{self, PaletteRole};
 use gpui::{Context, Div, FocusHandle, Window, div, prelude::*, px, rgb};
@@ -6,7 +8,7 @@ use hex_engine::playback::{MetronomePattern, MetronomeSound};
 
 #[derive(Default)]
 pub(in crate::editor) struct PatternEditor {
-    pub(super) saved: MetronomePattern,
+    pub(super) last_applied: MetronomePattern,
     panel: Option<Panel>,
 }
 
@@ -18,6 +20,7 @@ impl PatternEditor {
 
 struct Panel {
     draft: MetronomePattern,
+    presets: presets::Presets,
     focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
     apply_failed: bool,
@@ -29,6 +32,9 @@ enum Action {
     Steps(i8),
     Low(u16),
     High(u16),
+    Name,
+    Save,
+    CancelName,
     Clear,
     Apply,
     Cancel,
@@ -46,10 +52,12 @@ impl EditorView {
         focus.focus(window);
         self.interaction.metronome_pattern.panel = Some(Panel {
             draft,
+            presets: presets::Presets::new(draft),
             focus,
             previous_focus,
             apply_failed: false,
         });
+        self.update_metronome_presets(None, cx);
         cx.notify();
     }
 
@@ -65,6 +73,25 @@ impl EditorView {
         cx.notify();
         let p = &mut panel.draft;
         match action {
+            Action::Name => {
+                let name = cx.new(crate::editor::browser_input::metronome_pattern_name);
+                name.read(cx).focus(window);
+                panel.presets.name = Some(name);
+                panel.presets.error = None;
+            }
+            Action::CancelName => {
+                panel.presets.name = None;
+                panel.presets.error = None;
+                panel.focus.focus(window);
+            }
+            Action::Save => {
+                let pattern = panel.presets.named_draft(*p, cx);
+                self.interaction.metronome_pattern.panel = Some(panel);
+                if let Some(pattern) = pattern {
+                    self.update_metronome_presets(Some(pattern), cx);
+                }
+                return;
+            }
             Action::Bars(delta) => {
                 *p = MetronomePattern::new(
                     p.bars().saturating_add_signed(delta),
@@ -96,11 +123,14 @@ impl EditorView {
                         self.interaction.metronome_pattern.panel = Some(panel);
                         return;
                     }
-                    self.interaction.metronome_pattern.saved = *p;
+                    self.interaction.metronome_pattern.last_applied = *p;
                 }
                 window.focus(panel.previous_focus.as_ref().unwrap_or(&self.focus));
                 return;
             }
+        }
+        if !matches!(action, Action::Name | Action::CancelName) {
+            panel.presets.edited(*p, cx);
         }
         self.interaction.metronome_pattern.panel = Some(panel);
     }
@@ -225,6 +255,23 @@ impl EditorView {
                 Action::Low(bit),
             ));
         }
+        let mut presets = row().child(div().w(px(60.)).child(theme::text("pattern")));
+        if panel.presets.busy {
+            presets = presets.child(theme::text(if panel.presets.name.is_some() {
+                "saving…"
+            } else {
+                "loading…"
+            }));
+        } else if let Some(name) = &panel.presets.name {
+            presets = presets
+                .child(div().flex_1().min_w_0().child(name.clone()))
+                .child(button("metro-cancel-name", "back", Action::CancelName))
+                .child(button("metro-save", "save", Action::Save));
+        } else if let Some(selector) = &panel.presets.selector {
+            presets = presets
+                .child(div().flex_1().min_w_0().child(selector.clone()))
+                .child(button("metro-save-as", "save as…", Action::Name));
+        }
         let footer = row()
             .child(button("metro-clear", "clear", Action::Clear))
             .child(div().flex_1())
@@ -244,6 +291,15 @@ impl EditorView {
             .border_1()
             .border_color(rgb(color(PaletteRole::Border)))
             .child(header)
+            .child(presets.h(px(26.)))
+            .when_some(panel.presets.error.as_ref(), |card, message| {
+                card.child(
+                    div()
+                        .debug_selector(|| "metro-preset-error".into())
+                        .text_color(rgb(color(PaletteRole::Error)))
+                        .child(message.clone()),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -257,7 +313,19 @@ impl EditorView {
                 card.child(theme::text("pattern unchanged · try again"))
             })
             .child(footer);
-        if !panel.focus.is_focused(window) {
+        let naming = panel.presets.name.is_some();
+        let saving = naming && panel.presets.busy;
+        if let Some(name) = &panel.presets.name
+            && !panel.presets.busy
+        {
+            name.read(cx).focus(window);
+        } else if !panel.focus.is_focused(window)
+            && !panel
+                .presets
+                .selector
+                .as_ref()
+                .is_some_and(|s| s.read(cx).is_open())
+        {
             panel.focus.focus(window);
         }
         Some(
@@ -273,12 +341,19 @@ impl EditorView {
                 .bg(theme::modal_backdrop(active))
                 .track_focus(&panel.focus)
                 .key_context("hex_metronome_pattern")
-                .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, w, cx| {
+                .on_key_down(cx.listener(move |v, e: &gpui::KeyDownEvent, w, cx| {
+                    // The focused name field receives native text after key dispatch.
+                    if naming && !saving && !matches!(e.keystroke.key.as_str(), "enter" | "escape")
+                    {
+                        return;
+                    }
                     cx.stop_propagation();
-                    if e.keystroke.modifiers.modified() || e.is_held {
+                    if saving || e.keystroke.modifiers.modified() || e.is_held {
                         return;
                     }
                     match e.keystroke.key.as_str() {
+                        "escape" if naming => v.edit_metronome_pattern(Action::CancelName, w, cx),
+                        "enter" if naming => v.edit_metronome_pattern(Action::Save, w, cx),
                         "escape" => v.edit_metronome_pattern(Action::Cancel, w, cx),
                         "enter" => v.edit_metronome_pattern(Action::Apply, w, cx),
                         _ => {}
