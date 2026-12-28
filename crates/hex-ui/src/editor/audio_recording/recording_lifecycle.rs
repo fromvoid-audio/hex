@@ -19,6 +19,11 @@ impl EditorView {
             return;
         }
         match &mut self.recording.audio.stage {
+            Stage::Routed(take) => {
+                take.stop();
+                self.status = "finishing track recording".into();
+                return;
+            }
             Stage::Opening { binding, setup } => {
                 setup.cancel();
                 if let Some(audio) = self.audio.as_ref().filter(|audio| {
@@ -56,8 +61,7 @@ impl EditorView {
             self.error = Some("audio recording requires macos arm64 or windows x64".into());
             return;
         }
-        if self.mode != EditorMode::Arrangement
-            || self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
+        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
             || self.edit_pending()
             || self.persistence.audio_batch.is_some()
             || self.audio_pub.pending_playback.is_some()
@@ -68,8 +72,7 @@ impl EditorView {
             || self.recording.take_recovery.unresolved()
         {
             self.error = Some(
-                "finish pending edits and use resident arrangement playback before recording audio"
-                    .into(),
+                "finish pending edits and use resident playback before recording audio".into(),
             );
             return;
         }
@@ -85,6 +88,11 @@ impl EditorView {
             self.error = Some("select an arrangement track before recording audio".into());
             return;
         };
+        let inputs = super::routed::inputs(&state.project, track);
+        if self.mode != EditorMode::Arrangement && inputs.is_empty() {
+            self.error = Some("use the arrangement to record an external audio input".into());
+            return;
+        }
         let context = AudioBatchContext {
             project_generation: self.project_generation,
             revision: state.revision,
@@ -122,6 +130,10 @@ impl EditorView {
             self.recording.audio.record_after_monitor = Some(binding);
             self.error = None;
             self.status = "releasing input monitor before recording".into();
+            return;
+        }
+        if !inputs.is_empty() {
+            self.start_routed_take(binding, &inputs, document);
             return;
         }
         let rate = audio.sample_rate;
@@ -172,6 +184,12 @@ impl EditorView {
     pub(in crate::editor) fn finish_audio_recording_before_stop(&mut self) -> bool {
         self.recording.audio.record_after_monitor = None;
         match &mut self.recording.audio.stage {
+            Stage::Routed(take) => {
+                take.stop();
+                self.recording.audio.stop_transport_after = true;
+                self.status = "finishing track recording before stop".into();
+                true
+            }
             Stage::Opening { binding, setup } => {
                 setup.cancel();
                 if let Some(audio) = self.audio.as_ref().filter(|audio| {
@@ -261,6 +279,7 @@ impl EditorView {
         }
         let stage = std::mem::take(&mut self.recording.audio.stage);
         match stage {
+            Stage::Routed(take) => self.poll_routed_take(take),
             Stage::Idle => {
                 if self.recording.audio.pending_commit.is_some()
                     && !self.recording.native_automation.has_deferred_or_busy()
@@ -544,7 +563,7 @@ impl EditorView {
         }
     }
 
-    fn record_target_is_current(&self, binding: Binding) -> bool {
+    pub(super) fn record_target_is_current(&self, binding: Binding) -> bool {
         self.project_generation == binding.context.project_generation
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == binding.context.revision
@@ -564,7 +583,7 @@ impl EditorView {
 
     // A terminal failure must not turn the next transport poll into another
     // take. Leave the user's track arm and automation preference intact.
-    fn disarm_failed_audio_take(&mut self, binding: Binding) {
+    pub(super) fn disarm_failed_audio_take(&mut self, binding: Binding) {
         if binding.context.project_generation == self.project_generation
             && self.recording.mode.normal_record_enabled()
         {
@@ -622,16 +641,25 @@ impl EditorView {
                 return;
             }
         };
+        self.commit_or_defer_audio_take(binding, take.path.to_owned(), take.timeline_start);
+    }
+
+    pub(super) fn commit_or_defer_audio_take(
+        &mut self,
+        binding: Binding,
+        path: PathBuf,
+        timeline_start: u64,
+    ) {
         if self.recording.native_automation.has_deferred_or_busy() {
             self.recording.audio.pending_commit = Some(PendingCommit {
                 binding,
-                path: take.path.to_owned(),
-                timeline_start: take.timeline_start,
+                path,
+                timeline_start,
             });
             self.status = "finishing automation takes · committing audio take next".into();
             return;
         }
-        self.commit_audio_take(binding, take.path.to_owned(), take.timeline_start);
+        self.commit_audio_take(binding, path, timeline_start);
     }
 
     pub(super) fn commit_audio_take(

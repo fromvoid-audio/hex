@@ -139,6 +139,12 @@ impl EditorView {
         let recorder = &self.recording.audio;
         let (generation, track) = recorder.armed_track?;
         let state = self.state.as_ref()?;
+        if super::super::track_io::audio_inputs(&state.project, track)
+            .next()
+            .is_some()
+        {
+            return None;
+        }
         let track_monitoring = state
             .project
             .track(track)

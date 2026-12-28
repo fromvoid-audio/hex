@@ -1,4 +1,4 @@
-//! Physical-input Arrangement recording. GPUI holds only job handles and captured
+//! Physical and routed Arrangement recording. GPUI holds only job handles and captured
 //! identities; native streams, file writing, alignment and project edits retain
 //! their existing audio and Session owners.
 //!
@@ -15,6 +15,7 @@ pub(super) const NATIVE_RECORDING_SUPPORTED: bool = cfg!(any(
 mod input_menu;
 mod paused_input;
 mod recording_lifecycle;
+mod routed;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 use hex_audio::{
@@ -80,6 +81,7 @@ fn monitor_action(phase: Monitoring, status: Option<MonitorStatus>) -> MonitorAc
 enum Stage {
     #[default]
     Idle,
+    Routed(routed::RoutedTake),
     Opening {
         binding: Binding,
         setup: TakeSetupJob,
@@ -157,6 +159,7 @@ impl Recorder {
                 "record armed track from chosen audio input"
             }
             Stage::Idle => "record selected track from chosen audio input",
+            Stage::Routed(ref take) => take.label(),
             Stage::Opening { .. } => "cancel audio recording preparation",
             Stage::Capturing {
                 started: false,
@@ -245,6 +248,9 @@ impl Recorder {
         let mut ok = self.paused_input.shutdown(remaining());
         match std::mem::take(&mut self.stage) {
             Stage::Idle => {}
+            Stage::Routed(mut take) => {
+                ok &= take.shutdown(remaining());
+            }
             Stage::Opening { mut setup, .. } => {
                 ok &= setup.shutdown(remaining());
             }

@@ -50,6 +50,25 @@ impl Client {
         &mut self,
         source: AppliedAudioSource,
     ) -> Result<crate::sample_recording::Reader, Invalid> {
+        self.bound_recording_control(source)?.start_bound(source)
+    }
+
+    /// Capture the input mix for a single Arrangement take from the exact
+    /// applied graph. Console launches and Arrangement clips share these taps.
+    pub fn start_bound_input_recording(
+        &mut self,
+        source: AppliedAudioSource,
+        destination: crate::sample_recording::OutputCaptureId,
+        inputs: &[(crate::sample_recording::OutputCaptureId, f32)],
+    ) -> Result<crate::sample_recording::Reader, Invalid> {
+        self.bound_recording_control(source)?
+            .start_bound_input(source, destination, inputs)
+    }
+
+    fn bound_recording_control(
+        &mut self,
+        source: AppliedAudioSource,
+    ) -> Result<&mut crate::sample_recording::Control, Invalid> {
         let generation = self.project_generation;
         let endpoints = self
             .endpoints
@@ -62,7 +81,7 @@ impl Client {
         {
             return Err(Invalid("audio recording source is unavailable or changed"));
         }
-        endpoints.sample_recording.start_bound(source)
+        Ok(&mut endpoints.sample_recording)
     }
 
     pub fn sample_recording_phase(&self) -> Option<crate::sample_recording::Phase> {

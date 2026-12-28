@@ -294,6 +294,158 @@ impl Drop for Directory {
 }
 
 #[test]
+fn routed_take_records_the_active_arrangement_or_console_owner_without_main_bleed() {
+    use hex_project::{ClipCommand, RoutingCommand, RoutingOwner, TrackCommand};
+    for (console, multiple) in [(false, false), (true, false), (false, true)] {
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+        let mut media = BTreeMap::new();
+        let mut tracks = Vec::new();
+        for (name, value) in [("source", [0.25, 0.]), ("other", [0., -0.5])] {
+            let Created::Imported { track, asset, .. } = editor
+                .execute(
+                    ClipCommand::ImportAudioTrack {
+                        name: name.into(),
+                        path: format!("{name}.wav").into(),
+                        sample_rate: 48000,
+                        frames: 4096,
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("import")
+            };
+            editor
+                .execute(TrackCommand::Gain { track, gain: 1.0 }.into())
+                .unwrap();
+            tracks.push((track, asset));
+            media.insert(asset, Audio::new(48000, vec![value; 4096]).unwrap());
+        }
+        let source = tracks[0].0;
+        let Created::Track(destination) = editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: "print".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("print")
+        };
+        editor
+            .execute(
+                RoutingCommand::AssignTrackAudioInput {
+                    destination,
+                    source: Some(RoutingOwner::Track(source)),
+                }
+                .into(),
+            )
+            .unwrap();
+        let Created::Scene(scene) = editor
+            .execute(
+                ClipCommand::AddScene {
+                    name: "alternate".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let Created::SessionClip(clip) = editor
+            .execute(
+                ClipCommand::CreateSessionAudioClip {
+                    track: source,
+                    scene,
+                    name: "alternate".into(),
+                    asset: tracks[1].1,
+                    source_start: 0,
+                    source_end: 4096,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        let revision =
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap();
+        let graph = Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap();
+        let (mut control, mut callback) = prepared::channel(48000).unwrap();
+        control
+            .configure_device_resource_publication_on_control(
+                hex_engine::AudioStorageLedgerReservation {
+                    data_rows: 512,
+                    handle_rows: 256,
+                    root_rows: 128,
+                    max_retained_bytes: 32_000_000,
+                    max_construction_peak_bytes: 32_000_000,
+                },
+            )
+            .unwrap();
+        control
+            .publish_with_admission_and_source_on_control(
+                graph,
+                prepared::PublicationPolicy::InstallFreshRuntime,
+                hex_engine::AudioSourceContext {
+                    project_generation: 7,
+                    editor_revision: 11,
+                },
+                |_| Ok::<_, ()>(()),
+            )
+            .unwrap();
+        control.command(PlaybackCommand::Play).unwrap();
+        if console {
+            control
+                .session_command_with_ticket(hex_engine::SessionPlaybackCommand::LaunchClip {
+                    clip,
+                    quantization: hex_engine::LaunchQuantization::Immediate,
+                })
+                .unwrap();
+        }
+        for _ in 0..8 {
+            assert!(deliver(&mut callback, 2));
+        }
+        let applied = control.status.recording_source().unwrap();
+        let inputs = if multiple {
+            vec![(Track(tracks[1].0), 0.25), (Track(source), 0.5)]
+        } else {
+            vec![(Track(source), 1.0)]
+        };
+        let reader = control
+            .sample_recording
+            .start_bound_input(applied, Track(destination), &inputs)
+            .unwrap();
+        assert_eq!(reader.source_binding(), Some(applied));
+        assert!(reader.ready());
+        assert!(deliver(&mut callback, 2));
+        control.sample_recording.stop();
+        assert!(deliver(&mut callback, 2));
+        let path = Directory(crate::test_temp::unique_path("hex-internal-input"));
+        let batch = write_takes(reader, &path.0).unwrap();
+        assert_eq!(batch.end, End::Stopped);
+        assert!(batch.write_error.is_none());
+        let [take] = batch.takes.as_slice() else {
+            panic!("one stereo take")
+        };
+        assert_eq!(take.source, Source::Track(destination.value()));
+        assert_eq!(take.timing[0].timeline_start, 512);
+        let wav =
+            hex_media::decode_wav_file(&take.path, hex_media::Limits::new(8192, 512)).unwrap();
+        let expected = if multiple {
+            [0.125, -0.125]
+        } else if console {
+            [0.0, -0.5]
+        } else {
+            [0.25, 0.0]
+        };
+        assert_eq!(wav.audio().frames(), &[expected; 64]);
+    }
+}
+
+#[test]
 fn confirmed_pcm_writes_each_armed_source_as_a_separate_take() {
     let path = Directory(crate::test_temp::unique_path("hex-sample-takes"));
     let (graph, outputs) = two_tracks();
