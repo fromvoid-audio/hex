@@ -265,19 +265,19 @@ pub(in crate::editor) fn end_slot_controls(
     let selector = format!("device-{}-nested-toggle", id.value());
     let (glyph, description, style) = if expanded {
         (
-            "▾",
+            "▶",
             "collapse nested device chain",
-            theme::action_style(active_theme),
-        )
-    } else {
-        (
-            "▸",
-            "expand nested device chain",
             theme::device_header_action_style(
                 active_theme,
                 false,
                 theme::DeviceActionRole::Enabled,
             ),
+        )
+    } else {
+        (
+            "○",
+            "expand nested device chain",
+            theme::action_style(active_theme),
         )
     };
     let current = move |view: &EditorView| {
@@ -293,7 +293,7 @@ pub(in crate::editor) fn end_slot_controls(
         .debug_selector(move || selector.clone())
         .size(px(10.0))
         .flex_shrink_0()
-        .rounded_sm()
+        .when(expanded, |button| button.rounded_sm())
         .text_size(px(8.0))
         .line_height(px(10.0))
         .tooltip(move |_, cx| {
@@ -344,7 +344,7 @@ pub(in crate::editor) fn end_slot_controls(
     )
 }
 
-/// Both the parent's arrow and the trailing bar own their drop, ahead of
+/// Both the parent's toggle and the trailing bar own their drop, ahead of
 /// the surrounding card's ordinary reorder target.
 pub(super) fn drop_target(
     element: Stateful<Div>,
