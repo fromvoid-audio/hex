@@ -745,6 +745,118 @@ fn unrelated_pending_edit_keeps_sampler_paint_and_blocks_new_controls(cx: &mut T
 mod capture_tests;
 
 #[gpui::test]
+fn envelope_tracks_trimmed_source_time_through_zoom_reverse_and_drag(cx: &mut TestAppContext) {
+    use SamplerParameter::*;
+    for reverse in [false, true] {
+        let mut app = cx.new_app();
+        app.update(crate::editor::bind_editor_keys);
+        // 300 ms of a 1 s source. At +12 st the region plays in 150 ms.
+        let (handle, editor, track, device) =
+            super::super::tests::fixture_with_state(&mut app, 44_100, true, |mut state| {
+                for (p, value) in [
+                    (StartFrame, 13_230.),
+                    (EndFrame, 26_460.),
+                    (Transpose, 12.),
+                    (Reverse, f64::from(u8::from(reverse))),
+                    (AttackMs, 40.),
+                    (AmpHoldMs, 20.),
+                    (DecayMs, 30.),
+                    (SustainPercent, 50.),
+                ] {
+                    state =
+                        hex_engine::patch_sampler_parameter_on_control(p, &state, value).unwrap();
+                }
+                state
+            });
+        let mut visual = VisualTestContext::from_window(handle, &app);
+        visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+        visual.run_until_parked();
+        let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+        let direction = if reverse { -1. } else { 1. };
+        let start = if reverse { 0.6 } else { 0.3 };
+        for zoom in [
+            super::super::ViewRange::default(),
+            super::super::ViewRange {
+                start: 0.35,
+                span: 0.2,
+            },
+        ] {
+            editor.update(&mut visual, |view, cx| {
+                let source =
+                    SourceTarget::resolve(view, SamplerParameterOwner::Track(track), device)
+                        .unwrap();
+                view.device_panel.sampler_cursor.zoom = Some((source, zoom));
+                cx.notify();
+            });
+            visual.run_until_parked();
+            for (id, seconds) in [
+                ("sampler-node-a", 0.04),
+                ("sampler-node-h", 0.06),
+                ("sampler-node-d", 0.09),
+            ] {
+                let node = visual.debug_bounds(id).unwrap();
+                let x = zoom.source_to_view(start + direction * 2. * seconds);
+                assert!(
+                    (node.center().x - (wave.left() + wave.size.width * x as f32)).abs() <= px(1.),
+                    "{id}: {node:?}, expected {x} of {wave:?}"
+                );
+                assert!(node.size.width >= px(14.) && node.size.height >= px(14.));
+            }
+            assert!(visual.debug_bounds("sampler-node-r").is_none());
+        }
+        let down = visual.debug_bounds("sampler-node-a").unwrap().center();
+        let moved = down + point(wave.size.width * (direction * 0.1) as f32, px(0.));
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let edit = submitted_request(&editor, &mut visual);
+        assert_eq!(edit.parameter, AttackMs);
+        // A tenth of this 200 ms source viewport at twice the speed is 10 ms.
+        assert!((edit.value - 50.).abs() < 0.01, "{}", edit.value);
+    }
+}
+
+#[gpui::test]
+fn envelope_uses_synced_loop_duration_and_keeps_coincident_nodes_editable(cx: &mut TestAppContext) {
+    use SamplerParameter::*;
+    let (handle, _, _, _) =
+        super::super::tests::fixture_with_state(cx, 44_100, true, |mut state| {
+            for (p, value) in [
+                (Mode, 0.),
+                (LoopEndFrame, 22_050.),
+                (LoopEnabled, 1.),
+                (SyncBeats, 2.),
+                (Transpose, 12.),
+                (AttackMs, 250.),
+                (ReleaseMs, 500.),
+            ] {
+                state = hex_engine::patch_sampler_parameter_on_control(p, &state, value).unwrap();
+            }
+            state
+        });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+    // Two beats at 120 bpm fit the first half, independent of transpose.
+    let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+    let [a, h, d, r] = [
+        "sampler-node-a",
+        "sampler-node-h",
+        "sampler-node-d",
+        "sampler-node-r",
+    ]
+    .map(|name| visual.debug_bounds(name).unwrap());
+    assert!((a.center().x - wave.left() - wave.size.width * 0.125).abs() <= px(1.));
+    assert!((r.center().x - wave.left() - wave.size.width * 0.75).abs() <= px(1.));
+    assert!(a.right() <= h.left() && h.right() <= d.left());
+    let dot = visual.debug_bounds("sampler-dot-a").unwrap();
+    assert!(dot.size.width <= px(7.) && dot.size.height <= px(7.));
+    assert!((dot.center().x - a.center().x).abs() <= px(0.5));
+    assert!((dot.center().y - a.center().y).abs() <= px(0.5));
+}
+
+#[gpui::test]
 fn envelope_nodes_preview_cancel_and_transfer_one_parameter_to_the_receipt(
     cx: &mut TestAppContext,
 ) {
@@ -1012,6 +1124,8 @@ fn exercise_slice_markers(
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
         let m = visual.debug_bounds("sampler-slice-marker-1").unwrap();
+        let sustain = visual.debug_bounds("sampler-node-s").unwrap();
+        assert!((sustain.center().x - (m.center().x + wave.right()) * 0.5).abs() < px(2.));
         let frac = f32::from(m.center().x - wave.left()) / f32::from(wave.size.width);
         assert!(
             (frac - 0.75).abs() < 0.02,

@@ -648,8 +648,9 @@ fn dyadra_envelope_follows(cx: &mut gpui::TestAppContext) {
 fn sampler_region_and_envelope_follow(cx: &mut gpui::TestAppContext) {
     use hex_devices::sampler::catalog;
     let class = NativeDeviceClass::Instrument;
-    for parameter in [catalog::SAMPLE_START, catalog::SUSTAIN] {
+    // A modulated trim moves the region edges and the contour anchored to them.
+    for (parameter, moving) in [(catalog::SAMPLE_START, 2), (catalog::SUSTAIN, 1)] {
         let state = default_state(class, DeviceTypeId::from_static("hex.instrument.sampler"));
-        assert_displays_follow(cx, class, state, parameter, (1, 2), |_, _| {});
+        assert_displays_follow(cx, class, state, parameter, (moving, 2), |_, _| {});
     }
 }
