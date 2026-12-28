@@ -20,7 +20,7 @@ mod timed_transport;
 mod transport_actions;
 mod tuning_audition;
 use metronome::Metronome;
-pub use metronome::{MetronomeLoop, MetronomeSettings, MetronomeSound};
+pub use metronome::{MetronomeLoop, MetronomePattern, MetronomeSettings, MetronomeSound};
 pub use timed_transport::{
     MAX_TIMED_TRANSPORT_COMMANDS, TimedTransportCommand, TimedTransportError,
 };

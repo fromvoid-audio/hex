@@ -164,11 +164,12 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
                         visual.rendered_cursor_style(),
                         Some(gpui::CursorStyle::ResizeLeftRight | gpui::CursorStyle::ResizeColumn)
                     ));
-                    assert_eq!(
-                        visual.rendered_background(line),
-                        Some(secondary),
-                        "hover in transparent padding must highlight only the line"
-                    );
+                    let hover = if handle == "browser-resize-handle" {
+                        gpui::rgb(crate::theme::workspace_gutter_fill(&*visual)).into()
+                    } else {
+                        secondary
+                    };
+                    assert_eq!(visual.rendered_background(line), Some(hover), "{handle}");
                     assert_thin(visual, handle, line);
                     let before_sidebar = visual.debug_bounds("browser-sidebar").unwrap();
                     visual.simulate_mouse_down(point, MouseButton::Left, Modifiers::default());

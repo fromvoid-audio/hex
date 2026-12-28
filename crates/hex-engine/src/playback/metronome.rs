@@ -1,5 +1,5 @@
 //! Interactive transport click; samples are allocated/prepared on control.
-//! Five mono hits total 228 ms, at most 175,104 sample bytes at 192 kHz.
+//! Eight mono hits total 282 ms, at most 216,576 sample bytes at 192 kHz.
 //! The click is mixed after Main processing, so it passes through a mono delay
 //! ring of exactly the graph's Main output latency: a click scheduled at content
 //! frame F is heard with the music of F. The ring holds at most
@@ -14,8 +14,8 @@ use hex_project::{BeatTime, LoopRegion, MeterMap};
 mod scene;
 mod sounds;
 pub use scene::MetronomeLoop;
-use sounds::{Hit, Pulse, Sounds};
-pub use sounds::{MetronomeSettings, MetronomeSound};
+use sounds::{Hit, Sounds};
+pub use sounds::{MetronomePattern, MetronomeSettings, MetronomeSound};
 
 pub(super) struct Metronome {
     sounds: Sounds,
@@ -49,6 +49,9 @@ impl Metronome {
                     click,
                     kick,
                     hat,
+                    low,
+                    high,
+                    both,
                 },
             rate: _,
             settings: _,
@@ -62,7 +65,7 @@ impl Metronome {
             delay_cursor: _,
             delay_dirty: _,
         } = self;
-        for samples in [wood, accent, click, kick, hat] {
+        for samples in [wood, accent, click, kick, hat, low, high, both] {
             ledger.vec(samples)?;
         }
         if delay.capacity() > 0 {
@@ -235,31 +238,32 @@ impl Metronome {
         start: u64,
         output: &mut [Frame],
     ) {
-        // A 1/64 meter at 1000 bpm and 8 kHz still has at least 15 frames
-        // per half beat, except at the bounded meter-marker boundaries.
+        // Even a 1/64 bar at 1000 bpm and 8 kHz spans 30 frames for at most
+        // 16 steps, apart from the bounded meter-marker boundaries.
         let sound = self.settings.sound;
-        let hats = sound == MetronomeSound::KickHat;
         let mut next = timing
             .beat_lower_bound_for_frame(start)
             .ok()
             .and_then(|raw| u64::try_from(raw).ok())
-            .and_then(|raw| next_pulse(timing, meter, raw, hats));
+            .and_then(|raw| next_pulse(timing, meter, raw, sound));
         let mut offset = 0;
-        while let Some((beat, frame, pulse)) = next {
+        while let Some((beat, frame, index)) = next {
             if let Some(at) = frame.checked_sub(start) {
                 if at >= output.len() as u64 {
                     break;
                 }
-                let at = at as usize;
-                self.mix_tail(&mut output[offset..at]);
-                offset = at;
-                self.sample = 0;
-                (self.hit, self.hit_gain) = sound.hit(pulse);
+                if let Some(hit) = sound.hit(index) {
+                    let at = at as usize;
+                    self.mix_tail(&mut output[offset..at]);
+                    offset = at;
+                    self.sample = 0;
+                    (self.hit, self.hit_gain) = hit;
+                }
             }
             next = beat
                 .raw()
                 .checked_add(1)
-                .and_then(|raw| next_pulse(timing, meter, raw, hats));
+                .and_then(|raw| next_pulse(timing, meter, raw, sound));
         }
         self.mix_tail(&mut output[offset..]);
     }
@@ -290,36 +294,46 @@ fn next_pulse(
     timing: &PreparedTempoMap,
     meter: &MeterMap,
     raw: u64,
-    hats: bool,
-) -> Option<(BeatTime, u64, Pulse)> {
+    sound: MetronomeSound,
+) -> Option<(BeatTime, u64, u16)> {
     let points = meter.points();
     let index = points
         .partition_point(|point| point.beat().raw() <= raw)
         .saturating_sub(1);
     let point = points.get(index)?;
-    let divisions = if hats { 2 } else { 1 };
-    let step = (4 * BeatTime::ONE.raw()) / u64::from(point.meter().denominator()) / divisions;
+    let beat = u128::from(4 * BeatTime::ONE.raw() / u64::from(point.meter().denominator()));
+    let beats = u128::from(point.meter().numerator());
     let delta = u128::from(raw - point.beat().raw());
-    let step = u128::from(step);
-    let ordinal = delta.div_ceil(step);
-    let candidate = u128::from(point.beat().raw()) + ordinal * step;
-    let next_marker = points.get(index + 1).map(|point| point.beat().raw());
-    let (raw, pulse) = if let Some(marker) =
-        next_marker.filter(|marker| u128::from(*marker) <= candidate)
-    {
-        (marker, Pulse::Downbeat)
+    let (offset, position) = if let MetronomeSound::Pattern(pattern) = sound {
+        let period = beat * beats * u128::from(pattern.bars());
+        let steps = u128::from(pattern.steps());
+        // Find the first grid point at or after raw. Scale from the meter
+        // marker each time so non-divisible step counts never accumulate drift.
+        let ordinal = (delta * steps).div_ceil(period);
+        (ordinal * period / steps, ordinal % steps)
     } else {
-        let pulse = if hats && ordinal % 2 == 1 {
-            Pulse::Offbeat
-        } else if (ordinal / u128::from(divisions)) % u128::from(point.meter().numerator()) == 0 {
-            Pulse::Downbeat
+        let divisions = if matches!(sound, MetronomeSound::KickHat | MetronomeSound::LowHigh) {
+            2
         } else {
-            Pulse::Beat
+            1
         };
-        (u64::try_from(candidate).ok()?, pulse)
+        let step = beat / divisions;
+        let ordinal = delta.div_ceil(step);
+        (ordinal * step, ordinal % (beats * divisions))
     };
+    let candidate = u128::from(point.beat().raw()) + offset;
+    let next_marker = points.get(index + 1).map(|point| point.beat().raw());
+    let (raw, position) =
+        if let Some(marker) = next_marker.filter(|marker| u128::from(*marker) <= candidate) {
+            (marker, 0)
+        } else {
+            (
+                u64::try_from(candidate).ok()?,
+                u16::try_from(position).ok()?,
+            )
+        };
     let beat = BeatTime::from_raw(raw);
-    Some((beat, timing.beat_to_frame(beat).ok()?, pulse))
+    Some((beat, timing.beat_to_frame(beat).ok()?, position))
 }
 
 #[cfg(test)]
