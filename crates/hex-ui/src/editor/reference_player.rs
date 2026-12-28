@@ -3,6 +3,7 @@
 //! Canonical track identity, gain trim, and 4 storable cue/loop slots live in
 //! `hex-project::ReferenceTrack`; real-time playback, click-free A/B monitor
 //! crossfade, and concurrent reference spectrum capture live in `hex-audio`.
+mod pages;
 mod panel;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
@@ -79,6 +80,8 @@ pub(in crate::editor) struct ReferencePlayerState {
     failed_load: Option<(LoadedReferenceKey, std::time::Instant)>,
     cancel_load: Arc<AtomicBool>,
     audio: Option<Arc<hex_engine::Audio>>,
+    read_ahead: Option<Snapshot>,
+    reading: Arc<AtomicBool>,
     waveform: Option<Arc<hex_session::CachedWaveform>>,
     integrated_lufs: Option<f32>,
     cached_range_lufs: Option<(u64, u64, Option<f32>)>,
@@ -116,6 +119,8 @@ impl Default for ReferencePlayerState {
             failed_load: None,
             cancel_load: Arc::new(AtomicBool::new(false)),
             audio: None,
+            read_ahead: None,
+            reading: Arc::default(),
             waveform: None,
             integrated_lufs: None,
             cached_range_lufs: None,
@@ -206,6 +211,41 @@ impl ReferencePlayerState {
         self.error = Some(error);
     }
 
+    // A decoded file can still have cold pages. Use the existing editor tick
+    // even when the waveform is hidden or the Arrangement is stopped.
+    fn warm_playback(&mut self, snapshot: Option<Snapshot>, cx: &Context<EditorView>) {
+        let (Some(audio), Some(now)) = (&self.audio, snapshot.filter(|s| s.playing)) else {
+            self.read_ahead = None;
+            return;
+        };
+        // Half a second of audio, refreshed after a quarter second. Bound
+        // the work even at unusually high rates. Seeks and loop edits retarget it.
+        let horizon = u64::from(now.sample_rate.min(192_000)) / 2;
+        if self.read_ahead.is_some_and(|last| {
+            last.generation == now.generation
+                && last.loop_enabled == now.loop_enabled
+                && last.loop_start == now.loop_start
+                && last.loop_end == now.loop_end
+                && now.position >= last.position
+                && now.position - last.position < horizon / 2
+        }) || self.reading.swap(true, Ordering::Relaxed)
+        {
+            return;
+        }
+        self.read_ahead = Some(now);
+        let audio = Arc::clone(audio);
+        let reading = Arc::clone(&self.reading);
+        cx.background_executor()
+            .spawn(async move {
+                let region = now.loop_enabled.then_some(now.loop_start..now.loop_end);
+                pages::visit_playback(audio.frames(), now.position, horizon, region, |frame| {
+                    std::hint::black_box(frame);
+                });
+                reading.store(false, Ordering::Relaxed);
+            })
+            .detach();
+    }
+
     fn reset_media(&mut self) {
         self.cancel_load.store(true, Ordering::Relaxed);
         self.cancel_load = Arc::new(AtomicBool::new(false));
@@ -214,6 +254,7 @@ impl ReferencePlayerState {
         self.failed_load = None;
         self.error = None;
         self.audio = None;
+        self.read_ahead = None;
         self.waveform = None;
         self.integrated_lufs = None;
         self.cached_range_lufs = None;
@@ -1137,6 +1178,9 @@ impl EditorView {
             .audio
             .as_ref()
             .and_then(|audio| audio.control.reference_snapshot());
+        self.device_panel
+            .reference_player
+            .warm_playback(snapshot, cx);
         let changed = self.device_panel.reference_player.snapshot != snapshot;
         let prev_monitor = self.device_panel.reference_player.monitor_reference;
         if changed {
