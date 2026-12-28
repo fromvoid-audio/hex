@@ -133,14 +133,17 @@ impl SignalGraph {
         let allow_sends = cold || matches!(owner, FreshHistory::RemovedTrack { staged: true, .. });
         let local = self.tracks.iter().find(|track| track.id == Some(id));
         let group_edge = if let Some(track) = local {
-            // New zero-latency inserts have no delayed PCM. Their device
-            // nodes still participate in the ordinary retained timing proof.
+            // Zero-latency effects have no delayed PCM of their own. An
+            // inserted track starts fresh and a staged removal drains its
+            // fader first. Keep every device node in the timing proof.
             if !track.devices.is_empty()
-                && (!matches!(owner, FreshHistory::Track(_))
-                    || track
-                        .devices
-                        .iter()
-                        .any(|&node| self.plan.nodes()[node].latency_frames != 0))
+                && (!matches!(
+                    owner,
+                    FreshHistory::Track(_) | FreshHistory::RemovedTrack { staged: true, .. }
+                ) || track
+                    .devices
+                    .iter()
+                    .any(|&node| self.plan.nodes()[node].latency_frames != 0))
             {
                 return false;
             }

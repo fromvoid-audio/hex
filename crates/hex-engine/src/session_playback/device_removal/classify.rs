@@ -111,7 +111,6 @@ impl SessionPlayback {
                 .count()
                 == 1
             && track.midi_source_index.is_none()
-            && track.device_chain.is_empty()
             && !self.source_effects.has_chain(index)
             && self.foreign_arrangement.can_retire_direct_move(index)
             && self.revision.gain_recording_track().is_none()
@@ -128,6 +127,17 @@ impl SessionPlayback {
         let track = old.get(index)?;
         if track.foreign_instrument.is_some() {
             let id = previous.direct_hosted_removal(index)?;
+            // The track fader follows the whole chain. Native effects without
+            // latency can retire with it. Other chains still need the confirmed
+            // cut, which retires the old graph without transferring their state.
+            if track.has_gain_automation()
+                || !track.device_chain.iter().all(|effect| {
+                    effect.foreign_processor().is_none()
+                        && effect.algorithmic_latency_frames() == Some(0)
+                })
+            {
+                return None;
+            }
             return self
                 .direct_track_removal_keeps_timing(previous, id)
                 .then_some(index);
