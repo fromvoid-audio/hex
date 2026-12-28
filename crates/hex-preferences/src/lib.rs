@@ -14,6 +14,7 @@ mod audio_device;
 mod audio_import;
 mod browser_places;
 pub mod browser_ratings;
+pub mod metronome_patterns;
 mod midi_input;
 mod playback;
 mod project_directory;

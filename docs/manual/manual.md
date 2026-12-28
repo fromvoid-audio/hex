@@ -219,7 +219,9 @@ click the metronome in the toolbar to switch it on or off. right-click it to adj
 
 to make a rhythm, right-click the metronome and choose **pattern…**. choose 1–4 bars and 1–16 steps. the steps divide the whole pattern evenly. for example, 16 steps across two bars gives you eight steps per bar. click a cell in the **low** or **high** row to add or remove a hit. use both rows on one step to hear both sounds, or leave both empty for a rest. **clear** empties both rows.
 
-choose **use pattern** or press `enter` to apply it. **cancel** or `esc` discards your edits. you can switch sounds and return to the last pattern while the editor is open. the pattern is a listening setting and isn't saved with the project.
+choose **save as…**, type a name and press `enter` or click **save**. use a different name for each variation. saved patterns are available across projects on this computer, even after you restart hex.
+
+choose a name from the **pattern** dropdown to recall both rows, bars and steps. **working pattern** brings back the grid you were editing. choose **use pattern** or press `enter` to hear the grid when the metronome is on. **cancel** or `esc` leaves the active rhythm alone. saving a pattern and switching sounds leave the metronome volume unchanged.
 
 volume ranges from 0% to 400%. 100% is the original level. during metronome playback, hex limits the combined listening mix to −1 dbfs. the metronome and this ceiling stay out of exports.
 
