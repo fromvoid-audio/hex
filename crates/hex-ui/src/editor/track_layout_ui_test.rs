@@ -969,6 +969,9 @@ fn command_h_overview_single_and_option_resizes_are_temporary_and_reentry_starts
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, tracks) = fixture(cx, 3);
+    // Keep all three enlarged headers mounted above the detail editor and Main.
+    visual.simulate_resize(size(px(1280.0), px(1000.0)));
+    visual.run_until_parked();
     for (track, delta) in [(tracks[0], 40.0), (tracks[1], 80.0)] {
         let edge = bounds(&mut visual, "track-height-resize", track).center();
         drag(&mut visual, edge, point(edge.x, edge.y + px(delta)));
@@ -1303,7 +1306,8 @@ fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut Test
     let fit = visual.debug_bounds("arrange-zoom-fit").unwrap();
     visual.simulate_click(fit.center(), Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_resize(size(px(1200.0), px(680.0)));
+    // Resize while fitted, leaving enough room to restore the full 88 px row.
+    visual.simulate_resize(size(px(1200.0), px(760.0)));
     visual.run_until_parked();
     visual.simulate_keystrokes("z");
     visual.run_until_parked();
@@ -1343,6 +1347,22 @@ fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut Test
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.track_body_height(tracks[6]), before.0);
         assert_eq!(view.track_body_height(tracks[7]), before.1);
+    });
+
+    // A shorter window must clamp oversized rows while preserving smaller rows.
+    visual.simulate_keystrokes("z");
+    visual.run_until_parked();
+    visual.simulate_resize(size(px(1200.0), px(680.0)));
+    visual.run_until_parked();
+    visual.simulate_keystrokes("z");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let available = view.timeline_caches.arrangement_bounds.unwrap().height;
+        assert!(before.1 < available && available < before.0);
+        assert_eq!(view.track_body_height(tracks[6]), available);
+        assert_eq!(view.track_body_height(tracks[7]), before.1);
+        assert_eq!(view.main_track_height(), before.2);
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before.4);
     });
 }
 
