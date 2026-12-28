@@ -541,7 +541,7 @@ impl EditorView {
         device: hex_project::DeviceId,
         pad: std::num::NonZeroU64,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let target = self
             .state
             .as_ref()
@@ -562,7 +562,9 @@ impl EditorView {
                 },
             })
             .ok_or("sample drop canceled · project or browser changed");
+        let available = self.device_panel.sampler_load.pending.is_none();
         self.finish_browser_sampler_drop(drag, target, cx);
+        available && self.device_panel.sampler_load.pending.is_some()
     }
 
     fn finish_browser_sampler_drop(

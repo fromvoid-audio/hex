@@ -108,6 +108,45 @@ fn command(
 }
 
 impl Target {
+    pub(super) fn valid(self, generation: u64, state: &ViewState) -> bool {
+        self.generation == generation
+            && self.revision == state.revision
+            && state.project.device(self.device).is_some()
+    }
+
+    fn catalog_edit(
+        class: NativeDeviceClass,
+        type_id: DeviceTypeId,
+        index: usize,
+    ) -> Result<Edit, &'static str> {
+        match class {
+            NativeDeviceClass::Instrument => Ok(Edit::Load(type_id)),
+            NativeDeviceClass::Effect => hex_devices::native_registry()
+                .and_then(|r| r.default_state(type_id))
+                .map(|s| Edit::Insert(s, index))
+                .map_err(|_| "cannot load this pad effect"),
+            NativeDeviceClass::MidiProcessor => {
+                Err("this pad accepts instruments and audio effects")
+            }
+        }
+    }
+
+    pub(super) fn add_device(
+        self,
+        view: &mut EditorView,
+        class: NativeDeviceClass,
+        type_id: DeviceTypeId,
+        cx: &mut Context<EditorView>,
+    ) {
+        if self.current_rack(view) != Some(self.device)
+            || !chain::expanded(view, self.device, class == NativeDeviceClass::Effect)
+        {
+            view.device_panel.message = Some("device insertion cancelled · pad changed".into());
+            return;
+        }
+        self.apply(view, Self::catalog_edit(class, type_id, usize::MAX), cx);
+    }
+
     fn drop_device(
         self,
         view: &mut EditorView,
@@ -123,22 +162,14 @@ impl Target {
                 .is_some_and(|d| std::rc::Rc::ptr_eq(&d.destination, &payload.destination))
         {
             match payload.source {
-                drag::NativeDeviceDragSource::Browser {
-                    class: NativeDeviceClass::Instrument,
-                    type_id,
-                } => Ok(Edit::Load(type_id)),
+                drag::NativeDeviceDragSource::Browser { class, type_id } => {
+                    Self::catalog_edit(class, type_id, index)
+                }
                 drag::NativeDeviceDragSource::Existing {
                     class: NativeDeviceClass::Instrument,
                     device,
                     ..
                 } => Ok(Edit::Copy(device)),
-                drag::NativeDeviceDragSource::Browser {
-                    class: NativeDeviceClass::Effect,
-                    type_id,
-                } => hex_devices::native_registry()
-                    .and_then(|r| r.default_state(type_id))
-                    .map(|s| Edit::Insert(s, index))
-                    .map_err(|_| "cannot load this pad effect"),
                 drag::NativeDeviceDragSource::Existing {
                     class: NativeDeviceClass::Effect,
                     device,
@@ -230,6 +261,10 @@ impl Target {
         edit: Result<Edit, &'static str>,
         cx: &mut Context<EditorView>,
     ) -> bool {
+        let reveal = matches!(
+            edit,
+            Ok(Edit::Load(_) | Edit::Insert(..) | Edit::Copy(_) | Edit::Sample(_))
+        );
         let result = edit.and_then(|edit| {
             let state = view
                 .state
@@ -246,7 +281,9 @@ impl Target {
         let submitted = match result {
             Ok(command) => {
                 if view.enqueue_device_barrier(Request::Edit(command)) {
-                    view.device_panel.drum_picker = None;
+                    if reveal {
+                        chain::set_expanded(view, self.device, true);
+                    }
                     view.device_panel.drum_pad = Some((self.device, self.pad));
                     true
                 } else {
@@ -265,10 +302,7 @@ impl Target {
 
 fn button(cx: &mut Context<EditorView>, target: Target, label: &str, edit: Edit) -> Stateful<Div> {
     let active = theme::ActiveTheme::get(cx);
-    let id = match &edit {
-        Edit::Copy(source) => format!("drum-{}-copy-{}", target.device.value(), source.value()),
-        _ => format!("drum-{}-{label}", target.device.value()),
-    };
+    let id = format!("drum-{}-{label}", target.device.value());
     hex_widgets::action_surface(theme::device_segment_style(active, false))
         .id(ElementId::Name(id.clone().into()))
         .debug_selector(move || id.clone())
@@ -389,13 +423,17 @@ pub(super) fn render_body(
             let selector = format!("drum-pad-{}-{pitch}", id.value());
             let velocity = velocities[usize::from(pitch)];
             let style = theme::device_segment_style(active, velocity != 0);
-            let border = active.color(if mask & (1u128 << pitch) != 0 || velocity != 0 {
-                Role::Primary
-            } else if occupied {
-                Role::Muted
+            let border = if selected.pad_id == pad.pad_id {
+                organize::accent(active, pad.color)
             } else {
-                Role::Border
-            });
+                active.color(if mask & (1u128 << pitch) != 0 || velocity != 0 {
+                    Role::Primary
+                } else if occupied {
+                    Role::Muted
+                } else {
+                    Role::Border
+                })
+            };
             let tile = hex_widgets::device_pad(style, border, expanded)
                 .when(!occupied && selected.pad_id != pad.pad_id, |tile| {
                     tile.opacity(0.7)
@@ -466,7 +504,6 @@ pub(super) fn render_body(
                     cx.stop_propagation();
                     let multi = e.modifiers().shift && occupied;
                     view.device_panel.drum_name = None;
-                    view.device_panel.drum_picker = None;
                     view.device_panel
                         .drum_grids
                         .entry(id)
@@ -563,14 +600,14 @@ pub(super) fn render_body(
     if (selected
         .occupied_type
         .is_none_or(|t| t.as_str() != Ok("hex.instrument.sampler"))
-        || view.device_panel.drum_picker.is_some())
+        || !chain::expanded(view, id, true))
         && view.device_panel.drum_sample.take().is_some()
     {
         view.service.audition_sampler_edit(None);
     }
     let chain = chain::render(view, cx, target, track, selected, voice);
     let body = panel
-        .w(px(chain::dimensions(selected.occupied_type, false).0))
+        .w(px(chain::rack_width(selected.occupied_type)))
         .child(navigator)
         .child(
             div()
@@ -604,8 +641,10 @@ fn drop_target(
             if let Some(track) = track
                 && payload.project_asset.is_none()
             {
-                view.device_panel.drum_pad = Some((id, slot.pad));
-                view.drop_browser_sample_on_drum_pad(payload, track, id, slot.pad, cx);
+                if view.drop_browser_sample_on_drum_pad(payload, track, id, slot.pad, cx) {
+                    view.device_panel.drum_pad = Some((id, slot.pad));
+                    chain::set_expanded(view, id, true);
+                }
                 return;
             }
             let edit = if view.browser_audio_drag_is_current(payload) {
@@ -715,15 +754,16 @@ mod tests {
             cx.notify();
         });
         visual.run_until_parked();
-        let toggle: &'static str = format!("drum-insert-{}", device.value()).leak();
+        let toggle: &'static str = format!("drum-chain-toggle-{}", device.value()).leak();
         let point = visual.debug_bounds(toggle).unwrap().center();
         visual.simulate_click(point, Modifiers::default());
         visual.run_until_parked();
         assert!(
             visual
                 .debug_bounds(format!("drum-{}-copy-{}", device.value(), source.value()).leak())
-                .is_some()
+                .is_none()
         );
+        assert!(visual.debug_bounds("sampler-controls").is_none());
         assert!(
             visual
                 .debug_bounds(format!("drum-{}-sine", device.value()).leak())
@@ -801,8 +841,14 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn drum_rack_grid_loads_replaces_and_clears_independent_pads(cx: &mut TestAppContext) {
+    fn empty_rack(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::AnyWindowHandle,
+        gpui::Entity<EditorView>,
+        TrackId,
+        DeviceId,
+    ) {
         cx.update(crate::editor::bind_editor_keys);
         let service = hex_session::service::Service::new(48_000, 16, 8_000_000).unwrap();
         let _ = receive_service_event(&service);
@@ -829,8 +875,82 @@ mod tests {
             .instrument()
             .unwrap()
             .id();
-        let id = device.value();
         let (handle, editor) = actor_editor_window(cx, service, state, track);
+        (handle, editor, track, device)
+    }
+
+    #[gpui::test]
+    fn selected_pad_chain_opens_empty_and_inserts_only_on_that_pad(cx: &mut TestAppContext) {
+        cx.update(hex_widgets::bind_text_input_keys);
+        let (handle, editor, track, device) = empty_rack(cx);
+        let id = device.value();
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(2100.), px(800.)));
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        let click = |visual: &mut VisualTestContext, selector: String| {
+            let selector = selector.leak();
+            let point = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"))
+                .center();
+            visual.simulate_click(point, Modifiers::default());
+            visual.run_until_parked();
+        };
+        click(&mut visual, format!("drum-pad-{id}-37"));
+        let empty: &'static str = format!("drum-empty-{id}").leak();
+        assert!(visual.debug_bounds(empty).is_none());
+        click(&mut visual, format!("drum-chain-toggle-{id}"));
+        let (color, border, _) = visual
+            .rendered_border(empty)
+            .expect("empty pad chain bracket");
+        assert_eq!(
+            color,
+            visual
+                .rendered_border(format!("drum-pad-{id}-37").leak())
+                .unwrap()
+                .0
+        );
+        assert!(border.left == gpui::ScaledPixels::from(0.) && border.right > border.left);
+        let add = |visual: &mut VisualTestContext, query: &str| {
+            click(visual, format!("drum-chain-add-{id}"));
+            assert!(visual.debug_bounds("device-picker-search").is_some());
+            visual.simulate_input(query);
+            visual.simulate_keystrokes("enter");
+            pump_until(&editor, visual, |v| !v.edit_pending());
+            visual.run_until_parked();
+            editor.read_with(visual, |v, _| {
+                assert!(v.error.is_none(), "{:?}", v.error);
+                let project = &v.state.as_ref().unwrap().project;
+                let instrument = project.track(track).unwrap().instrument().unwrap();
+                assert_eq!(instrument.id(), device);
+                let pads = rack::full_grid(instrument.state()).unwrap();
+                assert!(pads[36].occupied_type.is_none());
+                assert_eq!(
+                    pads[37].occupied_type,
+                    Some(hex_devices::TEST_INSTRUMENT_TYPE_ID)
+                );
+                pads[37].effect_types.clone()
+            })
+        };
+        assert!(add(&mut visual, "hex.test.sine").is_empty());
+        assert_eq!(
+            add(&mut visual, "hex.filter"),
+            [hex_devices::filter::TYPE_ID]
+        );
+        let marker: &'static str = format!("drum-nested-{id}-1").leak();
+        assert_eq!(visual.rendered_border(marker).unwrap().0, color);
+        click(&mut visual, format!("drum-pad-{id}-36"));
+        assert!(visual.debug_bounds(empty).is_some());
+        assert!(visual.debug_bounds(marker).is_none());
+        click(&mut visual, format!("drum-chain-toggle-{id}"));
+        assert!(visual.debug_bounds(empty).is_none());
+    }
+
+    #[gpui::test]
+    fn drum_rack_grid_loads_replaces_and_clears_independent_pads(cx: &mut TestAppContext) {
+        let (handle, editor, track, device) = empty_rack(cx);
+        let id = device.value();
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1440.0), px(800.0)));
         visual.run_until_parked();
