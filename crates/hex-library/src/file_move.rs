@@ -1,5 +1,6 @@
 //! File and folder operations issued by the browser's control worker.
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -31,16 +32,49 @@ pub fn move_file_to(
     rename_exclusive(source, destination)
 }
 
-/// Rename a real folder in its parent. Never merge with an existing directory.
+/// Check the entire selection before moving it. If an exclusive rename races
+/// another writer, reverse completed moves without replacing any new files.
+pub fn move_files(
+    moves: &[(PathBuf, PathBuf)],
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<()> {
+    check_unreferenced_files(moves.iter().map(|(source, _)| source.as_path()), protected)?;
+    let mut targets = HashSet::new();
+    for (_, destination) in moves {
+        if !targets.insert(destination) || destination.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+    }
+    for (index, (source, destination)) in moves.iter().enumerate() {
+        if let Err(error) = rename_exclusive(source, destination.clone()) {
+            let mut restored = true;
+            for (previous, moved) in moves[..index].iter().rev() {
+                restored &= rename_exclusive(moved, previous.clone()).is_ok();
+            }
+            return Err(if restored {
+                error
+            } else {
+                io::Error::other("some files moved · check both folders before trying again")
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Move or rename a real folder. Never merge with an existing directory.
 pub fn rename_folder(
     source: &Path,
     destination: PathBuf,
     protected: impl IntoIterator<Item = PathBuf>,
 ) -> io::Result<PathBuf> {
-    if source.parent() != destination.parent() || destination.file_name().is_none() {
-        return Err(io::Error::other("choose a name in the same folder"));
+    let root = check_unreferenced_folder(source, protected)?;
+    let parent = destination
+        .parent()
+        .filter(|_| destination.file_name().is_some())
+        .ok_or_else(|| io::Error::other("choose a destination folder"))?;
+    if parent.canonicalize()?.starts_with(root) {
+        return Err(io::Error::other("cannot move a folder inside itself"));
     }
-    check_unreferenced_folder(source, protected)?;
     rename_exclusive(source, destination)
 }
 
@@ -77,7 +111,7 @@ fn rename_exclusive(source: &Path, destination: PathBuf) -> io::Result<PathBuf> 
 fn check_unreferenced_folder(
     source: &Path,
     protected: impl IntoIterator<Item = PathBuf>,
-) -> io::Result<()> {
+) -> io::Result<PathBuf> {
     if source.file_name().is_none() || !fs::symlink_metadata(source)?.is_dir() {
         return Err(io::Error::other(
             "choose a folder, not a link or volume root",
@@ -91,12 +125,22 @@ fn check_unreferenced_folder(
             ));
         }
     }
-    Ok(())
+    Ok(root)
 }
 
 /// Ask the system to trash this folder. Never fall back to permanent deletion.
 pub fn trash_folder(source: &Path, protected: impl IntoIterator<Item = PathBuf>) -> io::Result<()> {
     check_unreferenced_folder(source, protected)?;
+    trash(source)
+}
+
+/// Move a regular file to the system trash unless the open document uses it.
+pub fn trash_file(source: &Path, protected: impl IntoIterator<Item = PathBuf>) -> io::Result<()> {
+    check_unreferenced_file(source, protected)?;
+    trash(source)
+}
+
+fn trash(source: &Path) -> io::Result<()> {
     let path = std::path::absolute(source)?;
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("/usr/bin/trash")
@@ -114,9 +158,9 @@ pub fn trash_folder(source: &Path, protected: impl IntoIterator<Item = PathBuf>)
         // Pass the path as data, never interpolate a file name into a command.
         std::process::Command::new(PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
             .creation_flags(0x08000000)
-            .env("HEX_TRASH_DIRECTORY", path)
+            .env("HEX_TRASH_ENTRY", path)
             .args(["-NoProfile", "-NonInteractive", "-Command",
-                "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:HEX_TRASH_DIRECTORY, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')"])
+                "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; if ([System.IO.Directory]::Exists($env:HEX_TRASH_ENTRY)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:HEX_TRASH_ENTRY, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException') } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:HEX_TRASH_ENTRY, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException') }"])
             .output()
     };
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -125,7 +169,7 @@ pub fn trash_folder(source: &Path, protected: impl IntoIterator<Item = PathBuf>)
         Ok(())
     } else {
         Err(io::Error::other(
-            "could not move the folder to the system trash",
+            "could not move the item to the system trash",
         ))
     }
 }
@@ -135,18 +179,30 @@ pub fn check_unreferenced_file(
     source: &Path,
     protected: impl IntoIterator<Item = PathBuf>,
 ) -> io::Result<()> {
-    if !fs::symlink_metadata(source)?.is_file() {
-        return Err(io::Error::other("source is no longer a regular file"));
-    }
+    check_unreferenced_files([source], protected)
+}
+
+fn check_unreferenced_files<'a>(
+    sources: impl IntoIterator<Item = &'a Path>,
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<()> {
     let mut protected = protected.into_iter().peekable();
-    if protected.peek().is_some() {
-        let source_entry = fs::canonicalize(source)?;
-        if protected.any(|reference| {
-            reference == source
-                || fs::canonicalize(reference).is_ok_and(|entry| entry == source_entry)
-        }) {
-            return Err(io::Error::other("the open project uses this file"));
+    let mut entries = HashSet::new();
+    for source in sources {
+        if !fs::symlink_metadata(source)?.is_file() {
+            return Err(io::Error::other("source is no longer a regular file"));
         }
+        if protected.peek().is_some() {
+            entries.insert(source.to_owned());
+            entries.insert(fs::canonicalize(source)?);
+        }
+    }
+    // Resolve each project reference once even when dragging many samples.
+    if protected.any(|reference| {
+        entries.contains(&reference)
+            || fs::canonicalize(reference).is_ok_and(|path| entries.contains(&path))
+    }) {
+        return Err(io::Error::other("the open project uses this file"));
     }
     Ok(())
 }
@@ -155,6 +211,47 @@ pub fn check_unreferenced_file(
 mod tests {
     use super::*;
     use crate::test_temp::TestTempDir;
+
+    #[test]
+    fn a_failed_batch_restores_preceding_files_and_keeps_protected_files() {
+        let root = TestTempDir::new("hex-browser-file-batch");
+        let first = root.join("first.wav");
+        let second = root.join("second.wav");
+        fs::write(&first, b"one").unwrap();
+        fs::write(&second, b"two").unwrap();
+        let moves = [
+            (first.clone(), root.join("new.wav")),
+            (second.clone(), root.join("missing/new.wav")),
+        ];
+        assert!(move_files(&moves, [second.clone()]).is_err());
+        assert!(move_files(&moves, []).is_err());
+        assert_eq!(fs::read(first).unwrap(), b"one");
+        assert_eq!(fs::read(second).unwrap(), b"two");
+        assert!(!root.join("new.wav").exists());
+    }
+
+    #[test]
+    fn folder_move_preserves_contents_and_rejects_children_and_collisions() {
+        let root = TestTempDir::new("hex-browser-folder-move");
+        let source = root.join("kit");
+        let target = root.join("destination");
+        fs::create_dir_all(source.join("sub")).unwrap();
+        fs::create_dir_all(target.join("kit")).unwrap();
+        fs::write(source.join("sample.wav"), b"beat").unwrap();
+        let alias = root.join("link");
+        std::os::unix::fs::symlink(source.join("sub"), &alias).unwrap();
+        assert!(rename_folder(&source, alias.join("kit"), []).is_err());
+        assert_eq!(
+            rename_folder(&source, target.join("kit"), [])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        fs::remove_dir(target.join("kit")).unwrap();
+        assert!(rename_folder(&source, target.join("kit"), [source.join("sample.wav")]).is_err());
+        rename_folder(&source, target.join("kit"), []).unwrap();
+        assert_eq!(fs::read(target.join("kit/sample.wav")).unwrap(), b"beat");
+    }
 
     #[test]
     fn folder_edits_protect_references_and_preserve_contents_on_collision() {
@@ -168,6 +265,7 @@ mod tests {
         std::os::unix::fs::symlink(&media, &alias).unwrap();
         assert!(check_unreferenced_folder(&source, [alias]).is_err());
         assert!(trash_folder(&source, [media.clone()]).is_err());
+        assert!(trash_file(&media, [media.clone()]).is_err());
         assert!(rename_folder(&source, target.clone(), [media.clone()]).is_err());
         fs::create_dir(&target).unwrap();
         assert_eq!(

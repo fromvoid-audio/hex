@@ -16,8 +16,8 @@ enum LibrarySave {
 
 #[derive(Clone)]
 pub(in crate::editor) struct LibraryDrag {
-    path: PathBuf,
-    scan: u64,
+    pub(super) path: PathBuf,
+    pub(super) scan: u64,
     generation: u64,
     revision: u64,
     line: Rc<Cell<Option<f32>>>,

@@ -36,7 +36,7 @@ fn history(root: &Path) -> io::Result<BTreeSet<PathBuf>> {
     Ok(roots)
 }
 
-/// Rename only a closed marked folder, never replacing an existing sibling.
+/// Move or rename a closed marked folder without replacing an existing entry.
 /// Call on a control worker with the open document and all active media paths.
 pub fn rename(
     source: &Path,
@@ -54,7 +54,7 @@ pub fn rename(
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
-        if source.parent() != destination.parent()
+        if source.file_name().is_none()
             || destination.file_name().is_none()
             || !fs::symlink_metadata(source)?.is_dir()
             || !is_root(source)?
@@ -62,6 +62,17 @@ pub fn rename(
             return Err(io::Error::other("choose a marked hex project folder"));
         }
         let root = source.canonicalize()?;
+        let parent = destination
+            .parent()
+            .ok_or_else(|| io::Error::other("choose a destination folder"))?
+            .canonicalize()?;
+        if parent.starts_with(&root) {
+            return Err(io::Error::other("cannot move a project inside itself"));
+        }
+        use std::os::unix::fs::MetadataExt;
+        if fs::metadata(&parent)?.dev() != fs::metadata(&root)?.dev() {
+            return Err(io::ErrorKind::CrossesDevices.into());
+        }
         for path in protected {
             if path.starts_with(source) || path.canonicalize().is_ok_and(|p| p.starts_with(&root)) {
                 return Err(io::Error::other("the open project uses this folder"));
@@ -148,7 +159,8 @@ mod tests {
         let base = temp.path().canonicalize().unwrap();
         let old = base.join("song");
         let intermediate = base.join("mix");
-        let new = base.join("final");
+        let new = base.join("releases/final");
+        fs::create_dir(base.join("releases")).unwrap();
         fs::create_dir_all(old.join("samples/kit")).unwrap();
         fs::write(old.join(super::super::MARKER), []).unwrap();
         let relative = Path::new("samples/kit/kick.wav");
@@ -179,6 +191,12 @@ mod tests {
         );
         fs::remove_dir(&new).unwrap();
         rename(&old, intermediate.clone(), []).unwrap();
+        let history_before = fs::read(intermediate.join(HISTORY)).unwrap();
+        assert!(rename(&intermediate, intermediate.join("samples/child"), []).is_err());
+        assert_eq!(
+            fs::read(intermediate.join(HISTORY)).unwrap(),
+            history_before
+        );
         rename(&intermediate, new.clone(), []).unwrap();
         for name in ["song.hex", "song_b1.hex"] {
             let path = new.join(name);

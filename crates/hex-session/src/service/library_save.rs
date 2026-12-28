@@ -16,6 +16,51 @@ pub(super) struct Item {
     pub project: Project,
 }
 
+/// Prepare the media for an editable library item before publishing it in
+/// another directory. Leave the source samples available to sibling items.
+pub fn collect_library_item_media(source: &Path, directory: &Path) -> std::io::Result<()> {
+    use std::io::Error;
+    let parent = source
+        .parent()
+        .ok_or_else(|| Error::other("missing library folder"))?;
+    let (project, token) =
+        hex_storage::library_item::load_with_token(source).map_err(Error::other)?;
+    for asset in project.assets() {
+        // The library decoder requires a single filename inside samples/.
+        let name = asset
+            .path()
+            .file_name()
+            .ok_or_else(|| Error::other("invalid sample name"))?;
+        let expected = asset
+            .source_fingerprint()
+            .ok_or_else(|| Error::other("missing sample fingerprint"))?;
+        let original = parent.join(asset.path());
+        if !std::fs::symlink_metadata(parent.join(project_folder::SAMPLES))?.is_dir()
+            || !std::fs::symlink_metadata(&original)?.is_file()
+            || hex_media::source_file_fingerprint(&original, expected.byte_len(), || false)
+                .map_err(Error::other)?
+                != expected
+        {
+            return Err(Error::other(
+                "library sample changed · relink before moving",
+            ));
+        }
+        project_folder::collect_sample(directory, Path::new(name), &original, || false)
+            .map_err(Error::other)?;
+        if hex_media::source_file_fingerprint(
+            &directory.join(asset.path()),
+            expected.byte_len(),
+            || false,
+        )
+        .map_err(Error::other)?
+            != expected
+        {
+            return Err(Error::other("sample changed during collection · try again"));
+        }
+    }
+    token.check_unchanged(source).map_err(Error::other)
+}
+
 pub(super) struct Selection {
     pub track: TrackId,
     pub clip: Option<ClipId>,

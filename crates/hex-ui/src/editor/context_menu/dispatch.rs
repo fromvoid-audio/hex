@@ -248,8 +248,8 @@ impl EditorView {
                 }
             }
             EditorContextAction::Section(action) => self.section_menu_action(action, window, cx),
-            EditorContextAction::BrowserFolder(action, path, generation) => {
-                self.browser_folder_action(action, path, generation, window, cx)
+            EditorContextAction::BrowserEntry(action, path, generation) => {
+                self.browser_entry_action(action, path, generation, window, cx)
             }
             EditorContextAction::BrowserRating(path, kind, change) => {
                 self.change_browser_rating(path, kind, change, cx)
@@ -985,7 +985,7 @@ impl EditorView {
                         .is_some_and(|state| utility_device_exists(&state.project, action.device));
                     !owner_matches || !device_exists || action.generation != self.project_generation
                 }
-                EditorContextAction::BrowserFolder(..)
+                EditorContextAction::BrowserEntry(..)
                 | EditorContextAction::BrowserRating(..)
                 | EditorContextAction::NormalizeSample(_)
                 | EditorContextAction::RevealPath(_)

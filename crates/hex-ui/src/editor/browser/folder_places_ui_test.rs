@@ -614,6 +614,131 @@ fn browser_moves_keep_open_document_and_relative_media_through_a_directory_alias
 }
 
 #[gpui::test]
+fn drag_selected_audio_files_into_a_folder_without_overwriting(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let first = samples.join("file.wav");
+    let last = samples.join("last.wav");
+    let target = samples.join("outer");
+    std::fs::copy(&first, &last).unwrap();
+    std::fs::write(target.join("last.wav"), b"keep").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    for collision in [true, false] {
+        let destination = visual.debug_bounds("browser-entry-0").unwrap().center();
+        let start = visual.debug_bounds("browser-entry-1").unwrap().center();
+        let end = visual.debug_bounds("browser-entry-2").unwrap().center();
+        visual.simulate_click(start, Modifiers::default());
+        visual.simulate_click(
+            end,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        visual.run_until_parked();
+        drag_row(visual, 1, destination);
+        settle(&editor, visual);
+        if collision {
+            assert!(first.is_file() && last.is_file());
+            assert!(!target.join("file.wav").exists());
+            assert_eq!(std::fs::read(target.join("last.wav")).unwrap(), b"keep");
+            std::fs::remove_file(target.join("last.wav")).unwrap();
+        }
+    }
+    assert!(!first.exists() && !last.exists());
+    assert!(target.join("file.wav").is_file() && target.join("last.wav").is_file());
+}
+
+#[gpui::test]
+fn drag_folder_and_saved_item_into_another_folder(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let target = samples.join("outer");
+    let folder = samples.join("pads");
+    std::fs::create_dir(&folder).unwrap();
+    let kick = folder.join("kick.wav");
+    std::fs::copy(samples.join("file.wav"), &kick).unwrap();
+    let clip = samples.join("pattern.hexclip");
+    let relative = PathBuf::from("samples/shared.wav");
+    std::fs::create_dir_all(samples.join("samples")).unwrap();
+    std::fs::copy(&kick, samples.join(&relative)).unwrap();
+    let mut project =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+    project
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ImportAudioTrack {
+                path: relative.clone(),
+                name: "shared".into(),
+                sample_rate: 48_000,
+                frames: 48,
+            },
+        ))
+        .unwrap();
+    let project = project.project();
+    let asset = project.assets().next().unwrap().id();
+    let fingerprint = hex_media::source_file_fingerprint(&kick, 4096, || false).unwrap();
+    let project = project
+        .clone()
+        .with_asset_fingerprints([(asset, fingerprint)])
+        .unwrap();
+    hex_storage::library_item::save_new(&clip, &project, &[[0.1, 0.1]]).unwrap();
+    let original = std::fs::read(&clip).unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+        view.browser
+            .samples
+            .catalog_mut()
+            .add_tag(&kick, "drums")
+            .unwrap();
+    });
+    settle(&editor, visual);
+    for source in [&folder, &clip] {
+        let row = row_for(&editor, visual, source);
+        let destination = visual.debug_bounds("browser-entry-0").unwrap().center();
+        if source == &clip {
+            std::fs::create_dir_all(target.join("samples")).unwrap();
+            std::fs::write(target.join(&relative), b"existing").unwrap();
+            drag_row(visual, row, destination);
+            settle(&editor, visual);
+            assert_eq!(std::fs::read(&clip).unwrap(), original);
+            assert_eq!(std::fs::read(target.join(&relative)).unwrap(), b"existing");
+            std::fs::remove_file(target.join(&relative)).unwrap();
+        }
+        drag_row(visual, row, destination);
+        settle(&editor, visual);
+        assert!(!source.exists(), "failed to move {source:?}");
+    }
+    settle_catalog(&editor, visual);
+    let moved = target.join("pads/kick.wav");
+    assert_eq!(
+        std::fs::read(&moved).unwrap(),
+        std::fs::read(samples.join("file.wav")).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(target.join("pattern.hexclip")).unwrap(),
+        original
+    );
+    assert_eq!(
+        std::fs::read(target.join(&relative)).unwrap(),
+        std::fs::read(samples.join(&relative)).unwrap()
+    );
+    editor.read_with(visual, |view, _| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&moved)
+                .is_some_and(|tags| tags.contains("drums"))
+        );
+    });
+}
+
+#[gpui::test]
 fn manage_library_folders_from_the_header_and_folder_rows(cx: &mut TestAppContext) {
     let (handle, editor, _environment, samples) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
@@ -632,7 +757,7 @@ fn manage_library_folders_from_the_header_and_folder_rows(cx: &mut TestAppContex
                 .context_menu
                 .as_ref()
                 .and_then(|menu| menu.items.iter().position(|item| item.label == label))
-                .unwrap_or_else(|| panic!("missing folder action {label}"))
+                .unwrap_or_else(|| panic!("missing browser action {label}"))
         });
         for _ in 0..index {
             visual.simulate_keystrokes("down");
@@ -640,6 +765,32 @@ fn manage_library_folders_from_the_header_and_folder_rows(cx: &mut TestAppContex
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
     };
+    let file = samples.join("file.wav");
+    let row = row_for(&editor, visual, &file);
+    let selector = Box::leak(format!("browser-entry-{row}").into_boxed_str());
+    choose(visual, selector, "move to trash…");
+    visual.simulate_prompt_answer("cancel");
+    settle(&editor, visual);
+    assert!(file.is_file());
+    choose(visual, selector, "move to trash…");
+    editor.update(visual, |view, cx| {
+        view.request_browser_scan(samples.clone(), cx)
+    });
+    visual.simulate_prompt_answer("move to trash");
+    settle(&editor, visual);
+    assert!(file.is_file());
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.browser.tree.status.as_deref(),
+            Some("file changed · choose it again")
+        );
+    });
+    choose(visual, selector, "rename…");
+    visual.simulate_input("hat");
+    visual.simulate_keystrokes("enter");
+    settle(&editor, visual);
+    assert!(!file.exists());
+    assert!(samples.join("hat.wav").is_file());
     choose(visual, "browser-folder-context", "new folder…");
     visual.simulate_input("beats");
     visual.simulate_keystrokes("enter");

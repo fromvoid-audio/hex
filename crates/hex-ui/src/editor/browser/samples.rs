@@ -263,20 +263,23 @@ impl EditorView {
         .detach();
     }
 
-    /// Re-key the sample's metadata before rescanning. A scan already in flight
+    /// Re-key moved sample metadata before rescanning. A scan already in flight
     /// captured the old paths and must not publish over the move.
-    pub(super) fn relocate_catalog_file(
+    pub(super) fn relocate_catalog_entry(
         &mut self,
         source: &std::path::Path,
         destination: &std::path::Path,
+        folder: bool,
     ) {
         if let Some((_, cancel)) = &self.browser.samples.scanning {
             cancel.store(true, Ordering::Relaxed);
         }
-        self.browser
-            .samples
-            .catalog_mut()
-            .relocate_file(source, destination);
+        let catalog = self.browser.samples.catalog_mut();
+        if folder {
+            catalog.relocate_root(source, destination);
+        } else {
+            catalog.relocate_file(source, destination);
+        }
         self.browser.samples.invalidate_visible();
     }
 
