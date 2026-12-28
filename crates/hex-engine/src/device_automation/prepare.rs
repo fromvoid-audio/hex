@@ -395,13 +395,15 @@ fn provider_description(
     let definition = registry
         .definition(device.state().type_id())
         .ok_or(Invalid("native parameter input device is unsupported"))?;
-    let descriptor = hex_lattice_contract::validated_state_descriptors(definition, device.state())
+    let state = current_device_state(definition, device.state())
+        .map_err(|_| Invalid("native parameter input state migration failed"))?;
+    let descriptor = hex_lattice_contract::validated_state_descriptors(definition, &state)
         .map_err(|_| Invalid("native parameter input metadata is invalid"))?
         .into_iter()
         .find(|descriptor| descriptor.id == parameter)
         .ok_or(Invalid("native parameter input parameter no longer exists"))?;
     let semantics =
-        hex_lattice_contract::validated_parameter_semantics(definition, device.state(), parameter)
+        hex_lattice_contract::validated_parameter_semantics(definition, &state, parameter)
             .map_err(|_| Invalid("native parameter input semantics are invalid"))?
             .ok_or(Invalid("native parameter input semantics are undeclared"))?;
     Ok((descriptor, semantics))
@@ -427,7 +429,9 @@ pub(crate) fn prepare_midi_processor(
     let definition = registry
         .definition(device.state().type_id())
         .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
-    let descriptors = hex_lattice_contract::validated_state_descriptors(definition, device.state())
+    let state = current_device_state(definition, device.state())
+        .map_err(|_| Invalid("midi processor automation state migration failed"))?;
+    let descriptors = hex_lattice_contract::validated_state_descriptors(definition, &state)
         .map_err(|_| Invalid("midi processor automation parameter metadata is invalid"))?;
     let lookup_provider = |parameter: ParameterId| -> Result<
         (
@@ -443,18 +447,15 @@ pub(crate) fn prepare_midi_processor(
             .ok_or(Invalid(
                 "midi processor automation parameter no longer exists",
             ))?;
-        let semantics = hex_lattice_contract::validated_parameter_semantics(
-            definition,
-            device.state(),
-            parameter,
-        )
-        .map_err(|_| Invalid("midi processor automation parameter semantics are invalid"))?
-        .filter(|semantics| {
-            semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
-                && semantics.automation
-                    == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
-        })
-        .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
+        let semantics =
+            hex_lattice_contract::validated_parameter_semantics(definition, &state, parameter)
+                .map_err(|_| Invalid("midi processor automation parameter semantics are invalid"))?
+                .filter(|semantics| {
+                    semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
+                        && semantics.automation
+                            == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+                })
+                .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
         Ok((descriptor, semantics))
     };
 
@@ -685,12 +686,13 @@ fn prepare_envelopes_with_registry(
         .reading_automation()
         .filter(local)
         .any(|lane| lane.target.provider_parameter().is_some());
-    let definition = if needs_provider_definition {
-        Some(
-            registry
-                .definition(device.state().type_id())
-                .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?,
-        )
+    let provider = if needs_provider_definition {
+        let definition = registry
+            .definition(device.state().type_id())
+            .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
+        let state = current_device_state(definition, device.state())
+            .map_err(|_| Invalid("automation parameter state migration failed"))?;
+        Some((definition, state))
     } else {
         None
     };
@@ -746,10 +748,12 @@ fn prepare_envelopes_with_registry(
                 }),
         );
         if let Some(parameter) = lane.target.provider_parameter() {
-            let definition = definition.ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
+            let (definition, state) = provider
+                .as_ref()
+                .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
             if cached_descriptors.is_none() {
                 let resolved = match definition
-                    .static_descriptors_for_state(device.state())
+                    .static_descriptors_for_state(state)
                     .map_err(|_| Invalid("automation parameter metadata is invalid"))?
                 {
                     Some(slice) => {
@@ -760,11 +764,8 @@ fn prepare_envelopes_with_registry(
                         std::borrow::Cow::Borrowed(slice)
                     }
                     None => std::borrow::Cow::Owned(
-                        hex_lattice_contract::validated_state_descriptors(
-                            definition,
-                            device.state(),
-                        )
-                        .map_err(|_| Invalid("automation parameter metadata is invalid"))?,
+                        hex_lattice_contract::validated_state_descriptors(*definition, state)
+                            .map_err(|_| Invalid("automation parameter metadata is invalid"))?,
                     ),
                 };
                 cached_descriptors = Some(resolved);
@@ -777,7 +778,7 @@ fn prepare_envelopes_with_registry(
                 .find(|d| d.id == parameter)
                 .ok_or(Invalid("automation parameter no longer exists"))?;
             let semantics = definition
-                .parameter_semantics_for_state(device.state(), parameter)
+                .parameter_semantics_for_state(state, parameter)
                 .map_err(|_| Invalid("automation parameter semantics are invalid"))?
                 .ok_or(Invalid("automation parameter semantics are undeclared"))?;
             lanes.push(hex_lattice::ParameterAutomationLane {
