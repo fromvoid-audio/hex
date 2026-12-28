@@ -251,6 +251,15 @@ pub trait WorkerAudioSink: Send {
             }
         }
     }
+    /// Return the still-playing predecessor only after this exact source
+    /// submission missed its streaming pages and released its publication slot.
+    fn source_page_retry_predecessor(
+        &mut self,
+        _failed: ResidentGraphSubmission,
+    ) -> Option<ResidentRuntimeLoop> {
+        None
+    }
+
     /// If the host scheduled this submission, await its exact callback
     /// terminal before committing the canonical tempo edit.
     fn confirm_resident_tempo_edit(

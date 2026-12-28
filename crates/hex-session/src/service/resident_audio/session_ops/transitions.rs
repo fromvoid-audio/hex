@@ -608,6 +608,12 @@ impl Session {
         );
         let mut finish_context = context;
         let mut incremental = None;
+        // An audition or gesture can carry one-shot state. Only a plain
+        // canonical publication can be rebuilt from this same prepared owner.
+        let retryable_source = matches!(
+            &transition,
+            Transition::History { .. } | Transition::Command(_)
+        );
         let mut source_confirmation = Duration::ZERO;
         let mut prepare = |source: &Project, project: &Project| {
             let changed = !std::ptr::eq(source, project);
@@ -744,7 +750,38 @@ impl Session {
                     let started = Instant::now();
                     let confirmation = sink.confirm_source_effect_publication(context, accepted);
                     source_confirmation = started.elapsed();
-                    confirmation.map_err(SessionError::NativeAudio)?;
+                    if let Err(error) = confirmation {
+                        let Some(failed) = snapshot.submission.filter(|_| retryable_source) else {
+                            return Err(SessionError::NativeAudio(error));
+                        };
+                        let predecessor = sink
+                            .source_page_retry_predecessor(failed)
+                            .ok_or(SessionError::NativeAudio(error))?;
+                        // Rebuild playback once while still inside the prepared
+                        // edit. Neither the command nor history is replayed.
+                        let metadata = canonical_metadata(&snapshot, context);
+                        let retry = inputs.publish_tagged_with_policy(
+                            &mut snapshot,
+                            project,
+                            sink,
+                            metadata,
+                            ResidentPublicationPolicy::InheritRuntimeAt(predecessor),
+                        )?;
+                        if !matches!(retry, ResidentPublicationAcceptance::Submitted { output_identity, audio_revision }
+                            if output_identity == failed.output_identity && audio_revision > failed.audio_revision)
+                        {
+                            return Err(SessionError::NativeAudio(
+                                "audio output changed · retry the edit after audio restarts".into(),
+                            ));
+                        }
+                        let confirmation = sink.confirm_source_effect_publication(context, retry);
+                        source_confirmation = started.elapsed();
+                        confirmation.map_err(|reason| {
+                            SessionError::NativeAudio(format!(
+                                "{reason} · edit not applied · try again with playback paused"
+                            ))
+                        })?;
+                    }
                 }
             }
             publish_time = publish_started.elapsed();

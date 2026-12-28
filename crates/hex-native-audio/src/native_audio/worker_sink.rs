@@ -243,6 +243,13 @@ impl WorkerAudioSink for NativeAudioSink {
         self.confirm_resident_edit_publication(context, acceptance, "source edit")
     }
 
+    fn source_page_retry_predecessor(
+        &mut self,
+        failed: hex_session::service::ResidentGraphSubmission,
+    ) -> Option<hex_session::service::ResidentRuntimeLoop> {
+        self.reclaim_missed_source_publication(failed)
+    }
+
     fn confirm_resident_tempo_edit(
         &mut self,
         context: AudioSourceContext,

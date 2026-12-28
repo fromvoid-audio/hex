@@ -45,6 +45,7 @@ struct Observed {
     refuse: AtomicBool,
     refuse_native_source: AtomicBool,
     refuse_source_confirmation: AtomicBool,
+    source_page_misses: AtomicUsize,
     source_confirmations: AtomicUsize,
     closed: AtomicUsize,
     seek_attempts: AtomicUsize,
@@ -206,6 +207,18 @@ impl WorkerAudioSink for OfflineSink {
         }
         readiness
     }
+    fn source_page_retry_predecessor(
+        &mut self,
+        failed: ResidentGraphSubmission,
+    ) -> Option<ResidentRuntimeLoop> {
+        (failed.output_identity == 8).then_some(ResidentRuntimeLoop {
+            output_identity: 8,
+            audio_revision: 9,
+            source_context: Some(failed.context),
+            source_origin: ResidentSourceOrigin::CanonicalCandidate,
+            section_loop: None,
+        })
+    }
     fn confirm_source_effect_publication(
         &mut self,
         context: hex_engine::AudioSourceContext,
@@ -222,6 +235,20 @@ impl WorkerAudioSink for OfflineSink {
             } => {
                 assert_eq!(audio_revision, context.editor_revision);
                 Err("fixture callback refused source edit".into())
+            }
+            ResidentPublicationAcceptance::Submitted {
+                output_identity: 8, ..
+            } => {
+                if self
+                    .observed
+                    .source_page_misses
+                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    Err("fixture source pages unavailable".into())
+                } else {
+                    Ok(())
+                }
             }
             _ => panic!("unexpected fixture source receipt"),
         }
@@ -318,6 +345,14 @@ impl WorkerAudioSink for OfflineSink {
         })();
         match result {
             Ok(resources) => {
+                if self.observed.source_page_misses.load(Ordering::Acquire) > 0 {
+                    return Ok(ResidentPublicationAcceptance::Submitted {
+                        output_identity: 8,
+                        audio_revision: self.observed.source_confirmations.load(Ordering::Acquire)
+                            as u64
+                            + 10,
+                    });
+                }
                 if self
                     .observed
                     .refuse_source_confirmation

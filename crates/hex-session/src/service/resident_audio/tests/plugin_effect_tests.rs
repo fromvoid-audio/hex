@@ -524,6 +524,60 @@ fn refused_vst3_undo_preserves_solo_and_the_next_switch_reaches_audio() {
     let switched = submit(solo());
     assert!(switched.error.is_none(), "{:?}", switched.error);
     assert!(switched.state.project.tracks()[0].soloed());
+
+    // A second page miss must fail without consuming Undo or spinning.
+    let before = observed.source_confirmations.load(Ordering::Acquire);
+    observed.source_page_misses.store(2, Ordering::Release);
+    let refused = submit(Request::Undo);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("fixture source pages unavailable")),
+        "{:?}",
+        refused.error
+    );
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("try again with playback paused")),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(refused.state.revision, switched.state.revision);
+    assert_eq!(refused.state.project, switched.state.project);
+    assert_eq!(
+        observed.source_confirmations.load(Ordering::Acquire),
+        before + 2
+    );
+
+    // One missed page, then an exact receipt on the same output. A single
+    // Redo must restore Solo and no revision may be committed twice.
+    observed.source_page_misses.store(1, Ordering::Release);
+    *observed.next_submission.lock().unwrap() = Some((8, 100));
+    let recovered = submit(Request::Undo);
+    assert!(recovered.error.is_none(), "{:?}", recovered.error);
+    assert_eq!(
+        observed.source_confirmations.load(Ordering::Acquire),
+        before + 4
+    );
+    assert!(matches!(
+        observed.publications.lock().unwrap().last(),
+        Some((
+            _,
+            ResidentPublicationPolicy::InheritRuntimeAt(ResidentRuntimeLoop {
+                output_identity: 8,
+                audio_revision: 9,
+                ..
+            })
+        ))
+    ));
+    assert_eq!(recovered.state.revision, switched.state.revision + 1);
+    assert_eq!(recovered.state.project, inserted.state.project);
+    let redo = submit(Request::Redo);
+    assert!(redo.error.is_none(), "{:?}", redo.error);
+    assert_eq!(redo.state.project, switched.state.project);
 }
 
 #[test]
