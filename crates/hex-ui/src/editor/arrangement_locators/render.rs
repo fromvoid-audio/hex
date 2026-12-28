@@ -402,21 +402,7 @@ impl EditorView {
     }
 
     pub(super) fn launch_locator(&mut self, frame: u64) {
-        let quantization = self.session_grid.quantization;
-        if quantization != hex_engine::LaunchQuantization::Immediate
-            && self
-                .audio_status()
-                .is_some_and(|status| status.playing.load(Acquire))
-        {
-            self.request_quantized_locator_launch(frame, quantization);
-            return;
-        }
-        if let Some(source) = self.normal_start_source() {
-            // An immediate marker click can jump an already-playing transport.
-            self.queue_applied_source_play(frame, source, true);
-        } else {
-            self.queue_normal_play(frame);
-        }
+        self.launch_timeline_point(frame, crate::editor::arrangement_seek::LaunchPoint::Locator);
     }
 
     pub(in crate::editor) fn locator_lines(

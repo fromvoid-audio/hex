@@ -59,9 +59,9 @@ pub(super) struct TimeSelectionGesture {
     pub(super) tail_press: Option<(f32, f32)>,
     // Top locator-strip presses keep the locator strip's painted timeline projection.
     pub(super) locator_strip_press: bool,
-    // A beat ruler press becomes a project range when it moves. Released in
-    // place it is a click, which seeks. Set together with `tail_press`.
-    pub(super) ruler_press: bool,
+    // A beat ruler press becomes a project range when it moves. Only a
+    // stationary release performs this click. Set together with `tail_press`.
+    pub(super) ruler_click: Option<super::scrub::RulerClick>,
     // Drawn in Main: the range selects scenes and never names a track.
     pub(super) scenes: bool,
     // Plain lower-body Main clicks place the section cursor on release without

@@ -3,6 +3,12 @@
 use super::{EditorMode, EditorView, viewport::Viewport};
 use gpui::{Bounds, Pixels};
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RulerClick {
+    PlaceCursor,
+    Launch,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScrubContext {
     generation: u64,
@@ -14,6 +20,8 @@ struct ScrubContext {
 #[derive(Clone, Copy, Debug)]
 struct ScrubGesture {
     context: ScrubContext,
+    // A held click cannot issue a seek until the pointer starts a drag.
+    press: Option<(f32, RulerClick)>,
     last_x: f32,
     latest: Option<u64>,
     last_issued: Option<u64>,
@@ -111,6 +119,7 @@ impl EditorView {
         viewport: Viewport,
         bounds: Bounds<Pixels>,
         free: bool,
+        click: RulerClick,
     ) -> bool {
         let Some(context) = self.scrub_context(viewport, bounds) else {
             return false;
@@ -119,9 +128,9 @@ impl EditorView {
             return false;
         };
         self.clear_timeline_cursor_hover(None);
-        self.audio_pub.latency_rebuild = None;
         self.interaction.scrub.gesture = Some(ScrubGesture {
             context,
+            press: Some((x, click)),
             last_x: x,
             latest: Some(frame),
             last_issued: None,
@@ -130,16 +139,21 @@ impl EditorView {
         true
     }
 
-    /// A beat ruler press released in place. Both rulers share the top ruler's
-    /// projection, so the same x seeks to the same frame from either one.
-    pub(super) fn seek_from_ruler_click(&mut self, x: f32, free: bool) -> bool {
+    /// Both beat rulers share the top ruler's timeline projection.
+    pub(super) fn finish_ruler_click(&mut self, x: f32, free: bool, click: RulerClick) -> bool {
         let (Some(bounds), Some(state)) = (self.timeline_ruler_bounds(), self.state.as_ref())
         else {
             return true;
         };
         let viewport = self.visible_viewport(state.timeline_frames);
-        if self.begin_scrub(x, viewport, bounds, free) {
-            self.update_scrub(x, free, true);
+        if self.scrub_context(viewport, bounds).is_some()
+            && let Some(frame) = self.snapped_timeline_frame(x, bounds, viewport, free)
+        {
+            self.place_locator_play_start(frame);
+            if matches!(click, RulerClick::Launch) {
+                self.audio_pub.latency_rebuild = None;
+                self.launch_timeline_point(frame, super::arrangement_seek::LaunchPoint::Ruler);
+            }
         }
         true
     }
@@ -160,6 +174,14 @@ impl EditorView {
             != Some(gesture.context)
         {
             return true;
+        }
+        if let Some((press_x, click)) = gesture.press {
+            if f64::from(x - press_x).abs() > super::edit_cursor::POINT_CLICK_SLOP_PX {
+                gesture.press = None;
+                self.audio_pub.latency_rebuild = None;
+            } else if released {
+                return self.finish_ruler_click(press_x, free, click);
+            }
         }
         let Some(frame) =
             self.snapped_timeline_frame(x, gesture.context.bounds, gesture.context.viewport, free)
@@ -217,7 +239,8 @@ impl EditorView {
         let Some(frame) = gesture.latest else {
             return false;
         };
-        if self.seek_pending()
+        if gesture.press.is_some()
+            || self.seek_pending()
             || !self.audio_pub.pending_audio_commands.is_empty()
             || self.audio_pub.pending_playback.is_some()
             || !self.audio_pub.playback_candidates.is_empty()

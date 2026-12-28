@@ -137,7 +137,7 @@ impl EditorView {
             .as_ref()
             .filter(|g| g.tail_press.is_some())
         {
-            let lane = if gesture.ruler_press {
+            let lane = if gesture.ruler_click.is_some() {
                 self.ruler_range_lane()?
             } else {
                 self.painted_arrangement_timeline()?

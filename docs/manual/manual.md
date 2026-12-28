@@ -262,7 +262,8 @@ drag below the clip headers to select time on a track. hold `2` to start anywher
 
 - drag across either beat ruler, above the tracks or below **main**, to select time on every track, including hidden tracks.
 - drag below the scene headers on **main** to select scene time alone. hold `shift` to extend the selection.
-- click a beat ruler to move playback there. drag the row of seconds at the top to scrub.
+- click either ruler to place the cursor without moving playback. drag the row of seconds at the top to scrub.
+- double-click a ruler to play from that point. while playing, a triangle pulses at the destination until the next global launch quantization boundary. stop cancels the jump. playback starts immediately when stopped or when quantization is **none**.
 
 press `d` or `command+d` to duplicate a time selection on the selected tracks. the selection moves to the copy. undo returns it to the original range and redo moves it to the copy again.
 

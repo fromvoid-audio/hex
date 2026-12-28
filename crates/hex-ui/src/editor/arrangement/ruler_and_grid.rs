@@ -1,6 +1,7 @@
 //! Arrangement timeline ruler, beat/bar grid canvas, and vertical loop/edit guides.
 use super::bounds_or_leading_buffer_contains;
 use crate::editor::edit_cursor::TimelineHoverSurface;
+use crate::editor::scrub::RulerClick;
 use crate::editor::viewport::Viewport;
 use crate::editor::{EditorView, ViewState};
 use crate::theme;
@@ -85,9 +86,7 @@ fn zoom_on_ruler_wheel(
 }
 
 impl EditorView {
-    /// A press on either ruler. Beats start a project range that seeks when it
-    /// is released in place. Seconds, and beats where no range can start, seek
-    /// at once and keep following the pointer.
+    /// Resolve clicks on release so a drag can still select time or scrub.
     fn press_timeline_ruler(
         &mut self,
         event: &MouseDownEvent,
@@ -110,14 +109,47 @@ impl EditorView {
                 cx,
             )
         } else {
-            (beats && self.prepare_ruler_time_selection(x, f32::from(event.position.y), free))
-                || self.begin_scrub(x, viewport, bounds, free)
+            let click = if event.click_count == 2 {
+                RulerClick::Launch
+            } else {
+                RulerClick::PlaceCursor
+            };
+            (beats
+                && self.prepare_ruler_time_selection(x, f32::from(event.position.y), free, click))
+                || self.begin_scrub(x, viewport, bounds, free, click)
         };
         if started {
             self.focus.focus(window);
             cx.notify();
         }
         started
+    }
+
+    fn ruler_launch_marker(
+        &self,
+        viewport: Viewport,
+        width: f32,
+        theme: theme::ActiveTheme,
+        selector: &'static str,
+    ) -> Option<Div> {
+        let x = viewport.fraction(self.queued_ruler_launch()?)?;
+        // Keep the 9 px play glyph inside the ruler even at the last frame.
+        let inset = (9.0 - (1.0 - x) * width).max(0.0);
+        Some(
+            div()
+                .absolute()
+                .left(relative(x))
+                .ml(px(-inset))
+                .bottom(px(1.0))
+                .child(crate::editor::arrangement_seek::launch_triangle(
+                    true,
+                    selector,
+                    Some((
+                        theme::color_in(theme, theme::PaletteRole::Primary),
+                        "ruler-launch-outline",
+                    )),
+                )),
+        )
     }
 
     /// The beats of the top ruler again, directly below Main. Moves and
@@ -194,7 +226,7 @@ impl EditorView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Help,
-                    description: "click to seek · drag to select time on every track".into(),
+                    description: "click to place cursor · double-click to play · drag to select time on every track".into(),
                 })
                 .into()
             })
@@ -218,6 +250,9 @@ impl EditorView {
                 TimelineHoverSurface::BottomRuler,
                 viewport,
                 active_theme,
+            ))
+            .children(self.ruler_launch_marker(
+                viewport, ruler_width, active_theme, "bottom-ruler-launch-pulse",
             ));
         crate::editor::timeline_strip::ruler_surface(active_theme)
             .h(px(BOTTOM_RULER_HEIGHT))
@@ -311,7 +346,7 @@ impl EditorView {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Help,
                     description: shortcut!(
-                        "click to seek · drag beats to select time on every track · \
+                        "click to place cursor · double-click to play · drag beats to select time on every track · \
                          drag seconds to scrub · ",
                         option,
                         "-click or drag to lock play start · hold ",
@@ -342,7 +377,10 @@ impl EditorView {
                     });
                     let mouse_entity = entity.clone();
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                        if !phase.bubble()
+                        // The first click can paint a lockable cursor under the
+                        // pointer. Give the second press to the ruler first.
+                        let launch = event.click_count == 2 && !event.modifiers.alt;
+                        if phase.capture() != launch
                             || event.button != MouseButton::Left
                             || !bounds_or_leading_buffer_contains(bounds, event.position)
                         {
@@ -463,6 +501,9 @@ impl EditorView {
                 clip_move_guide,
                 clip_editor_start,
                 cx,
+            ))
+            .children(self.ruler_launch_marker(
+                viewport, ruler_width, active_theme, "ruler-launch-pulse",
             ));
         crate::editor::timeline_strip::ruler_surface(active_theme)
             .h(px(ARRANGEMENT_RULER_HEIGHT))
