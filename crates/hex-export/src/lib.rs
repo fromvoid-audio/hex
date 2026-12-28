@@ -134,7 +134,9 @@ pub use stale_temporary::{
     AbandonedExportKind, AbandonedExportStage, discard_verified_export_stage,
     inspect_abandoned_export_stages,
 };
-pub use stems::{Stem, render_stems_new, render_stems_new_with_device_resources};
+pub use stems::{
+    Stem, filename as stem_file_name, render_stems_new, render_stems_new_with_device_resources,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportReport {

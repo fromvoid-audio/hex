@@ -26,6 +26,8 @@ pub use hex_media::normalize_sample_file;
 use hex_media::{Limits, ResampleLimits, decode_wav_file, waveform::Waveform};
 use hex_project::{Command, Created, Project};
 mod bounced_tracks;
+mod project_exports;
+pub use project_exports::latest_project_mix;
 mod library_save;
 mod saved_track;
 pub use hex_storage::library_item::Kind as LibraryItemKind;

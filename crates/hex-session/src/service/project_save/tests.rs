@@ -90,6 +90,161 @@ fn save_as(service: &Service, path: &Path) -> Event {
     )
 }
 
+#[test]
+fn saved_project_keeps_export_copies_and_only_main_updates_the_preview() {
+    use super::super::service_tests::{next_export_event, wav_mono};
+    use hex_export::{ExportFormat, ExportSignal, Publication, Stem};
+    let files = Files::new();
+    let source = files.0.join("tone.wav");
+    fs::write(&source, wav_mono(&[16000, -8000, 4000, 0])).unwrap();
+    let service = Service::new(48000, 16, 64).unwrap();
+    next(&service);
+    let track = run(&service, Request::Import(source))
+        .state
+        .project
+        .tracks()[0]
+        .id();
+    let id = hex_engine::OutputCaptureId::Track(track);
+    let saved = save_as(&service, &files.0.join("Song.hex"));
+    let root = saved
+        .state
+        .document_path
+        .as_ref()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let exports = root.join("exports");
+    let export = |path: &Path, signal, format, control| {
+        let publication = Publication::confirmed_save(path).unwrap();
+        run(
+            &service,
+            Request::ExportRange {
+                path: path.to_owned(),
+                start: 0,
+                frames: Some(4),
+                signal,
+                control,
+                format,
+                publication,
+                options: Default::default(),
+            },
+        );
+        next_export_event(&service).result
+    };
+    let mix = files.0.join("mix.wav");
+    export(
+        &mix,
+        ExportSignal::Main,
+        ExportFormat::Pcm16,
+        ExportControl::default(),
+    )
+    .unwrap();
+    let original = fs::read(&mix).unwrap();
+    assert_eq!(
+        fs::read(exports.join("mix.wav")).expect("project mix copy"),
+        original
+    );
+    let preview = || super::super::latest_project_mix(root).unwrap().unwrap();
+    assert_eq!(preview(), exports.join("mix.wav"));
+    let track = files.0.join("part.wav");
+    export(
+        &track,
+        ExportSignal::CapturedMix(vec![id]),
+        ExportFormat::Pcm24,
+        ExportControl::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(exports.join("part.wav")).unwrap(),
+        fs::read(&track).unwrap()
+    );
+    let stems = files.0.join("stems");
+    export(
+        &stems,
+        ExportSignal::Stems(vec![Stem {
+            id,
+            name: "part".into(),
+        }]),
+        ExportFormat::Flac16,
+        ExportControl::default(),
+    )
+    .unwrap();
+    let name = fs::read_dir(&stems)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name();
+    assert_eq!(
+        fs::read(exports.join("stems").join(&name)).unwrap(),
+        fs::read(stems.join(name)).unwrap()
+    );
+    let cancelled = ExportControl::default();
+    cancelled.cancel();
+    assert!(
+        export(
+            &files.0.join("cancel.wav"),
+            ExportSignal::Main,
+            ExportFormat::Pcm16,
+            cancelled
+        )
+        .is_err()
+    );
+    assert!(!exports.join("cancel.wav").exists());
+    assert_eq!(preview(), exports.join("mix.wav"));
+    export(
+        &mix,
+        ExportSignal::Main,
+        ExportFormat::Pcm24,
+        ExportControl::default(),
+    )
+    .unwrap();
+    assert_eq!(fs::read(exports.join("mix.wav")).unwrap(), original);
+    assert_ne!(preview(), exports.join("mix.wav"));
+    assert_eq!(fs::read(preview()).unwrap(), fs::read(&mix).unwrap());
+    let direct = exports.join("direct.flac");
+    export(
+        &direct,
+        ExportSignal::Main,
+        ExportFormat::Flac24,
+        ExportControl::default(),
+    )
+    .unwrap();
+    assert_eq!(preview(), direct);
+    assert!(!exports.join("direct (2).flac").exists());
+    let prior = fs::read(&direct).unwrap();
+    let overwrite = export(
+        &direct,
+        ExportSignal::CapturedMix(vec![id]),
+        ExportFormat::Flac24,
+        ExportControl::default(),
+    );
+    assert!(overwrite.unwrap_err().message().contains("project preview"));
+    assert_eq!(fs::read(preview()).unwrap(), prior);
+}
+
+#[test]
+fn saved_project_keeps_published_export_when_local_copy_fails() {
+    let files = Files::new();
+    let source = files.0.join("tone.wav");
+    fs::write(&source, super::super::service_tests::wav_mono(&[1000; 64])).unwrap();
+    let service = Service::new(48000, 16, 128).unwrap();
+    next(&service);
+    run(&service, Request::Import(source));
+    save_as(&service, &files.0.join("Song.hex"));
+    let collision = files.0.join("Song/exports");
+    fs::write(&collision, b"preserve").unwrap();
+    let output = files.0.join("mix.wav");
+    run(&service, Request::Export(output.clone()));
+    let failure = super::super::service_tests::next_export_event(&service)
+        .result
+        .unwrap_err();
+    assert_eq!(failure.published_report().unwrap().path, output);
+    assert!(failure.message().contains("project export copy"));
+    assert!(fs::metadata(&output).unwrap().len() > 44);
+    assert_eq!(fs::read(collision).unwrap(), b"preserve");
+}
+
 fn bounce(service: &Service, clip: ClipId, revision: u64) -> Event {
     run(
         service,

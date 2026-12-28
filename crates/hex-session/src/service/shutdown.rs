@@ -321,6 +321,7 @@ mod tests {
             let worker_control = control.clone();
             let job = ExportJob {
                 job_id: 1,
+                project_copy: None,
                 revision: 5,
                 path: destination.clone(),
                 prepared,
