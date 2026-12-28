@@ -4,7 +4,9 @@ use super::{
     EditorView,
     midi_group_drag::{GroupNote, capture_selected_notes},
 };
-use hex_project::{BeatTime, Command, MidiNoteInsert};
+use hex_project::{
+    BeatTime, ClipId, Command, MidiCommand, MidiExpressiveNoteInsert, MidiNote, MidiNoteInsert,
+};
 use hex_session::service::Request;
 
 pub(super) fn insertions(
@@ -73,7 +75,146 @@ fn keyboard_delta(notes: &[GroupNote], step: Option<u64>) -> Result<u64, &'stati
         .ok_or("invalid midi copy span")
 }
 
+/// Paste the complete notes, including any parts outside the dragged interval.
+/// The first onset lands on the cursor, just as for a rectangular selection.
+fn paste_notes(
+    notes: &[MidiNote],
+    clip: ClipId,
+    cursor: u64,
+    length: u64,
+) -> Result<MidiCommand, &'static str> {
+    let first = notes
+        .iter()
+        .map(|n| n.start().raw())
+        .min()
+        .ok_or("copy midi notes first")?;
+    let mut insert = Vec::new();
+    insert
+        .try_reserve_exact(notes.len())
+        .map_err(|_| "could not reserve pasted midi notes")?;
+    let mut grow = false;
+    for note in notes {
+        let start = cursor
+            .checked_add(note.start().raw() - first)
+            .ok_or("midi paste exceeds beat range")?;
+        let end = start
+            .checked_add(note.duration().raw())
+            .ok_or("midi paste exceeds beat range")?;
+        grow |= end > length;
+        insert.push(MidiExpressiveNoteInsert {
+            active: note.active(),
+            start: BeatTime::from_raw(start),
+            duration: note.duration(),
+            pitch: note.pitch(),
+            channel: note.channel(),
+            velocity: note.velocity(),
+            expression: note.expression(),
+            expression_points: note.expression_points().to_vec(),
+        });
+    }
+    if !grow {
+        return Ok(MidiCommand::AddMidiNotesWithExpression {
+            clip,
+            notes: insert,
+        });
+    }
+    // The existing source growth command carries plain notes only.
+    if insert
+        .iter()
+        .any(|note| !note.expression.is_default() || !note.expression_points.is_empty())
+    {
+        return Err("extend the midi source before pasting notes with expression here");
+    }
+    Ok(MidiCommand::EditMidiNotesWithSourceExtent {
+        clip,
+        remove: Vec::new(),
+        insert: insert
+            .into_iter()
+            .map(|note| MidiNoteInsert {
+                active: note.active,
+                start: note.start,
+                duration: note.duration,
+                pitch: note.pitch,
+                channel: note.channel,
+                velocity: note.velocity,
+            })
+            .collect(),
+    })
+}
+
 impl EditorView {
+    fn piano_clipboard_ready(&self) -> bool {
+        let editor = &self.midi_editor;
+        self.audio_detail.clip_view_open
+            && !self.device_panel.active
+            && !self.edit_pending()
+            && !self.has_blocking_overlay()
+            && editor.note_gesture.is_none()
+            && editor.group_gesture.is_none()
+            && editor.time_selection.gesture.is_none()
+            && !editor.ruler.held()
+            && editor.active_trim_drag.is_none()
+            && editor.pan.gesture.is_none()
+            && editor.marquee.is_none()
+            && !self.velocity_marquee_active()
+            && editor.velocity.gesture.is_none()
+            && editor.creation.is_none()
+            && editor.stroke.is_none()
+    }
+
+    pub(super) fn copy_piano_notes(&mut self) {
+        if !self.piano_clipboard_ready() {
+            return;
+        }
+        let Some(source) = self.midi_clip() else {
+            return;
+        };
+        let selection = &self.midi_editor.selection;
+        if selection.is_empty() {
+            self.error = Some("select notes to copy".into());
+            return;
+        }
+        let mut notes = Vec::new();
+        if notes.try_reserve_exact(selection.len()).is_err() {
+            self.error = Some("could not reserve copied midi notes".into());
+            return;
+        }
+        notes.extend(
+            source
+                .notes()
+                .iter()
+                .filter(|n| selection.contains(n.id()))
+                .cloned(),
+        );
+        if notes.len() != selection.len() {
+            self.error = Some("midi selection changed · select the notes again".into());
+            return;
+        }
+        self.midi_editor.copied_notes = notes;
+        self.error = None;
+        self.status = "copied midi notes".into();
+    }
+
+    pub(super) fn paste_piano_notes(&mut self) {
+        if !self.piano_clipboard_ready() {
+            return;
+        }
+        let (Some(clip), Some(source)) = (self.detail_midi_clip_data(), self.midi_clip()) else {
+            return;
+        };
+        match paste_notes(
+            &self.midi_editor.copied_notes,
+            clip,
+            self.midi_editor.marker.unwrap_or(0),
+            source.source_length().raw(),
+        ) {
+            Ok(command) => {
+                self.enqueue(Request::Edit(Command::from(command)));
+            }
+            Err(error) => self.error = Some(error.into()),
+        }
+    }
+
     pub(super) fn duplicate_piano_notes(&mut self) {
         if self.edit_pending() {
             return;

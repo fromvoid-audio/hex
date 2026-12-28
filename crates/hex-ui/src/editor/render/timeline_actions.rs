@@ -199,7 +199,9 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &CopyTimeSelection, window, cx| {
-            if !view.edit_automation_range(RangeEdit::Copy, window, cx)
+            if view.midi_editor.focus.is_focused(window) {
+                view.copy_piano_notes();
+            } else if !view.edit_automation_range(RangeEdit::Copy, window, cx)
                 && !view.copy_section(window)
             {
                 view.copy_time_selection(false, window);
@@ -214,7 +216,9 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &PasteTimeSelection, window, cx| {
-            if !view.edit_automation_range(RangeEdit::Paste, window, cx)
+            if view.midi_editor.focus.is_focused(window) {
+                view.paste_piano_notes();
+            } else if !view.edit_automation_range(RangeEdit::Paste, window, cx)
                 && !view.paste_section(window)
             {
                 view.paste_time_selection(window);

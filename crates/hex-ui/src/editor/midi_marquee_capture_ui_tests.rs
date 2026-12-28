@@ -303,13 +303,22 @@ fn empty_space_selects_shared_midi_time_and_command_drag_selects_contacts(cx: &m
                 "live time on {surface}"
             );
             assert!(!held(v, velocity));
+            assert_eq!(v.displayed_midi_selection().len(), 3);
         });
         painted_time_in_lane(&mut visual);
         visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {
             assert_eq!(v.midi_time_selection_bounds(), span);
-            assert!(v.midi_editor.selection.is_empty());
+            assert_eq!(v.midi_editor.selection.len(), 3);
+            assert!(
+                v.midi_clip()
+                    .unwrap()
+                    .notes()
+                    .iter()
+                    .all(|note| v.midi_editor.selection.contains(note.id())),
+                "include the offscreen pitch on {surface}"
+            );
             assert_eq!(v.midi_editor.marker, Some(BeatTime::ONE.raw() / 4));
         });
         let (start, end) = range(&editor, &mut visual, velocity);

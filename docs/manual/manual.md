@@ -438,7 +438,8 @@ press `command+shift+m` to create a midi clip on the selected track, then click 
 
 select a note to see its start, pitch, length and velocity. use **−** and **+** to adjust one note or a whole selection. with several notes selected the inspector shows the change per click. drag across time to see the start, end and length of the range. scroll down for clip settings in a narrow inspector.
 
-- drag empty space in the piano roll or velocity lane to select time across both lanes. hold `2` to start over a note or stem.
+- drag across the ruler or empty space in the piano roll or velocity lane to select time and all notes that overlap it, at every pitch. hold `2` to start over a note or stem.
+- press `command+c` to copy the whole selected notes, click empty space to place the cursor and press `command+v` to paste. the earliest note starts at the cursor. when pasting notes with expression, extend the source first if they would go past its end.
 - click empty space in the piano roll to place the cursor. right-click the ruler and choose **set start here** to start the clip at that cursor. a regular click on the ruler cues playback.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.
 - double-click to add a note, or press `b` for draw mode.

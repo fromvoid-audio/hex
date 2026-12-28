@@ -80,6 +80,64 @@ fn at(
 }
 
 #[gpui::test]
+fn keyboard_paste_preserves_expression_and_refuses_a_truncated_paste(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let expression = hex_project::NoteExpression {
+        pitch_offset_cents: 25,
+        timbre: 47,
+        pressure: 81,
+    };
+    let point = hex_project::NoteExpressionPoint {
+        offset: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+        pitch_offset_cents: -15,
+        timbre: 62,
+        pressure: 54,
+    };
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNotesWithExpression {
+                clip,
+                notes: vec![hex_project::MidiExpressiveNoteInsert {
+                    active: false,
+                    start: BeatTime::ONE,
+                    duration: BeatTime::ONE,
+                    pitch: 63,
+                    channel: 2,
+                    velocity: 71,
+                    expression,
+                    expression_points: vec![point]
+                }]
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    visual.simulate_keystrokes("secondary-a secondary-c");
+    editor.update(&mut visual, |v, _| {
+        v.midi_editor.marker = Some(BeatTime::ONE.raw() * 2)
+    });
+    visual.simulate_keystrokes("secondary-v");
+    pump(&editor, &mut visual);
+    let pasted = notes(&editor, &visual, clip);
+    assert_eq!(pasted.len(), 2);
+    assert!(!pasted[1].active());
+    assert_eq!(pasted[1].expression(), expression);
+    assert_eq!(pasted[1].expression_points(), &[point]);
+    editor.update(&mut visual, |v, _| {
+        v.midi_editor.marker = Some(BeatTime::ONE.raw() * 4)
+    });
+    visual.simulate_keystrokes("secondary-v");
+    pump(&editor, &mut visual);
+    assert_eq!(notes(&editor, &visual, clip), pasted);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.error
+                .as_deref()
+                .is_some_and(|e| e.contains("extend the midi source"))
+        )
+    });
+}
+
+#[gpui::test]
 fn note_activation_and_copy_keep_inactive_source_notes(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     authored(&editor, &mut visual, clip);

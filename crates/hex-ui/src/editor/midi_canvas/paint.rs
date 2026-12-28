@@ -211,8 +211,8 @@ impl EditorView {
         };
         let selected_ids = self
             .velocity_marquee_highlight()
-            .unwrap_or_else(|| self.midi_editor.selection.shared_ids());
-        let draw_primary = self.midi_editor.selection.primary();
+            .unwrap_or_else(|| self.displayed_midi_selection().shared_ids());
+        let draw_primary = self.displayed_midi_selection().primary();
         let selection_epoch = self.midi_editor.selection.epoch();
         let displayed_note = self.displayed_midi_note_gesture();
         let selected_note_data = selected.and_then(|id| {

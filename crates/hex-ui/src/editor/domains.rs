@@ -31,6 +31,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 /// Piano roll and MIDI clip editing state owned by [`super::EditorView`].
 pub(in crate::editor) struct MidiEditorState {
     pub(in crate::editor) selection: midi_selection::MidiSelection,
+    pub(in crate::editor) copied_notes: Vec<hex_project::MidiNote>,
     pub(in crate::editor) note_gesture: Option<midi_drag::NoteGesture>,
     pub(in crate::editor) group_gesture: Option<midi_group_drag::GroupGesture>,
     pub(in crate::editor) pending_drag: midi_pending_drag::PendingQueue,
@@ -82,6 +83,7 @@ impl MidiEditorState {
     pub(in crate::editor) fn new(focus: FocusHandle, focus_lifecycle: [Subscription; 3]) -> Self {
         Self {
             selection: midi_selection::MidiSelection::default(),
+            copied_notes: Vec::new(),
             note_gesture: None,
             group_gesture: None,
             pending_drag: midi_pending_drag::PendingQueue::default(),

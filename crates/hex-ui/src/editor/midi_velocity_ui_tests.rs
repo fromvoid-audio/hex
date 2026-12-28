@@ -654,6 +654,7 @@ fn velocity_empty_drag_shares_time_range_and_duplicate_destination_after_ack(
                 v.midi_time_selection_bounds(),
                 Some((BeatTime::ONE.raw() / 4, 3 * BeatTime::ONE.raw() / 2))
             );
+            assert_eq!(v.midi_editor.selection.len(), 3);
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert!(!v.edit_pending());
         });

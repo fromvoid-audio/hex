@@ -81,30 +81,10 @@ impl EditorView {
     }
 
     fn select_notes_overlapping_time_range(&mut self, start: u64, end: u64) -> bool {
-        let Some(clip) = self.detail_clip_id() else {
-            return false;
-        };
-        let Some(source) = self
-            .state
-            .as_ref()
-            .and_then(|state| state.project.midi_source(clip))
-        else {
-            return false;
-        };
-        let mut notes = source
-            .notes()
-            .iter()
-            .filter(|note| {
-                let note_start = note.start().raw();
-                note_start < end && note_start.saturating_add(note.duration().raw()) > start
-            })
-            .map(|note| note.id())
-            .peekable();
-        if notes.peek().is_none() {
-            return false;
-        }
-        match self.midi_editor.selection.select_all(notes) {
-            Ok(_) => {
+        match self.midi_notes_in_range(start, end) {
+            Ok(selection) if selection.is_empty() => return false,
+            Ok(selection) => {
+                self.midi_editor.selection = selection;
                 self.clear_midi_time_selection();
                 self.error = None;
                 self.status = "converted to note selection".into();

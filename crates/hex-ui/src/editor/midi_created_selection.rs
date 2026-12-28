@@ -63,6 +63,7 @@ impl EditorView {
             MidiCommand::DuplicateMidiSourceRange { clip, .. }
             | MidiCommand::AddMidiNote { clip, .. } => *clip,
             MidiCommand::AddMidiNotes { clip, notes } if !notes.is_empty() => *clip,
+            MidiCommand::AddMidiNotesWithExpression { clip, notes } if !notes.is_empty() => *clip,
             MidiCommand::EditMidiNotes { clip, insert, .. }
             | MidiCommand::EditMidiNotesWithSourceExtent { clip, insert, .. }
             | MidiCommand::EditMidiNotesWithSourcePrefix { clip, insert, .. }

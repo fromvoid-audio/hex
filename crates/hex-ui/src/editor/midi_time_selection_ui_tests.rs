@@ -25,9 +25,20 @@ fn assert_visible(
             v.midi_editor.piano_beat_start + i128::from(v.midi_editor.piano_beat_span.raw())
                 >= i128::from(last)
         );
+        let notes = v.midi_clip().unwrap().notes();
+        let selected = &v.midi_editor.selection;
+        for note in notes {
+            let start = note.start().raw();
+            assert_eq!(
+                selected.contains(note.id()),
+                start < last && start + note.duration().raw() > first
+            );
+        }
         assert!(
-            v.midi_editor.selection.is_empty(),
-            "time selection never reduces to a note"
+            selected
+                .ids()
+                .iter()
+                .all(|id| notes.iter().any(|note| note.id() == *id))
         );
     });
     let color: gpui::Background =
@@ -48,6 +59,119 @@ fn assert_visible(
         );
     }
 }
+#[gpui::test]
+fn time_drag_selects_crossing_notes_and_copies_whole_notes_to_the_cursor(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let beat = BeatTime::ONE.raw();
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [(1, 3, 72), (3, 2, 84), (7, 2, 27), (8, 1, 65)]
+                        .into_iter()
+                        .map(|(start, duration, pitch)| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::from_raw(beat * start / 4),
+                            duration: BeatTime::from_raw(beat * duration / 4),
+                            pitch,
+                            channel: 3,
+                            velocity: 85
+                        })
+                        .collect()
+                }
+            )))
+        );
+    });
+    pump(&editor, &mut visual);
+    for (first, last) in [(0.25, 0.5), (0.5, 0.25)] {
+        drag(&mut visual, first, last);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.midi_time_selection_bounds(), Some((beat, 2 * beat)));
+            let selected: Vec<_> = v
+                .midi_clip()
+                .unwrap()
+                .notes()
+                .iter()
+                .filter(|n| v.midi_editor.selection.contains(n.id()))
+                .map(|n| n.pitch())
+                .collect();
+            assert_eq!(selected, [84, 27]);
+        });
+    }
+    // A canceled empty interval previews no contacts and restores the
+    // previously committed notes, even if a stale mouse-up arrives later.
+    let b = content_bounds(&mut visual, "midi-source-ruler");
+    let at = |f| point(b.origin.x + b.size.width * f, b.center().y);
+    visual.simulate_mouse_down(at(0.75), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(at(0.875), Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.displayed_midi_selection().is_empty())
+    });
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(at(0.875), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.midi_time_selection_bounds(), Some((beat, 2 * beat)));
+        assert_eq!(v.displayed_midi_selection().len(), 2);
+    });
+    visual.simulate_keystrokes("secondary-c");
+    let roll = visual.debug_bounds("midi-note-roll").unwrap();
+    visual.simulate_click(
+        point(
+            roll.origin.x + roll.size.width * 0.625,
+            roll.origin.y + px(4.0),
+        ),
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.midi_editor.selection.is_empty());
+        assert_eq!(v.midi_editor.marker, Some(5 * beat / 2));
+    });
+    visual.simulate_keystrokes("secondary-v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let notes = v.midi_clip().unwrap().notes();
+        assert_eq!(notes.len(), 6, "paste must target the MIDI source");
+        let pasted: Vec<_> = notes
+            .iter()
+            .filter(|n| v.midi_editor.selection.contains(n.id()))
+            .map(|n| {
+                (
+                    n.pitch(),
+                    n.start().raw(),
+                    n.duration().raw(),
+                    n.channel(),
+                    n.velocity(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            pasted,
+            [
+                (84, 5 * beat / 2, beat / 2, 3, 85),
+                (27, 7 * beat / 2, beat / 2, 3, 85)
+            ]
+        );
+        assert!(v.midi_time_selection_bounds().is_none());
+    });
+    visual.simulate_keystrokes("secondary-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.midi_clip().unwrap().notes().len(), 4)
+    });
+    drag(&mut visual, 0.875, 1.0);
+    editor.read_with(&visual, |v, _| assert!(v.midi_editor.selection.is_empty()));
+    visual.simulate_keystrokes("secondary-v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.midi_clip().unwrap().source_length().raw(), 5 * beat);
+        assert_eq!(v.midi_editor.selection.len(), 2);
+    });
+}
+
 #[gpui::test]
 fn range_copy_three_times_keeps_destination_after_real_ack_and_later_frames(
     cx: &mut TestAppContext,
