@@ -7,7 +7,7 @@ use std::time::SystemTime;
 impl EditorView {
     pub(super) fn copy_performance_report(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let mut text = self.miss_report_text().unwrap_or_else(|| {
+        let mut text = self.miss_report_text(None).unwrap_or_else(|| {
             format!("{}\naudio status unavailable", miss_report::build_header())
         });
         text.push('\n');

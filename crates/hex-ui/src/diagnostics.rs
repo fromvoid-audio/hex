@@ -25,7 +25,7 @@ pub(crate) use audio::{
 use hex_audio::audio_diagnostics::{AudioDiagnosticsFlags, MAX_DRAIN_PER_POLL};
 use hex_diagnostics::{Category, DiagnosticsHandle, Level};
 use hex_session::service::diagnostics::DiagnosticObserver;
-pub(crate) use performance::{performance_summary, record_redraws};
+pub(crate) use performance::{miss_timing, performance_summary, record_redraws};
 use std::sync::{
     Arc,
     atomic::{

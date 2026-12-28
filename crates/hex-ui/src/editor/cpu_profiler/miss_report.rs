@@ -1,6 +1,7 @@
 //! Frozen, local-only report. Use numbered timing samples and numeric context
 //! only, never document paths, track names, plug-in messages or raw logs.
 use super::*;
+use hex_audio::{audio_diagnostics::CallbackPhases, cpu_meter::DeadlineMiss};
 
 pub(super) struct Report {
     text: String,
@@ -13,7 +14,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(text) = self.miss_report_text() else {
+        let Some(text) = self.miss_report_text(Some(cx)) else {
             return;
         };
         self.open_profiler_dialog(
@@ -26,12 +27,11 @@ impl EditorView {
         );
     }
 
-    pub(super) fn miss_report_text(&self) -> Option<String> {
+    /// The full profiler includes its own detailed trace after this summary.
+    pub(super) fn miss_report_text(&self, timing: Option<&App>) -> Option<String> {
         let status = self.audio_status()?;
-        let source = self
-            .audio
-            .as_ref()
-            .map(|a| a.control.output_identity().unwrap_or_default());
+        let output = self.audio.as_ref()?.control.output_identity();
+        let source = Some(output.unwrap_or_default());
         let total = status.deadline_misses.load(Acquire);
         let count = self.diagnostics.cpu_meter.misses_since_reset(source, total);
         Some(report_text(
@@ -40,6 +40,7 @@ impl EditorView {
             count,
             self.device_panel.degraded_plugins.entries().len(),
             &status.cpu_meter.recent_misses(total, count),
+            |miss| crate::diagnostics::miss_timing(timing?, output?, miss),
         ))
     }
 }
@@ -59,7 +60,8 @@ pub(super) fn report_text(
     total: u64,
     count: u64,
     degraded: usize,
-    recent: &[hex_audio::cpu_meter::DeadlineMiss],
+    recent: &[DeadlineMiss],
+    timing: impl Fn(&DeadlineMiss) -> Option<(CallbackPhases, Option<u32>)>,
 ) -> String {
     let sample = status.cpu_meter.snapshot();
 
@@ -125,9 +127,59 @@ pub(super) fn report_text(
                 "end frame {} · performance frame {}",
                 miss.arrangement_frame, miss.performance_frame
             ));
+            // Two identical stopped blocks could both match one surviving trace.
+            if recent.iter().any(|other| {
+                other.number != miss.number
+                    && *other
+                        == DeadlineMiss {
+                            number: other.number,
+                            ..*miss
+                        }
+            }) {
+                continue;
+            }
+            if let Some((phases, page_ins)) = timing(miss) {
+                append_timing(&mut lines, phases, page_ins);
+            }
         }
     }
     lines.join("\n")
+}
+
+fn append_timing(lines: &mut Vec<String>, phases: CallbackPhases, page_ins: Option<u32>) {
+    let ms = |value: Option<u64>| {
+        value.map_or_else(
+            || "—".into(),
+            |ns| format!("{:.3} ms", ns as f64 / 1_000_000.0),
+        )
+    };
+    if phases.playing_at_entry != phases.playing_at_exit {
+        lines.push(
+            if phases.playing_at_exit {
+                "playback started"
+            } else {
+                "playback stopped"
+            }
+            .into(),
+        );
+    }
+    lines.push(format!(
+        "cpu {} · setup {} · render {} · post {}",
+        ms(phases.cpu_ns),
+        ms(phases.begin_block_ns),
+        ms(phases.render_ns),
+        ms(phases.post_render_ns)
+    ));
+    if let Some(workers) = phases.workers {
+        lines.push(format!(
+            "worker wait {} · longest worker pause {}",
+            ms(workers.join_ns),
+            ms(workers.worker_paused_ns)
+        ));
+    }
+    if let Some(count) = page_ins {
+        lines.push(format!("process page-ins near callback {count}"));
+    }
 }
 
 impl Report {
