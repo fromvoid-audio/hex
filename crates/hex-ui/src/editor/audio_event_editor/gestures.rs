@@ -84,7 +84,7 @@ impl EditorView {
                         .event
                         .select_header(event.id, &events.events, modifiers);
                 }
-            } else if let Kind::Move { event, .. } = gesture.kind
+            } else if let Kind::Move { event, .. } | Kind::Slide(event) = gesture.kind
                 && !gesture.moved
             {
                 self.audio_detail.event.select_only(Some(event.id));
@@ -368,7 +368,13 @@ impl EditorView {
             return;
         };
         let position = self.event_pointer_position(x, platform).unwrap_or(raw);
-        match gesture.kind {
+        // A header drag can temporarily slip the source. A slip begun on
+        // the waveform stays a slip even if the keys rise before mouse-up.
+        let action = match gesture.kind {
+            Kind::Move { event, .. } if platform && modifiers.alt => Kind::Slide(event),
+            kind => kind,
+        };
+        match action {
             Kind::PlayStart {
                 recovery_attempted, ..
             } => {
@@ -440,7 +446,7 @@ impl EditorView {
                     fade_ms: self.settings.track_defaults.auto_split_fade_ms(),
                 });
             }
-            Kind::Move { .. } if platform && modifiers.alt => {
+            Kind::Slide(_) => {
                 let ticks = self.state.as_ref().and_then(|state| {
                     let tempo = state.project.tempo_map();
                     let from = root.root_frame_at(gesture.anchor, tempo).ok()?;

@@ -11,9 +11,10 @@ impl Kind {
             Self::Select => CursorStyle::Arrow,
             Self::Header { modifiers, .. } if modifiers.shift => CursorStyle::Arrow,
             Self::Header { .. } => CursorStyle::OpenHand,
-            Self::PlayStart { .. } | Self::ClipEnd { .. } | Self::WarpMarker { .. } => {
-                CursorStyle::ResizeLeftRight
-            }
+            Self::PlayStart { .. }
+            | Self::ClipEnd { .. }
+            | Self::WarpMarker { .. }
+            | Self::Slide(_) => CursorStyle::ResizeLeftRight,
             Self::RangeMove { .. }
             | Self::FreeRangeMove { .. }
             | Self::Move {
