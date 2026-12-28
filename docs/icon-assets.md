@@ -1,11 +1,14 @@
 # editing browser place icons
 
-The seven browser place icons live in `assets/icons/browser-place/`. Their file
-names correspond to the stable preference IDs `folder`, `samples`, `devices`,
-`projects`, `collection`, `waveform`, and `search`. The place rows, icon grid,
+The browser place icons live in `assets/icons/browser-place/`. Their file names
+correspond to stable preference IDs. The place rows, icon grid,
 browser section choices, and sample and project result rows use this same
 embedded catalog. Unknown saved IDs
 keep their stored value and display the folder fallback until changed.
+
+Saved clips use `assets/icons/browser-result/clip.svg` in result rows only.
+Saved tracks, device presets and chains use `track.svg`, `preset.svg` and
+`chain.svg` from the place catalog.
 
 Edit the SVG for the desired ID, keeping a 16 by 16 viewBox and transparent
 background. The renderer uses the vector as a mask in the current theme text

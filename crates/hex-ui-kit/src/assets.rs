@@ -154,6 +154,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/transport/section-autoplay.svg"),
     ),
     (
+        "icons/browser-result/clip.svg",
+        include_bytes!("../../../assets/icons/browser-result/clip.svg"),
+    ),
+    (
         "icons/browser-disclosure/collapsed.svg",
         include_bytes!("../../../assets/icons/browser-disclosure/collapsed.svg"),
     ),

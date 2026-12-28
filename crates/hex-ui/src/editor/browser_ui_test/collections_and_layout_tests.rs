@@ -888,47 +888,75 @@ fn browser_file_result_vectors_paint_in_light_and_dark_themes(cx: &mut TestAppCo
     let (handle, editor, _, _directory, _) = browser_drag_fixture(cx);
     editor.update(cx, |view, cx| {
         view.browser.open = true;
-        view.browser
-            .listing
-            .as_mut()
-            .unwrap()
-            .entries
-            .push(LibraryEntry {
-                name: "project.hex".into(),
-                path: view.browser.directory.join("project.hex"),
-                kind: EntryKind::Project,
+        view.browser.auto_audition = false;
+        let listing = view.browser.listing.as_mut().unwrap();
+        for (name, kind) in [
+            ("project.hex", EntryKind::Project),
+            ("loop.hexclip", EntryKind::LibraryItem),
+            ("loop.hextrack", EntryKind::LibraryItem),
+            ("loop.hexpreset", EntryKind::DevicePreset),
+            ("loop.hexchain", EntryKind::DevicePreset),
+        ] {
+            listing.entries.push(LibraryEntry {
+                name: name.into(),
+                path: listing.directory.join(name),
+                kind,
             });
+        }
+        listing.enumerated_entries = listing.entries.len();
         view.browser.samples.invalidate_listing();
         view.browser.tree.source_changed();
         cx.notify();
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let bounds = [
-        visual.debug_bounds("browser-file-icon-0").unwrap(),
-        visual.debug_bounds("browser-file-icon-1").unwrap(),
+    let selectors = [
+        "browser-file-icon-0",
+        "browser-file-icon-1",
+        "browser-file-icon-2",
+        "browser-file-icon-3",
+        "browser-file-icon-4",
+        "browser-file-icon-5",
     ];
+    let bounds = selectors.map(|id| visual.debug_bounds(id).unwrap());
     let original = crate::theme::preferences_in(&visual);
     for (background, text) in [(0x20, 0xe0), (0xe0, 0x20)] {
         let mut preferences = original;
         preferences.background = hex_preferences::RgbColor::new(background, background, background);
         preferences.text = hex_preferences::RgbColor::new(text, text, text);
         visual.update(|_, cx| crate::theme::apply_preferences_in(cx, preferences));
-        editor.update(&mut visual, |_, cx| cx.notify());
+        editor.update(&mut visual, |view, cx| {
+            view.browser.results_focused = false;
+            cx.notify();
+        });
         visual.run_until_parked();
         let expected = gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
             &visual,
             crate::theme::PaletteRole::Muted,
         )));
-        for (index, selector) in ["browser-file-icon-0", "browser-file-icon-1"]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, selector) in selectors.into_iter().enumerate() {
             assert_eq!(visual.debug_bounds(selector), Some(bounds[index]));
+            assert_eq!(bounds[index].size, bounds[0].size);
             assert!(
                 visual
                     .rendered_monochrome_colors(selector)
                     .contains(&expected)
+            );
+        }
+        let ink = crate::theme::readable_text(
+            crate::theme::color_in(&visual, crate::theme::PaletteRole::Secondary),
+            crate::theme::color_in(&visual, crate::theme::PaletteRole::Background),
+        );
+        for index in 2..=3 {
+            let center = bounds[index].center();
+            visual.simulate_click(center, Modifiers::default());
+            visual.simulate_mouse_move(center, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(visual.debug_bounds(selectors[index]), Some(bounds[index]));
+            assert!(
+                visual
+                    .rendered_monochrome_colors(selectors[index])
+                    .contains(&gpui::rgb(ink).into())
             );
         }
     }

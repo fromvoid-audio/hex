@@ -19,6 +19,9 @@ fn browser_place_vectors_are_embedded_distinct_and_render_at_one_and_two_times()
         "folder",
         "samples",
         "preset",
+        "track",
+        "chain",
+        "audio",
         "package",
         "devices",
         "projects",
@@ -29,6 +32,8 @@ fn browser_place_vectors_are_embedded_distinct_and_render_at_one_and_two_times()
         assert!(BROWSER_ICONS.iter().any(|&(known, ..)| known == id), "{id}");
     }
 
+    // The clip glyph belongs to result rows only, outside the place picker.
+    expected.push("icons/browser-result/clip.svg".into());
     let mut unique = BTreeSet::new();
     let mut rendered = BTreeSet::new();
     for path in expected {

@@ -10,7 +10,7 @@ pub(super) fn file_icon(kind: EntryKind, path: &Path) -> &'static str {
         EntryKind::LibraryItem if extension.eq_ignore_ascii_case("hextrack") => {
             "icons/browser-place/track.svg"
         }
-        EntryKind::LibraryItem => "icons/browser-place/preset.svg",
+        EntryKind::LibraryItem => "icons/browser-result/clip.svg",
         EntryKind::Project => "icons/browser-place/projects.svg",
         EntryKind::DevicePackage => "icons/browser-place/package.svg",
         EntryKind::DevicePreset if extension.eq_ignore_ascii_case("hexchain") => {
@@ -84,6 +84,16 @@ mod tests {
     }
 
     #[test]
+    fn saved_clip_uses_its_own_result_icon() {
+        for name in ["loop.hexclip", "Loop.HEXCLIP"] {
+            assert_eq!(
+                file_icon(EntryKind::LibraryItem, Path::new(name)),
+                "icons/browser-result/clip.svg"
+            );
+        }
+    }
+
+    #[test]
     fn related_formats_share_an_icon_but_chains_and_audio_families_are_distinct() {
         for (kind, names, expected) in [
             (
@@ -99,9 +109,14 @@ mod tests {
                 "preset",
             ),
             (EntryKind::DevicePreset, &["x.HEXCHAIN"], "chain"),
+            (
+                EntryKind::LibraryItem,
+                &["x.hextrack", "x.HEXTRACK"],
+                "track",
+            ),
             (EntryKind::DevicePackage, &["x.hexdevice"], "package"),
             (EntryKind::Project, &["x.hex"], "projects"),
-            (EntryKind::Directory, &["x.hex"], "folder"),
+            (EntryKind::Directory, &["x.hex", "x.hexclip"], "folder"),
         ] {
             for name in names {
                 assert_eq!(
