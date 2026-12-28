@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum ActiveOverlayKind {
     ContextMenu,
+    MetronomePattern,
     ProjectSearch,
     CommandPalette,
     ExportDialog,
@@ -40,6 +41,8 @@ impl EditorView {
     pub(in crate::editor) fn active_overlay_kind(&self) -> Option<ActiveOverlayKind> {
         if self.project_loading() {
             Some(ActiveOverlayKind::ProjectLoading)
+        } else if self.interaction.metronome_pattern.is_open() {
+            Some(ActiveOverlayKind::MetronomePattern)
         } else if self.project_search.is_some() {
             Some(ActiveOverlayKind::ProjectSearch)
         } else if self.command_palette.is_some() {
@@ -107,6 +110,7 @@ impl EditorView {
     /// may open sibling panels, toggle the browser, or steal focus.
     pub(in crate::editor) fn has_strict_blocking_modal(&self) -> bool {
         self.project_loading()
+            || self.interaction.metronome_pattern.is_open()
             || self.project_search.is_some()
             || self.command_palette.is_some()
             || self.export_modal.is_some()

@@ -215,9 +215,15 @@ move the bar during playback to restart at its new start when you release it. if
 
 right-click the play button for **note chase**, which plays notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
 
-click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose **wood**, **click** or **kick + hat**. volume ranges from 0% to 400%. 100% is the original level. during metronome playback, hex limits the combined listening mix to −1 dbfs. the ceiling does not affect exports. **kick + hat** plays a kick on each beat and a hat halfway between beats. the metronome stays out of exports.
+click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose a sound. **wood** and **click** mark each beat. **kick + hat** plays a kick on the beat and a hat halfway to the next beat. **low + high** uses the same timing with a short, lower knock and a higher tick.
 
-to use your own rhythm, right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding a track. save the project to keep the sound, its name and its timing.
+to make a rhythm, right-click the metronome and choose **pattern…**. choose 1–4 bars and 1–16 steps. the steps divide the whole pattern evenly. for example, 16 steps across two bars gives you eight steps per bar. click a cell in the **low** or **high** row to add or remove a hit. use both rows on one step to hear both sounds, or leave both empty for a rest. **clear** empties both rows.
+
+choose **use pattern** or press `enter` to apply it. **cancel** or `esc` discards your edits. you can switch sounds and return to the last pattern while the editor is open. the pattern is a listening setting and isn't saved with the project.
+
+volume ranges from 0% to 400%. 100% is the original level. during metronome playback, hex limits the combined listening mix to −1 dbfs. the metronome and this ceiling stay out of exports.
+
+to use a scene, right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding a track. save the project to keep the sound, its name and its timing.
 
 right-click the metronome to switch back to **custom** after using another sound. the project keeps the capture even when you select a built-in sound. the capture repeats from the song’s beat grid, changing speed and pitch with the tempo. editing the source leaves the capture alone. choose **set scene as metronome** again to refresh it.
 
