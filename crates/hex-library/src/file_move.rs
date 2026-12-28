@@ -1,4 +1,4 @@
-//! Single-file moves issued by the browser's control worker.
+//! File and folder operations issued by the browser's control worker.
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -28,11 +28,37 @@ pub fn move_file_to(
     protected: impl IntoIterator<Item = PathBuf>,
 ) -> io::Result<PathBuf> {
     check_unreferenced_file(source, protected)?;
+    rename_exclusive(source, destination)
+}
+
+/// Rename a real folder in its parent. Never merge with an existing directory.
+pub fn rename_folder(
+    source: &Path,
+    destination: PathBuf,
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<PathBuf> {
+    if source.parent() != destination.parent() || destination.file_name().is_none() {
+        return Err(io::Error::other("choose a name in the same folder"));
+    }
+    check_unreferenced_folder(source, protected)?;
+    rename_exclusive(source, destination)
+}
+
+fn rename_exclusive(source: &Path, destination: PathBuf) -> io::Result<PathBuf> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         renameat_with(CWD, source, CWD, &destination, RenameFlags::NOREPLACE)?;
         Ok(destination)
+    }
+    #[cfg(windows)]
+    if fs::symlink_metadata(source)?.is_dir() {
+        // A directory rename on Windows cannot replace an existing directory.
+        if destination.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        fs::rename(source, &destination)?;
+        return Ok(destination);
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -42,6 +68,64 @@ pub fn move_file_to(
                 "exclusive move to {} is unsupported on this platform",
                 destination.display()
             ),
+        ))
+    }
+}
+
+/// Reject roots, symbolic links and folders containing a protected path.
+/// Check both the path as referenced and its target through any links.
+fn check_unreferenced_folder(
+    source: &Path,
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<()> {
+    if source.file_name().is_none() || !fs::symlink_metadata(source)?.is_dir() {
+        return Err(io::Error::other(
+            "choose a folder, not a link or volume root",
+        ));
+    }
+    let root = source.canonicalize()?;
+    for path in protected {
+        if path.starts_with(source) || path.canonicalize().is_ok_and(|p| p.starts_with(&root)) {
+            return Err(io::Error::other(
+                "this folder is in use by the browser or open project",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Ask the system to trash this folder. Never fall back to permanent deletion.
+pub fn trash_folder(source: &Path, protected: impl IntoIterator<Item = PathBuf>) -> io::Result<()> {
+    check_unreferenced_folder(source, protected)?;
+    let path = std::path::absolute(source)?;
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("/usr/bin/trash")
+        .arg(path)
+        .output();
+    #[cfg(target_os = "linux")]
+    let result = std::process::Command::new("/usr/bin/gio")
+        .args(["trash", "--"])
+        .arg(path)
+        .output();
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        let system = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
+        // Pass the path as data, never interpolate a file name into a command.
+        std::process::Command::new(PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+            .creation_flags(0x08000000)
+            .env("HEX_TRASH_DIRECTORY", path)
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:HEX_TRASH_DIRECTORY, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')"])
+            .output()
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    let result: io::Result<std::process::Output> = Err(io::ErrorKind::Unsupported.into());
+    if result.is_ok_and(|out| out.status.success()) {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "could not move the folder to the system trash",
         ))
     }
 }
@@ -71,6 +155,38 @@ pub fn check_unreferenced_file(
 mod tests {
     use super::*;
     use crate::test_temp::TestTempDir;
+
+    #[test]
+    fn folder_edits_protect_references_and_preserve_contents_on_collision() {
+        let root = TestTempDir::new("hex-browser-folder-edit");
+        let source = root.join("kit");
+        let target = root.join("beats");
+        fs::create_dir(&source).unwrap();
+        let media = source.join("kick.wav");
+        fs::write(&media, b"beat").unwrap();
+        let alias = root.join("sample.wav");
+        std::os::unix::fs::symlink(&media, &alias).unwrap();
+        assert!(check_unreferenced_folder(&source, [alias]).is_err());
+        assert!(trash_folder(&source, [media.clone()]).is_err());
+        assert!(rename_folder(&source, target.clone(), [media.clone()]).is_err());
+        fs::create_dir(&target).unwrap();
+        assert_eq!(
+            rename_folder(&source, target.clone(), [])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(media).unwrap(), b"beat");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        assert!(check_unreferenced_folder(&link, []).is_err());
+        let destination = root.join("drums");
+        assert_eq!(
+            rename_folder(&source, destination.clone(), []).unwrap(),
+            destination
+        );
+        assert_eq!(fs::read(destination.join("kick.wav")).unwrap(), b"beat");
+    }
 
     #[test]
     fn protects_referenced_entries_through_links_and_allows_separate_hard_links() {

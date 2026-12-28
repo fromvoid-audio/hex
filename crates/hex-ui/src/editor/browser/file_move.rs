@@ -219,6 +219,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let files = self.protected_browser_files();
+        let roots = folder.then(|| self.protected_folder_roots());
         self.browser.file_transfer_pending = true;
         let source = source.to_owned();
         #[cfg(test)]
@@ -231,7 +232,22 @@ impl EditorView {
                     let _environment = environment;
                     let protected = files.paths();
                     let result = if folder {
-                        hex_session::service::rename_project_folder(&source, destination, protected)
+                        let protected = protected.chain(roots.into_iter().flatten());
+                        hex_session::service::is_project_folder(&source).and_then(|marked| {
+                            if marked {
+                                hex_session::service::rename_project_folder(
+                                    &source,
+                                    destination,
+                                    protected,
+                                )
+                            } else {
+                                hex_library::file_move::rename_folder(
+                                    &source,
+                                    destination,
+                                    protected,
+                                )
+                            }
+                        })
                     } else {
                         hex_library::file_move::move_file_to(&source, destination, protected)
                     };
@@ -257,7 +273,7 @@ impl EditorView {
                         view.status = format!(
                             "{} · {}",
                             if folder {
-                                "renamed project folder"
+                                "renamed folder"
                             } else {
                                 "moved file"
                             },
@@ -274,11 +290,7 @@ impl EditorView {
                             }
                             _ => error.to_string().to_lowercase(),
                         };
-                        let action = if folder {
-                            "rename project folder"
-                        } else {
-                            "move file"
-                        };
+                        let action = if folder { "rename folder" } else { "move file" };
                         view.browser.tree.status = Some(format!("could not {action} · {reason}"));
                     }
                 }

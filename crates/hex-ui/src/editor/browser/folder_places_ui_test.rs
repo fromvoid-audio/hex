@@ -614,6 +614,74 @@ fn browser_moves_keep_open_document_and_relative_media_through_a_directory_alias
 }
 
 #[gpui::test]
+fn manage_library_folders_from_the_header_and_folder_rows(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    let choose = |visual: &mut VisualTestContext, selector: &'static str, label: &str| {
+        let point = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let index = editor.read_with(visual, |view, _| {
+            view.interaction
+                .context_menu
+                .as_ref()
+                .and_then(|menu| menu.items.iter().position(|item| item.label == label))
+                .unwrap_or_else(|| panic!("missing folder action {label}"))
+        });
+        for _ in 0..index {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+    };
+    choose(visual, "browser-folder-context", "new folder…");
+    visual.simulate_input("beats");
+    visual.simulate_keystrokes("enter");
+    settle(&editor, visual);
+    let folder = samples.join("beats");
+    assert!(folder.is_dir());
+    let row = row_for(&editor, visual, &folder);
+    let selector = Box::leak(format!("browser-entry-{row}").into_boxed_str());
+    choose(visual, selector, "new folder…");
+    visual.simulate_input("kicks");
+    visual.simulate_keystrokes("enter");
+    settle(&editor, visual);
+    assert!(folder.join("kicks").is_dir());
+    choose(visual, selector, "rename…");
+    visual.simulate_input("drums");
+    visual.simulate_keystrokes("enter");
+    settle(&editor, visual);
+    let renamed = samples.join("drums");
+    assert!(!folder.exists());
+    assert!(renamed.join("kicks").is_dir());
+    let row = row_for(&editor, visual, &renamed);
+    let selector = Box::leak(format!("browser-entry-{row}").into_boxed_str());
+    choose(visual, selector, "move to trash…");
+    visual.simulate_prompt_answer("cancel");
+    settle(&editor, visual);
+    assert!(renamed.join("kicks").is_dir());
+    choose(visual, selector, "move to trash…");
+    editor.update(visual, |view, cx| {
+        view.request_browser_scan(samples.clone(), cx)
+    });
+    visual.simulate_prompt_answer("move to trash");
+    settle(&editor, visual);
+    assert!(renamed.join("kicks").is_dir());
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.browser.tree.status.as_deref(),
+            Some("folder changed · choose it again")
+        );
+    });
+}
+
+#[gpui::test]
 fn browser_rename_edits_the_selected_file_and_preserves_its_suffix(cx: &mut TestAppContext) {
     let (handle, editor, _environment, samples) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
