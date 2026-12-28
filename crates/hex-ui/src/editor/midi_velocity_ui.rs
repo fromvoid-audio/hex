@@ -378,7 +378,7 @@ impl EditorView {
         let time_selection = self.midi_time_selection_bounds();
         let selection = self
             .velocity_marquee_highlight()
-            .unwrap_or_else(|| self.midi_editor.selection.shared_ids());
+            .unwrap_or_else(|| self.displayed_midi_selection().shared_ids());
         let selection_epoch = self.midi_editor.selection.epoch();
         let source_length = source.source_length().raw();
         let entity = cx.entity();

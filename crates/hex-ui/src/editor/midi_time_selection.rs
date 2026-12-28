@@ -5,6 +5,7 @@
 //! The Window lease owns held mouse input only; committed selection and canonical
 //! edits retain their existing epoch and ordinary worker-receipt owners.
 use super::*;
+use crate::editor::midi_selection::MidiSelection;
 use hex_project::BeatTime;
 
 #[derive(Clone, Copy)]
@@ -34,10 +35,13 @@ pub(in crate::editor) struct State {
     selection: Option<Selection>,
     pub(in crate::editor) arranger_range: bool,
     pub(in crate::editor) gesture: Option<Capture>,
+    // Keep the committed note selection and its epoch intact until mouse-up.
+    preview: Option<MidiSelection>,
     epoch: u64,
 }
 impl State {
     pub(in crate::editor) fn cancel(&mut self) -> bool {
+        self.preview = None;
         self.gesture.take().is_some()
     }
     fn set(&mut self, selection: Selection) -> Result<(), &'static str> {
@@ -93,7 +97,7 @@ impl Capture {
 }
 impl EditorView {
     pub(in crate::editor) fn shift_midi_time_selection_origin(&mut self, delta: i128) {
-        self.midi_editor.time_selection.gesture = None;
+        self.midi_editor.time_selection.cancel();
         if let Some(selection) = self.midi_editor.time_selection.selection.as_mut() {
             let shift = |raw: u64| u64::try_from(i128::from(raw).saturating_add(delta)).ok();
             if let Some((start, end)) = shift(selection.start).zip(shift(selection.end)) {
@@ -116,6 +120,37 @@ impl EditorView {
 
     pub(in crate::editor) fn clear_midi_time_selection(&mut self) -> bool {
         self.midi_editor.time_selection.clear()
+    }
+
+    pub(in crate::editor) fn displayed_midi_selection(&self) -> &MidiSelection {
+        let time = &self.midi_editor.time_selection;
+        if let Some(capture) = time.gesture
+            && capture.note_epoch == self.midi_editor.selection.epoch()
+            && let Some(preview) = &time.preview
+        {
+            return preview;
+        }
+        &self.midi_editor.selection
+    }
+
+    pub(in crate::editor) fn midi_notes_in_range(
+        &self,
+        start: u64,
+        end: u64,
+    ) -> Result<MidiSelection, &'static str> {
+        let source = self.midi_clip().ok_or("midi source no longer available")?;
+        let mut selection = self.midi_editor.selection.clone();
+        selection.select_all(
+            source
+                .notes()
+                .iter()
+                .filter(|note| {
+                    let first = note.start().raw();
+                    first < end && first.saturating_add(note.duration().raw()) > start
+                })
+                .map(|note| note.id()),
+        )?;
+        Ok(selection)
     }
 
     pub(in crate::editor) fn select_midi_time_range(
@@ -169,7 +204,13 @@ impl EditorView {
             self.error = Some(error.into());
             return;
         }
-        self.midi_editor.selection.clear();
+        match self.midi_notes_in_range(start, end) {
+            Ok(selection) => self.midi_editor.selection = selection,
+            Err(error) => {
+                self.midi_editor.selection.clear();
+                self.error = Some(error.into());
+            }
+        }
         self.midi_editor.marker = Some(start);
         // A successful duplicate must remain visible even after it grows beyond
         // the old viewport. Move only as far as needed; this is view state.
@@ -404,6 +445,19 @@ impl EditorView {
         let mut next = capture;
         next.last_x = x;
         next.invert = invert;
+        let interval = next.interval();
+        if interval != capture.interval() {
+            self.midi_editor.time_selection.preview = match interval {
+                Some((start, end)) => match self.midi_notes_in_range(start, end) {
+                    Ok(selection) => Some(selection),
+                    Err(error) => {
+                        self.error = Some(error.into());
+                        return self.midi_editor.time_selection.cancel();
+                    }
+                },
+                None => None,
+            };
+        }
         self.midi_editor.time_selection.gesture = Some(next);
         true
     }
@@ -433,6 +487,9 @@ impl EditorView {
             }
             return;
         };
+        let Some(notes) = self.midi_editor.time_selection.preview.take() else {
+            return;
+        };
         if let Err(error) = self.midi_editor.time_selection.set(Selection {
             generation: self.project_generation,
             clip: capture.context.clip,
@@ -442,7 +499,7 @@ impl EditorView {
             self.error = Some(error.into());
             return;
         }
-        self.midi_editor.selection.clear();
+        self.midi_editor.selection = notes;
         self.midi_editor.marker = Some(start);
     }
 }

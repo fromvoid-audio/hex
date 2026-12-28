@@ -52,6 +52,7 @@ fn empty_grid_drag_selects_time_and_repeated_copy_retains_ack_destination(cx: &m
     editor.read_with(&visual, |v, _| {
         assert!(v.midi_editor.marquee.is_none());
         assert_eq!(v.midi_time_selection_bounds(), Some((beat / 2, 2 * beat)));
+        assert_eq!(v.displayed_midi_selection().len(), 1);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         assert!(!v.edit_pending());
     });
@@ -70,7 +71,16 @@ fn empty_grid_drag_selects_time_and_repeated_copy_retains_ack_destination(cx: &m
                 v.midi_time_selection_bounds(),
                 Some((beat / 2 + n * 3 * beat / 2, 2 * beat + n * 3 * beat / 2))
             );
-            assert!(v.midi_editor.selection.is_empty());
+            assert_eq!(v.midi_editor.selection.len(), 1);
+            let selected = v.midi_editor.selection.primary().unwrap();
+            let note = v
+                .midi_clip()
+                .unwrap()
+                .notes()
+                .iter()
+                .find(|note| note.id() == selected)
+                .unwrap();
+            assert_eq!(note.start().raw(), beat + n * 3 * beat / 2);
             assert_eq!(
                 v.state
                     .as_ref()
