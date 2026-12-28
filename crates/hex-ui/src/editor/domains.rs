@@ -348,6 +348,7 @@ pub(in crate::editor) struct EditorTestProbes {
 
 /// Audio publication, recovery, deferred transport and seek tracking state owned by [`super::EditorView`].
 pub(in crate::editor) struct AudioPublicationState {
+    pub(in crate::editor) read_ahead: super::arrangement_read_ahead::ReadAhead,
     pub(in crate::editor) audio_events: std::sync::mpsc::Receiver<crate::EditorAudioEvent>,
     pub(in crate::editor) play_intent: play_intent::Tracker,
     pub(in crate::editor) playback_subviews: playback_subviews::PlaybackSubviews,
@@ -422,6 +423,7 @@ impl AudioPublicationState {
         cx: &mut gpui::Context<super::EditorView>,
     ) -> Self {
         Self {
+            read_ahead: Default::default(),
             audio_events: std::sync::mpsc::channel().1,
             play_intent: play_intent::Tracker::default(),
             playback_subviews: playback_subviews::PlaybackSubviews::new(editor, cx),
