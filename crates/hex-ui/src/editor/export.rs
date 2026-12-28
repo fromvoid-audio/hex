@@ -468,6 +468,7 @@ impl EditorView {
                         }
                         self.status = status;
                         self.error = None;
+                        self.refresh_project_mix(false, cx);
                     }
                     Err(error) => self.error = Some(error.to_string().into()),
                 }

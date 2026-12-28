@@ -1601,6 +1601,147 @@ fn projects_reveal_clicked_folder_and_file_without_opening(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn project_folder_auditions_latest_mix_without_selecting_or_opening_a_file(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let root = environment.root().join("Projects");
+    let song = root.join("first");
+    let empty = root.join("second");
+    let exports = song.join("exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    std::fs::create_dir(&empty).unwrap();
+    for folder in [&song, &empty] {
+        std::fs::write(folder.join(".hex-project"), []).unwrap();
+    }
+    let mix = exports.join("mix.wav");
+    let latest = exports.join(".hex-latest");
+    std::fs::copy(samples.join("file.wav"), &mix).unwrap();
+    std::fs::write(&latest, "mix.wav").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+        view.browser.auto_audition = false;
+    });
+    settle(&editor, visual);
+    assert_eq!(row_for(&editor, visual, &song), 0);
+    let row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(row.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_selected_entry(cx).unwrap().path, song);
+        assert!(view.browser_selected_sample(cx).is_none());
+        assert!(!view.persistence.opening_project);
+        assert!(view.browser.playback_path.is_none());
+        assert_eq!(
+            view.browser.preview_selected.as_ref().map(|key| &key.path),
+            Some(&mix)
+        );
+    });
+    let play = visual.debug_bounds("browser-audition-transport").unwrap();
+    visual.simulate_click(play.center(), Modifiers::default());
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&mix));
+    });
+    let wave = visual.debug_bounds("browser-audition-waveform").unwrap();
+    visual.simulate_click(wave.center(), Modifiers::default());
+    editor.read_with(visual, |view, _| {
+        assert!((view.browser.playback_fraction - 0.5).abs() < 0.02);
+    });
+    let next = exports.join("second mix.wav");
+    std::fs::copy(&mix, &next).unwrap();
+    std::fs::write(&latest, "second mix.wav").unwrap();
+    editor.update(visual, |view, cx| {
+        view.browser.auto_audition = true;
+        view.move_browser_selection(true, cx);
+        view.move_browser_selection(false, cx);
+        view.move_browser_selection(true, cx);
+    });
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_selected_entry(cx).unwrap().path, empty);
+        assert!(view.browser.preview_selected.is_none());
+        assert!(view.browser.playback_path.is_none());
+    });
+    editor.update(visual, |view, cx| view.move_browser_selection(false, cx));
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&next));
+        assert!(view.persistence.pending_open_path.is_none());
+    });
+}
+
+#[gpui::test]
+fn selected_project_folder_refreshes_when_an_export_finishes(cx: &mut TestAppContext) {
+    let (handle, editor, environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle_catalog(&editor, visual);
+    let root = environment.root().join("Projects");
+    std::fs::create_dir(&root).unwrap();
+    let run = |request, visual: &mut VisualTestContext| {
+        editor.update(visual, |view, _| {
+            let export = matches!(request, Request::Export(_));
+            assert!(view.enqueue(request), "{:?}", view.error);
+            view.persistence.export_pending = export;
+        });
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            visual.run_until_parked();
+            if editor.update(visual, |view, cx| {
+                if view.tick(cx) {
+                    cx.notify();
+                }
+                assert!(view.error.is_none(), "{:?}", view.error);
+                view.worker_requests_pending == 0
+                    && view.pending_requests.is_empty()
+                    && !view.persistence.export_pending
+            }) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "export fixture timed out"
+            );
+            std::thread::yield_now();
+        }
+        visual.run_until_parked();
+    };
+    run(Request::Import(samples.join("file.wav")), visual);
+    run(
+        Request::SaveProjectAs {
+            path: root.join("song.hex"),
+            include_bpm: false,
+            extension_added: false,
+        },
+        visual,
+    );
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root.clone()), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+        view.browser.auto_audition = true;
+    });
+    settle(&editor, visual);
+    let row = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_click(row.center(), Modifiers::default());
+    visual.run_until_parked();
+    for name in ["first.wav", "last.wav"] {
+        run(Request::Export(environment.root().join(name)), visual);
+        editor.read_with(visual, |view, _| {
+            assert_eq!(
+                view.browser.preview_selected.as_ref().map(|key| &key.path),
+                Some(&root.join("song/exports").join(name))
+            );
+            assert!(
+                view.browser.playback_path.is_none(),
+                "an export must not start playback"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn projects_double_click_starts_project_open(cx: &mut TestAppContext) {
     let (handle, editor, environment, _) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

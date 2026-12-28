@@ -365,6 +365,7 @@ pub(super) struct BrowserState {
     plugins: plugins::Plugins,
     tree: tree::Tree,
     project_folder_scan: Option<gpui::Task<()>>,
+    project_mix: Option<audition::ProjectMix>,
     expansion: Option<project_tracks::Expansion>,
     library_targets: Vec<(gpui::Bounds<gpui::Pixels>, PathBuf)>,
     pub(super) saved_line: std::rc::Weak<Cell<Option<f32>>>,
@@ -498,6 +499,7 @@ impl BrowserState {
             plugins: plugins::Plugins::default(),
             tree: tree::Tree::default(),
             project_folder_scan: None,
+            project_mix: None,
             expansion: None,
             saved_line: Default::default(),
             library_targets: Vec::new(),
@@ -586,6 +588,7 @@ impl BrowserState {
         self.auto_audition = false;
     }
     fn reset_results(&mut self) {
+        self.project_mix = None;
         self.scrollbar.invalidate();
         self.selected_index = 0;
         self.selected_indices.clear();

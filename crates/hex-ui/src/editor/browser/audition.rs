@@ -5,6 +5,15 @@ use gpui::{Bounds, CursorStyle, MouseMoveEvent, MouseUpEvent, fill, point, size}
 
 const AUDITION_ROW_HEIGHT: f32 = 22.0;
 
+/// Keep one lookup, including a negative result, for the selected folder.
+/// Dropping the task cancels delivery when another selection supersedes it.
+pub(super) struct ProjectMix {
+    folder: PathBuf,
+    scan: u64,
+    path: Option<PathBuf>,
+    _lookup: gpui::Task<()>,
+}
+
 impl EditorView {
     fn audition_control(
         &self,
@@ -184,15 +193,113 @@ impl EditorView {
         });
     }
 
+    fn can_audition_project(&self) -> bool {
+        self.browser.section == BrowserSection::Projects
+            && self.browser.results_focused
+            && !self.browser.loading
+            && self.browser.error.is_none()
+            && self.browser.random_context_sample.is_none()
+            && self.browser.replacement.is_none()
+    }
+
+    fn selected_mix_folder(&self, cx: &App) -> Option<PathBuf> {
+        if !self.can_audition_project() {
+            return None;
+        }
+        match self.browser_selected_item(cx)? {
+            BrowserItemKey::Entry(folder, EntryKind::Directory) => Some(folder),
+            _ => None,
+        }
+    }
+
+    pub(in crate::editor) fn refresh_project_mix(
+        &mut self,
+        autoplay: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.browser.project_mix.take();
+        let Some(folder) = self.selected_mix_folder(cx) else {
+            return;
+        };
+        let old_path = previous
+            .filter(|mix| mix.folder == folder)
+            .and_then(|mix| mix.path);
+        let scan = self.browser.scan_generation();
+        let playback = self.browser.playback_generation;
+        let root = folder.clone();
+        let lookup = cx.spawn(async move |this, cx| {
+            let (root, path) = cx
+                .background_executor()
+                .spawn(async move {
+                    let path = hex_session::service::latest_project_mix(&root)
+                        .ok()
+                        .flatten();
+                    (root, path)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.browser.scan_generation() != scan
+                    || view.selected_mix_folder(cx).as_ref() != Some(&root)
+                {
+                    return;
+                }
+                let Some(mix) = view.browser.project_mix.as_mut() else {
+                    return;
+                };
+                mix.path = path.clone();
+                if let Some(path) = &path {
+                    // A direct export can replace the audio under the same name.
+                    view.browser
+                        .preview_cache
+                        .retain(|key, _| key.path != *path);
+                }
+                if playback == view.browser.playback_generation {
+                    if autoplay
+                        && view.browser.auto_audition
+                        && view.browser.open
+                        && let Some(path) = path
+                    {
+                        view.play_browser_sample(path, cx);
+                    } else if old_path.is_some()
+                        && old_path != path
+                        && view.browser.playback_path == old_path
+                    {
+                        view.cancel_browser_sample_playback();
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.browser.project_mix = Some(ProjectMix {
+            folder,
+            scan,
+            path: None,
+            _lookup: lookup,
+        });
+    }
+
     fn browser_audition_entry(&self, cx: &App) -> Option<LibraryEntry> {
         if self.browser.section == BrowserSection::Instruments {
-            None
-        } else {
-            self.browser
-                .random_context_sample
-                .clone()
-                .or_else(|| self.browser_selected_entry(cx))
+            return None;
         }
+        let mut entry = self
+            .browser
+            .random_context_sample
+            .clone()
+            .or_else(|| self.browser_selected_entry(cx))?;
+        // Only the audition controls see audio. Navigation, opening, dragging
+        // and replacement still see the selected directory.
+        if entry.kind == EntryKind::Directory
+            && self.can_audition_project()
+            && let Some(mix) = &self.browser.project_mix
+            && mix.scan == self.browser.scan_generation()
+            && mix.folder == entry.path
+            && let Some(path) = &mix.path
+        {
+            entry.kind = EntryKind::WaveAudio;
+            entry.path = path.clone();
+        }
+        Some(entry)
     }
 
     fn play_painted_browser_file(
@@ -252,6 +359,15 @@ impl EditorView {
             );
         }
         let entry = self.browser_audition_entry(cx);
+        // History and rescans can restore a selection without an audition gesture.
+        if self.can_audition_project()
+            && let Some(folder) = entry.as_ref().filter(|e| e.kind == EntryKind::Directory)
+            && self.browser.project_mix.as_ref().is_none_or(|mix| {
+                mix.folder != folder.path || mix.scan != self.browser.scan_generation()
+            })
+        {
+            self.refresh_project_mix(false, cx);
+        }
         let fallback = entry.as_ref().map_or_else(
             || self.browser_selected_label(cx),
             |entry| hex_session::service::text::verbatim(&entry.name),
