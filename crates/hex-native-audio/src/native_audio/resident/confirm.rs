@@ -129,6 +129,47 @@ impl NativeAudioSink {
         }
     }
 
+    pub(in super::super) fn reclaim_missed_source_publication(
+        &mut self,
+        failed: ResidentGraphSubmission,
+    ) -> Option<ResidentRuntimeLoop> {
+        use std::time::{Duration, Instant};
+
+        let submitted = self.resident.current_submission?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let control = self.output.as_mut()?.publication.control()?;
+            let seen = control.control_wake_snapshot();
+            let status = &control.status;
+            if control.output_identity() != Some(failed.output_identity)
+                || !source_page_miss(failed, submitted, status.rejected_revision())
+                || status.device_fault.load(Acquire)
+                || status.render_fault.load(Acquire)
+                || self
+                    .request_cancellation
+                    .as_ref()
+                    .is_some_and(hex_session::service::RequestCancellation::is_cancelled)
+                || Instant::now() >= deadline
+            {
+                return None;
+            }
+            if !status.publication_in_flight() {
+                control.reclaim();
+                break;
+            }
+            // Rejection can precede callback release of the single graph slot.
+            control.wait_control_progress_since(seen, Duration::from_millis(1));
+        }
+        self.current_runtime_loop(failed.context)
+            .ok()
+            .flatten()
+            .filter(|previous| {
+                previous.output_identity == failed.output_identity
+                    && previous.audio_revision != 0
+                    && previous.audio_revision < failed.audio_revision
+            })
+    }
+
     /// A pending timeout can cancel future installation. Once the callback
     /// wins admission (`Receipt::Applying`), give it a bounded completion window
     /// (or shorter escape on cancellation/fault) and retire the output if audio
@@ -519,6 +560,22 @@ fn classify_tempo_cut_receipt(
     }
 }
 
+fn source_page_miss(
+    failed: ResidentGraphSubmission,
+    submitted: ResidentRuntimeLoop,
+    rejected: Option<(u64, hex_engine::PlaybackHandoffRejection)>,
+) -> bool {
+    submitted.output_identity == failed.output_identity
+        && submitted.source_origin == hex_session::service::ResidentSourceOrigin::CanonicalCandidate
+        && submitted.audio_revision == failed.audio_revision
+        && submitted.source_context == Some(failed.context)
+        && rejected
+            == Some((
+                failed.audio_revision,
+                hex_engine::PlaybackHandoffRejection::StreamedPagesNotReady,
+            ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,6 +583,63 @@ mod tests {
         NativeControlError, PublicationReceiptState as Receipt, PublishErrorKind,
     };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn only_the_current_output_context_and_exact_page_miss_allow_a_source_retry() {
+        use hex_engine::PlaybackHandoffRejection::{SessionRuntime, StreamedPagesNotReady};
+        let context = AudioSourceContext {
+            project_generation: 2,
+            editor_revision: 4,
+        };
+        let failed = ResidentGraphSubmission {
+            output_identity: 5,
+            audio_revision: 8,
+            context,
+        };
+        let current = ResidentRuntimeLoop {
+            output_identity: 5,
+            audio_revision: 8,
+            source_context: Some(context),
+            source_origin: hex_session::service::ResidentSourceOrigin::CanonicalCandidate,
+            section_loop: None,
+        };
+        let miss = Some((8, StreamedPagesNotReady));
+        assert!(source_page_miss(failed, current, miss));
+        assert!(!source_page_miss(failed, current, None));
+        assert!(!source_page_miss(
+            failed,
+            current,
+            Some((8, SessionRuntime))
+        ));
+        assert!(!source_page_miss(
+            failed,
+            current,
+            Some((7, StreamedPagesNotReady))
+        ));
+        for stale in [
+            ResidentRuntimeLoop {
+                output_identity: 6,
+                ..current
+            },
+            ResidentRuntimeLoop {
+                audio_revision: 9,
+                ..current
+            },
+            ResidentRuntimeLoop {
+                source_origin: hex_session::service::ResidentSourceOrigin::DevicePreview,
+                ..current
+            },
+            ResidentRuntimeLoop {
+                source_context: Some(AudioSourceContext {
+                    project_generation: 3,
+                    ..context
+                }),
+                ..current
+            },
+        ] {
+            assert!(!source_page_miss(failed, stale, miss));
+        }
+    }
 
     #[test]
     fn stalled_applying_receipt_retires_output_at_bounded_deadline() {

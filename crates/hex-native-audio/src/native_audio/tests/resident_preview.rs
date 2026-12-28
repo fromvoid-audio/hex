@@ -3888,6 +3888,13 @@ impl WorkerAudioSink for ResidentSink {
             .store(false, std::sync::atomic::Ordering::Release);
         result
     }
+    fn source_page_retry_predecessor(
+        &mut self,
+        failed: hex_session::service::ResidentGraphSubmission,
+    ) -> Option<hex_session::service::ResidentRuntimeLoop> {
+        self.inner.source_page_retry_predecessor(failed)
+    }
+
     fn confirm_resident_tempo_edit(
         &mut self,
         context: AudioSourceContext,
