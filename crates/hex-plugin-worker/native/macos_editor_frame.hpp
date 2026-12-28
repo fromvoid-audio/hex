@@ -68,6 +68,15 @@ inline bool has_visible_plugin_popup(NSWindow* panel) {
     return false;
 }
 
+// Ignore transient surfaces left on another display when ordering the panel.
+// An overlapping menu still matters when the panel straddles two displays.
+inline bool shares_editor_display(NSWindow* popup,NSWindow* panel) {
+    NSScreen* screen=[panel screen];
+    if(!screen) return true;
+    const auto frame=[popup frame];
+    return NSIntersectsRect(frame,[screen frame]) || NSIntersectsRect(frame,[panel frame]);
+}
+
 // A plug-in can restore its menu's level during tracking. Raising it from
 // the event pump then creates a feedback loop. Yield the host panel instead,
 // preserving the plug-in's ordering of menus and submenus.
@@ -90,7 +99,7 @@ inline void sync_editor_window_order(NSPanel* panel) {
                 [other setLevel:NSFloatingWindowLevel+1];
                 [other orderFront:nil];
             }
-        } else {
+        } else if(shares_editor_display(other,panel)) {
             // Background surfaces must never pull the editor behind Hex.
             const NSInteger candidate=[other level];
             if(candidate>=NSNormalWindowLevel && (!lowest_popup || candidate<*lowest_popup))
@@ -114,7 +123,8 @@ inline void sync_editor_window_order(NSPanel* panel) {
     if(index==NSNotFound) return;
     for(NSUInteger i=[order count];i>index+1;--i) {
         NSWindow* other=[NSApp windowWithWindowNumber:[order[i-1] integerValue]];
-        if(is_plugin_popup_window(other,panel) && [other level]==level) {
+        if(is_plugin_popup_window(other,panel) && [other level]==level &&
+           shares_editor_display(other,panel)) {
             [panel orderWindow:NSWindowBelow relativeTo:[other windowNumber]];
             break;
         }

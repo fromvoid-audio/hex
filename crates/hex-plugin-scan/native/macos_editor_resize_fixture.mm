@@ -13,9 +13,11 @@ using namespace hex_instance;
 @public
     BOOL test_visible;
     int hides,shows;
+    NSRect reported_frame;
 }
 @end
 @implementation HexFixturePanel
+- (NSRect)frame { return NSIsEmptyRect(reported_frame)?[super frame]:reported_frame; }
 - (BOOL)isVisible { return test_visible; }
 - (void)orderOut:(id)sender { (void)sender;test_visible=NO;++hides; }
 - (void)orderFrontRegardless { test_visible=YES;++shows; }
@@ -143,6 +145,55 @@ static void check_floating_panel() {
     panel->test_visible=NO; // Native close while visible.
     visibility.sync(panel,true);
     assert(!visibility.is_open(panel) && panel->shows==1);
+    [panel release];
+}
+
+// A transient surface remaining on the old display must not keep lowering
+// and raising the stationary editor as the surface is shown and hidden.
+static void check_remote_surface_order() {
+    const auto screen=[[NSScreen mainScreen] frame];
+    auto* panel=[[HexFixturePanel alloc] initWithContentRect:NSMakeRect(NSMidX(screen),NSMidY(screen),320,240)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    auto* surface=[[HexFixturePanel alloc] initWithContentRect:NSMakeRect(0,0,120,80)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    EditorPanelVisibility::configure(panel);
+    panel->test_visible=YES;
+    assert([panel screen] && NSEqualRects([[panel screen] frame],screen));
+    [surface setLevel:NSNormalWindowLevel];
+    surface->reported_frame=NSMakeRect(NSMinX(screen),NSMaxY(screen)+40,120,80);
+    for(int pass=0;pass<8;++pass) {
+        surface->test_visible=pass%2==0;
+        sync_editor_window_order(panel);
+        assert([panel level]==NSFloatingWindowLevel);
+    }
+    // A real menu on the editor's display must still be reachable.
+    surface->reported_frame=[panel frame];
+    surface->test_visible=YES;
+    sync_editor_window_order(panel);
+    assert([panel level]==NSNormalWindowLevel);
+    surface->test_visible=NO;
+    sync_editor_window_order(panel);
+    assert([panel level]==NSFloatingWindowLevel);
+    // When multiple displays are attached, move the real hidden host frame
+    // between them while the original surface remains in place.
+    const auto home=[panel frame];
+    for(NSScreen* display in [NSScreen screens]) {
+        const auto bounds=[display visibleFrame];
+        if(NSIntersectsRect(home,bounds) || NSWidth(bounds)<640 || NSHeight(bounds)<480) continue;
+        surface->test_visible=YES;
+        [panel setFrameOrigin:NSMakePoint(NSMidX(bounds)-160,NSMidY(bounds)-120)];
+        assert(NSEqualRects([[panel screen] frame],[display frame]));
+        sync_editor_window_order(panel);
+        assert([panel level]==NSFloatingWindowLevel);
+        [panel setFrameOrigin:home.origin];
+        sync_editor_window_order(panel);
+        assert([panel level]==NSNormalWindowLevel);
+        surface->test_visible=NO;
+        sync_editor_window_order(panel);
+        assert([panel level]==NSFloatingWindowLevel);
+    }
+    panel->test_visible=NO;
+    [surface release];
     [panel release];
 }
 
@@ -1084,7 +1135,13 @@ static void check_plugin_popup_order() {
 
     // A plug-in can reassert its native level on every tracking pass.
     // The host must keep it clickable without starting an ordering loop.
-    auto* normal_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(20,20,160,120)
+    // Keep these interactive menus over the editor even when AppKit centered
+    // it on a display whose origin is not (0,0).
+    const auto host=[panel frame];
+    auto menu_rect=[host](CGFloat x,CGFloat y,CGFloat width,CGFloat height) {
+        return NSMakeRect(NSMinX(host)+x,NSMinY(host)+y,width,height);
+    };
+    auto* normal_popup=[[HexFixturePopupWindow alloc] initWithContentRect:menu_rect(20,20,160,120)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [normal_popup setLevel:NSNormalWindowLevel];
     [normal_popup orderFrontRegardless];
@@ -1117,7 +1174,7 @@ static void check_plugin_popup_order() {
     assert(editor.pump(false,[] {}));
 
     // Nested tracking preserves the plug-in's own submenu stacking.
-    auto* submenu_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(180,20,140,90)
+    auto* submenu_popup=[[HexFixturePopupWindow alloc] initWithContentRect:menu_rect(180,20,140,90)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [submenu_popup setLevel:NSFloatingWindowLevel];
     [submenu_popup orderFrontRegardless];
@@ -1140,7 +1197,7 @@ static void check_plugin_popup_order() {
 
     // Ordering the panel front must not cover existing same-level menus.
     [submenu_popup orderFrontRegardless];
-    auto* late_popup=[[HexFixturePopupWindow alloc] initWithContentRect:NSMakeRect(40,40,120,80)
+    auto* late_popup=[[HexFixturePopupWindow alloc] initWithContentRect:menu_rect(40,40,120,80)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     [late_popup setLevel:NSFloatingWindowLevel];
     [late_popup orderFrontRegardless];
@@ -1211,6 +1268,7 @@ int main() {
         [HexFixtureApp sharedApplication];
         check_modal_editor_observation();
         check_floating_panel();
+        check_remote_surface_order();
         check_editor_placement();
         check_editor_handoff_resize();
         check_deferred_editor_size();
