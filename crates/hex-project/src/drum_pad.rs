@@ -5,7 +5,79 @@ use crate::{
     TrackOutputDestination, TrackSelectionIds,
 };
 use hex_lattice_contract::{DRUM_RACK_TYPE_ID, NativeDeviceState};
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
+
+impl TrackKind {
+    /// Project the selected MIDI bus into a destination's input key space.
+    pub fn routed_pitch(self, pitch: u8) -> Option<u8> {
+        match self {
+            Self::DrumPad {
+                receive_note,
+                play_note,
+            } => (pitch == receive_note).then_some(play_note),
+            _ => Some(pitch),
+        }
+    }
+
+    fn pad_source(self, original: &crate::MidiSource) -> Arc<crate::MidiSource> {
+        let notes = original
+            .notes()
+            .iter()
+            .filter_map(|note| {
+                let pitch = self.routed_pitch(note.pitch())?;
+                let mut projected = note.clone();
+                projected.pitch = pitch;
+                Some(projected)
+            })
+            .collect();
+        let mut source = original.clone();
+        source.content = Arc::new(crate::MidiContent {
+            source_length: original.source_length(),
+            notes,
+            expression_lanes: original.expression_lanes().to_vec(),
+        });
+        source.pattern_lengths.retain_mut(|(pitch, _)| {
+            let Some(mapped) = self.routed_pitch(*pitch) else {
+                return false;
+            };
+            *pitch = mapped;
+            true
+        });
+        Arc::new(source)
+    }
+
+    /// Control-side compilation view. Ordinary destinations retain the exact
+    /// authored source. Pad notes keep their identities, gates and expression.
+    pub fn routed_arrangement(self, original: &Track) -> Cow<'_, Track> {
+        if !matches!(self, Self::DrumPad { .. }) || original.midi_clips().is_empty() {
+            return Cow::Borrowed(original);
+        }
+        let mut view = original.clone();
+        let mut midi_clips = original.midi_clips().to_vec();
+        for clip in &mut midi_clips {
+            clip.source = self.pad_source(clip.source());
+        }
+        view.content = crate::TrackContent {
+            midi_clips,
+            ..Default::default()
+        }
+        .into();
+        Cow::Owned(view)
+    }
+
+    /// Same key mapping for Console templates, without changing the saved clip.
+    pub fn routed_session_clip(
+        self,
+        original: &crate::SessionMidiClip,
+    ) -> Cow<'_, crate::SessionMidiClip> {
+        if !matches!(self, Self::DrumPad { .. }) {
+            return Cow::Borrowed(original);
+        }
+        let mut clip = original.clone();
+        clip.source = self.pad_source(original.source());
+        Cow::Owned(clip)
+    }
+}
 
 impl Track {
     pub fn is_drum_pad(&self) -> bool {

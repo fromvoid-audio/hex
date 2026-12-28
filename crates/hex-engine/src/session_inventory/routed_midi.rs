@@ -16,11 +16,24 @@ impl RoutedMidiPlan {
             });
         }
         let mut counts = BTreeMap::<TrackId, (usize, usize)>::new();
+        let mut pitches = BTreeMap::<TrackId, [usize; 128]>::new();
+        for pad in project.tracks().iter().filter(|track| track.is_drum_pad()) {
+            pitches
+                .entry(project.midi_source_track(pad.id()))
+                .or_insert([0; 128]);
+        }
         let mut templates = 0usize;
         let mut notes = 0usize;
         for cell in project.session_cells() {
             if let SessionCellContent::Midi(clip) = cell.content() {
                 let count = counts.entry(cell.track()).or_default();
+                if clip.active()
+                    && let Some(by_key) = pitches.get_mut(&cell.track())
+                {
+                    for note in clip.source().notes() {
+                        by_key[usize::from(note.pitch())] += 1;
+                    }
+                }
                 count.0 = count
                     .0
                     .checked_add(1)
@@ -57,6 +70,12 @@ impl RoutedMidiPlan {
                 continue;
             }
             let (root_templates, root_notes) = counts.get(&root).copied().unwrap_or_default();
+            let root_notes = match track.kind() {
+                hex_project::TrackKind::DrumPad { receive_note, .. } => pitches
+                    .get(&root)
+                    .map_or(0, |keys| keys[usize::from(receive_note)]),
+                _ => root_notes,
+            };
             templates = templates.checked_add(root_templates).ok_or(crate::Invalid(
                 "routed Session MIDI template count overflow",
             ))?;

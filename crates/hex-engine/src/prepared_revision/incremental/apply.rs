@@ -41,7 +41,10 @@ pub(super) fn prepare_arrangement_midi(
 
     for &(track_index, source_index) in &affected {
         let track = &project.tracks()[track_index];
-        let midi_source = &project.tracks()[source_index];
+        let projection = track
+            .kind()
+            .routed_arrangement(&project.tracks()[source_index]);
+        let midi_source = projection.as_ref();
         let compiled = &mut arrangement.tracks[track_index];
 
         // Collect existing clip IDs on this track from previous_project so removed or

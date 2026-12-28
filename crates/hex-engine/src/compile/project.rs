@@ -154,7 +154,10 @@ pub(super) fn compile_project_inner<'a>(
                 .position(|track| track.id() == source_id)
                 .ok_or(Invalid("midi source root is missing"))?
         };
-        let midi_source = &snapshot.tracks()[source_index];
+        let projection = track
+            .kind()
+            .routed_arrangement(&snapshot.tracks()[source_index]);
+        let midi_source = projection.as_ref();
         let source_config = track
             .instrument()
             .and_then(|device| source_instruments.get(&device.id()));

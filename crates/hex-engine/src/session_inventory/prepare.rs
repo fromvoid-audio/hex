@@ -684,22 +684,25 @@ impl PreparedSessionInventory {
             if !clip.active() {
                 continue;
             }
+            let kind = project
+                .track(destination)
+                .ok_or(crate::Invalid("routed Session MIDI track is missing"))?
+                .kind();
             let index = instrument_track_indices
                 .get(&destination)
                 .copied()
                 .ok_or(crate::Invalid("routed Session MIDI track is missing"))?;
-            session_note_key_count = session_note_key_count
-                .checked_add(clip.source().notes().len())
-                .ok_or(crate::Invalid(
-                    "routed Session MIDI note key count overflow",
-                ))?;
-            if session_note_key_count > hex_project::midi_note_capacity() {
-                return Err(crate::Invalid("routed Session MIDI note key limit reached"));
-            }
             let keys = note_keys_by_track
                 .get_mut(index)
                 .ok_or(crate::Invalid("routed Session MIDI track index is invalid"))?;
             for note in clip.source().notes() {
+                let Some(pitch) = kind.routed_pitch(note.pitch()) else {
+                    continue;
+                };
+                session_note_key_count = session_note_key_count
+                    .checked_add(1)
+                    .filter(|&n| n <= hex_project::midi_note_capacity())
+                    .ok_or(crate::Invalid("routed Session MIDI note key limit reached"))?;
                 if crate::midi_template::session_source_note_has_occurrence(
                     clip.source(),
                     clip.playback_offset(),
@@ -707,7 +710,7 @@ impl PreparedSessionInventory {
                 ) {
                     crate::midi_note_bank::PreparedMidiNoteBank::add_key(
                         keys,
-                        note.pitch(),
+                        pitch,
                         note.velocity(),
                     )?;
                 }

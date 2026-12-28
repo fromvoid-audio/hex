@@ -200,7 +200,11 @@ pub(crate) fn validate_arrangement_occurrences(project: &Project) -> Result<(), 
             .track(root)
             .ok_or(Invalid("midi source root is missing"))?;
         for clip in source.midi_clips().iter().filter(|clip| clip.active()) {
-            for note in clip.notes().iter().filter(|note| note.active()) {
+            for note in clip
+                .notes()
+                .iter()
+                .filter(|note| note.active() && track.kind().routed_pitch(note.pitch()).is_some())
+            {
                 routed_occurrences = routed_occurrences
                     .checked_add(stored_count(project.tempo_map(), clip, note)?)
                     .filter(|n| *n <= hex_project::midi_note_capacity())
