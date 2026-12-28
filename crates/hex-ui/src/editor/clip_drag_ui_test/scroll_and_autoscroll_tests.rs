@@ -1015,7 +1015,8 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
                 original.as_ref()
             );
             let identity = view.interaction.expected_clip_preview;
-            assert_eq!(identity.is_some(), !alt);
+            // Both moves lift the source. Only a linked copy keeps it playing.
+            assert_eq!(identity.is_some(), !(alt && platform));
             view.settings
                 .track_defaults
                 .set_test_state(0.25, false, true);
@@ -1061,7 +1062,22 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
                 view.worker_requests_pending,
                 view.pending_requests.len()
             );
-            assert_eq!(result.tracks()[1].gain(), 0.5);
+            let destination = &result.tracks()[1];
+            let with_chain = alt && !platform;
+            let linked = alt && platform;
+            assert_eq!(
+                destination.gain(),
+                if with_chain {
+                    original.track(source).unwrap().gain()
+                } else {
+                    0.5
+                }
+            );
+            assert_eq!(destination.midi_clips()[0].id() == clip, !linked);
+            assert_eq!(
+                result.track(source).unwrap().midi_clips().len(),
+                usize::from(linked)
+            );
             assert!(view.enqueue(hex_session::service::Request::Undo));
         });
         let deadline = crate::test_wait::hang_deadline();

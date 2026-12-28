@@ -257,6 +257,19 @@ fn new_track_targets_match_canonical_commands_and_reject_invalid_inputs() {
     assert!(!invalid_group.valid());
     assert!(single.valid());
     assert!(Target::Move(single.clone()).retained_bytes() >= "track 2".len());
+    assert!(
+        Target::Move(single.clone()).matches_release(&Request::MoveExistingClips {
+            project_generation: single.context.project_generation,
+            revision: single.context.editor_revision,
+            command: Command::from(hex_project::ClipCommand::MoveClipWithChain {
+                clip: single.anchor,
+                source: before.unwrap(),
+                before_track: None,
+                position: single.position,
+                setup: None,
+            }),
+        })
+    );
     for position in [
         ClipGroupPosition::Audio(123),
         ClipGroupPosition::Midi(BeatTime::ONE),

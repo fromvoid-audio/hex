@@ -197,7 +197,7 @@ fn drag_source_to_inserted_track(
     clip: hex_project::ClipId,
     source_track: hex_project::TrackId,
     anchor: Option<hex_project::TrackId>,
-    copy: bool,
+    with_chain: bool,
 ) -> gpui::Point<gpui::Pixels> {
     visual.run_until_parked();
     let source_surface = visual
@@ -234,7 +234,7 @@ fn drag_source_to_inserted_track(
         view.settings.track_defaults.captured_gain().unwrap()
     });
     let modifiers = Modifiers {
-        alt: copy,
+        alt: with_chain,
         ..Modifiers::default()
     };
     visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
@@ -426,10 +426,10 @@ fn drag_source_to_inserted_track(
     visual.simulate_mouse_up(target, MouseButton::Left, modifiers);
     editor.read_with(cx, |view, _| match expected {
         super::drag::ClipPosition::Audio { start, .. } => assert!(
-            if copy {
-                matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::CopyClipToNewTrack {
-                    clip: copied_clip, before_track, initial_gain, start: copied_start, ..
-                }) if *copied_clip == clip && *before_track == anchor && *copied_start == start && *initial_gain == Some(expected_gain))
+            if with_chain {
+                matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::MoveClipWithChain {
+                    clip: moved_clip, source, before_track, position: hex_project::ClipGroupPosition::Audio(moved_start), setup:None
+                }) if *moved_clip == clip && *source == source_track && *before_track == anchor && *moved_start == start)
             } else {
                 matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::MoveClipToNewTrack {
                     clip: moved_clip, before_track, initial_gain, start: moved_start, ..
@@ -440,10 +440,10 @@ fn drag_source_to_inserted_track(
             view.error
         ),
         super::drag::ClipPosition::Midi { start, .. } => assert!(
-            if copy {
-                matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()), Some(hex_project::MidiCommand::CopyMidiClipToNewTrack {
-                    clip: copied_clip, before_track, initial_gain, start: copied_start, ..
-                }) if *copied_clip == clip && *before_track == anchor && *copied_start == start && *initial_gain == Some(expected_gain))
+            if with_chain {
+                matches!(view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_clip()), Some(hex_project::ClipCommand::MoveClipWithChain {
+                    clip: moved_clip, source, before_track, position: hex_project::ClipGroupPosition::Midi(moved_start), setup:None
+                }) if *moved_clip == clip && *source == source_track && *before_track == anchor && *moved_start == start)
             } else {
                 matches!((view.test_probes.last_enqueued_edit.as_ref()).as_ref().and_then(|c| c.as_midi()), Some(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                     clip: moved_clip, before_track, initial_gain, start: moved_start, ..

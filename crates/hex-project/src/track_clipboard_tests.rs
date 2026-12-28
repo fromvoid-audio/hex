@@ -1495,8 +1495,7 @@ fn library_console_clip_saves_one_playable_pass_without_the_arrangement() {
     }
 }
 
-#[test]
-fn library_clip_takes_its_shared_instrument_out_of_the_group() {
+fn shared_group_clip() -> (Editor, TrackId, TrackId, ClipId) {
     use crate::{DeviceCommand, MidiCommand, TrackCommand};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 10).unwrap();
     let Created::Track(track) = editor
@@ -1533,6 +1532,81 @@ fn library_clip_takes_its_shared_instrument_out_of_the_group() {
         }))
         .unwrap();
     assert_eq!(editor.project().group_instrument_owner(track), Some(group));
+    (editor, track, group, clip)
+}
+
+#[test]
+fn move_with_chain_keeps_the_group_sound_inside_and_outside_the_group() {
+    for inside in [false, true] {
+        let (mut editor, source, group, clip) = shared_group_clip();
+        editor
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
+                name: "inner".into(),
+                tracks: TrackSelectionIds::new(&[source]).unwrap(),
+            }))
+            .unwrap();
+        let parent = editor
+            .project()
+            .track(source)
+            .unwrap()
+            .parent_group()
+            .unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::ClipCommand::MoveClipWithChain {
+                clip,
+                source,
+                position: crate::ClipGroupPosition::Midi(BeatTime::ONE),
+                before_track: inside.then_some(source),
+                setup: None,
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let p = editor.project();
+        assert_eq!(p.group_instrument_owner(source), Some(group));
+        assert_eq!(p.group_instrument_owner(track), inside.then_some(group));
+        let dest = p.track(track).unwrap();
+        let original = p.track(group).unwrap().instrument().unwrap();
+        assert_eq!(dest.instrument().unwrap().state(), original.state());
+        assert_eq!(dest.instrument().unwrap().id() == original.id(), inside);
+        if !inside {
+            assert_eq!(
+                dest.output_destination(),
+                crate::TrackOutputDestination::Track(parent)
+            );
+        }
+    }
+}
+
+#[test]
+fn move_with_chain_keeps_mix_without_duplicating_inputs_or_session_cells() {
+    let (project, [_, source, _]) = fixture();
+    let original = project.track(source).unwrap();
+    let clip = &original.midi_clips()[0];
+    let mut editor = Editor::new(project.clone(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(crate::ClipCommand::MoveClipWithChain {
+            clip: clip.id(),
+            source,
+            position: crate::ClipGroupPosition::Midi(clip.start()),
+            before_track: None,
+            setup: None,
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let p = editor.project();
+    assert_eq!(p.audio_feeds(), project.audio_feeds());
+    assert_eq!(p.midi_routes(), project.midi_routes());
+    assert_eq!(p.session_cells(), project.session_cells());
+    assert_eq!(&normalize_copy(p.track(track).unwrap(), original), original);
+}
+
+#[test]
+fn library_clip_takes_its_shared_instrument_out_of_the_group() {
+    let (editor, track, _, clip) = shared_group_clip();
     let saved = editor
         .project()
         .clip_as_project(track, clip, &std::env::temp_dir())

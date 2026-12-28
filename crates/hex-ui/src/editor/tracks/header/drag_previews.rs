@@ -479,7 +479,7 @@ impl EditorView {
                 out.push(framed_clip.into_any_element());
                 let excluded_clip = self
                     .displayed_clip_drag()
-                    .filter(|drag| clip_preview.is_some() && !drag.copy_modifier.get())
+                    .filter(|drag| clip_preview.is_some() && !drag.copies_clip())
                     .map(|drag| drag.clip);
                 for (index, (start, end)) in
                     drop_overlap_spans(state, track, (visible_start, visible_end), excluded_clip)

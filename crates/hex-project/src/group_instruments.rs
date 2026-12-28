@@ -104,7 +104,7 @@ impl Project {
             let wanted = if audio_only.contains(&track.id) {
                 None
             } else {
-                self.enclosing_group_source(track)?
+                self.enclosing_group_source(track.parent_group)?
             };
             if track.source_id() == wanted {
                 continue;
@@ -123,8 +123,10 @@ impl Project {
         Ok(())
     }
 
-    fn enclosing_group_source(&self, track: &Track) -> Result<Option<SourceId>, Invalid> {
-        let mut parent = track.parent_group;
+    pub(crate) fn enclosing_group_source(
+        &self,
+        mut parent: Option<TrackId>,
+    ) -> Result<Option<SourceId>, Invalid> {
         for _ in 0..crate::track_groups::MAX_GROUP_DEPTH {
             let Some(id) = parent else { return Ok(None) };
             let group = self.track(id).ok_or(Invalid("parent group is missing"))?;

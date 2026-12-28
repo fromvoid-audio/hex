@@ -2,7 +2,11 @@
 use super::*;
 
 impl WorkerLoop {
-    pub(super) fn resolve_clip_edit(&self, request: &Request) -> Option<Result<Command, String>> {
+    pub(super) fn resolve_clip_edit(
+        &mut self,
+        request: &Request,
+        exec: &RequestExecution,
+    ) -> Option<Result<Command, String>> {
         let WorkerLoopCore {
             doc:
                 CoreDocumentState {
@@ -52,6 +56,7 @@ impl WorkerLoop {
                         | hex_project::ClipCommand::CopyArrangementClipToConsoleCell { .. }
                         | hex_project::ClipCommand::CopyConsoleClipToArrangement { .. }
                         | hex_project::ClipCommand::MoveClipToNewTrack { .. }
+                        | hex_project::ClipCommand::MoveClipWithChain { setup: None, .. }
                         | hex_project::ClipCommand::CopyClipToNewTrack { .. }
                         | hex_project::ClipCommand::DuplicateAliasClipToNewTrack { .. } => true,
                         hex_project::ClipCommand::MoveClipsWithOverwrite { clips, .. }
@@ -77,6 +82,51 @@ impl WorkerLoop {
                     || tuning_gesture.snapshot().is_some()
                 {
                     Err("finish or cancel the active gesture before moving clips".into())
+                } else if let Some(hex_project::ClipCommand::MoveClipWithChain {
+                    clip,
+                    source,
+                    before_track,
+                    position,
+                    ..
+                }) = command.as_clip()
+                {
+                    (|| {
+                        let project = session.project();
+                        let projected = if let Some(audio) = self.events.sampler_edit_audio() {
+                            plugin_state_save::project_with_current_plugins(
+                                project,
+                                &hex_project::TrackSelectionIds::new(&[*source])
+                                    .map_err(|error| error.to_string())?,
+                                hex_engine::AudioSourceContext {
+                                    project_generation,
+                                    editor_revision: revision,
+                                },
+                                &RequestCancellation::new(
+                                    Arc::clone(&session.shutdown),
+                                    Arc::clone(&self.core.doc.document_intent),
+                                    exec.meta.request_document_intent,
+                                ),
+                                audio,
+                                "clip move cancelled",
+                            )?
+                        } else {
+                            None
+                        };
+                        let setup = hex_project::ClipTrackSetup::capture(
+                            projected.as_ref().unwrap_or(project),
+                            *source,
+                            *before_track,
+                        )
+                        .map_err(|error| error.to_string())?;
+                        Ok(Command::from(hex_project::ClipCommand::MoveClipWithChain {
+                            clip: *clip,
+                            source: *source,
+                            before_track: *before_track,
+                            position: *position,
+                            setup: Some(Arc::new(setup)),
+                        })
+                        .with_auto_group_color(auto_color))
+                    })()
                 } else {
                     Ok(command.clone().with_auto_group_color(auto_color))
                 },

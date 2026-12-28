@@ -782,10 +782,6 @@ impl EditorView {
                 payload.grab_offset.set(offset);
                 payload.snap_modifier.set(window.modifiers().secondary());
                 payload.copy_modifier.set(window.modifiers().alt);
-                cx.set_active_drag_cursor_style(
-                    drag::copy_cursor(payload.copy_modifier.get()),
-                    window,
-                );
                 let pointer = window.mouse_position();
                 let pointer = (f32::from(pointer.x), f32::from(pointer.y));
                 payload.last_pointer.set(Some(pointer));
@@ -794,6 +790,7 @@ impl EditorView {
                     view.set_clip_alignment(&payload, window.modifiers().shift);
                     view.clip_drag_drop_position(&payload, pointer.0, pointer.1)
                 });
+                cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copies_clip()), window);
                 payload.preview.set(preview);
                 payload.lane_hovered.set(lane_hovered);
                 drag_entity.update(cx, |view, cx| {

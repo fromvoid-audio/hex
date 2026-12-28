@@ -29,9 +29,7 @@ impl EditorView {
             .time_range_move_display()
             .filter(|_| self.time_range_copy_view().is_none());
         let moved = moved_source(move_display.as_ref(), track_id);
-        let group_owner = self
-            .displayed_clip_drag()
-            .filter(|d| !d.copy_modifier.get());
+        let group_owner = self.displayed_clip_drag().filter(|d| !d.copies_clip());
         let group = group_owner.map(|d| d.group.borrow());
         let hides_group_member = |id| {
             group.as_ref().is_some_and(|g| {

@@ -373,7 +373,7 @@ impl EditorView {
             project_generation: drag.project_generation,
             editor_revision: drag.effective_revision(),
         };
-        if !eligible || drag.copy_modifier.get() {
+        if !eligible || drag.copies_clip() {
             if audition.target.take().is_none() {
                 return false;
             }

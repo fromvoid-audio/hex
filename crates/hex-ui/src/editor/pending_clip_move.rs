@@ -135,6 +135,22 @@ impl Pending {
                     },
                 ) => (clips, anchor, track, position) == (c, a, t, p),
                 (
+                    ClipCommand::MoveClipWithChain {
+                        clip,
+                        source,
+                        before_track,
+                        position,
+                        ..
+                    },
+                    ClipCommand::MoveClipWithChain {
+                        clip: c,
+                        source: s,
+                        before_track: b,
+                        position: p,
+                        ..
+                    },
+                ) => (clip, source, before_track, position) == (c, s, b, p),
+                (
                     ClipCommand::MoveClipToNewTrack {
                         clip,
                         name,
@@ -473,6 +489,7 @@ impl EditorView {
                 cmd.as_ref(),
                 ClipCommand::MoveClipWithOverwrite { .. }
                     | ClipCommand::MoveClipToNewTrack { .. }
+                    | ClipCommand::MoveClipWithChain { .. }
                     | ClipCommand::MoveClipsWithOverwrite { copy: false, .. }
                     | ClipCommand::MoveClipsToNewTracks { copy: false, .. }
             ),
