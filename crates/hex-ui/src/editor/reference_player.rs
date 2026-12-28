@@ -446,31 +446,42 @@ impl EditorView {
 
     /// Quick A/B monitor toggle (`ref` / `mix`), also triggered by `shift-r`.
     pub(in crate::editor) fn toggle_reference_audition(&mut self, cx: &mut Context<Self>) {
+        self.set_reference_audition(!self.device_panel.reference_player.monitor_reference, cx);
+    }
+
+    fn set_reference_audition(&mut self, next: bool, cx: &mut Context<Self>) {
         if !self.has_reference_track() {
             return;
         }
-        let next = !self.device_panel.reference_player.monitor_reference;
         if let Some(audio) = self.audio.as_mut() {
-            if let Err(err) = audio.control.reference_set_monitor(next) {
+            // Start the source before switching away from the mix. Comparison
+            // may already be running it in the background.
+            let start = if next
+                && !audio
+                    .control
+                    .reference_snapshot()
+                    .is_some_and(|s| s.playing)
+            {
+                audio.control.reference_set_playing(true)
+            } else {
+                Ok(())
+            };
+            if let Err(err) = start.and_then(|()| audio.control.reference_set_monitor(next)) {
                 self.device_panel.reference_player.error = Some(err.0.into());
                 cx.notify();
                 return;
             }
-            if next {
-                if !audio
-                    .control
-                    .reference_snapshot()
-                    .is_some_and(|s| s.playing)
-                {
-                    let _ = audio.control.reference_set_playing(true);
-                }
-            } else if !self.device_panel.reference_player.compare_spectrum {
+            if !next && !self.device_panel.reference_player.compare_spectrum {
                 let _ = audio.control.reference_set_playing(false);
             }
+            self.device_panel.reference_player.error = None;
             self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
         }
+        let changed = self.device_panel.reference_player.monitor_reference != next;
         self.device_panel.reference_player.monitor_reference = next;
-        self.refresh_project_insight_display(cx);
+        if changed {
+            self.refresh_project_insight_display(cx);
+        }
         cx.notify();
     }
 
@@ -574,13 +585,19 @@ impl EditorView {
         }
     }
 
-    pub(super) fn reference_seek_to(&mut self, frame: u64, cx: &mut Context<Self>) {
+    fn reference_seek_to(&mut self, frame: u64, cx: &mut Context<Self>) -> bool {
         let clamped = frame.min(self.device_panel.reference_player.total_frames);
-        if let Some(audio) = self.audio.as_mut() {
-            let _ = audio.control.reference_seek(clamped);
-            self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        let Some(audio) = self.audio.as_mut() else {
+            return false;
+        };
+        if let Err(err) = audio.control.reference_seek(clamped) {
+            self.device_panel.reference_player.error = Some(err.0.into());
+            cx.notify();
+            return false;
         }
+        self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
         cx.notify();
+        true
     }
 
     pub(super) fn reference_adjust_gain_millidb(&mut self, delta: i32, cx: &mut Context<Self>) {

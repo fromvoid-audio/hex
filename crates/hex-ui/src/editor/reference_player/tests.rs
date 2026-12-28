@@ -1063,6 +1063,95 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
 }
 
 #[gpui::test]
+fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut TestAppContext) {
+    let dir = TestDir::new("reference-click");
+    let path = dir.path().join("cue.wav");
+    let mut samples = [0; 4800];
+    samples[2400..].fill(16_384);
+    std::fs::write(&path, wav_mono_samples(48_000, &samples)).unwrap();
+    let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(gpui::size(px(1440.0), px(900.0)));
+    let editor = &fixture.editor;
+    editor.update(&mut visual, |view, cx| {
+        view.open_reference_player(cx);
+        assert!(view.import_reference_track_path(path, cx));
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        visual.run_until_parked();
+        if editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            view.device_panel
+                .reference_player
+                .snapshot
+                .is_some_and(|s| s.loaded)
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "reference did not load");
+        std::thread::yield_now();
+    }
+    visual.run_until_parked();
+    let status = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let snapshot = view
+                .audio
+                .as_ref()
+                .unwrap()
+                .control
+                .reference_snapshot()
+                .unwrap();
+            assert_eq!(
+                view.device_panel.reference_player.monitor_reference,
+                snapshot.monitor_reference
+            );
+            (
+                snapshot.playing,
+                snapshot.monitor_reference,
+                snapshot.position,
+            )
+        })
+    };
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        let target = visual.debug_bounds(id).unwrap().center();
+        visual.simulate_click(target, Modifiers::default());
+        visual.run_until_parked();
+    };
+    assert_eq!(status(&visual), (false, false, 0));
+    click(&mut visual, "reference-waveform");
+    assert_eq!(status(&visual), (true, true, 2400));
+    // Let the A/B crossfade reach the non-silent half of the source.
+    let mut output = [[0.0; 2]; 128];
+    for _ in 0..3 {
+        fixture.backend.render(&mut output).unwrap();
+    }
+    assert!(output.iter().all(|frame| frame[0] > 0.1 && frame[1] > 0.1));
+    click(&mut visual, "reference-waveform");
+    assert_eq!(status(&visual), (true, true, 2400));
+    click(&mut visual, "reference-ab-toggle");
+    assert_eq!(status(&visual), (false, false, 2400));
+    click(&mut visual, "reference-play-toggle");
+    assert_eq!(status(&visual), (true, true, 2400));
+    click(&mut visual, "reference-play-toggle");
+    assert_eq!(status(&visual), (false, true, 2400));
+    click(&mut visual, "reference-ab-toggle");
+    click(&mut visual, "reference-compare-toggle");
+    assert_eq!(status(&visual), (true, false, 2400));
+    let wave = visual.debug_bounds("reference-waveform").unwrap();
+    let at = |fraction: f32| gpui::point(wave.left() + wave.size.width * fraction, wave.center().y);
+    visual.simulate_mouse_down(at(0.25), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(at(0.75), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(at(0.75), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(status(&visual), (true, false, 1200));
+    click(&mut visual, "reference-waveform");
+    assert_eq!(status(&visual), (true, true, 2400));
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn reference_gain_and_slots_wait_for_callback_publication(cx: &mut TestAppContext) {
     use crate::editor_backend::EditorAudio;
     use hex_engine::playback::Playback;

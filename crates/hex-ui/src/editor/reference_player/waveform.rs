@@ -1,4 +1,4 @@
-//! Interactive zoomable waveform canvas with click-to-seek, drag-to-loop,
+//! Interactive zoomable waveform canvas with click-to-play, drag-to-loop,
 //! draggable loop edges, 4 stored cue/loop markers, and live playhead.
 use super::*;
 use gpui::{
@@ -179,8 +179,8 @@ impl EditorView {
             WaveformDragKind::Pending { anchor_x, .. }
                 if (f32::from(position.x) - anchor_x).abs() < DRAG_THRESHOLD_PX =>
             {
-                if release {
-                    self.reference_seek_to(frame, cx);
+                if release && self.reference_seek_to(frame, cx) {
+                    self.set_reference_audition(true, cx);
                 }
                 return;
             }
