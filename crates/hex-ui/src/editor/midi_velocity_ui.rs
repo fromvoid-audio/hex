@@ -462,7 +462,7 @@ impl EditorView {
                             } else if marquee.is_some() || window.modifiers().secondary() {
                                 gpui::CursorStyle::Crosshair
                             } else {
-                                gpui::CursorStyle::IBeam
+                                gpui::CursorStyle::Arrow
                             },
                             &hitbox,
                         );
