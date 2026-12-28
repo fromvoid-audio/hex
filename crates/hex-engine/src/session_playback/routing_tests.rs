@@ -197,6 +197,150 @@ fn assert_pcm(actual: &[Frame], expected: &[Frame], tolerance: f32) {
     }
 }
 
+fn pad_revision(routed: bool) -> (Arc<PreparedRevision>, ClipId) {
+    use hex_project::{ClipCommand, MidiCommand, TrackCommand, TrackDeviceSlot};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let state = if routed {
+        crate::default_native_device_state_for_class(
+            crate::NativeDeviceClass::Instrument,
+            hex_lattice_contract::DRUM_RACK_TYPE_ID,
+        )
+        .unwrap()
+    } else {
+        hex_project::test_instrument_state().unwrap()
+    };
+    let Created::Track(track) = editor
+        .execute(
+            TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    if routed {
+        for (receive_note, play_note) in [(36, 60), (37, 72), (38, 48)] {
+            let Created::Track(channel) = editor
+                .execute(
+                    TrackCommand::InsertDrumPad {
+                        rack: track,
+                        receive_note,
+                        play_note,
+                        name: format!("key {receive_note}"),
+                        state: hex_project::test_instrument_state().unwrap(),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("channel")
+            };
+            if receive_note == 38 {
+                editor
+                    .execute(TrackCommand::ToggleMute(channel).into())
+                    .unwrap();
+            }
+        }
+    }
+    let Created::Scene(scene) = editor
+        .execute(ClipCommand::AddScene { name: "kit".into() }.into())
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(session) = editor
+        .execute(
+            ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "pattern".into(),
+                source_length: beat(512),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("session")
+    };
+    let Created::Clip(arrangement) = editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: beat(512),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("arrangement")
+    };
+    for clip in [arrangement, session] {
+        let pattern: &[(u64, u8)] = if routed {
+            &[(0, 36), (96, 37), (196, 36), (270, 38), (356, 39)]
+        } else {
+            &[(0, 60), (96, 72), (196, 60)]
+        };
+        for &(start, pitch) in pattern {
+            editor
+                .execute(
+                    MidiCommand::AddMidiNote {
+                        clip,
+                        start: beat(start),
+                        duration: beat(64),
+                        pitch,
+                        channel: 0,
+                        velocity: 100,
+                    }
+                    .into(),
+                )
+                .unwrap();
+        }
+    }
+    let prepared = PreparedRevision::prepare(
+        editor.project(),
+        &BTreeMap::new(),
+        Arc::new(hex_devices::SineTable::new()),
+        None,
+    )
+    .unwrap();
+    (Arc::new(prepared), session)
+}
+
+#[test]
+fn pad_channels_filter_and_transpose_only_their_key_in_arrangement_and_session() {
+    let (rack, kit) = pad_revision(true);
+    let (direct, reference) = pad_revision(false);
+    for console in [false, true] {
+        for partition in [1, 63, 128, 257] {
+            let mut actual = start(
+                Arc::clone(&rack),
+                if console {
+                    std::slice::from_ref(&kit)
+                } else {
+                    &[]
+                },
+            );
+            let mut expected = start(
+                Arc::clone(&direct),
+                if console {
+                    std::slice::from_ref(&reference)
+                } else {
+                    &[]
+                },
+            );
+            let reference = render(&mut expected, 512, partition);
+            assert!(reference.iter().any(|frame| frame[0] != 0.0));
+            assert_pcm(&render(&mut actual, 512, partition), &reference, 1e-6);
+        }
+    }
+}
+
 #[test]
 fn quantized_fanout_stop_matches_independent_destinations_at_the_cut() {
     let routed = fixture(true);

@@ -241,10 +241,15 @@ impl PreparedSessionInventory {
             let cached = can_reuse
                 .then(|| previous.and_then(|old| old.midi_clip_for_track(clip.id(), destination)))
                 .flatten();
+            let projected = project
+                .track(destination)
+                .ok_or(crate::Invalid("routed Session MIDI track is missing"))?
+                .kind()
+                .routed_session_clip(clip);
             let prepared = prepare_clip(
                 destination,
                 cell,
-                clip,
+                &projected,
                 config,
                 &source_timing,
                 &shared_contexts,
