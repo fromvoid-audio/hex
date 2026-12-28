@@ -1,4 +1,4 @@
-//! Bridge a live Arrangement envelope change on the original sample clock.
+//! Bridge live Arrangement gain and fade changes on the original sample clock.
 //! Only the clip under the playhead needs a ramp. No PCM or predecessor is
 //! retained, and a new edit can retarget the ramp between any two blocks.
 use super::*;
@@ -13,10 +13,12 @@ pub(super) struct FadeRamp {
 }
 
 fn gain(clip: &Clip, frame: u64) -> f32 {
-    clip.metadata
-        .as_deref()
-        .and_then(|m| m.fade.as_ref())
-        .map_or(1.0, |fade| fade.gain_at(frame - clip.start))
+    clip.metadata.as_deref().map_or(1.0, |m| {
+        m.gain
+            * m.fade
+                .as_ref()
+                .map_or(1.0, |fade| fade.gain_at(frame - clip.start))
+    })
 }
 
 // A track can contain overlapping clips or virtual section reads. Only
@@ -64,7 +66,8 @@ impl FadeRamp {
         let left = a.metadata.as_deref();
         let right = b.metadata.as_deref();
         let prior = prior.filter(|r| r.active(cut, performance) && r.cut >= a.start);
-        let unchanged = left.and_then(|m| m.fade) == right.and_then(|m| m.fade);
+        let unchanged = left.and_then(|m| m.fade) == right.and_then(|m| m.fade)
+            && left.map_or(1.0, |m| m.gain) == right.map_or(1.0, |m| m.gain);
         if unchanged && prior.is_none() {
             return None;
         }
@@ -150,6 +153,8 @@ impl FadeRamp {
                     let level = |frame| self.gain_at(clip, frame);
                     clip.visit_streamed_spans(start, stop, |source, span| {
                         let span = crate::StreamedPageSpan {
+                            // The live envelope already includes clip gain.
+                            gain: 1.0,
                             fade: Some(crate::streamed_span::SpanFade::Live(&level)),
                             ..span
                         };
@@ -158,11 +163,10 @@ impl FadeRamp {
                 }
             } else {
                 let phase = clip.metadata.as_deref().map_or(0, |m| m.source_phase);
-                let scale = clip.metadata.as_deref().map_or(1.0, |m| m.gain);
                 for (i, sample) in head.iter_mut().enumerate() {
                     let frame = start + i as u64;
                     let level = self.gain_at(clip, frame);
-                    mix.add_frame(sample, clip.at(frame, phase).map(|x| x * level * scale));
+                    mix.add_frame(sample, clip.at(frame, phase).map(|x| x * level));
                 }
             }
         }
@@ -203,8 +207,11 @@ mod tests {
         fn request_page(&mut self, _: StreamSourceKey, _: u64) {}
     }
 
-    #[test]
-    fn streamed_fade_out_holds_the_actual_level_across_a_page_miss() {
+    fn streamed_clip() -> (
+        Editor,
+        hex_project::ClipId,
+        impl Fn(&Project) -> SessionPlayback,
+    ) {
         let rate = 48_000;
         let mut editor = Editor::new(Project::new(rate).unwrap(), 4).unwrap();
         let Created::Imported { clip, asset, .. } = editor
@@ -233,7 +240,7 @@ mod tests {
         .unwrap();
         let sources = BTreeMap::from([(asset, PreparedAudioSource::Streamed(Arc::new(metadata)))]);
         let table = Arc::new(crate::SineTable::new());
-        let build = |p: &Project| {
+        let build = move |p: &Project| {
             SessionPlayback::new(Arc::new(
                 PreparedRevision::prepare_with_prepared_audio_sources(
                     p,
@@ -246,6 +253,48 @@ mod tests {
             ))
             .unwrap()
         };
+        (editor, clip, build)
+    }
+
+    #[test]
+    fn streamed_gain_retargets_from_the_audible_level_inside_a_fade() {
+        let (mut editor, clip, build) = streamed_clip();
+        let fade = ClipFade::new(512, 0, 0, 512).unwrap();
+        editor
+            .execute(ClipCommand::SetClipFadeEnvelope { clip, fade }.into())
+            .unwrap();
+        let mut old = build(editor.project());
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut pages = Pages(true);
+        old.render_with_pages(&mut [[0.0; 2]; 128], &mut pages)
+            .unwrap();
+        let mut start = 128;
+        let mut from = fade.gain_at(start);
+        for (millidb, frames) in [(-12_000, 16), (-6_000, 64)] {
+            editor
+                .execute(ClipCommand::SetAudioClipGain { clip, millidb }.into())
+                .unwrap();
+            let mut next = build(editor.project());
+            next.try_inherit_state_live_from(&mut old).unwrap();
+            let mut block = vec![[0.0; 2]; frames];
+            next.render_with_pages(&mut block, &mut pages).unwrap();
+            let gain = hex_project::ClipGain::new(millidb).unwrap().linear();
+            let level = |offset: usize| {
+                let target = fade.gain_at(start + offset as u64) * gain;
+                from + (target - from) * (offset as f32 / 48.0).min(1.0)
+            };
+            for (i, sample) in block.iter().enumerate() {
+                assert!((sample[0] - 0.5 * level(i)).abs() < 1e-6, "frame {i}");
+            }
+            from = level(frames);
+            start += frames as u64;
+            old = next;
+        }
+    }
+
+    #[test]
+    fn streamed_fade_out_holds_the_actual_level_across_a_page_miss() {
+        let (mut editor, clip, build) = streamed_clip();
         let mut old = build(editor.project());
         old.apply(SessionPlaybackCommand::Play).unwrap();
         let mut pages = Pages(true);

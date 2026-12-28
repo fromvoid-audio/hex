@@ -181,6 +181,7 @@ impl EditorView {
             && !self.persistence.opening_project
             && !self.device_panel.sample_recorder.visible;
         let detached_terrain = self.tick_terrain(spectrum_visible, cx);
+        let spectrogram = self.active_spectrogram(spectrum_visible, cx);
         if !spectrum_visible
             && let Some(audio) = &self.audio
             && audio
@@ -194,7 +195,8 @@ impl EditorView {
             && self.has_reference_track()
             && (self.device_panel.reference_player.visible
                 || self.device_panel.reference_player.is_volume_match_pending());
-        let expanded = spectrum_visible || reference_metering || detached_terrain;
+        let expanded =
+            spectrum_visible || reference_metering || detached_terrain || spectrogram.is_some();
         if !expanded {
             if let Some(audio) = self.audio.as_mut()
                 && audio.control.project_spectrum_desired().is_some()
@@ -209,7 +211,7 @@ impl EditorView {
             }
         }
         let selection = if detached_terrain
-            || (spectrum_visible && self.device_panel.project_spectrum.terrain_mounted)
+            || (spectrum_visible && self.device_panel.project_spectrum.mounted == Panel::Terrain)
         {
             Some(self.track_spectrum_ids())
         } else {
@@ -224,7 +226,6 @@ impl EditorView {
                 .published_audio_revision(generation, state.revision)
         });
         let mut result = None;
-        let mut output_identity = None;
         let mut selection_changed = false;
         let mut awaiting_selection = false;
         if expanded && let Some(audio) = self.audio.as_mut() {
@@ -266,11 +267,17 @@ impl EditorView {
                 result = Some(previous.clone());
             }
         }
-        if result.is_some() {
-            output_identity = self
-                .audio
-                .as_ref()
-                .and_then(|a| a.control.output_identity());
+        let output = self
+            .audio
+            .as_ref()
+            .and_then(|a| a.control.output_identity());
+        let output_identity = result.as_ref().and(output);
+
+        // The spectrogram follows the live master even when the spectrum curve is frozen.
+        if let Some(view) = &spectrogram {
+            view.update(cx, |v, cx| {
+                v.observe(generation, output, result.as_ref(), cx)
+            });
         }
 
         // Preserve frozen snapshot while project/output identity remain valid.
@@ -332,8 +339,8 @@ impl EditorView {
             // avoiding full-window EditorView::render() at 60–120 Hz. Only mark
             // vsync activity when at least one canvas actually changed so silent
             // stopped frames still disarm cleanly.
-            if self.device_panel.project_spectrum.terrain_mounted
-                || (detached_terrain && !spectrum_visible)
+            if self.device_panel.project_spectrum.mounted != Panel::Spectrum
+                || ((detached_terrain || spectrogram.is_some()) && !spectrum_visible)
             {
                 return false;
             }
@@ -349,7 +356,7 @@ impl EditorView {
             // Between audio callbacks on high-refresh displays (e.g. 120 Hz ProMotion),
             // smoothly advance the waveform's sub-column scroll phase without touching
             // `EditorView` or the spectrum canvas.
-            if !self.device_panel.project_spectrum.terrain_mounted
+            if self.device_panel.project_spectrum.mounted == Panel::Spectrum
                 && self.project_waveform_scroll_live()
                 && let Some(waveform) = self.device_panel.project_spectrum.waveform_canvas.clone()
             {
@@ -696,11 +703,7 @@ impl EditorView {
         self.device_panel.project_spectrum.result = None;
         self.device_panel.project_spectrum.options.frozen = false;
         self.device_panel.project_spectrum.clear_max_peak();
-        if !self.device_panel.project_spectrum.expanded
-            && let Some(audio) = self.audio.as_ref()
-        {
-            let _ = audio.control.project_spectrum_clear();
-        }
+        // The tick clears capture only if no detached display still needs it.
         self.tick_project_spectrum(cx);
         cx.notify();
     }

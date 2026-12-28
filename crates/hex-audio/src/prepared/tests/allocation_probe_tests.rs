@@ -376,8 +376,16 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
         ),
         (0, 0, 0, 0)
     );
-    let gain = hex_project::ClipGain::new(6_000).unwrap().linear();
-    assert_eq!(output, [[0.5 * gain, -0.25 * gain]; 128]);
+    let target = hex_project::ClipGain::new(6_000).unwrap().linear();
+    for (i, sample) in output.iter().enumerate() {
+        // The first millisecond bridges the old and new gain on the same PCM.
+        let level = if i < 48 {
+            gain + (target - gain) * (i as f32 / 48.0)
+        } else {
+            target
+        };
+        assert_eq!(*sample, [0.5 * level, -0.25 * level], "frame {i}");
+    }
     control.request_shutdown();
     callback.begin_block();
     control.reclaim();

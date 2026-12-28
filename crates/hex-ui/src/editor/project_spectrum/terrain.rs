@@ -72,12 +72,6 @@ struct TrackLabel {
 }
 
 #[derive(Clone, Copy)]
-struct Floating {
-    editor: gpui::AnyWindowHandle,
-    window: gpui::AnyWindowHandle,
-}
-
-#[derive(Clone, Copy)]
 struct Drag {
     origin: Point<Pixels>,
     camera: Camera,
@@ -127,8 +121,8 @@ impl EditorView {
                         }
                     }
                 });
-                if enabled {
-                    view.device_panel.project_spectrum.set_terrain(true);
+                if enabled && view.device_panel.project_spectrum.panel == Panel::Spectrum {
+                    view.device_panel.project_spectrum.set_panel(Panel::Terrain);
                     cx.notify();
                 }
             });
@@ -142,7 +136,11 @@ impl EditorView {
         }
         self.cancel_project_spectrum_resize(cx);
         let state = &mut self.device_panel.project_spectrum;
-        state.set_terrain(enabled);
+        state.set_panel(if enabled {
+            Panel::Terrain
+        } else {
+            Panel::Spectrum
+        });
         state.expanded |= enabled;
         if let Some(entity) = &state.terrain {
             entity.update(cx, |terrain, cx| {
@@ -170,6 +168,9 @@ impl EditorView {
             .as_ref()
             .and_then(|v| v.read(cx).floating)
         {
+            if self.device_panel.project_spectrum.panel == Panel::Spectrogram {
+                self.leave_spectrogram(cx);
+            }
             self.open_reference_player(cx);
             let _ = place
                 .editor
@@ -193,7 +194,7 @@ impl EditorView {
         let spectrum = &self.device_panel.project_spectrum;
         if let Some(view) = &spectrum.terrain {
             let detached = view.read(cx).floating.is_some() && !self.persistence.opening_project;
-            if detached || (visible && spectrum.terrain_shown && spectrum.terrain_mounted) {
+            if detached || (visible && spectrum.mounted == Panel::Terrain) {
                 return view.update(cx, |terrain, cx| {
                     terrain.tick(self, cx);
                     detached && !terrain.frozen && terrain.transport.is_some()
@@ -209,16 +210,6 @@ impl EditorView {
             }
         }
         false
-    }
-}
-
-impl ProjectSpectrumState {
-    fn set_terrain(&mut self, enabled: bool) {
-        if enabled != self.terrain_shown {
-            std::mem::swap(&mut self.height, &mut self.other_height);
-            self.terrain_shown = enabled;
-            self.terrain_mounted = false;
-        }
     }
 }
 

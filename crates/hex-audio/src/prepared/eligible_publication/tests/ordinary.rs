@@ -6455,6 +6455,9 @@ fn verified_to_ordinary_handoff_callback_refusal_preserves_active_verified_graph
     assert!(control.retire_audio_candidate_domain(domain_b));
     let book = control.take_device_resource_publication_on_shutdown();
     assert!(book.is_some());
+    // This fixture owns retirement in place of the lifecycle worker. Keep
+    // advancing it until both page workers have returned their reports.
+    retirement.root().announce_retirement();
     drop(data);
     drop(errors);
     let mut backend = Some(());
@@ -6470,6 +6473,7 @@ fn verified_to_ordinary_handoff_callback_refusal_preserves_active_verified_graph
     .unwrap();
     let cleanup_deadline = Instant::now() + Duration::from_secs(2);
     let returned = loop {
+        retirement.advance().unwrap();
         control.reclaim();
         if let Some(returned) = control.recover_audio_candidate(&verified_ticket) {
             break returned;
@@ -6485,6 +6489,7 @@ fn verified_to_ordinary_handoff_callback_refusal_preserves_active_verified_graph
     drop(returned);
     for (idx, domain) in [domain_a, domain_b].into_iter().enumerate() {
         loop {
+            retirement.advance().unwrap();
             control.reclaim();
             if let Some(report) = control.recover_audio_candidate_domain(domain) {
                 assert!(report.worker_joined && report.accounting_complete);
