@@ -3,8 +3,9 @@
 //! Keeps vertical fader height bounds, section heights, and meter/fader travel
 //! alignment testable without GPUI or audio/project services.
 
-/// Minimum height of the resizable Console fader/mixer section in logical pixels.
-pub const MIN_FADER_HEIGHT: f32 = 104.0;
+/// Leave 42 px between the peak readout and Pan at the shortest strip.
+/// Two 15 px device rows, their gaps and the 6 px drop target need 40 px.
+pub const MIN_FADER_HEIGHT: f32 = 140.0;
 /// Default height of the Console fader/mixer section when first opened or reset.
 pub const DEFAULT_FADER_HEIGHT: f32 = 176.0;
 /// Maximum height of the Console fader/mixer section in logical pixels.

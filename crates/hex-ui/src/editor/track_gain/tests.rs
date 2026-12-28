@@ -2405,6 +2405,74 @@ fn console_gain_draft_retires_when_source_tracks_are_removed(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn solo_left_strip_toggles_only_the_lock_in_track_headers_and_console(cx: &mut TestAppContext) {
+    let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
+    let selector = |prefix: &str| -> &'static str {
+        Box::leak(format!("{prefix}-{}", track.value()).into_boxed_str())
+    };
+    let click = |visual: &mut VisualTestContext, prefix, strip, expected| {
+        let button = visual.debug_bounds(selector(prefix)).unwrap();
+        let at = if strip {
+            point(button.left() + px(2.0), button.center().y)
+        } else {
+            button.center()
+        };
+        visual.simulate_click(at, Modifiers::default());
+        pump(&editor, visual, |view| {
+            view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+        });
+        visual.run_until_parked();
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let states = [track, other].map(|id| {
+                let track = project.track(id).unwrap();
+                (track.soloed(), track.solo_locked())
+            });
+            assert_eq!(states, expected, "{prefix}, strip={strip}");
+        });
+        assert_eq!(visual.debug_bounds(selector(prefix)), Some(button));
+    };
+    let off = (false, false);
+    let locked = (false, true);
+    let solo = (true, false);
+    click(&mut visual, "track-solo", true, [locked, off]);
+    click(&mut visual, "track-solo", true, [off, off]);
+    click(&mut visual, "track-solo", false, [solo, off]);
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(super::super::EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click(&mut visual, "console-track-solo", true, [locked, off]);
+    click(&mut visual, "console-track-solo", true, [off, off]);
+
+    let handle = visual
+        .debug_bounds(selector("console-column-resize"))
+        .unwrap()
+        .center();
+    let narrow = point(handle.x - px(200.0), handle.y);
+    visual.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(narrow, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(narrow, MouseButton::Left, Modifiers::default());
+    editor.update(&mut visual, |view, cx| {
+        view.selected_track = Some(track);
+        view.tracks.selection.replace(&[track, other]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual
+            .debug_bounds(selector("console-track-solo"))
+            .unwrap()
+            .size
+            .width,
+        px(18.0)
+    );
+    click(&mut visual, "console-track-solo", true, [locked, locked]);
+    click(&mut visual, "console-track-solo", true, [off, off]);
+}
+
+#[gpui::test]
 fn console_track_activator_and_solo_use_canonical_commands(cx: &mut TestAppContext) {
     use hex_project::TrackSelectionIds;
     use hex_session::service::Request;
