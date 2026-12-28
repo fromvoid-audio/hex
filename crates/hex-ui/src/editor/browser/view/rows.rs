@@ -500,10 +500,10 @@ impl EditorView {
                     return;
                 };
                 view.browser.random_context_sample = None;
+                if !view.browser_row_selected(current) {
+                    view.select_browser_row(current, gpui::Modifiers::default());
+                }
                 if project_folder && view.project_stages_available() {
-                    if !view.browser_row_selected(current) {
-                        view.select_browser_row(current, gpui::Modifiers::default());
-                    }
                     view.open_project_stage_menu(menu_path.clone(), event.position, window, cx);
                     if view.browser.selected_indices.len() <= 1 {
                         view.append_entry_actions(&menu_path, click_kind);
@@ -511,7 +511,6 @@ impl EditorView {
                     return;
                 }
                 view.browser.selected_index = current;
-                view.browser.results_focused = true;
                 if click_kind == EntryKind::WaveAudio {
                     view.open_first_sampler_menu(menu_path.clone(), event.position, window, cx);
                 } else {

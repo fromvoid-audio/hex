@@ -53,7 +53,7 @@ mod samples;
 mod staging;
 
 pub use rename::rename;
-pub(crate) use rename::resolve;
+pub(crate) use rename::{record_root, resolve};
 pub use samples::{collect_sample, sample_directory};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use staging::StageIdentity;

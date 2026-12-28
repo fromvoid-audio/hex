@@ -81,20 +81,26 @@ pub fn rename(
         if destination.try_exists()? {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let mut roots = history(source)?;
-        roots.insert(std::path::absolute(source)?);
-        roots.insert(root);
-        let bytes = serde_json::to_vec(&roots)?;
-        if bytes.len() > LIMIT as usize {
-            return Err(io::Error::other("project folder history is full"));
-        }
-        let mut temp = tempfile::NamedTempFile::new_in(source)?;
-        io::Write::write_all(&mut temp, &bytes)?;
-        temp.as_file().sync_all()?;
-        temp.persist(source.join(HISTORY))?;
+        record_root(source, root, source)?;
         renameat_with(CWD, source, CWD, &destination, RenameFlags::NOREPLACE)?;
         Ok(destination)
     }
+}
+
+/// For copies, update only the private staging tree, leaving the original intact.
+pub(crate) fn record_root(source: &Path, root: PathBuf, target: &Path) -> io::Result<()> {
+    let mut roots = history(target)?;
+    roots.insert(std::path::absolute(source)?);
+    roots.insert(root);
+    let bytes = serde_json::to_vec(&roots)?;
+    if bytes.len() > LIMIT as usize {
+        return Err(io::Error::other("project folder history is full"));
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(target)?;
+    io::Write::write_all(&mut temp, &bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(target.join(HISTORY))?;
+    Ok(())
 }
 
 /// Keep raw decoding and file tokens byte-exact. Only path-aware opens can

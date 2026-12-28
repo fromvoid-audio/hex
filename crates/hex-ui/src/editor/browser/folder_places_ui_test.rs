@@ -613,6 +613,170 @@ fn browser_moves_keep_open_document_and_relative_media_through_a_directory_alias
     }
 }
 
+fn choose_browser_action(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    selector: &'static str,
+    label: &str,
+) {
+    let point = visual.debug_bounds(selector).unwrap().center();
+    visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    let index = editor.read_with(visual, |view, _| {
+        view.interaction
+            .context_menu
+            .as_ref()
+            .and_then(|menu| menu.items.iter().position(|item| item.label == label))
+            .unwrap_or_else(|| panic!("missing browser action {label}"))
+    });
+    for _ in 0..index {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+}
+
+fn select_copy_row(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    path: &std::path::Path,
+    shift: bool,
+) {
+    let index = row_for(editor, visual, path);
+    let selector = Box::leak(format!("browser-entry-{index}").into_boxed_str());
+    let point = visual.debug_bounds(selector).unwrap().center();
+    visual.simulate_click(
+        point,
+        Modifiers {
+            shift,
+            ..Modifiers::default()
+        },
+    );
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn result_shortcuts_duplicate_copy_and_paste_files_without_replacing(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    let file = samples.join("file.wav");
+    let original = std::fs::read(&file).unwrap();
+    let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
+    select_copy_row(&editor, visual, &file, false);
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("secondary-d").unwrap(),
+        is_held: true,
+    });
+    settle(&editor, visual);
+    assert!(!samples.join("file copy.wav").exists());
+    visual.simulate_keystrokes("secondary-d");
+    settle(&editor, visual);
+    assert_eq!(
+        std::fs::read(samples.join("file copy.wav")).unwrap(),
+        original
+    );
+    let folder = samples.join("outer");
+    select_copy_row(&editor, visual, &file, false);
+    visual.simulate_keystrokes("secondary-c");
+    select_copy_row(&editor, visual, &folder, false);
+    visual.simulate_keystrokes("secondary-v");
+    settle(&editor, visual);
+    assert_eq!(std::fs::read(folder.join("file.wav")).unwrap(), original);
+    select_copy_row(&editor, visual, &folder, false);
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("secondary-v").unwrap(),
+        is_held: true,
+    });
+    settle(&editor, visual);
+    assert!(!folder.join("file copy.wav").exists());
+    visual.simulate_keystrokes("secondary-v");
+    settle(&editor, visual);
+    assert_eq!(
+        std::fs::read(folder.join("file copy.wav")).unwrap(),
+        original
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+    });
+}
+
+#[gpui::test]
+fn copy_selection_pastes_both_files_and_rejects_a_changed_source(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let first = samples.join("file.wav");
+    let last = samples.join("last.wav");
+    let target = samples.join("outer");
+    std::fs::copy(&first, &last).unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    select_copy_row(&editor, visual, &first, false);
+    select_copy_row(&editor, visual, &last, true);
+    visual.simulate_keystrokes("secondary-c");
+    select_copy_row(&editor, visual, &target, false);
+    visual.simulate_keystrokes("secondary-v");
+    settle(&editor, visual);
+    assert!(target.join("file.wav").is_file() && target.join("last.wav").is_file());
+    assert!(first.is_file() && last.is_file());
+    std::fs::remove_file(&first).unwrap();
+    std::fs::create_dir(&first).unwrap();
+    select_copy_row(&editor, visual, &target, false);
+    visual.simulate_keystrokes("secondary-v");
+    settle(&editor, visual);
+    assert!(!target.join("file copy.wav").exists());
+    assert!(!target.join("last copy.wav").exists());
+    editor.read_with(visual, |view, _| {
+        assert!(
+            view.browser
+                .tree
+                .status
+                .as_deref()
+                .is_some_and(|s| s.contains("copy stopped"))
+        );
+    });
+}
+
+#[gpui::test]
+fn context_menu_duplicate_and_paste_keep_folder_contents(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let inside = PathBuf::from("nested/voice.hexpreset");
+    let folder = samples.join("outer");
+    std::fs::write(folder.join(&inside), b"preset").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Place(samples.clone()), cx)
+    });
+    settle(&editor, visual);
+    let choose = |visual: &mut VisualTestContext, path: &std::path::Path, label: &str| {
+        let index = row_for(&editor, visual, path);
+        let selector = Box::leak(format!("browser-entry-{index}").into_boxed_str());
+        choose_browser_action(&editor, visual, selector, label);
+        settle(&editor, visual);
+    };
+    choose(visual, &folder, "duplicate");
+    let copy = samples.join("outer copy");
+    assert_eq!(std::fs::read(copy.join(&inside)).unwrap(), b"preset");
+    choose(visual, &folder, "copy");
+    choose(visual, &copy, "paste");
+    assert_eq!(
+        std::fs::read(copy.join("outer").join(&inside)).unwrap(),
+        b"preset"
+    );
+    std::fs::write(copy.join(&inside), b"changed").unwrap();
+    assert_eq!(std::fs::read(folder.join(&inside)).unwrap(), b"preset");
+}
+
 #[gpui::test]
 fn drag_selected_audio_files_into_a_folder_without_overwriting(cx: &mut TestAppContext) {
     let (handle, editor, _environment, samples) = fixture(cx);
@@ -748,22 +912,7 @@ fn manage_library_folders_from_the_header_and_folder_rows(cx: &mut TestAppContex
     });
     settle(&editor, visual);
     let choose = |visual: &mut VisualTestContext, selector: &'static str, label: &str| {
-        let point = visual.debug_bounds(selector).unwrap().center();
-        visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
-        visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
-        visual.run_until_parked();
-        let index = editor.read_with(visual, |view, _| {
-            view.interaction
-                .context_menu
-                .as_ref()
-                .and_then(|menu| menu.items.iter().position(|item| item.label == label))
-                .unwrap_or_else(|| panic!("missing browser action {label}"))
-        });
-        for _ in 0..index {
-            visual.simulate_keystrokes("down");
-        }
-        visual.simulate_keystrokes("enter");
-        visual.run_until_parked();
+        choose_browser_action(&editor, visual, selector, label);
     };
     let file = samples.join("file.wav");
     let row = row_for(&editor, visual, &file);

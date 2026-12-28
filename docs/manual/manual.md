@@ -131,6 +131,7 @@ hex copies referenced audio into a shared **samples** folder beside the saved fi
 
 - drag a file, selected samples or a folder onto another folder to move them on the same volume. hex keeps the original names and refuses to replace existing items. when you move a saved clip or track, hex copies its samples to the new location and leaves shared samples in place.
 - right-click a file or folder to **rename** it or **move to trash**. this last command uses the system trash. right-click a folder and choose **new folder** to create a subfolder.
+- choose **duplicate** to make a copy alongside the original. to copy elsewhere, choose **copy**, then right-click a folder and choose **paste**. with browser results focused, use `cmd/ctrl-d`, `cmd/ctrl-c` and `cmd/ctrl-v`. the browser keeps its own clipboard and gives each copy an unused name. copy the whole project folder to include its samples.
 - drag a folder onto **places** to keep it at hand.
 - drag samples, devices or plug-ins onto a **collection** to gather favorites. hover over the heading to rename or recolor collections.
 - rate an item with `+` and `-`. **loved** shows the best rated ones, and **trash** hides an item without deleting the file.
