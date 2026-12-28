@@ -414,6 +414,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SetAudioClipMusical { clip, enabled } => {
             describe!("set_audio_clip_musical"; ["clip" => clip.value(), "enabled" => enabled]; omitted="")
         }
+        ClipCommand::ApplyAudioBeatGrid { clip, .. } => {
+            describe!("apply_audio_beat_grid"; ["clip" => clip.value()]; omitted="tempo,first_beat_frame")
+        }
         ClipCommand::SetAudioClipSampleBpm { clip, .. } => {
             describe!("set_audio_clip_sample_bpm"; ["clip" => clip.value()]; omitted="tempo")
         }

@@ -97,6 +97,7 @@ impl Command {
                 | ClipCommand::SetClipFades { clip, .. }
                 | ClipCommand::SetClipFadeEnvelope { clip, .. }
                 | ClipCommand::SetAudioClipWarp { clip, .. }
+                | ClipCommand::ApplyAudioBeatGrid { clip, .. }
                 | ClipCommand::SetAudioClipSourceGain { clip, .. }
                 | ClipCommand::SetClipSourcePhase { clip, .. } => {
                     ClipCommandScope::FocusedSnapshot { clip: *clip }

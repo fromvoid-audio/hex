@@ -128,6 +128,14 @@ impl Project {
             | ClipCommand::RenameSessionMidiClip { .. }) => {
                 crate::session::apply(self, session_cmd)
             }
+            ClipCommand::ApplyAudioBeatGrid {
+                clip,
+                tempo,
+                first_beat_frame,
+            } => {
+                let incoming = self.preview_audio_beat_grid(clip, tempo, first_beat_frame)?;
+                crate::clip_group::replace_audio(self, incoming)
+            }
             audio_cmd @ (ClipCommand::SetAudioClipPitch { .. }
             | ClipCommand::SetAudioClipMusical { .. }
             | ClipCommand::SetAudioClipWarp { .. }
