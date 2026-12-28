@@ -5,7 +5,7 @@ use hex_session::{CachedPeak, CachedWaveform, service::ViewState};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[gpui::test]
-fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
+fn audio_event_body_repaints_time_while_the_header_moves_the_selected_range(
     cx: &mut TestAppContext,
 ) {
     cx.update(super::bind_editor_keys);
@@ -20,33 +20,28 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
     assert_eq!(tab.center().y, zoom.center().y);
     assert!(tab.right() < split.left() && split.right() < zoom.left());
     let area = visual.debug_bounds("audio-events-waveform").unwrap();
-    let at = |x, y| {
-        point(
-            area.left() + area.size.width * x,
-            area.top() + px(22.0) + (area.size.height - px(22.0)) * y,
-        )
-    };
+    let title = visual.debug_bounds("audio-event-1-active").unwrap();
+    let at = |x, y| point(area.left() + area.size.width * x, y);
+    let body = area.top() + area.size.height * 0.8;
+    let below = title.bottom();
+    let header = title.center().y;
     let drag = |visual: &mut VisualTestContext, from, to| {
         visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
     };
-    drag(&mut visual, at(0.25, 0.8), at(0.75, 0.8));
+    drag(&mut visual, at(0.25, below), at(0.75, below));
     assert!(
         visual.debug_bounds("audio-event-time-selection").is_some(),
         "event body must paint a range without relying on the ruler"
     );
     let rail = visual.debug_bounds("audio-event-range-handle").unwrap();
-    assert!(
-        (rail.size.height - (area.size.height - px(22.0)) * hex_widgets::RANGE_HANDLE_FRACTION)
-            .abs()
-            < px(1.0)
-    );
+    assert_eq!((rail.top(), rail.bottom()), (title.top(), title.bottom()));
     for (position, hovered) in [
-        (at(0.5, 0.8), false),
-        (at(0.5, 0.1), true),
-        (at(0.5, 0.6), false),
+        (at(0.5, body), false),
+        (at(0.5, header), true),
+        (at(0.5, below), false),
     ] {
         visual.simulate_mouse_move(position, None, Modifiers::default());
         visual.run_until_parked();
@@ -62,7 +57,7 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
                     .opacity(crate::theme::TIME_SELECTION_OPACITY)
                     .into()
                 ),
-                "the actual top-third grab region must light up on hover"
+                "the selected range header must light up on hover"
             );
             assert_eq!(
                 visual.rendered_cursor_style(),
@@ -82,16 +77,16 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
         )
     });
     visual.simulate_keystrokes("cmd-4"); // local snap off; main Arrangement grid is unchanged.
-    for (from, to) in [(0.35, 0.55), (0.65, 0.4)] {
-        drag(&mut visual, at(from, 0.8), at(to, 0.8));
+    for (from, to, y) in [(0.35, 0.55, below), (0.65, 0.4, body)] {
+        drag(&mut visual, at(from, y), at(to, y));
         let selection = visual.debug_bounds("audio-event-time-selection").unwrap();
-        assert!((selection.left() - at(from.min(to), 0.0).x).abs() < px(2.0));
-        assert!((selection.right() - at(from.max(to), 0.0).x).abs() < px(2.0));
+        assert!((selection.left() - at(from.min(to), y).x).abs() < px(2.0));
+        assert!((selection.right() - at(from.max(to), y).x).abs() < px(2.0));
         editor.read_with(cx, |view, _| {
             assert!(view.test_probes.last_enqueued_edit.is_none())
         });
     }
-    drag(&mut visual, at(0.5, 0.1), at(0.6, 0.1));
+    drag(&mut visual, at(0.5, header), at(0.6, header));
     editor.read_with(cx, |view, _| {
         assert!(
             matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
@@ -100,7 +95,7 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
                     operation: hex_project::AudioEventEdit::PlaceRange { start, end, destination, .. },
                 }) if id == clip && start < end && i128::from(destination) > i128::from(start)
             ),
-            "the upper rail must move the selected range right, got {:?}",
+            "the header must move the selected range right, got {:?}",
             view.test_probes.last_enqueued_edit
         );
         assert_eq!(

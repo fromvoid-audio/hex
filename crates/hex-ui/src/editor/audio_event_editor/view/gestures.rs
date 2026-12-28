@@ -1,10 +1,11 @@
 //! Pointer hit-testing for audio event gestures and keyboard action bindings.
 
 use super::super::*;
-use super::{EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, gain_strip_contains};
+use super::{
+    EVENT_HEADER_HEIGHT, EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, gain_strip_contains,
+};
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, Div, MouseButton, Stateful, prelude::*};
-use hex_widgets::{RangeSelectionTarget, RangeSelectionZones};
 
 pub(super) fn attach_pointer_handlers(
     body: Stateful<Div>,
@@ -48,21 +49,12 @@ pub(super) fn attach_pointer_handlers(
                 cx.notify();
                 return;
             }
-            let ruler = (0.0..EVENT_RULER_HEIGHT).contains(&local_y);
-            let target = if ruler {
-                RangeSelectionTarget::Paint
-            } else {
-                let Some(target) = RangeSelectionZones::new(
-                    f32::from(bounds.size.height) - EVENT_RULER_HEIGHT,
-                    0.0,
-                )
-                .and_then(|zones| {
-                    zones.target(local_y - EVENT_RULER_HEIGHT, true, event.modifiers.shift)
-                }) else {
-                    return;
-                };
-                target
-            };
+            if !(0.0..f32::from(bounds.size.height)).contains(&local_y) {
+                return;
+            }
+            let ruler = local_y < EVENT_RULER_HEIGHT;
+            let in_header = (EVENT_TOP..EVENT_TOP + EVENT_HEADER_HEIGHT).contains(&local_y);
+            let can_move = in_header && !event.modifiers.shift;
             let Ok(events) = clip.editable_audio_events() else {
                 return;
             };
@@ -79,7 +71,7 @@ pub(super) fn attach_pointer_handlers(
                     && !view.audio_detail.event.fade_key_held
                     && !event.modifiers.alt
                     && (event.modifiers.shift || event.modifiers.secondary())
-                    && (EVENT_TOP..=EVENT_TOP + EVENT_TRIM_BOTTOM).contains(&local_y)
+                    && in_header
             });
             let range_hit = view
                 .audio_detail
@@ -88,7 +80,7 @@ pub(super) fn attach_pointer_handlers(
                 .filter(|(a, b)| raw.is_some_and(|raw| *a <= raw && raw < *b));
             let kind = if view.interaction.time_selection_key_held {
                 Kind::Select
-            } else if target == RangeSelectionTarget::Move
+            } else if can_move
                 && range_hit.is_some()
                 && header.is_none()
                 && !(event.modifiers.alt && event.modifiers.secondary())
@@ -182,7 +174,7 @@ pub(super) fn attach_pointer_handlers(
                     } else {
                         hit
                     };
-                    let (move_event, move_limits) = if target == RangeSelectionTarget::Move {
+                    let (move_event, move_limits) = if can_move {
                         (
                             Some(hit),
                             state
@@ -201,7 +193,7 @@ pub(super) fn attach_pointer_handlers(
                         last_y: f32::from(event.position.y),
                         value: f64::from(gain_target.gain.millidb()),
                     }
-                } else if target == RangeSelectionTarget::Move {
+                } else if can_move {
                     Kind::Move {
                         event: hit,
                         limits: state

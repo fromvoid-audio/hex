@@ -1,11 +1,12 @@
 //! Grid, ruler, overlap highlights, time selection, cursor, playhead and bounds canvas overlays.
 
 use super::super::*;
-use super::{EVENT_RULER_HEIGHT, RenderFrame};
+use super::{
+    EVENT_HEADER_HEIGHT, EVENT_HEADER_LAST_ROW, EVENT_RULER_HEIGHT, EVENT_TOP, RenderFrame,
+};
 use crate::editor::{musical_time, playback_subviews, timeline_strip, tracks};
 use crate::theme;
 use gpui::{Context, Div, Stateful, canvas, div, prelude::*, px, relative, rgb};
-use hex_widgets::RANGE_HANDLE_FRACTION;
 use std::rc::Rc;
 
 pub(super) struct GridLines {
@@ -210,15 +211,21 @@ pub(super) fn add_foreground_overlays(
                         div()
                             .id("audio-event-range-handle")
                             .absolute()
-                            .top_0()
+                            .top(px(EVENT_TOP - EVENT_RULER_HEIGHT))
                             .left_0()
                             .right_0()
-                            .h(relative(RANGE_HANDLE_FRACTION))
-                            .debug_selector(|| "audio-event-range-handle".into())
+                            .h(px(EVENT_HEADER_LAST_ROW))
                             .cursor(gpui::CursorStyle::OpenHand)
-                            .hover(move |style| {
-                                style.bg(rgb(active_theme.color(theme::PaletteRole::Text)))
-                            }),
+                            .group("audio-event-range-handle")
+                            .child(
+                                div()
+                                    .debug_selector(|| "audio-event-range-handle".into())
+                                    .w_full()
+                                    .h(px(EVENT_HEADER_HEIGHT))
+                                    .group_hover("audio-event-range-handle", move |style| {
+                                        style.bg(rgb(active_theme.color(theme::PaletteRole::Text)))
+                                    }),
+                            ),
                     ),
             );
         }

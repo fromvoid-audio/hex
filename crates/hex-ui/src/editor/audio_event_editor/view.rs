@@ -17,6 +17,10 @@ use std::borrow::Cow;
 
 const EVENT_RULER_HEIGHT: f32 = crate::editor::timeline_strip::RULER_HEIGHT;
 const EVENT_TOP: f32 = EVENT_RULER_HEIGHT + 1.0;
+const EVENT_HEADER_HEIGHT: f32 = crate::editor::clip_name::CLIP_NAME_HEIGHT;
+// GPUI includes the bottom of a hitbox. Stop at the header's last pixel so
+// the first row of the waveform already shows the time-selection cursor.
+const EVENT_HEADER_LAST_ROW: f32 = EVENT_HEADER_HEIGHT - 1.0;
 const EVENT_BORDER_WIDTH: f32 = 1.0;
 // Include the border around the caption, then yield to the fade handles.
 const EVENT_TRIM_BOTTOM: f32 = fades::CONTENT_TOP + EVENT_BORDER_WIDTH;
