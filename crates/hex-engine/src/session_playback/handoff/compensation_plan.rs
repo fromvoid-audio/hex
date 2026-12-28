@@ -565,7 +565,10 @@ mod tests {
     fn fresh_unconnected_and_cold_added_track_reject_empty_lists() {
         assert_eq!(fresh_unconnected_track(&[], &[]), None);
         assert_eq!(cold_added_track(&[], &[]), None);
-        assert_eq!(fresh_added_audio_track(&[], &[], 0, None, false), None);
+        assert_eq!(
+            fresh_added_audio_track(&[], &[], 0, None, false, false),
+            None
+        );
         assert!(!COMPENSATED_TIMING_CHANGED.is_empty());
         assert!(!COMPENSATED_TAILS_CHANGED.is_empty());
     }

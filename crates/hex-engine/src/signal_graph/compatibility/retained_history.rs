@@ -182,6 +182,59 @@ impl SignalGraph {
         })
     }
 
+    /// Validate every changed leaf in one edge traversal. No retained track
+    /// may fall in the excluded range, even when Undo reverses the mapping.
+    fn independent_audio_batch(&self, retained: &Self, first: TrackId) -> bool {
+        if retained
+            .tracks
+            .iter()
+            .any(|t| t.id.is_none_or(|id| id >= first))
+        {
+            return false;
+        }
+        let mut count = 0;
+        for track in self
+            .tracks
+            .iter()
+            .filter(|t| t.id.is_some_and(|id| id >= first))
+        {
+            count += 1;
+            if track.generator.is_some()
+                || !track.devices.is_empty()
+                || !track.sends.is_empty()
+                || !track.audio_feeds.is_empty()
+                || !matches!(
+                    track.output,
+                    TrackOutput::Main { .. } | TrackOutput::Group { .. }
+                )
+            {
+                return false;
+            }
+        }
+        if count < 2 || retained.tracks.len() + count != self.tracks.len() {
+            return false;
+        }
+        let changed = |node: NodeId| node.track_value().filter(|&id| id >= first.value());
+        self.pre_main_edges.iter().enumerate().all(|(index, _)| {
+            let Some((from, to)) = self.pre_main_endpoints(index) else {
+                return false;
+            };
+            match (changed(from), changed(to)) {
+                (Some(id), None) if from == NodeId::Fader(id) => {
+                    // Only the authored output edge may enter the retained mix.
+                    let output = self.track_indices
+                        .binary_search_by_key(&id, |(key, _)| key.value())
+                        .ok()
+                        .and_then(|slot| self.track_indices.get(slot))
+                        .and_then(|&(_, slot)| self.tracks.get(slot))
+                        .map(|track| track.output);
+                    matches!(output, Some(TrackOutput::Main { edge } | TrackOutput::Group { edge, .. }) if edge == index)
+                }
+                (a, b) => a == b,
+            }
+        })
+    }
+
     /// Boundary edges belong to the leaf's outgoing Main/Group and Return paths.
     /// The shared destination nodes and their edges remain in the history proof.
     pub(in crate::signal_graph) fn changed_track_owns_local_history(
@@ -314,6 +367,9 @@ impl SignalGraph {
             fresh
                 .is_none_or(|owner| {
                     key != Some(match owner {
+                        FreshHistory::AudioBatch { first, .. } => {
+                            return !matches!(key, Some((false, id)) if id >= first.value());
+                        }
                         FreshHistory::Track(id)
                         | FreshHistory::ColdTrack(id)
                         | FreshHistory::RemovedTrack { track: id, .. }
@@ -330,6 +386,7 @@ impl SignalGraph {
                 fresh,
                 Some(
                     FreshHistory::Track(_)
+                        | FreshHistory::AudioBatch { .. }
                         | FreshHistory::ColdTrack(_)
                         | FreshHistory::RemovedTrack { .. }
                 )
@@ -371,6 +428,7 @@ impl SignalGraph {
             || match fresh {
                 Some(
                     FreshHistory::Track(_)
+                    | FreshHistory::AudioBatch { .. }
                     | FreshHistory::ColdTrack(_)
                     | FreshHistory::RemovedTrack { .. }
                     | FreshHistory::ChangedTrack { .. }
@@ -385,6 +443,13 @@ impl SignalGraph {
             || if let Some(owner) = fresh {
                 self.main_latency() != other.main_latency()
                     || match owner {
+                        FreshHistory::AudioBatch { first, removing } => {
+                            if removing {
+                                !other.independent_audio_batch(self, first)
+                            } else {
+                                !self.independent_audio_batch(other, first)
+                            }
+                        }
                         FreshHistory::Track(track) | FreshHistory::ColdTrack(track) => {
                             !self.is_independent_track(track, owner)
                                 || !other.is_independent_track(track, owner)
@@ -488,7 +553,15 @@ impl SignalGraph {
         };
         // The existing edited track keeps its typed output and sends even though
         // its local history is excluded.
-        let retained = |track: &&TrackPlan| !matches!(fresh, Some(FreshHistory::Track(id) | FreshHistory::ColdTrack(id) | FreshHistory::RemovedTrack { track: id, .. }) if track.id == Some(id));
+        let retained = |track: &&TrackPlan| match fresh {
+            Some(
+                FreshHistory::Track(id)
+                | FreshHistory::ColdTrack(id)
+                | FreshHistory::RemovedTrack { track: id, .. },
+            ) => track.id != Some(id),
+            Some(FreshHistory::AudioBatch { first, .. }) => track.id.is_some_and(|id| id < first),
+            _ => true,
+        };
         let retained_return = |bus: &&ReturnPlan| {
             !matches!(
                 fresh,

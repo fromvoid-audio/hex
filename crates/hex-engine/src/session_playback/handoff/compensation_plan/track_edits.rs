@@ -99,8 +99,8 @@ pub(in super::super) fn cold_added_track(
     .then_some(id)
 }
 
-/// One newly inserted resident audio track can start from its empty edges at
-/// the handoff when the unlooped clock is ready. The graph independently
+/// Newly inserted audio tracks can start from empty edges at the handoff
+/// when the clock is ready. The graph independently
 /// checks routing, retained edge identities, alignment and silent delay rings.
 pub(in super::super) fn fresh_added_audio_track(
     candidate: &[Track],
@@ -108,21 +108,21 @@ pub(in super::super) fn fresh_added_audio_track(
     frame: u64,
     ended_by: Option<u64>,
     allow_any_clip: bool,
-) -> Option<TrackId> {
-    if candidate.len() != previous.len().checked_add(1)? {
+    removing: bool,
+) -> Option<FreshHistory> {
+    if candidate.len() <= previous.len() {
         return None;
     }
     let mut retained = previous.iter();
     let mut next_retained = retained.next();
-    let mut added = None;
+    let mut first: Option<TrackId> = None;
     for track in candidate {
         let id = track.canonical_track_id()?;
         if next_retained.is_some_and(|old| old.canonical_track_id() == Some(id)) {
             next_retained = retained.next();
             continue;
         }
-        if added.is_some()
-            || track.clips.is_empty()
+        if track.clips.is_empty()
             || !track.device_chain.is_empty()
             || track.instrument_id.is_some()
             || track.source_id.is_some()
@@ -135,9 +135,28 @@ pub(in super::super) fn fresh_added_audio_track(
         {
             return None;
         }
-        added = Some(id);
+        first = Some(first.map_or(id, |old| old.min(id)));
     }
-    if next_retained.is_some() { None } else { added }
+    if next_retained.is_some() {
+        return None;
+    }
+    let first = first?;
+    if candidate.len() - previous.len() == 1 {
+        return Some(if removing {
+            FreshHistory::RemovedTrack {
+                track: first,
+                staged: false,
+            }
+        } else {
+            FreshHistory::Track(first)
+        });
+    }
+    // The ordered subsequence proof above excluded only the new tracks.
+    // Never let an interleaved old ID disappear from the history proof.
+    previous
+        .iter()
+        .all(|track| track.canonical_track_id().is_some_and(|id| id < first))
+        .then_some(FreshHistory::AudioBatch { first, removing })
 }
 
 /// Exactly one resident audio track gains or loses its only native latency processor.

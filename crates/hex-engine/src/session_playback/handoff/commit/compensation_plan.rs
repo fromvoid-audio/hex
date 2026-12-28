@@ -232,7 +232,7 @@ impl SessionPlayback {
                 .map(FreshHistory::ColdTrack)
                 .or(fresh.map(FreshHistory::Track))
                 .or_else(|| {
-                    (old.len().checked_add(1) == Some(new.len())
+                    (old.len() < new.len()
                         && same_base_timing
                         && old_loop_region == new_loop_region)
                         .then(|| {
@@ -264,7 +264,7 @@ impl SessionPlayback {
                                         }));
                             // Surviving hosted processors keep their exact bindings
                             // and input clocks via foreign handoff + retained graph
-                            // proofs; the newly added plain audio track owns no
+                            // proofs; the newly added plain audio tracks own no
                             // devices or hosted processors.
                             fresh_added_audio_track(
                                 new,
@@ -272,10 +272,10 @@ impl SessionPlayback {
                                 previous.clocks.arrangement_frame,
                                 ended_by,
                                 clock_ready,
+                                false,
                             )
                         })
                         .flatten()
-                        .map(FreshHistory::Track)
                 })
         } else {
             None
@@ -358,8 +358,8 @@ impl SessionPlayback {
                 .or_else(|| {
                     if !previous.clocks.playing
                         || !same_base_timing
-                        || self.revision.arrangement().tracks().len().checked_add(1)
-                            != Some(previous.revision.arrangement().tracks().len())
+                        || self.revision.arrangement().tracks().len()
+                            >= previous.revision.arrangement().tracks().len()
                         || old_loop_region != new_loop_region
                         || !old.delays.history_ready()
                         // The Arrangement cursor wraps, so it cannot prove
@@ -389,19 +389,19 @@ impl SessionPlayback {
                     // The staged plan has matched the single departing track.
                     // Streaming publication proves both windows before it starts
                     // the fade. The gate above requires silence before copying.
-                    let track = staged_track.or_else(|| {
-                        fresh_added_audio_track(
-                            previous.revision.arrangement().tracks(),
-                            self.revision.arrangement().tracks(),
-                            previous.clocks.arrangement_frame,
-                            None,
-                            true,
-                        )
-                    })?;
-                    Some(FreshHistory::RemovedTrack {
-                        track,
-                        staged: staged_track.is_some(),
-                    })
+                    if let Some(track) = staged_track {
+                        return (self.revision.arrangement().tracks().len() + 1
+                            == previous.revision.arrangement().tracks().len())
+                            .then_some(FreshHistory::RemovedTrack { track, staged: true });
+                    }
+                    fresh_added_audio_track(
+                        previous.revision.arrangement().tracks(),
+                        self.revision.arrangement().tracks(),
+                        previous.clocks.arrangement_frame,
+                        None,
+                        true,
+                        true,
+                    )
                 })
                 .or_else(|| {
                     let approved_cut = confirmed_insert && !force_restart;

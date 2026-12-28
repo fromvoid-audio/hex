@@ -400,6 +400,7 @@ impl SessionPlayback {
                 fresh_history,
                 None | Some(
                     FreshHistory::Track(_)
+                        | FreshHistory::AudioBatch { .. }
                         | FreshHistory::ColdTrack(_)
                         | FreshHistory::RemovedTrack { .. }
                 )
