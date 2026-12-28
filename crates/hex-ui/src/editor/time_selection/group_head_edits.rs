@@ -83,6 +83,30 @@ fn assert_counts(
 }
 
 #[gpui::test]
+fn deleting_muted_folded_group_removes_the_empty_block_and_undo_restores_it(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, view, ids, group) = fixture(cx);
+    let overlay = Box::leak(format!("group-output-mute-{}-0", group.value()).into_boxed_str())
+        as &'static str;
+    let bar = group_bar(&mut visual, group, 0);
+    visual.simulate_click(bar.center(), Modifiers::default());
+    visual.simulate_keystrokes("/");
+    receive(&mut visual, &view);
+    assert!(visual.debug_bounds(overlay).is_some());
+    let muted = group_bar(&mut visual, group, 0);
+    visual.simulate_click(muted.center(), Modifiers::default());
+    visual.simulate_keystrokes("backspace");
+    receive(&mut visual, &view);
+    assert_counts(&visual, &view, &ids, [0, 0, 1]);
+    assert!(visual.debug_bounds(overlay).is_none());
+    visual.simulate_keystrokes("cmd-z");
+    receive(&mut visual, &view);
+    assert_counts(&visual, &view, &ids, [1, 1, 1]);
+    assert!(visual.debug_bounds(overlay).is_some());
+}
+
+#[gpui::test]
 fn duplicate_folded_group_block(cx: &mut TestAppContext) {
     let (mut visual, view, ids, group) = fixture(cx);
     let bar = group_bar(&mut visual, group, 0);

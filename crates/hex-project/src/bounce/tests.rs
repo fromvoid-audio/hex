@@ -1028,6 +1028,60 @@ fn bounce_drop_lands_at_the_anchor_offset_and_keeps_sources() {
 }
 
 #[test]
+fn paste_bounce_replacement_preserves_parent_mute_during_temporary_clear() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track, clip, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "source.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[track]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+            range: TimeRange::new(vec![group], 0, 48_000).unwrap(),
+            active: false,
+        }))
+        .unwrap();
+    let source = editor.project().capture_clips(&[clip]).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::PasteClipboard {
+                source: crate::BouncePasteSource::Clips(std::sync::Arc::new(source)),
+                track,
+                start: 0,
+            },
+            in_place: false,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track,
+                start: 0,
+                frames: 48_000,
+                path: "replacement.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(group).unwrap().group_output_mutes(),
+        &[crate::GroupOutputMuteRange::new(0, 48_000).unwrap()]
+    );
+}
+
+#[test]
 fn bouncing_the_last_child_keeps_the_original_group_bus() {
     for name in [
         String::from("source"),
