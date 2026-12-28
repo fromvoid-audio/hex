@@ -750,6 +750,7 @@ impl EditorView {
         if self.holds_stopped_vst3_requests()
             || !self.pending_requests.is_empty()
             || self.reference_edit_waits(&request)
+            || self.duplicate_waits_for_edits(&request)
         {
             if self.pending_requests.len() + self.device_panel.gesture_barriers.len()
                 < UI_REQUEST_CAPACITY

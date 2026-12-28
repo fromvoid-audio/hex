@@ -38,7 +38,15 @@ enum Target {
         clip: ClipId,
     },
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Immediate,
+    AfterEdits,
+    Continuation,
+}
+
 struct Pending {
+    start: Start,
     generation: u64,
     revision: u64,
     target: Target,
@@ -148,11 +156,16 @@ impl EditorView {
         let Some(target) = self.duplicate_target() else {
             return;
         };
-        if self.edit_pending() {
+        if self.edit_blocked_outside_request_queue() {
             self.error = Some("applying edit · wait before duplicating clips".into());
             return;
         }
-        self.start_duplicate(target, kind, VecDeque::new(), false);
+        let start = if self.worker_requests_pending != 0 || !self.pending_requests.is_empty() {
+            Start::AfterEdits
+        } else {
+            Start::Immediate
+        };
+        self.start_duplicate(target, kind, VecDeque::new(), start);
     }
     #[cfg(all(test, feature = "ui-test-support"))]
     fn start_clip_duplicate(&mut self, clips: Vec<ClipId>, repeats: u8, continuation: bool) {
@@ -163,7 +176,11 @@ impl EditorView {
             },
             DuplicateKind::Independent,
             std::iter::repeat_n(DuplicateKind::Independent, usize::from(repeats)).collect(),
-            continuation,
+            if continuation {
+                Start::Continuation
+            } else {
+                Start::Immediate
+            },
         );
     }
     fn start_duplicate(
@@ -171,7 +188,7 @@ impl EditorView {
         target: Target,
         kind: DuplicateKind,
         queued: VecDeque<DuplicateKind>,
-        continuation: bool,
+        start: Start,
     ) {
         let Some(state) = &self.state else {
             return;
@@ -205,6 +222,7 @@ impl EditorView {
             },
         };
         self.interaction.duplicate_intent.pending = Some(Pending {
+            start,
             generation: self.project_generation,
             revision,
             target,
@@ -215,7 +233,7 @@ impl EditorView {
             display: None,
         });
         self.interaction.duplicate_intent.queued = queued;
-        let accepted = if continuation {
+        let accepted = if start == Start::Continuation {
             self.enqueue_duplicate_continuation(request)
         } else {
             self.enqueue(request)
@@ -284,6 +302,56 @@ impl EditorView {
             _ => false,
         }
     }
+    fn deferred_duplicate(&self, request: &Request) -> bool {
+        self.interaction
+            .duplicate_intent
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.start == Start::AfterEdits)
+            && self.pending_duplicate_matches(request)
+    }
+
+    pub(super) fn duplicate_waits_for_edits(&self, request: &Request) -> bool {
+        self.worker_requests_pending != 0 && self.deferred_duplicate(request)
+    }
+
+    /// Keep the queue position and original identities. Only the revision can
+    /// advance, after the last earlier worker terminal has installed its view.
+    pub(super) fn prepare_queued_duplicate(&mut self, request: &mut Request) -> bool {
+        if !self.deferred_duplicate(request) {
+            return true;
+        }
+        let current = self
+            .interaction
+            .duplicate_intent
+            .pending
+            .as_ref()
+            .is_some_and(|p| self.duplicate_selection_current(p));
+        if !current
+            || self.edit_blocked_outside_request_queue()
+            || self.persistence.automation_close_preflight.frozen()
+        {
+            self.interaction.duplicate_intent.reject();
+            return false;
+        }
+        let (Some(state), Some(pending)) =
+            (&self.state, &mut self.interaction.duplicate_intent.pending)
+        else {
+            self.interaction.duplicate_intent.reject();
+            return false;
+        };
+        match request {
+            Request::DuplicateClips { revision, .. }
+            | Request::DuplicateAliasClips { revision, .. }
+            | Request::DuplicateSessionCell { revision, .. } => {
+                *revision = state.revision;
+                pending.revision = state.revision;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn retire_abandoned_duplicate(&mut self) -> bool {
         let queued = self
             .interaction
@@ -443,7 +511,7 @@ impl EditorView {
             && let Some(kind) = completion.queued.pop_front()
             && let Some(target) = self.duplicate_target()
         {
-            self.start_duplicate(target, kind, completion.queued, true);
+            self.start_duplicate(target, kind, completion.queued, Start::Continuation);
         }
     }
     pub(super) fn make_selected_clips_unique(&mut self) {
