@@ -96,8 +96,12 @@ pub(super) fn loop_waveform_view(
     let captured_slide = !same_root && !captured_markers && !request.preview.repeats() && {
         let old = request.original.audio_event_root();
         let new = request.preview.audio_edit()?;
+        // A left extension can put the gate before the first read. Include
+        // that silence in the signed cursor, just as the slide operation does.
         let cursor = |edit: &hex_project::AudioClipEdit| {
             i128::from(edit.view_start) + i128::from(edit.placement.map_or(0, |p| p.cycle_phase))
+                - i128::from(edit.placement.map_or(0, |p| p.mode.leading_ticks()))
+                - i128::from(edit.repeat_lead_in.unwrap_or(0))
         };
         let prefix = new
             .domain

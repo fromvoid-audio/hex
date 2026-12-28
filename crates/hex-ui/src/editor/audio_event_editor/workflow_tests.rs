@@ -5455,6 +5455,132 @@ fn releasing_slip_modifiers_below_the_header_cannot_move_or_copy_the_event(
 }
 
 #[gpui::test]
+fn content_slide_keeps_stretched_event_waveform(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [24_000, 48_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Transform(AudioEventTransform::Stretch {
+            event: 2,
+            start: 24_000,
+            end: 54_000,
+        }),
+    );
+    let cache = editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.grid = SnapGrid::Off;
+        std::rc::Rc::clone(&v.audio_detail.waveform_geometry_cache)
+    });
+    editor.read_with(&visual, |v, _| {
+        for ticks in [-3_000, 3_000] {
+            let operation = AudioEventEdit::Transform(AudioEventTransform::Slide {
+                events: vec![2],
+                ticks,
+            });
+            let preview = v.placement_preview(&operation).unwrap();
+            let events = preview.clip().audio_events();
+            let event = events.events.iter().find(|e| e.id == 2).unwrap();
+            let wave = &preview.transformed_waveform(*event).unwrap().waveform;
+            let audible = |frame| wave.peaks_for_frames(frame, frame + 1).unwrap()[0].max > 0.;
+            assert_eq!(audible(1_500), ticks > 0);
+            assert!(audible(15_000));
+            assert_eq!(audible(28_500), ticks < 0);
+        }
+    });
+    let b = visual
+        .debug_bounds("audio-event-waveform-2")
+        .expect("accepted event");
+    let down = b.center();
+    let up = point(down.x + b.size.width * 0.125, down.y);
+    let mods = Modifiers {
+        alt: true,
+        platform: true,
+        control: true,
+        ..Default::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, mods);
+    for release in [false, true] {
+        cache.borrow_mut().clear_paint_samples();
+        if release {
+            visual.simulate_mouse_up(up, MouseButton::Left, mods);
+        } else {
+            visual.simulate_mouse_move(up, MouseButton::Left, mods);
+        }
+        visual.run_until_parked();
+        assert_eq!(visual.debug_bounds("audio-event-waveform-2"), Some(b));
+        assert!(
+            cache
+                .borrow()
+                .painted_waveforms()
+                .iter()
+                .any(|paint| paint.bounds == b && paint.ordinates[0].1 - paint.ordinates[0].0 > 1.),
+            "missing event waveform, released={release}"
+        );
+    }
+    pump(&editor, &mut visual);
+    assert_eq!(visual.debug_bounds("audio-event-waveform-2"), Some(b));
+}
+
+#[gpui::test]
+fn content_slide_keeps_pitched_event_source_beyond_split(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }.into()
+        )));
+    });
+    pump(&editor, &mut visual);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 48_000 },
+    );
+    editor.read_with(&visual, |v, _| {
+        let operation = AudioEventEdit::Transform(AudioEventTransform::Slide {
+            events: vec![1],
+            ticks: 12_000,
+        });
+        let preview = v.placement_preview(&operation).unwrap();
+        let events = preview.clip().audio_events();
+        let wave = &preview
+            .transformed_waveform(events.events[0])
+            .unwrap()
+            .waveform;
+        assert!(wave.peaks_for_frames(42_000, 42_001).unwrap()[0].max > 0.);
+        assert!(preview.transformed_waveform(events.events[1]).is_none());
+    });
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Transform(AudioEventTransform::Loop {
+            event: 1,
+            start: 0,
+            end: 72_000,
+        }),
+    );
+    editor.read_with(&visual, |v, _| {
+        let operation = AudioEventEdit::Transform(AudioEventTransform::Slide {
+            events: vec![1],
+            ticks: 84_000,
+        });
+        let preview = v.placement_preview(&operation).unwrap();
+        let events = preview.clip().audio_events();
+        let event = events.events[0];
+        assert!(events.retained_source(event.source).unwrap().clip.repeats());
+        let wave = &preview.transformed_waveform(event).unwrap().waveform;
+        assert!(
+            wave.peaks_for_frames(42_000, 42_001).unwrap()[0].max > 0.,
+            "the slide should wrap over processed audio"
+        );
+    });
+}
+
+#[gpui::test]
 fn modified_event_gestures_hold_cancel_and_commit_the_same_read(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     for at in [24_000, 48_000] {

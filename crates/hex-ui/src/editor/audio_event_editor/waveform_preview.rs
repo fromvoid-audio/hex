@@ -30,6 +30,107 @@ pub(super) struct Preview {
     pub(super) start: u64,
     pub(super) end: u64,
 }
+
+fn frame_read(
+    state: &ViewState,
+    child: &hex_project::Clip,
+    event: AudioEvent,
+    count: usize,
+    budget: &mut usize,
+) -> Option<CachedWaveform> {
+    let asset = state.waveforms.get(&child.asset())?;
+    let projection = waveform_frame::Projection::new(
+        &state.project,
+        child,
+        asset,
+        None,
+        None,
+        Some(event.gain),
+    )?;
+    let query = projection.query()?;
+    let read = waveform_frame::Read::Arrangement(&query);
+    let base = child.start().checked_add(event.source_start)?;
+    let boundary = bin_boundaries(event.length(), count);
+    let mut bins = Vec::with_capacity(count);
+    for i in 0..count {
+        let range = base.checked_add(boundary(i))?..base.checked_add(boundary(i + 1))?;
+        bins.push(waveform_frame::coarse(
+            &read,
+            asset,
+            projection.source_window_start(),
+            None,
+            range,
+            32,
+            budget,
+        )?);
+    }
+    CachedWaveform::from_peaks(usize::try_from(event.length()).ok()?, bins).ok()
+}
+
+/// The accepted child peaks cover its finite playback, which can end partway
+/// through a cycle. Wrap only when the full period is available.
+fn source_period(root: &hex_project::RetainedAudioRoot, frames: usize) -> Option<usize> {
+    let cycles = root.clip.repeat_cycles(&root.tempo).ok()??;
+    let (a, b) = cycles.cycles().full_bounds(0)?;
+    let length = cycles
+        .frame_at_elapsed(b)
+        .ok()?
+        .checked_sub(cycles.frame_at_elapsed(a).ok()?)?;
+    usize::try_from(length)
+        .ok()
+        .filter(|n| (1..=frames).contains(n))
+}
+
+/// A processed child cannot be read from raw asset peaks. Shift its accepted
+/// samples under the fixed event, applying gain and fade at the destination.
+fn processed_slide(
+    source: &CachedWaveform,
+    period: Option<usize>,
+    event: AudioEvent,
+    ticks: i64,
+    count: usize,
+) -> Option<CachedWaveform> {
+    let first = i128::from(event.source_start) + i128::from(ticks);
+    let boundary = bin_boundaries(event.length(), count);
+    let position = |at| (first + i128::from(at)).clamp(0, source.source_frames() as i128) as usize;
+    let mut bins = Vec::with_capacity(count);
+    for i in 0..count {
+        let offset = boundary(i);
+        let mut peaks = if let Some(period) = period {
+            let start = (first + i128::from(offset)).rem_euclid(period as i128) as usize;
+            let length = usize::try_from(boundary(i + 1) - offset).ok()?.min(period);
+            if length <= period - start {
+                aggregate_peaks(source, start, start + length)?
+            } else {
+                aggregate_ranges(source, &[start..period, 0..length - (period - start)])?
+            }
+        } else {
+            let start = position(offset);
+            let end = position(boundary(i + 1));
+            if start < end {
+                aggregate_peaks(source, start, end)?
+            } else {
+                [hex_session::CachedPeak { min: 0., max: 0. }; 2]
+            }
+        };
+        let mut gain = event.gain.linear();
+        if let Some(fade) = event.fade {
+            let midpoint = offset + (boundary(i + 1) - offset) / 2;
+            let frame = event
+                .source_start
+                .checked_add(midpoint)?
+                .checked_sub(fade.source_start())?;
+            gain *= fade.shape().gain_at(frame);
+        }
+        for peak in &mut peaks {
+            peak.min *= gain;
+            peak.max *= gain;
+        }
+        bins.push(peaks);
+    }
+    CachedWaveform::from_peaks(usize::try_from(event.length()).ok()?, bins).ok()
+}
+
 /// Keep a bounded snapshot of the transformed reads for the drag and
 /// pending receipt. Untouched events still use the placement source map.
 pub(super) fn transformed(
@@ -44,6 +145,11 @@ pub(super) fn transformed(
         let targeted = |e: &&AudioEvent| transform.targets(**e);
         let limit = MAX_BINS / events.events.iter().filter(targeted).count().max(1);
         let mut budget = waveform_frame::RANGE_BUDGET;
+        let original = state
+            .project
+            .clip(clip)
+            .and_then(|clip| clip.editable_audio_events_view().ok());
+        let original_event = |id| original.as_ref()?.events.iter().find(|e| e.id == id);
         return events
             .events
             .iter()
@@ -51,15 +157,13 @@ pub(super) fn transformed(
             .filter_map(|&event| {
                 let frames = usize::try_from(event.length()).ok()?;
                 let count = frames.min(limit);
+                if count == 0 {
+                    return None;
+                }
                 let waveform = if matches!(transform, AudioEventTransform::Stretch { .. }) {
                     // Time stretching preserves the read window. Scale its accepted
                     // peak geometry until the worker publishes the processed samples.
-                    let source = state
-                        .project
-                        .clip(clip)?
-                        .editable_audio_events_view()
-                        .ok()?;
-                    let item = source.events.iter().find(|e| e.id == event.id)?;
+                    let item = original_event(event.id)?;
                     let held = Source::capture_bins(
                         clip,
                         root,
@@ -77,34 +181,26 @@ pub(super) fn transformed(
                     .ok()?
                 } else {
                     let child = &events.retained_source(event.source)?.clip;
-                    let asset = state.waveforms.get(&child.asset())?;
-                    let projection = waveform_frame::Projection::new(
-                        &state.project,
-                        child,
-                        asset,
-                        None,
-                        None,
-                        Some(event.gain),
-                    )?;
-                    let query = projection.query()?;
-                    let read = waveform_frame::Read::Arrangement(&query);
-                    let base = child.start().checked_add(event.source_start)?;
-                    let boundary = bin_boundaries(event.length(), count);
-                    let mut bins = Vec::with_capacity(count);
-                    for i in 0..count {
-                        let range =
-                            base.checked_add(boundary(i))?..base.checked_add(boundary(i + 1))?;
-                        bins.push(waveform_frame::coarse(
-                            &read,
-                            asset,
-                            projection.source_window_start(),
-                            None,
-                            range,
-                            32,
-                            &mut budget,
-                        )?);
-                    }
-                    CachedWaveform::from_peaks(frames, bins).ok()?
+                    frame_read(state, child, event, count, &mut budget).or_else(|| {
+                        let AudioEventTransform::Slide { ticks, .. } = transform else {
+                            return None;
+                        };
+                        let prepared = state.audio_clip_waveforms.get(&clip)?;
+                        // A slide can fork a shared source. Look up peaks by the
+                        // accepted event's ID before using the candidate's gate.
+                        let (source, period) = if let Some(sources) = &prepared.event_sources {
+                            let id = original_event(event.id)?.source;
+                            let source = sources.waveform(id)?;
+                            let period = original
+                                .as_ref()?
+                                .retained_source(id)
+                                .and_then(|root| source_period(root, source.source_frames()));
+                            (source, period)
+                        } else {
+                            (&prepared.event_source.as_ref()?.waveform, None)
+                        };
+                        processed_slide(source, period, event, *ticks, count)
+                    })?
                 };
                 Some(Preview {
                     waveform: Arc::new(waveform),

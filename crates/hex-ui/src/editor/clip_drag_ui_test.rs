@@ -2828,36 +2828,110 @@ fn command_option_slides_clip_content_through_release_and_undo(cx: &mut TestAppC
 
 #[gpui::test]
 fn content_slide_keeps_faded_waveform_through_repaint_and_release(cx: &mut TestAppContext) {
-    check_faded_slide(cx, false);
+    check_slide_waveform(cx, SlideSource::Faded);
 }
 
 #[gpui::test]
 fn content_slide_keeps_faded_loop_waveform(cx: &mut TestAppContext) {
-    check_faded_slide(cx, true);
+    check_slide_waveform(cx, SlideSource::FadedLoop);
 }
 
-fn check_faded_slide(cx: &mut TestAppContext, looping: bool) {
+#[gpui::test]
+fn content_slide_keeps_stretched_clip_waveform(cx: &mut TestAppContext) {
+    check_slide_waveform(cx, SlideSource::Stretched);
+}
+
+#[gpui::test]
+fn content_slide_keeps_stretched_clip_waveform_after_extending_left(cx: &mut TestAppContext) {
+    check_slide_waveform(cx, SlideSource::Extended);
+}
+
+#[gpui::test]
+fn content_slide_keeps_event_clip_waveform(cx: &mut TestAppContext) {
+    check_slide_waveform(cx, SlideSource::Event);
+}
+
+#[gpui::test]
+fn content_slide_keeps_pitched_clip_waveform(cx: &mut TestAppContext) {
+    check_slide_waveform(cx, SlideSource::Pitched);
+}
+
+enum SlideSource {
+    Faded,
+    FadedLoop,
+    Stretched,
+    Extended,
+    Event,
+    Pitched,
+}
+
+fn check_slide_waveform(cx: &mut TestAppContext, source: SlideSource) {
+    use hex_project::{ClipCommand, TrimEdge};
     use hex_session::service::Request;
     let (_files, handle, editor) = upper_rail_owned_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(gpui::size(px(1280.0), px(800.0)));
     visual.run_until_parked();
-    let fade = hex_project::ClipFade::new(96_000, 0, 12000, 22000).unwrap();
-    let id = editor.update(&mut visual, |v, _| {
-        let clip = v.state.as_ref().unwrap().project.tracks()[0].clips()[0].id();
-        assert!(v.enqueue(Request::Edit(
-            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade }.into()
-        )));
-        clip
+    let (track, id) = editor.read_with(&visual, |v, _| {
+        let track = &v.state.as_ref().unwrap().project.tracks()[0];
+        (track.id(), track.clips()[0].id())
     });
-    pump_move(&editor, &mut visual);
-    if looping {
+    let mut apply = |command: ClipCommand| {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(
-                hex_project::ClipCommand::SetClipLooping { clip: id, looping }.into()
-            )));
+            assert!(v.enqueue(Request::Edit(command.into())))
         });
         pump_move(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
+    };
+    let fade = hex_project::ClipFade::new(96_000, 0, 12000, 22000).unwrap();
+    match source {
+        SlideSource::Faded | SlideSource::FadedLoop => {
+            apply(ClipCommand::SetClipFadeEnvelope { clip: id, fade });
+            if matches!(source, SlideSource::FadedLoop) {
+                apply(ClipCommand::SetClipLooping {
+                    clip: id,
+                    looping: true,
+                });
+            }
+        }
+        SlideSource::Event => apply(ClipCommand::EditAudioEvents {
+            clip: id,
+            operation: hex_project::AudioEventEdit::Transform(
+                hex_project::AudioEventTransform::Stretch {
+                    event: 1,
+                    start: 0,
+                    end: 80_000,
+                },
+            ),
+        }),
+        SlideSource::Pitched => apply(ClipCommand::SetAudioClipPitch {
+            clip: id,
+            cents: 137,
+        }),
+        SlideSource::Stretched | SlideSource::Extended => {
+            apply(ClipCommand::MoveClip {
+                clip: id,
+                track,
+                start: 48_000,
+            });
+            apply(ClipCommand::StretchAudioClipEdge {
+                clip: id,
+                edge: TrimEdge::Right,
+                frame: 160_000,
+            });
+            if matches!(source, SlideSource::Extended) {
+                apply(ClipCommand::TrimClipEdge {
+                    clip: id,
+                    edge: TrimEdge::Left,
+                    frame: 36_000,
+                });
+            }
+            editor.update(&mut visual, |v, cx| {
+                v.viewport = Some(super::viewport::Viewport::fit(180_000));
+                cx.notify();
+            });
+            visual.run_until_parked();
+        }
     }
     let mods = Modifiers {
         platform: true,
@@ -2898,6 +2972,19 @@ fn check_faded_slide(cx: &mut TestAppContext, looping: bool) {
                             && paint.ordinates[0].1 - paint.ordinates[0].0 > 1.),
                     "missing waveform on slide {dx}, released={release}"
                 );
+                if !matches!(source, SlideSource::Faded | SlideSource::FadedLoop) {
+                    assert_eq!(
+                        shown.duration(),
+                        v.state
+                            .as_ref()
+                            .unwrap()
+                            .project
+                            .clip(id)
+                            .unwrap()
+                            .duration()
+                    );
+                    return;
+                }
                 let tempo = v.state.as_ref().unwrap().project.tempo_map();
                 assert_eq!(
                     shown
