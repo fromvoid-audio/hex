@@ -66,10 +66,19 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
             let start = visual.debug_bounds(selector).unwrap().center();
             let outside_y = visual.debug_bounds("browser-toolbar").unwrap().top() - px(8.0);
             visual.simulate_mouse_move(start, None, Modifiers::default());
+            let hover = if selector == "browser-resize-handle" {
+                assert_eq!(
+                    visual.rendered_cursor_style(),
+                    Some(gpui::CursorStyle::ResizeColumn)
+                );
+                idle_paint(visual, selector)
+            } else {
+                palette(visual, crate::theme::PaletteRole::Secondary)
+            };
             assert_eq!(
                 visual.rendered_background(paint_selector(selector)),
-                Some(palette(visual, crate::theme::PaletteRole::Secondary)),
-                "idle hover must be cyan"
+                Some(hover),
+                "{selector} hover"
             );
             visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
             for delta in [40.0, -300.0, 100.0] {
@@ -109,7 +118,7 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
             assert_eq!(
                 visual.rendered_background(paint_selector(selector)),
                 Some(if release_inside {
-                    palette(visual, crate::theme::PaletteRole::Secondary)
+                    hover
                 } else {
                     idle_paint(visual, selector)
                 }),

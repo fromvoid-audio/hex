@@ -125,10 +125,8 @@ impl EditorView {
             .flex_shrink_0()
             .cursor_col_resize()
             .relative()
-            .group("browser-resize-handle")
             .child(layout::crevice_resize_divider_line(
                 active_theme,
-                "browser-resize-handle",
                 "browser-resize-line",
                 self.browser.resizing,
             ))
