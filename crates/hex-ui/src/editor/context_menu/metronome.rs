@@ -63,6 +63,11 @@ impl EditorView {
             (MetronomeSound::Click, "click"),
             (MetronomeSound::KickHat, "kick + hat"),
             (MetronomeSound::Custom, "custom · set from a scene"),
+            (MetronomeSound::LowHigh, "low + high"),
+            (
+                MetronomeSound::Pattern(self.interaction.metronome_pattern.saved),
+                "pattern…",
+            ),
         ];
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);

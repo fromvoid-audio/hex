@@ -63,6 +63,10 @@ impl EditorView {
                 self.set_scene_metronome(generation, revision, source);
                 cx.notify();
             }
+            EditorContextAction::Metronome {
+                sound: hex_engine::playback::MetronomeSound::Pattern(pattern),
+                ..
+            } => self.open_metronome_pattern(pattern, window, cx),
             EditorContextAction::Metronome { sound, .. } => {
                 self.choose_metronome_sound(sound);
             }

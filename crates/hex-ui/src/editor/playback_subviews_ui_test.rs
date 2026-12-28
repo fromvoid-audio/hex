@@ -3123,6 +3123,103 @@ fn automation_drag_reuses_other_tracks_during_playback_updates(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn metronome_pattern_modal_edits_both_rows_without_changing_transport(cx: &mut TestAppContext) {
+    use hex_engine::playback::{MetronomePattern, MetronomeSound};
+
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (handle, editor) = open_hosted_editor_window(cx, Project::new(48_000).unwrap());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(880.), px(540.)));
+    visual.run_until_parked();
+    let _audio = attach_metronome_output(&editor, &mut visual);
+    let button = visual.debug_bounds("toggle metronome").unwrap().center();
+    let open = |visual: &mut VisualTestContext, keys: &str| {
+        visual.simulate_mouse_down(button, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(button, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes(keys);
+        visual.run_until_parked();
+    };
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        let target = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_click(target.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    let settings = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            v.audio_status().unwrap().metronome_settings()
+        })
+    };
+    let original = settings(&visual);
+    open(&mut visual, "up enter");
+    let panel = visual
+        .debug_bounds("metronome-pattern")
+        .expect("pattern editor");
+    assert!(visual.update(|w, _| w.modal_panel_raised()));
+    assert!(editor.read_with(&visual, |v, _| v.has_strict_blocking_modal()));
+    visual.deactivate_window();
+    assert!(!visual.update(|w, _| w.modal_panel_raised()));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    assert!(visual.update(|w, _| w.modal_panel_raised()));
+    visual.simulate_click(button, Modifiers::default());
+    visual.run_until_parked();
+    assert!(panel.contains(&visual.debug_bounds("metro-high-16").unwrap().center()));
+    click(&mut visual, "metro-more-steps");
+    assert!(visual.debug_bounds("metro-high-17").is_none());
+    click(&mut visual, "metro-low-1");
+    click(&mut visual, "metro-high-2");
+    click(&mut visual, "metro-low-2");
+    click(&mut visual, "metro-more-bars");
+    click(&mut visual, "metro-less-steps");
+    assert!(visual.debug_bounds("metro-high-16").is_none());
+    assert_eq!(settings(&visual), original);
+    click(&mut visual, "metro-apply");
+    assert!(visual.debug_bounds("metronome-pattern").is_none());
+    assert!(!visual.update(|w, _| w.modal_panel_raised()));
+    let applied = settings(&visual);
+    assert_eq!(
+        applied.sound,
+        MetronomeSound::Pattern(MetronomePattern::new(2, 15, 0x1112, 0x4446))
+    );
+    assert_eq!(applied.volume_percent(), original.volume_percent());
+    open(&mut visual, "enter");
+    click(&mut visual, "metro-low-2");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("metronome-pattern").is_none());
+    assert_eq!(settings(&visual), applied);
+    open(&mut visual, "enter");
+    click(&mut visual, "metro-clear");
+    click(&mut visual, "metro-cancel");
+    assert_eq!(settings(&visual), applied);
+    open(&mut visual, "up enter");
+    assert_eq!(settings(&visual).sound, MetronomeSound::LowHigh);
+    open(&mut visual, "down enter");
+    assert!(visual.debug_bounds("metro-high-16").is_none());
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert_eq!(settings(&visual), applied);
+    open(&mut visual, "enter");
+    click(&mut visual, "metro-clear");
+    click(&mut visual, "metro-less-bars");
+    click(&mut visual, "metro-more-steps");
+    click(&mut visual, "metro-high-16");
+    click(&mut visual, "metro-apply");
+    assert_eq!(
+        settings(&visual).sound,
+        MetronomeSound::Pattern(MetronomePattern::new(1, 16, 0, 0x8000))
+    );
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.metronome_enabled() && !v.metronome_pending());
+        assert!(!v.state().unwrap().unsaved);
+    });
+}
+
+#[gpui::test]
 fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut TestAppContext) {
     let _serial = hex_audio::worker_fixture::serial_output();
     let (handle, editor) = open_hosted_editor_window(cx, Project::new(48_000).unwrap());

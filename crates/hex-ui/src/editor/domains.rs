@@ -646,6 +646,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) focal_delete: focal_points::FocalDeleteState,
     pub(in crate::editor) context_menu:
         Option<crate::context_menu::PopupMenu<context_menu::EditorContextAction>>,
+    pub(in crate::editor) metronome_pattern: context_menu::PatternEditor,
     pub(in crate::editor) _scrub_focus_lifecycle: Subscription,
 }
 
@@ -715,6 +716,7 @@ impl ArrangementInteractionState {
             clip_name_edit: None,
             focal_delete: focal_points::FocalDeleteState::default(),
             context_menu: None,
+            metronome_pattern: context_menu::PatternEditor::default(),
             _scrub_focus_lifecycle: scrub_focus_lifecycle,
         }
     }

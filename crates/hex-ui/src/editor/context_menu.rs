@@ -10,6 +10,8 @@ pub(super) use scene_lead_in::SceneLeadInMenuAction;
 pub(super) use scene_recall::SceneRecallMenuAction;
 mod dispatch;
 mod metronome;
+mod metronome_pattern;
+pub(super) use metronome_pattern::PatternEditor;
 mod scene_metronome;
 pub(super) use scene_metronome::SceneMetronome;
 mod move_to_group;
