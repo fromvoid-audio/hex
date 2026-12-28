@@ -308,28 +308,16 @@ pub(super) fn pad_preview(
     boundary::preview_for(view, Destination::Pad(pad))
 }
 
-struct LiveLayout {
-    view_range: ViewRange,
-    span: Option<hex_widgets::RegionSpan>,
-    slices: bool,
-    reverse: bool,
-}
-
 /// The modulated region and loop edges, and the modulated envelope.
 fn live_layers(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     subject: live_shape::Subject<'_>,
     source: SourceTarget,
-    layout: LiveLayout,
+    layout: envelope::Layout,
 ) -> [Option<Div>; 2] {
     use hex_engine::SamplerParameter::{EndFrame, LoopEndFrame, LoopStartFrame, StartFrame};
-    let LiveLayout {
-        view_range,
-        span,
-        slices,
-        reverse,
-    } = layout;
+    let view_range = layout.view_range;
     let value = |state: &_, p| hex_engine::sampler_parameter_value_on_control(p, state).ok();
     let frames = source.frames.max(1) as f64;
     let edges = live_shape::placed(
@@ -362,12 +350,16 @@ fn live_layers(
         .get(&subject.device())
         .copied()
         .unwrap_or_default();
-    let contour = span.and_then(|span| {
-        live_shape::placed(view, cx, subject, envelope::area(slices), move |state| {
-            let graph = envelope::Graph::read(tab, state, |p| value(state, p))?;
-            Some(live_shape::Shape::curve(graph.points(span, reverse)))
-        })
-    });
+    let contour = live_shape::placed(
+        view,
+        cx,
+        subject,
+        envelope::area(layout.slice.is_some()),
+        move |state| {
+            let graph = envelope::Graph::read(tab, state, source, layout, |p| value(state, p))?;
+            Some(live_shape::Shape::curve(graph.points()))
+        },
+    );
     [edges, contour]
 }
 
@@ -394,7 +386,7 @@ fn render_source(
         .flex_col()
         .overflow_hidden()
         .debug_selector(|| "sampler-source-overview".into());
-    let (start, end, loop_params, envelope_values, rate_u32, table, asset_id) = {
+    let (start, end, loop_params, tempo, rate_u32, table, asset_id) = {
         let Some(state) = view.state.as_ref() else {
             return shell.child(theme::text("source overview unavailable"));
         };
@@ -432,24 +424,14 @@ fn render_source(
             parameter(hex_engine::SamplerParameter::LoopEndFrame),
             parameter(hex_engine::SamplerParameter::LoopCrossfadeMs).unwrap_or_default(),
         );
-        let envelope_values = target.and_then(|source| {
-            let id = match source.destination {
-                Destination::Direct(_, id) => id,
-                Destination::Pad(pad) => pad.device,
-            };
-            let tab = view
-                .device_panel
-                .sampler_tabs
-                .get(&id)
-                .copied()
-                .unwrap_or_default();
-            envelope::Graph::read(tab, device, parameter)
-        });
         (
             start,
             end,
             loop_params,
-            envelope_values,
+            state
+                .project
+                .tempo_map()
+                .tempo_at(hex_project::BeatTime::ZERO),
             overview.sample_rate(),
             state.source_overviews.clone(),
             asset.id(),
@@ -493,34 +475,61 @@ fn render_source(
     let active_theme = theme::ActiveTheme::get(cx);
     let pointer_entity = cx.entity();
     let visible_region = view_range.map_span(region_span);
-    let overlay = target.zip(visible_region).and_then(|(source, vis_span)| {
-        envelope::overlay(
+    let selected_slice = view
+        .device_panel
+        .sampler_cursor
+        .selected_slice
+        .filter(|(t, _)| Some(*t) == target)
+        .map(|(_, idx)| idx);
+    // A slice key plays just that slice. Preview the base key until a slice is selected.
+    let slice = slices.as_ref().and_then(|(_, starts)| {
+        let index = selected_slice.filter(|&i| i < starts.len()).unwrap_or(0);
+        let start = *starts.get(index)? as f64;
+        let end = starts.get(index + 1).map_or(vis_end, |&frame| frame as f64);
+        hex_widgets::RegionSpan::from_frames(start, end, frames)
+    });
+    let layout = envelope::Layout {
+        view_range,
+        slice,
+        reverse,
+        bpm: f64::from(tempo.micro_bpm()) / 1_000_000.,
+    };
+    let overlay = target.and_then(|source| {
+        let id = match source.destination {
+            Destination::Direct(_, id) => id,
+            Destination::Pad(pad) => pad.device,
+        };
+        let tab = view
+            .device_panel
+            .sampler_tabs
+            .get(&id)
+            .copied()
+            .unwrap_or_default();
+        let graph = envelope::Graph::read(tab, device, source, layout, |p| read(view, p, cx))?;
+        // Hold the original handle spacing throughout a preview and its pending receipt.
+        let reference = if view.device_panel.sampler_cursor.boundary.is_some()
+            || view.device_control_pending()
+        {
+            envelope::Graph::read(tab, device, source, layout, |p| {
+                hex_engine::sampler_parameter_value_on_control(p, device).ok()
+            })
+            .unwrap_or(graph)
+        } else {
+            graph
+        };
+        Some(envelope::overlay(
             view,
             source,
-            envelope_values?,
-            vis_span,
-            envelope::Layout {
-                reverse,
-                slices: slices.is_some(),
-            },
+            graph,
+            reference,
+            slices.is_some(),
             Rc::clone(&hit_bounds),
             cx,
-        )
+        ))
     });
-    let live = modulation.zip(target).map(|(subject, source)| {
-        live_layers(
-            view,
-            cx,
-            subject,
-            source,
-            LiveLayout {
-                view_range,
-                span: visible_region,
-                slices: slices.is_some(),
-                reverse,
-            },
-        )
-    });
+    let live = modulation
+        .zip(target)
+        .map(|(subject, source)| live_layers(view, cx, subject, source, layout));
     let has_loop_lane = matches!(loop_params, (Some(_), Some(_), Some(_), _));
     let edge_handle_bottom = if has_loop_lane {
         RULER_HEIGHT + LOOP_LANE
@@ -905,12 +914,6 @@ fn render_source(
         waveform
     };
     let waveform = if let Some((base_note, ref starts)) = slices {
-        let selected_slice = view
-            .device_panel
-            .sampler_cursor
-            .selected_slice
-            .filter(|(t, _)| Some(*t) == target)
-            .map(|(_, idx)| idx);
         let region_end_usize = vis_end.round().max(0.0) as usize;
         let mut wf = waveform;
         for (i, &slice_start) in starts.iter().enumerate() {
