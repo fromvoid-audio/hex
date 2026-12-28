@@ -164,6 +164,71 @@ fn assert_out_c_border(visual: &mut VisualTestContext, resizing: bool) {
 }
 
 #[gpui::test]
+fn paste_at_right_edge_stays_in_the_clicked_chain_section(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, track, group, return_id, source) = all_owners_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(1050.0)));
+    visual.run_until_parked();
+    click_selector(
+        &mut visual,
+        &format!("device-drag-title-{}", source.value()),
+    );
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+    for (owner, section) in [
+        (DevicePanelOwner::Track(group), DeviceChainSection::Main),
+        (
+            DevicePanelOwner::Return(return_id),
+            DeviceChainSection::Main,
+        ),
+        (DevicePanelOwner::Main, DeviceChainSection::Main),
+        (DevicePanelOwner::Track(track), DeviceChainSection::Out),
+        (DevicePanelOwner::Main, DeviceChainSection::Out),
+    ] {
+        focus_owner(&editor, &mut visual, owner);
+        let rail = if section == DeviceChainSection::Out {
+            if visual.debug_bounds("device-out-section").is_none() {
+                click_selector(&mut visual, "device-out-toggle");
+            }
+            "device-out-scroll"
+        } else {
+            "device-chain-scroll"
+        };
+        // Start on the timeline so an unhandled click would route Cmd-V there.
+        visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
+        let bounds = visual.debug_bounds(rail).expect("visible device rail");
+        visual.simulate_click(
+            point(bounds.right() - px(0.1), bounds.center().y),
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.device_panel.insertion_is_in_section(section, None),
+                "{owner:?} {section:?}"
+            );
+        });
+        visual.simulate_keystrokes("cmd-v");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.error.is_none(),
+                "{owner:?} {section:?} {:?}",
+                view.error
+            );
+            let project = &view.state.as_ref().unwrap().project;
+            let ids = section_chain_ids(project, owner, section);
+            assert_eq!(ids.len(), 1, "{owner:?} {section:?}");
+            assert_eq!(
+                project.device(ids[0]).unwrap().state(),
+                project.device(source).unwrap().state()
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn out_section_global_toggle_persists_across_all_owners_and_resizes_via_divider(
     cx: &mut TestAppContext,
 ) {

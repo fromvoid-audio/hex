@@ -97,7 +97,6 @@ fn out_scroll_shell(view: &mut EditorView, cx: &mut Context<EditorView>) -> Stat
         .min_h_0()
         .flex()
         .py(px(DEVICE_CHAIN_PADDING))
-        .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden()
 }

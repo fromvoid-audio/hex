@@ -333,7 +333,10 @@ pub(in crate::editor) fn render_device_end_target(
         .debug_selector(move || selector.clone())
         .relative()
         .flex_1()
-        .min_w(px(40.0))
+        // The trailing inset belongs to the insertion target so an edge click
+        // gives Paste the same destination as a click in the rest of the gap.
+        .min_w(px(40.0 + DEVICE_CHAIN_PADDING))
+        .pr(px(DEVICE_CHAIN_PADDING))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_shrink_0()
         .on_mouse_down(
