@@ -2,6 +2,42 @@
 use super::*;
 
 impl EditorView {
+    /// An idle input stays attached across edits. Only active notes or a
+    /// snapshot being written need another tick before refreshing the graph.
+    pub(in crate::editor) fn live_notes_block_audio_refresh(&self) -> bool {
+        use hex_live_input::NoteSnapshot;
+        use hex_midi::HeldNotesRead;
+        use std::sync::atomic::Ordering::Acquire;
+
+        let keyboard = &self.recording.computer_keyboard;
+        let Some(input) = &keyboard.input else {
+            return false;
+        };
+        let keyboard_busy = match input.note_snapshot() {
+            NoteSnapshot::Inactive => return false,
+            NoteSnapshot::Deferred(_) => return true,
+            NoteSnapshot::Active(_, keys, None) => keys.iter().any(|key| *key != 0),
+            // A preview on a refused input cannot finish until that input is installed.
+            NoteSnapshot::Active(_, _, Some(_)) => keyboard
+                .published_audio_revision
+                .zip(self.audio_status())
+                .is_some_and(|(revision, status)| {
+                    status.applied_revision.load(Acquire) >= revision
+                }),
+        };
+        if keyboard_busy {
+            return true;
+        }
+        let Some(held) = &self.recording.controller_input.held_notes else {
+            return false;
+        };
+        match held.read() {
+            HeldNotesRead::Snapshot(notes) => notes.after(0).next().is_some(),
+            HeldNotesRead::Busy => true,
+            HeldNotesRead::Cancelled | HeldNotesRead::Fault(_) => false,
+        }
+    }
+
     /// Planned root replacement ends its connection before cancelling the root.
     /// Preserve the configured port so fault detection cannot mistake this for
     /// disappearance and silently turn hardware input off.
