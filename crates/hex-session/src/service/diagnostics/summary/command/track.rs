@@ -61,6 +61,15 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::RemoveMarkType(mark_type) => {
             describe!("remove_mark_type"; ["mark_type" => mark_type.value()]; omitted="")
         }
+        TrackCommand::InsertDrumPad {
+            rack,
+            receive_note,
+            play_note,
+            state,
+            ..
+        } => {
+            describe!("insert_drum_pad"; ["rack" => rack.value(), "receive_note" => receive_note, "play_note" => play_note, "state_type" => state.type_id().as_str()]; omitted="name,state")
+        }
         TrackCommand::InsertTrackWithDevice {
             name,
             before_track,

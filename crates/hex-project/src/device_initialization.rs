@@ -229,6 +229,7 @@ fn replacement(command: &Command) -> Option<DeviceId> {
 fn apply_root(project: &mut Project, command: Command) -> Result<(Created, DeviceId), Invalid> {
     let replacement = replacement(&command);
     let slot = match command.as_track() {
+        Some(TrackCommand::InsertDrumPad { .. }) => Some(TrackDeviceSlot::Instrument),
         Some(
             TrackCommand::InsertTrackWithDevice { slot, .. }
             | TrackCommand::InsertDefaultTrackWithDevice { slot, .. }
@@ -275,6 +276,7 @@ fn state_mut(command: &mut Command) -> Result<&mut NativeDeviceState, Invalid> {
         },
         Command::Track(cmd) => match cmd.as_mut() {
             TrackCommand::InsertTrackWithDevice { state, .. }
+            | TrackCommand::InsertDrumPad { state, .. }
             | TrackCommand::InsertDefaultTrackWithDevice { state, .. }
             | TrackCommand::InsertDefaultTrackWithDeviceAndGain { state, .. } => Ok(state),
             _ => Err(Invalid(

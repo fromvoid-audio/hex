@@ -100,6 +100,7 @@ pub(super) fn initialize_from(
         },
         Command::Track(track) => match track.as_mut() {
             TrackCommand::InsertTrackWithDevice { state, .. }
+            | TrackCommand::InsertDrumPad { state, .. }
             | TrackCommand::InsertDefaultTrackWithDevice { state, .. }
             | TrackCommand::InsertDefaultTrackWithDeviceAndGain { state, .. } => state,
             _ => return Err("device default requires a fresh catalog construction".into()),

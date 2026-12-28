@@ -150,7 +150,7 @@ impl Project {
         without_clips: bool,
         include_borrowed_instrument_on: Option<TrackId>,
     ) -> Result<TrackClipboard, Invalid> {
-        let expanded = self.expand_track_selection(selection)?;
+        let expanded = self.expand_with_drum_pads(selection)?;
         let ids = expanded.ids();
         let mut tracks = Vec::new();
         tracks

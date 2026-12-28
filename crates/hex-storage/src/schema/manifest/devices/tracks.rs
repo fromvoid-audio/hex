@@ -6,10 +6,11 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum TrackKindDto {
     Ordinary,
     Group,
+    DrumPad { receive_note: u8, play_note: u8 },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -201,6 +202,13 @@ impl<'a> TrackSer<'a> {
             kind: match track.kind() {
                 TrackKind::Ordinary => TrackKindDto::Ordinary,
                 TrackKind::Group => TrackKindDto::Group,
+                TrackKind::DrumPad {
+                    receive_note,
+                    play_note,
+                } => TrackKindDto::DrumPad {
+                    receive_note,
+                    play_note,
+                },
             },
             parent_group: track.parent_group().map(TrackId::value),
             color: track.color().key(),
@@ -369,6 +377,13 @@ impl TrackDe<'_> {
             kind: match self.kind {
                 TrackKindDto::Ordinary => TrackKind::Ordinary,
                 TrackKindDto::Group => TrackKind::Group,
+                TrackKindDto::DrumPad {
+                    receive_note,
+                    play_note,
+                } => TrackKind::DrumPad {
+                    receive_note,
+                    play_note,
+                },
             },
             parent_group: self.parent_group,
             color: ElementColor::from_key(self.color.as_ref()).map_err(invalid)?,
