@@ -854,6 +854,7 @@ fn isolate_item(
     snapshot.retain_clip_aliases_after_projection();
     snapshot.retain_automatic_track_names_after_projection();
     snapshot.retain_device_chain_out_sections_after_projection();
+    snapshot.retain_modulation_after_projection();
     // Snapshots exclude runtime availability; offline clips stay silent here too.
     let isolated = Project::from_snapshot(snapshot).map_err(|e| e.to_string())?;
     let offline: Vec<_> = project

@@ -423,6 +423,68 @@ impl DeviceModulation {
     }
 }
 
+impl crate::Snapshot {
+    /// Only for a render extracted from an already validated project. Omitted
+    /// tracks, returns and devices no longer receive modulation. Kept routes
+    /// pass through normal snapshot validation with their original identities.
+    pub fn retain_modulation_after_projection(&mut self) {
+        use MixerModulationTarget as Mixer;
+        use std::collections::BTreeSet;
+        if !self
+            .modulation_devices()
+            .any(|d| !d.modulation.routes.is_empty())
+        {
+            return;
+        }
+        let tracks: BTreeSet<_> = self.tracks.iter().map(|t| t.id).collect();
+        let returns: BTreeSet<_> = self.return_tracks.iter().map(|t| t.id).collect();
+        let devices: BTreeSet<_> = self.modulation_devices().map(|d| d.id).collect();
+        for owner in self.modulation_devices() {
+            owner
+                .modulation
+                .routes
+                .retain(|route| match route.destination {
+                    ModulationDestination::PeerDevice { device, .. } => {
+                        devices.contains(&device.value())
+                    }
+                    ModulationDestination::Mixer(target) => match target {
+                        Mixer::TrackGain(track) | Mixer::TrackPan(track) => {
+                            tracks.contains(&track.value())
+                        }
+                        Mixer::TrackSend {
+                            track,
+                            return_track,
+                        } => {
+                            tracks.contains(&track.value())
+                                && returns.contains(&return_track.value())
+                        }
+                        Mixer::ReturnGain(ret) | Mixer::ReturnPan(ret) => {
+                            returns.contains(&ret.value())
+                        }
+                        Mixer::MainGain => true,
+                    },
+                    ModulationDestination::Device { .. }
+                    | ModulationDestination::Modulator { .. } => true,
+                });
+        }
+    }
+
+    fn modulation_devices(&mut self) -> impl Iterator<Item = &mut crate::DeviceSnapshot> {
+        // Instrument bindings refer to the bank on their native source.
+        self.tracks
+            .iter_mut()
+            .flat_map(|t| &mut t.devices)
+            .chain(
+                self.track_midi_processors
+                    .iter_mut()
+                    .map(|entry| &mut entry.device),
+            )
+            .chain(self.native_sources.iter_mut().flat_map(|s| &mut s.devices))
+            .chain(self.return_tracks.iter_mut().flat_map(|r| &mut r.devices))
+            .chain(&mut self.main_devices)
+    }
+}
+
 impl Project {
     pub(crate) fn replace_device_modulation(
         &mut self,
