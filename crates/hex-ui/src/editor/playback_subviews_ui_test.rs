@@ -3129,6 +3129,7 @@ fn metronome_pattern_modal_edits_both_rows_without_changing_transport(cx: &mut T
     let _serial = hex_audio::worker_fixture::serial_output();
     let (handle, editor) = open_hosted_editor_window(cx, Project::new(48_000).unwrap());
     let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
     visual.simulate_resize(size(px(880.), px(540.)));
     visual.run_until_parked();
     let _audio = attach_metronome_output(&editor, &mut visual);
@@ -3159,6 +3160,11 @@ fn metronome_pattern_modal_edits_both_rows_without_changing_transport(cx: &mut T
         .expect("pattern editor");
     assert!(visual.update(|w, _| w.modal_panel_raised()));
     assert!(editor.read_with(&visual, |v, _| v.has_strict_blocking_modal()));
+    visual.deactivate_window();
+    assert!(!visual.update(|w, _| w.modal_panel_raised()));
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    assert!(visual.update(|w, _| w.modal_panel_raised()));
     visual.simulate_click(button, Modifiers::default());
     visual.run_until_parked();
     assert!(panel.contains(&visual.debug_bounds("metro-high-16").unwrap().center()));
