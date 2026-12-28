@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Audio, Frame, LaunchQuantization, PreparedRevision, SessionPlaybackCommand};
+use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::Arc};
 

@@ -119,25 +119,22 @@ impl SessionPlayback {
     }
 
     /// A direct track's post-fader output feeds Main and ordinary sends.
-    /// One native zero-latency Delay can keep processing through that fade
-    /// and retire with the donor without attaching a separate tail owner.
+    /// The fader follows the whole chain, so native zero-latency effects
+    /// can run through the fade and retire with the outgoing track.
     pub(super) fn direct_track_removal_from(&self, previous: &Self) -> Option<usize> {
         let index = self.removed_track_index(previous)?;
         let old = previous.revision.arrangement().tracks();
         let track = old.get(index)?;
+        if track.has_gain_automation()
+            || !track.device_chain.iter().all(|effect| {
+                effect.foreign_processor().is_none()
+                    && effect.algorithmic_latency_frames() == Some(0)
+            })
+        {
+            return None;
+        }
         if track.foreign_instrument.is_some() {
             let id = previous.direct_hosted_removal(index)?;
-            // The track fader follows the whole chain. Native effects without
-            // latency can retire with it. Other chains still need the confirmed
-            // cut, which retires the old graph without transferring their state.
-            if track.has_gain_automation()
-                || !track.device_chain.iter().all(|effect| {
-                    effect.foreign_processor().is_none()
-                        && effect.algorithmic_latency_frames() == Some(0)
-                })
-            {
-                return None;
-            }
             return self
                 .direct_track_removal_keeps_timing(previous, id)
                 .then_some(index);
@@ -153,29 +150,14 @@ impl SessionPlayback {
                 .is_some_and(|clip| clip.track == id),
             RouteOwner::Session { .. } | RouteOwner::Silence => false,
         };
-        let can_retire_chain = match track.device_chain.as_ref() {
-            [] => true,
-            [device] => {
-                matches!(route.owner, RouteOwner::Arrangement)
-                    && route.pending.is_none()
-                    && route.audio_release.is_none()
-                    && self.compensation.is_none()
-                    && previous.compensation.is_none()
-                    && !self.revision.contains_streamed_sources()
-                    && !previous.revision.contains_streamed_sources()
-                    && device.device_type == hex_devices::delay::DEFINITION.type_id()
-                    && device.foreign_processor().is_none()
-                    && device.algorithmic_latency_frames() == Some(0)
-            }
-            _ => false,
-        };
+        let can_retire_chain = track.device_chain.is_empty()
+            || (route.pending.is_none() && route.audio_release.is_none());
         (route.id == id
             && direct_audio
             && can_retire_chain
             && track.instrument_id.is_none()
             && track.source_id.is_none()
             && track.midi_source_index.is_none()
-            && !track.has_gain_automation()
             && previous.revision.gain_recording_track() != Some(id)
             && self.direct_track_removal_keeps_timing(previous, id))
         .then_some(index)

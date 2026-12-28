@@ -113,7 +113,7 @@ impl SessionPlayback {
         let reenabled_release_receivers = &timing.reenabled_release_receivers;
         let track_map = &routes.track_map;
         let powered_off_receivers = &routes.powered_off_receivers;
-        let faded_instrument_track = routes.faded_instrument_track;
+        let faded_chain_track = routes.faded_chain_track;
         let active_tail_groups = &mut out.active_tail_groups;
         let receiver_power_off_slots = &mut out.receiver_power_off_slots;
         out.tail_cuts = TailCuts::default();
@@ -437,7 +437,7 @@ impl SessionPlayback {
                 .routes
                 .get(old_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
-            if faded_instrument_track == Some(old_route.id) {
+            if faded_chain_track == Some(old_route.id) {
                 continue;
             }
             if old_track_tail_slots

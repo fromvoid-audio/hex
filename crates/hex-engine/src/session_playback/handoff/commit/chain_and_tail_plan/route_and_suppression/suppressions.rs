@@ -50,10 +50,10 @@ impl SessionPlayback {
                     && new.instrument_bypassed
             });
         }
-        let faded_instrument_track = self
+        let faded_chain_track = self
             .device_transitions
             .native_removal
-            .and_then(|pending| pending.faded_instrument_track(previous));
+            .and_then(|pending| pending.faded_chain_track(previous));
         let candidate_loop_end = self
             .active_loop_region_at(arrangement_cut)
             .map(hex_project::LoopRegion::end);
@@ -67,7 +67,7 @@ impl SessionPlayback {
                 candidate_loop_end,
                 arrangement_instrument_changed,
                 track_map,
-                faded_instrument_track,
+                faded_chain_track,
                 old_floor,
                 carried_suppression_count,
                 powered_off_receivers,
@@ -276,8 +276,7 @@ impl SessionPlayback {
         for entry in &previous.route_state.releases {
             // Only the already-faded current route is cut. Detached suffixes
             // and every unrelated release retain their ordinary lifecycle.
-            if (faded_instrument_track == Some(entry.track_id)
-                && entry.location.tail_group().is_none())
+            if (faded_chain_track == Some(entry.track_id) && entry.location.tail_group().is_none())
                 || entry.end_frame() <= previous.clocks.performance_frame
             {
                 continue;
@@ -415,7 +414,7 @@ impl SessionPlayback {
         });
         out.source_changed = source_changed;
         out.next_order = next_order;
-        out.faded_instrument_track = faded_instrument_track;
+        out.faded_chain_track = faded_chain_track;
         Ok(())
     }
 }

@@ -21,7 +21,7 @@ pub(in super::super) struct RouteAndSuppressionPlan {
     pub(in super::super) track_map: [usize; MAX_TRACKS],
     pub(in super::super) arrangement_instrument_changed: [bool; MAX_TRACKS],
     pub(in super::super) powered_off_receivers: [bool; MAX_TRACKS],
-    pub(in super::super) faded_instrument_track: Option<TrackId>,
+    pub(in super::super) faded_chain_track: Option<TrackId>,
 }
 
 impl RouteAndSuppressionPlan {
@@ -51,7 +51,7 @@ impl RouteAndSuppressionPlan {
             track_map: [usize::MAX; MAX_TRACKS],
             arrangement_instrument_changed: [false; MAX_TRACKS],
             powered_off_receivers: [false; MAX_TRACKS],
-            faded_instrument_track: None,
+            faded_chain_track: None,
         }
     }
 }

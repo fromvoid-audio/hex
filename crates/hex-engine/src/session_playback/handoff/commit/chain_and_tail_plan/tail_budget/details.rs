@@ -47,7 +47,7 @@ impl SessionPlayback {
         let track_map = &routes.track_map;
         let arrangement_instrument_changed = &routes.arrangement_instrument_changed;
         let powered_off_receivers = &routes.powered_off_receivers;
-        let faded_instrument_track = routes.faded_instrument_track;
+        let faded_chain_track = routes.faded_chain_track;
         let active_tail_groups = &mut out.active_tail_groups;
         let receiver_power_off_slots = &mut out.receiver_power_off_slots;
         let old_track_tail_slots = &mut out.old_track_tail_slots;
@@ -80,7 +80,7 @@ impl SessionPlayback {
                 .routes
                 .get(old_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
-            if faded_instrument_track == Some(old_route.id) {
+            if faded_chain_track == Some(old_route.id) {
                 // The faded direct route ends at this cut. Its mutable owner
                 // belongs to the returned predecessor, outside the tail bank.
                 continue;

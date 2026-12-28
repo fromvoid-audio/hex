@@ -137,10 +137,10 @@ impl SessionPlayback {
                 return_tail_plan.transfer_bus_history(new_index, candidate, old)?;
             }
         }
-        let faded_instrument_track = self
+        let faded_chain_track = self
             .device_transitions
             .native_removal
-            .and_then(|pending| pending.faded_instrument_track(previous));
+            .and_then(|pending| pending.faded_chain_track(previous));
         for (old_index, _) in previous.route_state.routes.iter().enumerate() {
             // These staged cuts end the predecessor DSP. Keep its history
             // with the old graph for control-side retirement.
@@ -149,7 +149,7 @@ impl SessionPlayback {
             }
             let old_route =
                 effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
-            if faded_instrument_track == Some(old_route.id) {
+            if faded_chain_track == Some(old_route.id) {
                 continue;
             }
             if let Some(new_index) = scratch.routes.candidate_index(old_index)
