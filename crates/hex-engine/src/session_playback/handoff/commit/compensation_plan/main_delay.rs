@@ -315,9 +315,7 @@ impl SessionPlayback {
         // deadlines because the base map and both frame cursors are retained.
         let compatible_instrument_loop_edit = same_base_timing
             && new_loop_region != old_loop_region
-            && (foreign_handoff.keeps_unautomated_loop_clock
-                || (previous.clocks.anchor.is_none()
-                    && foreign_handoff.keeps_first_pass_loop_clock));
+            && foreign_handoff.keeps_loop_clock;
         // A fresh compensation epoch can start at the same running cursor
         // when the timing map and loop are unchanged.
         let running_restart =

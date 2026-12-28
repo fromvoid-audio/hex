@@ -17,7 +17,14 @@ fn instrument_loop_edits_share_a_worker_only_with_a_bounded_wrap_distance() {
     );
     assert!(QuantumProfile::keeps_instrument_epoch(256, None, first));
     assert!(QuantumProfile::keeps_instrument_epoch(256, first, second));
-    assert!(!QuantumProfile::keeps_instrument_epoch(256, first, offset));
+    assert!(QuantumProfile::keeps_instrument_epoch(256, first, offset));
+    assert!(QuantumProfile::keeps_instrument_epoch(256, offset, None));
+    let short_offset = Some(LoopRegion::new(1024, 1279, true).unwrap());
+    assert!(!QuantumProfile::keeps_instrument_epoch(
+        256,
+        offset,
+        short_offset
+    ));
     assert!(!QuantumProfile::keeps_instrument_epoch(256, first, short));
 }
 

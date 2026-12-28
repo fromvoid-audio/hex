@@ -3586,9 +3586,11 @@ fn selected_session_off_hosted_events_match_source_start_oracle_without_orphan_o
     );
 }
 
-#[test]
-fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
-    use hex_project::LoopRegion;
+fn prepare_automated(
+    ed: &Editor,
+    first: ProcessorInstanceIdentity,
+    second: Option<ProcessorInstanceIdentity>,
+) -> Arc<PreparedRevision> {
     use std::collections::BTreeMap;
 
     const CLASS: [u8; 16] = [1; 16];
@@ -3682,42 +3684,133 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
         }
     }
 
-    let prepare_automated =
-        |ed: &Editor,
-         first: ProcessorInstanceIdentity,
-         second: Option<ProcessorInstanceIdentity>| {
-            let definition = AutomatedInstrumentDefinition {
-                inner: InstrumentDefinition {
-                    identity: first,
-                    second,
-                    paired_move_timing: false,
-                    instrument_profile: true,
-                    epoch: 1,
-                },
-                automated: first,
-            };
-            let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
-            let registry = NativeDeviceRegistry::new(&definitions).unwrap();
-            let prepared = Arc::new(
-                PreparedRevision::prepare_with_effect_registry(
-                    ed.project(),
-                    &BTreeMap::new(),
-                    Arc::new(SineTable::new()),
-                    None,
-                    &registry,
-                )
-                .unwrap(),
-            );
-            assert!(
-                prepared.arrangement().tracks()[0]
-                    .foreign_instrument
-                    .as_ref()
-                    .and_then(|node| node.automation.foreign())
-                    .is_some(),
-                "first instrument must carry authored foreign automation"
-            );
-            prepared
-        };
+    let definition = AutomatedInstrumentDefinition {
+        inner: InstrumentDefinition {
+            identity: first,
+            second,
+            paired_move_timing: false,
+            instrument_profile: true,
+            epoch: 1,
+        },
+        automated: first,
+    };
+    let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let prepared = Arc::new(
+        PreparedRevision::prepare_with_effect_registry(
+            ed.project(),
+            &BTreeMap::new(),
+            Arc::new(SineTable::new()),
+            None,
+            &registry,
+        )
+        .unwrap(),
+    );
+    assert!(
+        prepared.arrangement().tracks()[0]
+            .foreign_instrument
+            .as_ref()
+            .and_then(|node| node.automation.foreign())
+            .is_some(),
+        "first instrument must carry authored foreign automation"
+    );
+    prepared
+}
+
+#[test]
+fn automated_instrument_follows_live_offset_loop_edits() {
+    // Extend an offset loop while approaching it, then disable it after a wrap.
+    // The hosted instrument stays on the same worker throughout.
+    let (mut editor, instrument) = fixture();
+    let set_loop = |editor: &mut Editor, start, end| {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start,
+                end,
+                enabled: true,
+            }))
+            .unwrap();
+    };
+    let playback = |editor: &Editor| {
+        Box::new(SessionPlayback::new(prepare_automated(editor, instrument, None)).unwrap())
+    };
+    let publish = |editor: &Editor, playing: &mut SessionPlayback| {
+        let mut next = playback(editor);
+        next.preview_stream_handoff_with_scope(playing, 128, None, &mut |_| Ok(()), true)
+            .expect("preflight the live loop change");
+        next.try_inherit_state_live_from(playing).unwrap();
+        assert!(next.playing());
+        next
+    };
+    set_loop(&mut editor, 64, 320);
+    let mut playing = playback(&editor);
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut endpoint = NoteEndpoint::default();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 35]).unwrap();
+    let onset = endpoint.notes[0].1;
+    set_loop(&mut editor, 64, 577);
+    let mut extended = publish(&editor, &mut playing);
+    endpoint
+        .render(&mut extended, &mut [[0.0; 2]; 300])
+        .unwrap();
+    assert_eq!(extended.arrangement_frame(), 335);
+    assert!(endpoint.notes.is_empty());
+    endpoint
+        .render(&mut extended, &mut [[0.0; 2]; 244])
+        .unwrap();
+    assert_eq!(extended.arrangement_frame(), 66);
+    assert_eq!(endpoint.notes[0].0, 242);
+    assert_eq!(endpoint.notes[0].1.kind, Off);
+    assert_eq!(endpoint.notes[0].1.note_id, onset.note_id);
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleLoopRegion))
+        .unwrap();
+    let mut linear = publish(&editor, &mut extended);
+    endpoint.render(&mut linear, &mut [[0.0; 2]; 512]).unwrap();
+    assert_eq!(linear.arrangement_frame(), 578);
+    assert_eq!(linear.performance_frame(), 1091);
+    set_loop(&mut editor, 600, 640);
+    let mut moved = publish(&editor, &mut linear);
+    endpoint.render(&mut moved, &mut [[0.0; 2]; 64]).unwrap();
+    assert_eq!(moved.arrangement_frame(), 602);
+    assert_eq!(moved.performance_frame(), 1155);
+}
+
+#[test]
+fn automated_loop_edits_respect_a_wrap_already_in_the_open_quantum() {
+    let (mut editor, instrument) = fixture();
+    let mut prepare_loop = |start, end| {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start,
+                end,
+                enabled: true,
+            }))
+            .unwrap();
+        Box::new(SessionPlayback::new(prepare_automated(&editor, instrument, None)).unwrap())
+    };
+    let mut playing = prepare_loop(64, 129);
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut endpoint = NoteEndpoint::default();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 131]).unwrap();
+    assert_eq!(playing.arrangement_frame(), 66);
+    // The block started at 128 and wrapped at 129. Five samples remain.
+    // A second edit without intervening audio cannot forget the first wrap.
+    let mut extended = prepare_loop(64, 240);
+    extended.try_inherit_state_live_from(&mut playing).unwrap();
+    assert!(matches!(
+        prepare_loop(32, 70).try_inherit_state_live_from(&mut extended),
+        Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
+    ));
+    let mut aligned = prepare_loop(32, 71);
+    aligned.try_inherit_state_live_from(&mut extended).unwrap();
+    endpoint.render(&mut aligned, &mut [[0.0; 2]; 6]).unwrap();
+    assert_eq!(aligned.arrangement_frame(), 33);
+}
+
+#[test]
+fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
+    use hex_project::LoopRegion;
 
     // Case 1: Automated VST3 instrument playing linearly past a loop's end
     // (as in ToggleLoopRegion after frame 404480 > loop.end). Neither old nor
@@ -3749,9 +3842,8 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     assert_eq!(candidate.arrangement_frame(), 128);
     assert_eq!(candidate.active_loop_region(), None);
 
-    // Case 2: An active offset loop (start > 0, cursor < end) on an automated
-    // VST3 instrument still refuses because keeps_instrument_epoch requires
-    // bounded wrap distance from zero.
+    // Case 2: The new range can start away from zero. It must still be long
+    // enough to keep two wraps out of one instrument quantum.
     let active_offset = LoopRegion::new(64, 512, true).unwrap();
     editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
@@ -3761,9 +3853,22 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
         }))
         .unwrap();
     let mut offset_candidate =
-        SessionPlayback::new(prepare_automated(&editor, first, None)).unwrap();
+        Box::new(SessionPlayback::new(prepare_automated(&editor, first, None)).unwrap());
+    offset_candidate
+        .try_inherit_state_live_from(&mut candidate)
+        .unwrap();
+    assert_eq!(offset_candidate.active_loop_region(), Some(active_offset));
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 130,
+            end: 134,
+            enabled: true,
+        }))
+        .unwrap();
+    let mut short =
+        Box::new(SessionPlayback::new(prepare_automated(&editor, first, None)).unwrap());
     assert!(matches!(
-        offset_candidate.try_inherit_state_live_from(&mut candidate),
+        short.try_inherit_state_live_from(&mut offset_candidate),
         Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
     ));
 

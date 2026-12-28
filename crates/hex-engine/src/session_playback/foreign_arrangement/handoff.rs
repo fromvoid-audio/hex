@@ -23,8 +23,7 @@ pub(in crate::session_playback) struct Handoff {
     fresh_move_receiver: Option<usize>,
     retimed_cursor: bool,
     pub(in crate::session_playback) requires_clock_continuity: bool,
-    pub(in crate::session_playback) keeps_first_pass_loop_clock: bool,
-    pub(in crate::session_playback) keeps_unautomated_loop_clock: bool,
+    pub(in crate::session_playback) keeps_loop_clock: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,8 +49,7 @@ impl Handoff {
             fresh_move_receiver: None,
             retimed_cursor: false,
             requires_clock_continuity: false,
-            keeps_first_pass_loop_clock: true,
-            keeps_unautomated_loop_clock: true,
+            keeps_loop_clock: true,
         }
     }
 
@@ -67,8 +65,7 @@ impl Handoff {
         self.fresh_move_receiver = fresh_move_receiver;
         self.retimed_cursor = retimed_cursor;
         self.requires_clock_continuity = false;
-        self.keeps_first_pass_loop_clock = true;
-        self.keeps_unautomated_loop_clock = true;
+        self.keeps_loop_clock = true;
     }
 
     pub(in crate::session_playback) fn carries_held_session_from(&self, old_index: usize) -> bool {

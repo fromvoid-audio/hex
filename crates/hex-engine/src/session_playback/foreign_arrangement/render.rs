@@ -375,9 +375,12 @@ impl ForeignArrangement {
             view.authored_clock_epoch = first_epoch;
             view
         });
-        ledger
-            .authored_quantum
-            .observe(ledger.quantum_offset, context.playing, automation)?;
+        ledger.authored_quantum.observe(
+            ledger.quantum_offset,
+            context.playing,
+            context.loop_pass,
+            automation,
+        )?;
         if next_quantum_offset == quantum_frames {
             ledger.quantum_offset = 0;
             ledger.hardware.reset_budget();
@@ -525,9 +528,12 @@ impl ForeignArrangement {
             view.authored_clock_epoch = clock.authored_clock_epoch_at_offset(0);
             view
         });
-        ledger
-            .authored_quantum
-            .observe(ledger.quantum_offset, context.playing, automation)?;
+        ledger.authored_quantum.observe(
+            ledger.quantum_offset,
+            context.playing,
+            context.loop_pass,
+            automation,
+        )?;
         ledger.quantum_offset += 1;
         if ledger.quantum_offset == prepared.quantum_frames() {
             ledger.quantum_offset = 0;
