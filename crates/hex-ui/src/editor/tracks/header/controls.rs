@@ -288,6 +288,12 @@ impl EditorView {
         .text_size(px(10.0))
         .border_1()
         .border_color(rgb(solo_border))
+        .child(crate::editor::track_gain::solo_lock_strip(
+            track_id,
+            solo_locked,
+            active_theme,
+            cx,
+        ))
         .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             if event.modifiers().alt {

@@ -317,7 +317,7 @@ pub(super) fn activator_colors(theme: impl theme::ThemeSource, active: bool) -> 
 
 /// Shared tooltip text for Arrangement and Console track solo buttons.
 pub(super) const SOLO_BUTTON_TOOLTIP: &str = shortcut!(
-    "solo track · s isolate · shift+s toggle · alt+s clear · ",
+    "solo track · s isolate · shift+s toggle · alt+s clear · left strip / ",
     opt,
     "+click / shift+alt+s lock · ",
     cmd,
@@ -331,6 +331,40 @@ pub(super) fn solo_lock_colors(theme: impl theme::ThemeSource) -> (u32, u32) {
     let background = theme::element_colors(theme, hex_project::ElementColor::Violet).accent;
     let preferred = theme::color_in(theme, theme::PaletteRole::Surface);
     (background, theme::readable_text(background, preferred))
+}
+
+/// Keep the lock target inside the Solo button without moving its label.
+pub(super) fn solo_lock_strip(
+    track: TrackId,
+    locked: bool,
+    theme: theme::ActiveTheme,
+    cx: &mut Context<EditorView>,
+) -> gpui::Stateful<Div> {
+    let (violet, on_violet) = solo_lock_colors(theme);
+    div()
+        .id(("solo-lock-strip", track.value()))
+        .debug_selector(move || format!("solo-lock-strip-{}", track.value()))
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(px(3.0))
+        .bg(gpui::rgb(if locked { on_violet } else { violet }))
+        .opacity(if locked { 1.0 } else { 0.65 })
+        .hover(|style| style.opacity(1.0))
+        .cursor_pointer()
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: if locked { "unlock solo" } else { "lock solo" }.into(),
+            })
+            .into()
+        })
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            view.toggle_solo_lock(track);
+            cx.notify();
+        }))
 }
 
 /// Resolve `(background, foreground, border)` for a track solo button across

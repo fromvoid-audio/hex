@@ -460,12 +460,19 @@ impl EditorView {
                 theme::action_style(active_theme).with_state_colors(solo_bg, solo_fg),
             )
             .debug_selector(move || format!("console-track-solo-{}", id.value()))
+            .relative()
             .w(px(if compact { 18.0 } else { 22.0 }))
             .h(px(16.0))
             .rounded(px(2.0))
             .border_1()
             .border_color(rgb(solo_border))
             .text_size(px(if compact { 8.5 } else { 9.5 }))
+            .child(super::track_gain::solo_lock_strip(
+                id,
+                solo_locked,
+                active_theme,
+                cx,
+            ))
             .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 if event.modifiers().alt {
@@ -965,7 +972,10 @@ mod tests {
         let last = slot(strip.devices().last().unwrap());
         let pan = Box::leak(format!("track-pan-{}", track.value()).into_boxed_str());
         let controls = visual.debug_bounds(pan).unwrap();
-        assert!(first.bottom() <= next.top() && next.bottom() <= controls.top());
+        assert!(
+            first.bottom() <= next.top() && next.bottom() <= controls.top(),
+            "instrument {first:?}, effect {next:?}, pan {controls:?}"
+        );
         let bus = visual
             .debug_bounds(slot(&project.return_tracks()[0].devices()[0]))
             .unwrap();
