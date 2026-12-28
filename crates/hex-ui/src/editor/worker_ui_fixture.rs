@@ -1497,6 +1497,13 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_unidentified_rejection_preserves_the_committed_edit_waiting_for_pause(
+        cx: &mut TestAppContext,
+    ) {
+        play_during_republish(cx, KeyboardAction::DelayedPublication);
+    }
+
+    #[gpui::test]
     fn stop_cancels_play_waiting_for_a_keyboard_release(cx: &mut TestAppContext) {
         play_during_republish(cx, KeyboardAction::Stop);
     }
@@ -1504,6 +1511,7 @@ mod tests {
     enum KeyboardAction {
         None,
         Release,
+        DelayedPublication,
         Stop,
     }
 
@@ -1607,6 +1615,30 @@ mod tests {
                 view.recording.computer_keyboard.enabled = true;
                 waiting_revision(view).unwrap()
             });
+            if matches!(action, KeyboardAction::DelayedPublication) {
+                // Observe the callback before the worker identifies this graph.
+                // A failed proposal may never become a committed project edit.
+                let (_sender, empty) = sync_channel(1);
+                let events = editor.update(cx, |view, _| {
+                    std::mem::replace(&mut view.audio_pub.audio_events, empty)
+                });
+                loop {
+                    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                    if editor.update(cx, |view, cx| {
+                        view.tick(cx);
+                        view.audio_pub.observed_rejected_revision > first
+                    }) {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "second rejection not observed");
+                    std::thread::yield_now();
+                }
+                let waiting = editor.update(cx, |view, _| {
+                    view.audio_pub.audio_events = events;
+                    waiting_revision(view)
+                });
+                assert_eq!(waiting, Some(first));
+            }
             loop {
                 fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
                 if editor.update(cx, |view, cx| {

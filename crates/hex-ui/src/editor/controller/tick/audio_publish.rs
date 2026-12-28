@@ -398,6 +398,9 @@ impl EditorView {
                 }
             } else if is_paused_republish_rejection(reason)
                 && let Some(output) = audio.control.output_identity()
+                // A refused proposal may never commit. Keep recovery for the
+                // current edit until a worker identifies the new revision.
+                && !self.paused_republish_waiting_for_current()
                 && !matches!(
                     self.audio_pub.paused_republish,
                     Some(
