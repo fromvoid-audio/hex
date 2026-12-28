@@ -514,12 +514,10 @@ impl EditorView {
             .flex_shrink_0()
             .cursor_col_resize()
             .relative()
-            .group("browser-sidebar-resize")
             .child(resize_divider_line(
-                active_theme,
-                "browser-sidebar-resize",
                 "browser-sidebar-resize-line",
-                self.browser.layout.sidebar_drag.is_some(),
+                0.0,
+                active_theme.color(theme::PaletteRole::Border),
             ))
             .on_mouse_down(
                 MouseButton::Left,

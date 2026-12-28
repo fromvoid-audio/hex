@@ -125,10 +125,10 @@ impl EditorView {
             .flex_shrink_0()
             .cursor_col_resize()
             .relative()
-            .child(layout::crevice_resize_divider_line(
-                active_theme,
+            .child(layout::resize_divider_line(
                 "browser-resize-line",
-                self.browser.resizing,
+                1.0,
+                theme::workspace_gutter_fill(active_theme),
             ))
             .on_mouse_down(
                 MouseButton::Left,

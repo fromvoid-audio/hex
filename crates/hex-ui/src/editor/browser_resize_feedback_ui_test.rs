@@ -58,7 +58,7 @@ fn active(
 }
 
 #[gpui::test]
-fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestAppContext) {
+fn browser_resize_feedback_stays_neutral_outside_moving_hit_bounds(cx: &mut TestAppContext) {
     let (handle, editor, _directory) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     for selector in ["browser-sidebar-resize", "browser-resize-handle"] {
@@ -66,29 +66,30 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
             let start = visual.debug_bounds(selector).unwrap().center();
             let outside_y = visual.debug_bounds("browser-toolbar").unwrap().top() - px(8.0);
             visual.simulate_mouse_move(start, None, Modifiers::default());
-            let hover = if selector == "browser-resize-handle" {
-                assert_eq!(
-                    visual.rendered_cursor_style(),
-                    Some(gpui::CursorStyle::ResizeColumn)
-                );
-                idle_paint(visual, selector)
-            } else {
-                palette(visual, crate::theme::PaletteRole::Secondary)
-            };
+            assert_eq!(
+                visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::ResizeColumn)
+            );
+            let neutral = idle_paint(visual, selector);
             assert_eq!(
                 visual.rendered_background(paint_selector(selector)),
-                Some(hover),
+                Some(neutral),
                 "{selector} hover"
             );
             visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            assert_eq!(
+                visual.rendered_background(paint_selector(selector)),
+                Some(neutral),
+                "{selector} press"
+            );
             for delta in [40.0, -300.0, 100.0] {
                 let outside = point(start.x + px(delta), outside_y);
                 visual.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
                 assert!(active(&editor, visual, selector));
                 assert_eq!(
                     visual.rendered_background(paint_selector(selector)),
-                    Some(palette(visual, crate::theme::PaletteRole::Secondary)),
-                    "active {selector} lost cyan after leaving actual moving hit bounds"
+                    Some(neutral),
+                    "{selector} changed color outside the drag bounds"
                 );
                 let other = if selector == "browser-sidebar-resize" {
                     "browser-resize-handle"
@@ -98,13 +99,13 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
                 assert_eq!(
                     visual.rendered_background(paint_selector(other)),
                     Some(idle_paint(visual, other)),
-                    "only the active divider should latch cyan"
+                    "the other divider must stay neutral"
                 );
                 let current = visual.debug_bounds(selector).unwrap().center();
                 visual.simulate_mouse_move(current, MouseButton::Left, Modifiers::default());
                 assert_eq!(
                     visual.rendered_background(paint_selector(selector)),
-                    Some(palette(visual, crate::theme::PaletteRole::Secondary))
+                    Some(neutral)
                 );
             }
             let end = if release_inside {
@@ -117,12 +118,8 @@ fn browser_resize_feedback_stays_cyan_outside_moving_hit_bounds(cx: &mut TestApp
             assert!(!active(&editor, visual, selector));
             assert_eq!(
                 visual.rendered_background(paint_selector(selector)),
-                Some(if release_inside {
-                    hover
-                } else {
-                    idle_paint(visual, selector)
-                }),
-                "release must return to actual hover/idle paint"
+                Some(neutral),
+                "release must keep the idle color"
             );
             visual.simulate_mouse_move(point(start.x, outside_y), None, Modifiers::default());
             assert_eq!(
@@ -250,7 +247,7 @@ fn browser_resize_feedback_open_editor_and_compact_picker_keep_gesture_paint(
                 assert!(active(&editor, visual, selector));
                 assert_eq!(
                     visual.rendered_background(paint_selector(selector)),
-                    Some(palette(visual, crate::theme::PaletteRole::Secondary))
+                    Some(idle_paint(visual, selector))
                 );
                 visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
                 assert!(!active(&editor, visual, selector));
