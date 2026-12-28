@@ -51,13 +51,25 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
     visual.simulate_resize(size(px(1800.0), px(800.0)));
     visual.run_until_parked();
 
-    // Open searchable picker from Vector's nested insertion target and insert hex.delay.
+    // Exposing the empty chain changes only the view. Its own + opens the picker.
+    let before = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
+    let append_sel: &'static str =
+        Box::leak(format!("device-{}-append-nested", vector_id.value()).into_boxed_str());
+    assert!(visual.debug_bounds(append_sel).is_none());
     let nested_add_sel: &'static str =
-        Box::leak(format!("device-{}-add-nested", vector_id.value()).into_boxed_str());
+        Box::leak(format!("device-{}-nested-toggle", vector_id.value()).into_boxed_str());
     let nested_add_bounds = visual
         .debug_bounds(nested_add_sel)
         .expect("vector nested insertion target");
     visual.simulate_click(nested_add_bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-picker-search").is_none());
+    let empty = visual.debug_bounds(append_sel).expect("empty nested chain");
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, before);
+        assert_eq!(view.worker_requests_pending, 0);
+    });
+    visual.simulate_click(empty.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(
         visual.debug_bounds("add-nested-effect-hex.delay").is_some(),
@@ -126,8 +138,6 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
     let delay_parent_depth_sel: &'static str =
         Box::leak(format!("device-nested-parent-{}-depth-1", vector_id.value()).into_boxed_str());
     assert!(visual.debug_bounds(delay_meter_sel).is_some());
-    let append_sel =
-        Box::leak(format!("device-{}-append-nested", vector_id.value()).into_boxed_str());
     let marker = visual.debug_bounds(delay_marker_sel).unwrap();
     assert_eq!(marker.origin, delay_card.origin);
     assert_eq!(marker.bottom(), delay_card.bottom());
@@ -183,8 +193,7 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
         let state = view.state.as_ref().unwrap();
         (state.revision, state.project.clone())
     });
-    let toggle_sel: &'static str =
-        Box::leak(format!("device-{}-nested-toggle", vector_id.value()).into_boxed_str());
+    let toggle_sel = nested_add_sel;
     let toggle_bounds = visual
         .debug_bounds(toggle_sel)
         .expect("vector nested collapse toggle");
@@ -582,6 +591,83 @@ fn coincident_chain_ends_offer_each_parent_from_inside_out(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn browser_drag_reveals_empty_chain_and_can_cancel_or_drop_inside(cx: &mut TestAppContext) {
+    let (service, state, track, parent) =
+        actor_native_effect_fixture(hex_devices::container::TYPE_ID);
+    let original = state.project.clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    editor.update(cx, |view, cx| {
+        view.browser.section = crate::editor::browser::BrowserSection::Instruments;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(1050.0)));
+    visual.run_until_parked();
+    let toggle: &'static str =
+        Box::leak(format!("device-{}-nested-toggle", parent.value()).into_boxed_str());
+    let slot: &'static str =
+        Box::leak(format!("device-{}-append-nested", parent.value()).into_boxed_str());
+    let arrow = visual.debug_bounds(toggle).unwrap().center();
+    visual.simulate_mouse_move(arrow, None, Modifiers::default());
+    visual.run_until_parked();
+    for cancel in [true, false] {
+        assert!(visual.debug_bounds(slot).is_none());
+        let start = visual
+            .debug_bounds("browser-device-effect-hex.utility")
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            start + point(px(12.0), px(0.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_move(arrow, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let target = visual
+            .debug_bounds(slot)
+            .expect("reveal before drop")
+            .center();
+        visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(slot).is_some());
+        if cancel {
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(view.state.as_ref().unwrap().project, original);
+                assert_eq!(view.worker_requests_pending, 0);
+            });
+            visual.simulate_click(arrow, Modifiers::default());
+            visual.run_until_parked();
+        } else {
+            visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        }
+    }
+    pump_until(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices()
+            .len()
+            == 2
+    });
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let devices = project.track(track).unwrap().devices();
+        assert_eq!(devices[0].id(), parent);
+        assert_eq!(devices[1].parent(), Some(parent));
+        assert_eq!(
+            devices[1].state().type_id(),
+            hex_devices::utility::UTILITY_TYPE_ID
+        );
+    });
+}
+
+#[gpui::test]
 fn existing_eq_drops_into_saturator_with_undo(cx: &mut TestAppContext) {
     exercise_nested_effects(cx, hex_devices::saturator::SATURATOR_TYPE_ID);
 }
@@ -621,7 +707,19 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
         |visual: &mut VisualTestContext, device: DeviceId, parent: DeviceId, suffix: &str| {
             let selector =
                 Box::leak(format!("device-{}-{suffix}", parent.value()).into_boxed_str());
-            let target = visual.debug_bounds(selector).unwrap().center();
+            let arrow = visual
+                .debug_bounds(Box::leak(
+                    format!("device-{}-nested-toggle", parent.value()).into_boxed_str(),
+                ))
+                .unwrap()
+                .center();
+            let append: &'static str =
+                Box::leak(format!("device-{}-append-nested", parent.value()).into_boxed_str());
+            if suffix == "append-nested" {
+                visual.simulate_click(arrow, Modifiers::default());
+                visual.run_until_parked();
+            }
+            assert!(visual.debug_bounds(append).is_none());
             device_reorder_tests::drag_title(
                 visual,
                 device,
@@ -629,6 +727,14 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
                 DevicePanelOwner::Track(track),
                 true,
             );
+            visual.simulate_mouse_move(arrow, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(
+                visual.debug_bounds(append).is_some(),
+                device != parent_id,
+                "reveal compatible chains before mouse up"
+            );
+            let target = visual.debug_bounds(selector).unwrap().center();
             visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
             visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
@@ -638,7 +744,7 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
             view.pending_requests.is_empty() && view.worker_requests_pending == 0
         });
     };
-    for (device, suffix) in [(eq, "add-nested"), (utility, "append-nested")] {
+    for (device, suffix) in [(eq, "nested-toggle"), (utility, "append-nested")] {
         drop_on(&mut visual, device, parent_id, suffix);
         settle(cx);
         visual.run_until_parked();
@@ -657,7 +763,7 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
     let nested = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.clone()
     });
-    drop_on(&mut visual, parent_id, eq, "add-nested");
+    drop_on(&mut visual, parent_id, eq, "nested-toggle");
     settle(cx);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, nested);

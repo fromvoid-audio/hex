@@ -56,7 +56,7 @@ pub(in crate::editor) fn render_track(
                 | hex_project::TrackDeviceRef::Effect(device) => device.id(),
             };
             !nested::hidden_by_collapsed_ancestor(
-                &view.device_panel.collapsed_children,
+                &view.device_panel.chain_expansion,
                 &state.project,
                 id,
             )
