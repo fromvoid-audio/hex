@@ -74,7 +74,6 @@ pub(super) fn render_chain(
         .h_full()
         .flex()
         .py(px(DEVICE_CHAIN_PADDING))
-        .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden()
         .on_drag_move::<NativeDeviceDrag>(move |event, _, cx| {
@@ -244,12 +243,15 @@ pub(super) fn render_return_drop_target_in_section(
         .when(before.is_some() && after_slot.is_none(), |style| {
             style.pr(px(DEVICE_CHAIN_PADDING))
         })
-        .when(before.is_none(), |style| style.flex_1().min_w(px(40.0)))
         .when(before.is_none(), |style| {
-            style.on_mouse_down(
-                MouseButton::Left,
-                select_insertion_in_section(cx, section, None),
-            )
+            style
+                .flex_1()
+                .min_w(px(40.0 + DEVICE_CHAIN_PADDING))
+                .pr(px(DEVICE_CHAIN_PADDING))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    select_insertion_in_section(cx, section, None),
+                )
         })
         .on_drag_move::<NativeDeviceDrag>(move |event, _, cx| {
             let Some(payload) = event.dragged_item().downcast_ref::<NativeDeviceDrag>() else {

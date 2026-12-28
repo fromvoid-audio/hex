@@ -345,7 +345,6 @@ pub(in crate::editor) fn render_track(
         .h_full()
         .flex()
         .py(px(DEVICE_CHAIN_PADDING))
-        .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden();
     chain = navigation::rail(view, chain);
