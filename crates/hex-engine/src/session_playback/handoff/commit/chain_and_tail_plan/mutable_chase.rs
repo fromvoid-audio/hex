@@ -259,7 +259,7 @@ impl SessionPlayback {
         let mut pending_shared_chase = None;
         // A mutable candidate may retain only occurrences proven to have been dispatched under
         // the old law. Suppression below never supplies a live occurrence proof.
-        for new_index in 0..self.route_state.routes.len() {
+        for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
             let receiver = self
                 .revision
                 .source_routing()
@@ -273,11 +273,6 @@ impl SessionPlayback {
                 continue;
             }
             let source_carried = source_handoff.handles_new(receiver);
-            let new_route = self
-                .route_state
-                .routes
-                .get(new_index)
-                .ok_or(SessionPlaybackError::UnknownTrack)?;
             let old_index =
                 super::matching_route(&previous.route_state.routes, new_index, new_route.id);
             // A newly bound contributor supplies future onsets only. Existing
