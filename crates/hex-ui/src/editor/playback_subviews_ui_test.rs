@@ -3207,9 +3207,10 @@ fn metronome_presets_survive_new_editors_and_recall_only_into_the_draft(cx: &mut
             assert_eq!(settings(&visual).volume_percent(), initial.volume_percent());
         }
         assert!(visual.debug_bounds("metronome-pattern").is_none());
-        editor.read_with(&visual, |v, _| {
+        editor.update(&mut visual, |v, _| {
             assert!(!v.state().unwrap().unsaved);
             assert!(!v.metronome_enabled() && !v.metronome_pending());
+            v.audio.take().unwrap().control.close();
         });
     }
 }
