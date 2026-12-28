@@ -520,6 +520,21 @@ impl Playback {
         }
     }
 
+    /// Route the built-in click separately for a native render span of up to
+    /// [`METRONOME_BLOCK_FRAMES`]. If true, finish before a graph swap.
+    pub fn begin_monitor_click(&mut self, frames: usize) -> bool {
+        self.metronome
+            .as_mut()
+            .is_some_and(|click| click.begin_monitor(frames))
+    }
+
+    /// Consume that span's post-latency mono click and restore normal mixing.
+    pub fn finish_monitor_click(&mut self, output: &mut [f32]) {
+        if let Some(click) = self.metronome.as_mut() {
+            click.finish_monitor(output);
+        }
+    }
+
     /// Last admitted transient click state, independent of project history.
     pub fn metronome_enabled(&self) -> bool {
         self.metronome

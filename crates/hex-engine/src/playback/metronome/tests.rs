@@ -159,6 +159,35 @@ fn render_partitioned(playback: &mut Playback, count: usize, block: usize) -> Ve
 }
 
 #[test]
+fn separate_click_matches_direct_mix_across_parts_and_device_insert_fades() {
+    let source = revision(None);
+    let mut direct = playing(Arc::clone(&source));
+    let mut split = playing(source);
+    for insert in [false, true, false] {
+        for playback in [&mut direct, &mut split] {
+            if insert {
+                assert!(playback.begin_device_insert_cut());
+            } else {
+                playback.release_device_insert_cut();
+            }
+        }
+        let mut click = [f32::NAN; 32];
+        assert!(split.begin_monitor_click(click.len()));
+        let expected = render_partitioned(&mut direct, click.len(), 7);
+        assert_eq!(
+            render_partitioned(&mut split, click.len(), 7),
+            [[0.0; 2]; 32]
+        );
+        split.finish_monitor_click(&mut click);
+        assert_eq!(click.map(|sample| [sample; 2]).as_slice(), expected);
+    }
+    assert_eq!(
+        render_partitioned(&mut split, 128, 128),
+        render_partitioned(&mut direct, 128, 128)
+    );
+}
+
+#[test]
 fn tempo_and_meter_clicks_are_finite_accented_and_partition_invariant() {
     let source = revision(None);
     let mut contiguous = playing(Arc::clone(&source));

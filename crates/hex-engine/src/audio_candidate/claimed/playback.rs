@@ -467,6 +467,15 @@ impl ClaimedAudioCandidateRuntime {
             playback.set_metronome_settings(settings);
         }
     }
+    pub fn begin_monitor_click(&mut self, frames: usize) -> bool {
+        self.current_playback_mut()
+            .is_some_and(|p| p.begin_monitor_click(frames))
+    }
+    pub fn finish_monitor_click(&mut self, output: &mut [f32]) {
+        if let Some(playback) = self.current_playback_mut() {
+            playback.finish_monitor_click(output);
+        }
+    }
     pub fn set_device_metering(&mut self, enabled: bool) -> bool {
         let Some(playback) = self.current_playback_mut() else {
             return false;

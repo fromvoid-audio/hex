@@ -383,6 +383,18 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.set_metronome_settings(settings),
         }
     }
+    pub(super) fn begin_monitor_click(&mut self, frames: usize) -> bool {
+        match self {
+            Self::Ordinary(p) => p.begin_monitor_click(frames),
+            Self::Eligible(p) => p.begin_monitor_click(frames),
+        }
+    }
+    pub(super) fn finish_monitor_click(&mut self, output: &mut [f32]) {
+        match self {
+            Self::Ordinary(p) => p.finish_monitor_click(output),
+            Self::Eligible(p) => p.finish_monitor_click(output),
+        }
+    }
     fn read(&self) -> RuntimeRef<'_> {
         match self {
             Self::Ordinary(p) => RuntimeRef::Ordinary(p),
