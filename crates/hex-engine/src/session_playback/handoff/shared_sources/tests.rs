@@ -3274,6 +3274,40 @@ fn sampler_pitch_edit_continues_the_current_hit_without_chasing_finished_hits() 
 }
 
 #[test]
+fn live_gain_edits_need_no_new_suppression_slots_for_unchanged_sampler_notes() {
+    on_control(|| {
+        let mut f = one_shot_fixture(36);
+        let mut old = playback(&f);
+        let mut oracle = playback(&f);
+        for runtime in [&mut old, &mut oracle] {
+            runtime.apply(SessionPlaybackCommand::Play).unwrap();
+            runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+        }
+        // The first hit has finished. Cross the next attack, then edit
+        // again while it sounds. Neither cut should revisit old attacks.
+        for (gain, frames) in [(0.5, 10), (1.0, 32)] {
+            f.editor
+                .execute(Command::from(hex_project::TrackCommand::Gain {
+                    track: f.contributor,
+                    gain,
+                }))
+                .unwrap();
+            let mut next = playback(&f);
+            next.route_state.release_capacity = 0;
+            let report = next.try_inherit_state_live_from(&mut old).unwrap();
+            assert!(!report.running_audio_restart());
+            let mut actual = vec![[0.0; 2]; frames];
+            let mut expected = actual.clone();
+            next.render(&mut actual).unwrap();
+            oracle.render(&mut expected).unwrap();
+            assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+            assert_eq!(actual, expected);
+            old = next;
+        }
+    });
+}
+
+#[test]
 fn live_velocity_edits_keep_completed_sampler_hits_silent_during_another_hit() {
     on_control(|| {
         let mut f = one_shot_fixture(36);

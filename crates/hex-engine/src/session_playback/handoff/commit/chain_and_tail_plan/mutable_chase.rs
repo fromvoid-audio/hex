@@ -43,8 +43,15 @@ fn same_past_gates(
     result.is_ok() && matches && pending.next().is_none()
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum OnsetPlan {
+    Check,
+    SuppressPast,
+    CarryUnchanged,
+}
+
 pub(in super::super) struct MutableChasePlan {
-    pub(in super::super) suppress_past_onsets: [bool; MAX_TRACKS],
+    pub(super) onsets: [OnsetPlan; MAX_TRACKS],
     pub(in super::super) newly_authored_notes: [bool; MAX_TRACKS],
     /// This plan skips the chase of a live note edit. If a later stage refuses,
     /// the edit still needs the restart that the chase refusal would select.
@@ -56,7 +63,7 @@ pub(in super::super) struct MutableChasePlan {
 impl MutableChasePlan {
     pub(in super::super) fn empty() -> Self {
         Self {
-            suppress_past_onsets: [false; MAX_TRACKS],
+            onsets: [OnsetPlan::Check; MAX_TRACKS],
             newly_authored_notes: [false; MAX_TRACKS],
             skips_note_chase: false,
             pending_shared_chase: None,
@@ -245,15 +252,14 @@ impl SessionPlayback {
         // A genuinely fresh authored device suppresses pre-cut gates instead of chasing them.
         // Complete ordinary predecessor evidence distinguishes installation from a MIDI/history
         // edit. This one-shot eligibility is not runtime continuity or an occurrence proof.
-        let suppress_past_onsets = &mut out.suppress_past_onsets;
-        suppress_past_onsets.fill(false);
+        out.onsets.fill(OnsetPlan::Check);
         let newly_authored_notes = &mut out.newly_authored_notes;
         newly_authored_notes.fill(false);
         let mut unmute_changes = None;
         let mut pending_shared_chase = None;
         // A mutable candidate may retain only occurrences proven to have been dispatched under
         // the old law. Suppression below never supplies a live occurrence proof.
-        for new_index in 0..self.route_state.routes.len() {
+        for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
             let receiver = self
                 .revision
                 .source_routing()
@@ -267,11 +273,6 @@ impl SessionPlayback {
                 continue;
             }
             let source_carried = source_handoff.handles_new(receiver);
-            let new_route = self
-                .route_state
-                .routes
-                .get(new_index)
-                .ok_or(SessionPlaybackError::UnknownTrack)?;
             let old_index =
                 super::matching_route(&previous.route_state.routes, new_index, new_route.id);
             // A newly bound contributor supplies future onsets only. Existing
@@ -423,6 +424,40 @@ impl SessionPlayback {
                         .is_some_and(|keyboard| {
                             keyboard.track() == new_route.id && keyboard.has_muted_source_onset()
                         }));
+            // A quiet block clears the dispatch proof of a finished one-shot.
+            // Another note can already be sounding at this cut. Carry its exact
+            // kernel and suppress past onsets, without requiring global silence.
+            let rendered_receiver = source_carried
+                && stable_route
+                && self.revision.arrangement().tracks()[new_index].source_input_enabled()
+                && old_index.is_some_and(|old| {
+                    previous.revision.arrangement().tracks()[old].source_input_enabled()
+                        && previous
+                            .revision
+                            .source_routing()
+                            .receiver_index(old)
+                            .is_some_and(|old_receiver| {
+                                source_handoff.new_for_old[old_receiver] == receiver
+                                    && previous.mutable_instruments[old_receiver]
+                                        .as_ref()
+                                        .is_some_and(|runtime| runtime.source_has_rendered())
+                            })
+                });
+            let rendered_input =
+                rendered_receiver && matches!(candidate_owner, RouteOwner::Arrangement);
+            let unchanged_input = rendered_input && same_midi();
+            if unchanged_input
+                && previous.clocks.playing
+                && !cut_arrangement_mutable_gates
+                && previous.clocks.interactive_start_frame
+                    != Some(previous.clocks.performance_frame)
+            {
+                // The exact receiver keeps its dispatched gates. With the same
+                // source and clock the collector only admits future attacks,
+                // so a mix or audio edit needs no per-note chase or suppression.
+                out.onsets[new_index] = OnsetPlan::CarryUnchanged;
+                continue;
+            }
             let (candidates, candidate_count, source_frame) = Self::mutable_candidates_at_cut(
                 super::super::super::continuation_plan::prefix::MutableCutQuery {
                     revision: &self.revision,
@@ -453,28 +488,7 @@ impl SessionPlayback {
                             .can_suppress_arrangement_onset(&self.revision, span.signature.key())
                     })
             };
-            // A quiet block clears the dispatch proof of a finished one-shot.
-            // Another note can already be sounding at this cut. Carry its exact
-            // kernel and suppress past onsets, without requiring global silence.
-            let rendered_receiver = source_carried
-                && stable_route
-                && self.revision.arrangement().tracks()[new_index].source_input_enabled()
-                && old_index.is_some_and(|old| {
-                    previous.revision.arrangement().tracks()[old].source_input_enabled()
-                        && previous
-                            .revision
-                            .source_routing()
-                            .receiver_index(old)
-                            .is_some_and(|old_receiver| {
-                                source_handoff.new_for_old[old_receiver] == receiver
-                                    && previous.mutable_instruments[old_receiver]
-                                        .as_ref()
-                                        .is_some_and(|runtime| runtime.source_has_rendered())
-                            })
-                });
-            let rendered_input =
-                rendered_receiver && matches!(candidate_owner, RouteOwner::Arrangement);
-            let suppressible_input = rendered_input && (same_midi() || can_skip_past_onsets());
+            let suppressible_input = unchanged_input || (rendered_input && can_skip_past_onsets());
             let retained_gates = rendered_input
                 && !suppressible_input
                 && old_index.is_some_and(|old| {
@@ -512,8 +526,11 @@ impl SessionPlayback {
                     .iter()
                     .flatten()
                     .any(|span| span.source_frame < source_frame);
-            suppress_past_onsets[new_index] =
+            let suppress_past =
                 fresh_install || suppressible_input || retained_gates || edited_notes;
+            if suppress_past {
+                out.onsets[new_index] = OnsetPlan::SuppressPast;
+            }
             let pending_start = source_carried
                 && stable_timing
                 && shared_sources::pending_unchanged_source_start(
@@ -579,7 +596,7 @@ impl SessionPlayback {
                     && !carried
                     && shortening.is_none()
                     && !restoration
-                    && !suppress_past_onsets[new_index]
+                    && !suppress_past
                     && !completed_source
                     && !pending_start
                     && !remains_muted
