@@ -532,7 +532,8 @@ fn render_stems_with_hook(
     )
 }
 
-fn filename(stem: &Stem, format: ExportFormat) -> String {
+/// The published file name for one member of a stem export.
+pub fn filename(stem: &Stem, format: ExportFormat) -> String {
     let (kind, id) = match stem.id {
         OutputCaptureId::Track(id) => ("track", id.value()),
         OutputCaptureId::Return(id) => ("return", id.value()),

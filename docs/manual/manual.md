@@ -1486,6 +1486,10 @@ select the time you want, then press `command+shift+e`.
 
 leave room at the end for reverb and delay to fade out. when you export stems, use the same range as the mix so that everything lines up.
 
+when you save a project in its own hex folder, each completed export also goes into **exports** inside that folder. the copy keeps the format and sound of your export. repeated names get a number. if you export directly into **exports**, hex uses that file or stem folder in place.
+
+only **main mix** updates the project preview. exporting selected tracks, returns or stems keeps the previous mix. if you choose that mix as the destination for a track export, choose another name to keep the preview intact.
+
 if you replace a file, hex keeps the old one as a backup and shows where it is.
 
 # settings

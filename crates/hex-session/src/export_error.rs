@@ -30,7 +30,7 @@ impl ExportFailure {
         }
     }
 
-    /// A successful publication whose control-custody notification failed.
+    /// A successful publication followed by a copy, preview or notification failure.
     pub fn published_report(&self) -> Option<&hex_export::ExportReport> {
         match &self.origin {
             ExportFailureOrigin::Published(report) => Some(report),

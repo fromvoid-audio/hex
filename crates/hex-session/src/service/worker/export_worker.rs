@@ -322,6 +322,19 @@ pub(crate) fn run_export_worker_with_recovery(config: ExportWorkerConfig) {
                     )
                 }
             };
+            // All renderers converge here after publishing the chosen destination.
+            // A copy failure must retain the successful report and recovery paths.
+            let result = result.and_then(|report| {
+                if let Some(copy) = job.project_copy
+                    && let Err(error) = copy.store(&report.path)
+                {
+                    return Err(ExportFailure::notification_after_publication(
+                        report,
+                        &format!("project export copy or preview update failed · {error}"),
+                    ));
+                }
+                Ok(report)
+            });
             (
                 job.job_id,
                 ExportEvent {

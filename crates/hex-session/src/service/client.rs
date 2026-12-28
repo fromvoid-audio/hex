@@ -133,6 +133,7 @@ pub(super) fn canonical_exporter() -> Exporter {
 
 pub(super) struct ExportJob {
     pub(super) job_id: u64,
+    pub(super) project_copy: Option<project_exports::ProjectCopy>,
     pub(super) streamed: Option<streamed_export::StreamedExportJob>,
     pub(super) foreign: Option<Box<dyn OfflineBounceSource>>,
     pub(super) sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,

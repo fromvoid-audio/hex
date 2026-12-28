@@ -12,7 +12,7 @@ pub(crate) struct DocumentHandle {
     /// Only the original file still holds the devices omitted during open.
     pub(in crate::service) opened_without_devices: bool,
     saved_media: Vec<PathBuf>,
-    pub(crate) root_identity: Option<hex_storage::project_folder::RootIdentity>,
+    pub(crate) root_identity: Option<Arc<hex_storage::project_folder::RootIdentity>>,
     pub(crate) collected: project_save::CollectedSamples,
     pub(crate) relocated_media: project_save::RelocatedMedia,
 }
@@ -38,7 +38,8 @@ impl DocumentHandle {
         Self {
             root_identity: hex_storage::project_folder::RootIdentity::for_document(&path)
                 .ok()
-                .flatten(),
+                .flatten()
+                .map(Arc::new),
             collected: Default::default(),
             relocated_media: Default::default(),
             build_bpm: hex_storage::project_name::build_bpm(&path),
@@ -93,10 +94,20 @@ fn check_saved_export_destination(
     document: &DocumentHandle,
     destination: &Path,
     replacing: bool,
+    signal: &ExportSignal,
 ) -> Result<(), String> {
     const REFUSAL: &str = "export destination is saved project media; choose another path";
     if matches_reserved_paths(destination, &document.saved_media) {
         return Err(REFUSAL.into());
+    }
+    if replacing
+        && document.root_identity.is_some()
+        && let Some(root) = document.path.parent()
+        && !matches!(signal, ExportSignal::Main)
+        && let Ok(Some(preview)) = project_exports::latest_project_mix(root)
+        && matches_reserved_paths(destination, [preview])
+    {
+        return Err("this file is the current project preview · choose another destination".into());
     }
     // For a confirmed replacement also protect new references authored by
     // another writer. The usual unchanged case needs no project decode.
@@ -602,6 +613,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         document,
                         &path,
                         matches!(controlled.publication, hex_export::Publication::Replace(_)),
+                        &controlled.signal,
                     )
                 {
                     Err(error)
@@ -619,6 +631,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             .map_err(|error| error.to_string())
                             .map(|frames| ExportJob {
                                 job_id: 0,
+                                project_copy: ctx.worker.doc.document.as_ref().and_then(
+                                    |document| {
+                                        project_exports::ProjectCopy::capture(
+                                            document,
+                                            &controlled.signal,
+                                            controlled.format,
+                                        )
+                                    },
+                                ),
                                 streamed: None,
                                 foreign: None,
                                 sources: None,
