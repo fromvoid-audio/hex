@@ -156,11 +156,9 @@ pub(in crate::editor::browser) fn resize_divider_line(
         .debug_selector(move || selector.to_owned())
 }
 
-// Centered 1px line inside the 3px dark workspace crevice: invisible when idle
-// so the crevice matches adjacent panel seams, lighting cyan on hover/drag.
+// The outer divider changes only the cursor on hover. Show its line during a drag.
 pub(in crate::editor::browser) fn crevice_resize_divider_line(
     active_theme: theme::ActiveTheme,
-    group: &'static str,
     selector: &'static str,
     active: bool,
 ) -> Div {
@@ -175,9 +173,6 @@ pub(in crate::editor::browser) fn crevice_resize_divider_line(
         } else {
             theme::workspace_gutter_fill(active_theme)
         }))
-        .group_hover(group, move |style| {
-            style.bg(rgb(active_theme.color(theme::PaletteRole::Secondary)))
-        })
         .debug_selector(move || selector.to_owned())
 }
 
