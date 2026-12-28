@@ -7,15 +7,20 @@ use hex_session::device_gesture::{
 
 #[test]
 fn verified_arrangement_track_removal_fades_before_one_exact_commit() {
-    verified_arrangement_track_removal(false);
+    verified_arrangement_track_removal(false, false);
 }
 
 #[test]
 fn verified_compensated_track_removal_drains_a_shared_return_feed() {
-    verified_arrangement_track_removal(true);
+    verified_arrangement_track_removal(true, false);
 }
 
-fn verified_arrangement_track_removal(compensated: bool) {
+#[test]
+fn verified_track_removal_with_a_native_effect_keeps_the_other_stream_playing() {
+    verified_arrangement_track_removal(true, true);
+}
+
+fn verified_arrangement_track_removal(compensated: bool, with_effect: bool) {
     use hex_project::{Command, Created};
     use hex_session::service::DeviceInsertOutcome;
 
@@ -35,6 +40,19 @@ fn verified_arrangement_track_removal(compensated: bool) {
     let track = first.state.project.tracks()[0].id();
     h.applied(h.context.unwrap());
     let mut before = h.run(Request::Import(second.wav(48_000, 32_768)));
+    if with_effect {
+        h.applied(h.context.unwrap());
+        let state = hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+            "hex.utility",
+        ))
+        .unwrap();
+        before =
+            h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }));
+    }
     let level = if compensated {
         h.applied(h.context.unwrap());
         let binding = before.state.canonical_audio_source.as_ref().unwrap();

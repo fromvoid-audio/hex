@@ -149,25 +149,15 @@ impl PendingNativeRemoval {
         }
     }
 
-    pub(in crate::session_playback) fn faded_instrument_track(
+    pub(in crate::session_playback) fn faded_chain_track(
         self,
         previous: &SessionPlayback,
     ) -> Option<hex_project::TrackId> {
         match self.transition {
-            // The whole instrument route has already faded. Its downstream
-            // effects must retire with the donor, not become audible tails.
+            // The track fader ends the whole chain. Retire its effects with
+            // the donor so no detached tail can re-enter the surviving mix.
             RemovalTransition::Track(index)
-                if previous
-                    .revision
-                    .arrangement()
-                    .tracks()
-                    .get(index)?
-                    .foreign_instrument
-                    .is_some() =>
-            {
-                previous.route_state.routes.get(index).map(|route| route.id)
-            }
-            RemovalTransition::Instrument(index)
+            | RemovalTransition::Instrument(index)
             | RemovalTransition::Move(StagedTrackMove::Instrument(InstrumentTrackMove {
                 source: index,
                 ..
@@ -251,7 +241,7 @@ impl PendingNativeRemoval {
         matches!(self.transition, RemovalTransition::Route { outgoing, .. }
             if previous.route_state.routes.get(outgoing).is_some_and(|route| route.id == id))
             || self.reordered_track(previous) == Some(id)
-            || self.faded_instrument_track(previous) == Some(id)
+            || self.faded_chain_track(previous) == Some(id)
             || self.track_move_indices().is_some_and(|indices| {
                 indices.into_iter().any(|index| {
                     previous

@@ -9,7 +9,6 @@ use super::{
 use crate::playback::HostedMoveRequest;
 use crate::signal_graph::FreshHistory;
 use hex_lattice::{NativeRemovalTransition, NativeRuntimeChain, ProcessorChainOwner};
-use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{ReturnId, TrackId};
 use std::num::NonZeroU64;
 

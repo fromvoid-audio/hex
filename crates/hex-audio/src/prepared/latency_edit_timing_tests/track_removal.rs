@@ -26,6 +26,16 @@ fn removing_track_with_delay_cuts_its_feedback_and_keeps_the_shared_return() {
     shared_return_survives_track_removal(false, false, true);
 }
 
+#[test]
+fn removing_compensated_track_with_effects_keeps_the_surviving_mix_continuous() {
+    shared_return_survives_track_removal(true, false, true);
+}
+
+#[test]
+fn removing_compensated_session_track_with_effects_keeps_the_surviving_mix_continuous() {
+    shared_return_survives_track_removal(true, true, true);
+}
+
 fn shared_return_survives_track_removal(compensated: bool, session: bool, track_delay: bool) {
     use hex_devices::delay::{
         DEFINITION, DRY_WET, FEEDBACK, FILTER, HIGH_QUALITY, LEFT_SYNC, TIME,
@@ -95,6 +105,17 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
     let (kept, _) = import("kept", feeds[1]);
     let mut departing_pcm = vec![feeds[0]; FRAMES];
     let removed_delay = track_delay.then(|| {
+        if compensated {
+            editor
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track: removed,
+                    before: None,
+                    state: hex_devices::utility::UTILITY_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                }))
+                .unwrap();
+        }
         // Input stops at the cut. The departing Delay still has a live echo.
         departing_pcm[CUT..].fill([0.0; 2]);
         media.insert(

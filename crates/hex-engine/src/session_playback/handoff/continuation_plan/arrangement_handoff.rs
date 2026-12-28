@@ -11,7 +11,7 @@ pub(in crate::session_playback::handoff) struct ArrangementInstrumentHandoff<'a>
     pub(in crate::session_playback::handoff) candidate_loop_end: Option<u64>,
     pub(in crate::session_playback::handoff) arrangement_instrument_changed: &'a [bool; MAX_TRACKS],
     pub(in crate::session_playback::handoff) track_map: &'a [usize; MAX_TRACKS],
-    pub(in crate::session_playback::handoff) faded_instrument_track: Option<TrackId>,
+    pub(in crate::session_playback::handoff) faded_chain_track: Option<TrackId>,
     pub(in crate::session_playback::handoff) old_floor:
         Option<crate::midi_compile::InteractiveOnsetFloor>,
     pub(in crate::session_playback::handoff) carried_suppression_count: usize,
@@ -33,7 +33,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
         candidate_loop_end,
         arrangement_instrument_changed,
         track_map,
-        faded_instrument_track,
+        faded_chain_track,
         old_floor,
         carried_suppression_count,
         powered_off_receivers,
@@ -47,7 +47,7 @@ pub(in crate::session_playback::handoff) fn handoff_arrangement_instrument_chang
             .get(old_index)
             .copied()
             .unwrap_or(false);
-        if faded_instrument_track == Some(old_route.id)
+        if faded_chain_track == Some(old_route.id)
             || old_route.owner != RouteOwner::Arrangement
             || (!changed
                 && (!previous.clocks.playing
