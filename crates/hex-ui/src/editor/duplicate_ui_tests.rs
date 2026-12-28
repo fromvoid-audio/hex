@@ -307,6 +307,55 @@ fn escape_and_selection_aba_cancel_repeats_but_retain_admitted_duplicate(cx: &mu
 }
 
 #[gpui::test]
+fn duplicate_behind_a_move_uses_the_committed_position_and_honors_selection(
+    cx: &mut TestAppContext,
+) {
+    for cancel in [false, true] {
+        let (_files, handle, editor, originals) = fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        click(&mut visual, originals[2], false);
+        editor.update(&mut visual, |v, _| {
+            let track = v.state.as_ref().unwrap().project.tracks()[0].id();
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::MoveClip {
+                    clip: originals[2],
+                    track,
+                    start: 192_000
+                }
+            ))));
+            v.duplicate_selected();
+            v.duplicate_selected_with_kind(DuplicateKind::Alias);
+            assert!(v.interaction.duplicate_intent.is_pending(), "{:?}", v.error);
+            assert_eq!(v.worker_requests_pending, 1);
+        });
+        if cancel {
+            click(&mut visual, originals[0], false);
+        }
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(!v.interaction.duplicate_intent.is_pending());
+            let project = &v.state.as_ref().unwrap().project;
+            let clips = project.tracks()[0].clips();
+            assert!(
+                clips
+                    .iter()
+                    .any(|clip| clip.id() == originals[2] && clip.start() == 192_000)
+            );
+            if cancel {
+                assert_eq!(clips.len(), 3);
+                assert_eq!(v.selected_clip, Some(originals[0]));
+            } else {
+                assert_eq!(clips.len(), 5, "{:?}", v.error);
+                assert!(clips.iter().any(|clip| clip.start() == 216_000));
+                let alias = clips.iter().find(|clip| clip.start() == 240_000).unwrap();
+                assert_eq!(v.selected_clip, Some(alias.id()));
+                assert!(project.clip_alias(alias.id()).is_some());
+            }
+        });
+    }
+}
+
+#[gpui::test]
 fn earlier_terminal_and_refusal_without_legacy_duplicate_flag_retire_only_owned_request(
     cx: &mut TestAppContext,
 ) {
@@ -314,7 +363,7 @@ fn earlier_terminal_and_refusal_without_legacy_duplicate_flag_retire_only_owned_
     let mut visual = VisualTestContext::from_window(handle, cx);
     click(&mut visual, originals[0], false);
     // An earlier worker edit makes the captured duplicate stale. Exercise the
-    // receipt's FIFO boundary directly; ordinary input prevents this overlap.
+    // receipt's FIFO boundary directly; ordinary input waits for the earlier terminal.
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {

@@ -278,10 +278,15 @@ impl EditorView {
         {
             while self.pending_requests.front().is_some_and(|request| {
                 !self.reference_edit_waits(request)
+                    && !self.duplicate_waits_for_edits(request)
                     && (!self.holds_stopped_vst3_requests()
                         || matches!(request, Request::RestoreStoppedPlayback))
-            }) && let Some(request) = self.pending_requests.pop_front()
+            }) && let Some(mut request) = self.pending_requests.pop_front()
             {
+                if !self.prepare_queued_duplicate(&mut request) {
+                    visible_change = true;
+                    continue;
+                }
                 let Err(refused) = self.submit_to_service(request) else {
                     continue;
                 };
