@@ -159,58 +159,110 @@ fn ordinary_creation_allocates_only_track_identity_and_later_instrument_is_expli
     );
 }
 
+fn authored_clip() -> (Editor, TrackId, hex_project::ClipId, hex_project::NoteId) {
+    use hex_project::BeatTime;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let source = track(
+        editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "authored source".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::test_instrument_state().unwrap(),
+                },
+            ))
+            .unwrap(),
+    );
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: source,
+            before: None,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                1,
+                Vec::new(),
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: source,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let Created::Note(note) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 64,
+            channel: 2,
+            velocity: 91,
+        }))
+        .unwrap()
+    else {
+        panic!("note")
+    };
+    (editor, source, clip, note)
+}
+
+#[test]
+fn moving_one_clip_with_its_chain_is_atomic_and_keeps_note_identity() {
+    let (mut editor, source, clip, note) = authored_clip();
+    let before = editor.project().clone();
+    let start = hex_project::BeatTime::from_quarters(2).unwrap();
+    let command = Command::from(hex_project::ClipCommand::MoveClipWithChain {
+        clip,
+        source,
+        before_track: Some(source),
+        position: hex_project::ClipGroupPosition::Midi(start),
+        setup: None,
+    });
+    let refused = editor.execute_prepared(command.clone(), |_| {
+        Err::<(), _>(hex_project::Invalid("refused"))
+    });
+    assert!(refused.is_err());
+    assert_eq!(editor.project(), &before);
+    let destination = track(editor.execute(command).unwrap());
+    let original = before.track(source).unwrap();
+    let retained = editor.project().track(source).unwrap();
+    assert!(retained.midi_clips().is_empty());
+    assert_eq!(retained.instrument(), original.instrument());
+    assert_eq!(retained.devices(), original.devices());
+    let moved = editor.project().track(destination).unwrap();
+    assert_eq!(
+        moved.instrument().unwrap().state(),
+        original.instrument().unwrap().state()
+    );
+    assert_ne!(
+        moved.instrument().unwrap().id(),
+        original.instrument().unwrap().id()
+    );
+    assert_eq!(moved.devices()[0].state(), original.devices()[0].state());
+    assert_ne!(moved.devices()[0].id(), original.devices()[0].id());
+    assert_eq!(moved.midi_clips()[0].id(), clip);
+    assert_eq!(moved.midi_clips()[0].start(), start);
+    assert_eq!(moved.midi_clips()[0].notes()[0].id(), note);
+    let after = editor.project().snapshot();
+    assert!(editor.undo());
+    let mut expected = before.snapshot();
+    expected.next_id = after.next_id;
+    assert_eq!(editor.project().snapshot(), expected);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), after);
+}
+
 #[test]
 fn midi_clip_transfer_to_new_track_keeps_destination_empty_and_source_devices_owned() {
     use hex_project::BeatTime;
     for copy in [false, true] {
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
-        let source = track(
-            editor
-                .execute(Command::from(
-                    hex_project::TrackCommand::InsertTrackWithDevice {
-                        name: "authored source".into(),
-                        before_track: None,
-                        slot: TrackDeviceSlot::Instrument,
-                        state: hex_project::test_instrument_state().unwrap(),
-                    },
-                ))
-                .unwrap(),
-        );
-        editor
-            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
-                track: source,
-                before: None,
-                state: hex_lattice_contract::NativeDeviceState::new(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                    1,
-                    Vec::new(),
-                )
-                .unwrap(),
-            }))
-            .unwrap();
-        let Created::Clip(clip) = editor
-            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
-                track: source,
-                start: BeatTime::ZERO,
-                length: BeatTime::ONE,
-            }))
-            .unwrap()
-        else {
-            panic!("clip")
-        };
-        let Created::Note(note) = editor
-            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 64,
-                channel: 2,
-                velocity: 91,
-            }))
-            .unwrap()
-        else {
-            panic!("note")
-        };
+        let (mut editor, source, clip, note) = authored_clip();
         let before = editor.project().clone();
         let start = BeatTime::from_quarters(2).unwrap();
         let command = |gain| {

@@ -4,7 +4,7 @@ use super::*;
 fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut TestAppContext) {
     use hex_session::service::Request;
     for midi in [false, true] {
-        for copy in [false, true] {
+        for with_chain in [false, true] {
             for refuse in [false, true] {
                 let (_files, handle, editor) = upper_rail_owned_fixture(cx);
                 let mut visual = VisualTestContext::from_window(handle, cx);
@@ -76,7 +76,7 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                     clip,
                     source,
                     Some(anchor),
-                    copy,
+                    with_chain,
                 );
                 let (old_cursor, drop_frame) = editor.read_with(&visual, |view, _| {
                     (
@@ -122,11 +122,26 @@ fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut
                             before.tracks().len() + 1
                         );
                         let destination = &view.state.as_ref().unwrap().project.tracks()[1];
-                        assert_eq!(destination.gain(), 0.5);
-                        if !copy {
-                            assert_eq!(view.selected_clip(), Some(clip));
-                            assert_eq!(view.selected_track(), Some(destination.id()));
-                        }
+                        let source_row =
+                            view.state.as_ref().unwrap().project.track(source).unwrap();
+                        assert!(
+                            source_row.clips().is_empty() && source_row.midi_clips().is_empty(),
+                            "an Option drop into a track gap must move the original clip"
+                        );
+                        assert!(
+                            destination.clips().iter().any(|c| c.id() == clip)
+                                || destination.midi_clips().iter().any(|c| c.id() == clip)
+                        );
+                        assert_eq!(
+                            destination.gain(),
+                            if with_chain {
+                                before.track(source).unwrap().gain()
+                            } else {
+                                0.5
+                            }
+                        );
+                        assert_eq!(view.selected_clip(), Some(clip));
+                        assert_eq!(view.selected_track(), Some(destination.id()));
                         let cursor = view.interaction.edit_cursor.unwrap();
                         assert_eq!(
                             (cursor.track, cursor.frame),
@@ -787,7 +802,7 @@ fn rendered_audio_clip_drop_below_last_track_inserts_without_workspace_jump(
 }
 
 #[gpui::test]
-fn option_drag_copies_audio_clip_into_an_appended_track(cx: &mut TestAppContext) {
+fn option_drag_moves_audio_clip_into_an_appended_track(cx: &mut TestAppContext) {
     let (project, source, _, clip) = audio_project();
     let (handle, editor) = editor_window(cx, project.clone(), Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -817,7 +832,7 @@ fn rendered_midi_clip_drop_between_tracks_inserts_and_preserves_beat_anchor(
 }
 
 #[gpui::test]
-fn option_drag_copies_midi_clip_into_a_track_between_rows(cx: &mut TestAppContext) {
+fn option_drag_moves_midi_clip_into_a_track_between_rows(cx: &mut TestAppContext) {
     let (project, source, anchor, clip) = midi_project();
     let (_, preview) =
         hex_engine::compile::project_with_midi_preview(&project, &Default::default())

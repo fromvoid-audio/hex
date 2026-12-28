@@ -19,7 +19,7 @@ impl WorkerLoop {
         let resolved_edit = self
             .resolve_automation_edit(&request, exec)
             .or_else(|| self.resolve_device_and_track_edit(&request, exec))
-            .or_else(|| self.resolve_clip_edit(&request));
+            .or_else(|| self.resolve_clip_edit(&request, exec));
 
         let request = match resolved_edit {
             Some(Ok(command)) => Request::Edit(command),

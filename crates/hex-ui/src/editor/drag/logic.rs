@@ -97,6 +97,20 @@ impl ClipDrag {
         self.copy_modifier.get() && self.snap_modifier.get()
     }
 
+    pub(crate) fn moves_with_chain(&self) -> bool {
+        self.copy_modifier.get()
+            && !self.snap_modifier.get()
+            && matches!(
+                self.destination.get(),
+                Some(ClipDropDestination::NewTrack { .. })
+            )
+            && self.group.borrow().ids.len() <= 1
+    }
+
+    pub(crate) fn copies_clip(&self) -> bool {
+        self.copy_modifier.get() && !self.moves_with_chain()
+    }
+
     /// The grabbed clip supplies the cursor for both single and group drags.
     pub(crate) fn cursor_position(&self) -> Option<(Option<TrackId>, u64)> {
         match self.destination.get()? {
@@ -460,35 +474,6 @@ pub(super) fn move_to_new_track_command(
         }
         ClipPosition::Midi { start, .. } => {
             Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
-                initial_gain: Some(gain),
-                clip,
-                name,
-                before_track,
-                start,
-            })
-        }
-    }
-}
-
-pub(super) fn copy_to_new_track_command(
-    clip: ClipId,
-    name: String,
-    before_track: Option<TrackId>,
-    position: ClipPosition,
-    gain: f32,
-) -> Command {
-    match position {
-        ClipPosition::Audio { start, .. } => {
-            Command::from(hex_project::ClipCommand::CopyClipToNewTrack {
-                initial_gain: Some(gain),
-                clip,
-                name,
-                before_track,
-                start,
-            })
-        }
-        ClipPosition::Midi { start, .. } => {
-            Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                 initial_gain: Some(gain),
                 clip,
                 name,

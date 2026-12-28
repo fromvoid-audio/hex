@@ -851,13 +851,13 @@ impl EditorView {
         payload.grab_offset.set(offset);
         payload.snap_modifier.set(window.modifiers().secondary());
         payload.copy_modifier.set(window.modifiers().alt);
-        cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copy_modifier.get()), window);
         let pointer = window.mouse_position();
         let pointer = (f32::from(pointer.x), f32::from(pointer.y));
         payload.last_pointer.set(Some(pointer));
         self.begin_clip_drag(&payload);
         self.set_clip_alignment(&payload, window.modifiers().shift);
         let (preview, lane_hovered) = self.clip_drag_drop_position(&payload, pointer.0, pointer.1);
+        cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copies_clip()), window);
         payload.preview.set(preview);
         payload.lane_hovered.set(lane_hovered);
         self.sync_held_clip_move_audition();

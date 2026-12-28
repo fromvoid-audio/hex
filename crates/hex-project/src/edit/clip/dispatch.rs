@@ -506,6 +506,23 @@ impl Project {
                 self.apply(Command::from(ClipCommand::MoveClip { clip, track, start }))?;
                 Ok(Created::Track(track))
             }
+            ClipCommand::MoveClipWithChain {
+                clip,
+                source,
+                before_track,
+                position,
+                setup,
+            } => {
+                let setup = match setup {
+                    Some(setup) => setup,
+                    None => std::sync::Arc::new(crate::ClipTrackSetup::capture(
+                        self,
+                        source,
+                        before_track,
+                    )?),
+                };
+                setup.move_clip(self, source, clip, before_track, position)
+            }
             ClipCommand::PasteClips {
                 clipboard,
                 track,

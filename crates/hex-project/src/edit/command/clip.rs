@@ -437,6 +437,15 @@ pub enum ClipCommand {
         /// Optional finite linear gain in `0..=2`; `None` retains the normal track default.
         initial_gain: Option<f32>,
     },
+    /// Move one Arrangement clip onto an independent copy of its track setup.
+    /// The worker can supply a capture containing the current hosted device states.
+    MoveClipWithChain {
+        clip: ClipId,
+        source: TrackId,
+        before_track: Option<TrackId>,
+        position: crate::ClipGroupPosition,
+        setup: Option<std::sync::Arc<crate::ClipTrackSetup>>,
+    },
     /// Copy an Arrangement audio clip to a destination, replacing overlap atomically.
     CopyClipTo {
         clip: ClipId,

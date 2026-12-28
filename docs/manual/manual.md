@@ -236,6 +236,7 @@ use a scene with resident audio. hex renders hosted plug-ins in private instance
 ## selecting and moving clips
 
 - click a clip's header to select it. drag the header to move it.
+- hold `option` and drag a single clip into a gap between tracks or below the last track to move it onto a new track with the same device chain. the original track keeps its devices. dropping on an existing track with `option` makes a copy of the clip.
 - drag just inside either end of a clip header to trim that clip, even when both touching clips are selected. hold `option` on an edge to loop or `shift` to stretch.
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
 - when you move a clip freely, a coloured bar shows how early or late its start is. it fades from the nearest grid line towards the clip, from green for slightly off to red for almost halfway. with several clips selected, watch the one you grabbed.

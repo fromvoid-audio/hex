@@ -154,7 +154,7 @@ pub use bounce::{
 };
 pub use clip_conversion::AUDIO_TO_MIDI_UNSUPPORTED;
 mod track_clipboard;
-pub use track_clipboard::TrackClipboard;
+pub use track_clipboard::{ClipTrackSetup, TrackClipboard};
 mod clip_clipboard;
 mod clip_consolidate;
 pub use clip_consolidate::{LoopStep, TimeRangeGrouping};

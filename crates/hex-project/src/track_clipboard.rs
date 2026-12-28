@@ -47,6 +47,80 @@ fn track_device_assets(track: &Track) -> impl Iterator<Item = AssetId> + '_ {
         .map(|reference| AssetId(reference.asset.value()))
 }
 
+/// A setup-only capture for one source row. It never contains other clips or
+/// incoming feeds and never replaces the user's track clipboard.
+#[derive(Debug, Clone)]
+pub struct ClipTrackSetup(TrackClipboard);
+
+impl ClipTrackSetup {
+    pub fn capture(
+        project: &Project,
+        source: TrackId,
+        before: Option<TrackId>,
+    ) -> Result<Self, Invalid> {
+        let row = project
+            .track(source)
+            .filter(|t| !t.is_group() && !t.is_frozen())
+            .ok_or(Invalid("choose an unfrozen source track"))?;
+        let destination = project.track_destination_before(before)?;
+        // Keep playing the shared instrument even through nested groups. Only
+        // make an independent copy when the destination would lose that sound.
+        let carry_instrument =
+            row.source_id() != project.enclosing_group_source(destination.parent_group)?;
+        let mut setup = project.capture_tracks_inner(
+            &TrackSelectionIds::new(&[source])?,
+            true,
+            carry_instrument.then_some(source),
+        )?;
+        setup.audio.clear();
+        setup.midi.clear();
+        Ok(Self(setup))
+    }
+
+    pub(crate) fn move_clip(
+        &self,
+        project: &mut Project,
+        source: TrackId,
+        clip: ClipId,
+        before: Option<TrackId>,
+        position: crate::ClipGroupPosition,
+    ) -> Result<Created, Invalid> {
+        use crate::{ClipCommand, ClipGroupPosition, Command, MidiCommand, TrackOutputDestination};
+        let row = project
+            .track(source)
+            .ok_or(Invalid("clip source track no longer exists"))?;
+        let on_source = match position {
+            ClipGroupPosition::Audio(_) => row.clips().iter().any(|c| c.id() == clip),
+            ClipGroupPosition::Midi(_) => row.midi_clips().iter().any(|c| c.id() == clip),
+        };
+        if !on_source || row.is_frozen() || self.0.tracks.first().map(Track::id) != Some(source) {
+            return Err(Invalid("clip source changed"));
+        }
+        let destination = project.track_destination_before(before)?;
+        let output = match row.output_destination() {
+            TrackOutputDestination::Default if row.parent_group() != destination.parent_group => {
+                row.parent_group()
+                    .map_or(TrackOutputDestination::Main, TrackOutputDestination::Track)
+            }
+            other => other,
+        };
+        let Created::Tracks { first: track, .. } = paste(project, &self.0, destination)? else {
+            return Err(Invalid("missing new clip track"));
+        };
+        project.set_track_output(track, output)?;
+        let command = match position {
+            ClipGroupPosition::Audio(start) => {
+                Command::from(ClipCommand::MoveClip { clip, track, start })
+            }
+            ClipGroupPosition::Midi(start) => {
+                Command::from(MidiCommand::MoveMidiClip { clip, track, start })
+            }
+        };
+        project.apply(command)?;
+        Ok(Created::Track(track))
+    }
+}
+
 impl TrackClipboard {
     /// True when any captured track carries an instrument or MIDI clip, or any
     /// captured Session cell carries a MIDI clip.
@@ -67,6 +141,15 @@ impl Project {
         selection: &TrackSelectionIds,
         without_clips: bool,
     ) -> Result<TrackClipboard, Invalid> {
+        self.capture_tracks_inner(selection, without_clips, None)
+    }
+
+    fn capture_tracks_inner(
+        &self,
+        selection: &TrackSelectionIds,
+        without_clips: bool,
+        include_borrowed_instrument_on: Option<TrackId>,
+    ) -> Result<TrackClipboard, Invalid> {
         let expanded = self.expand_track_selection(selection)?;
         let ids = expanded.ids();
         let mut tracks = Vec::new();
@@ -79,7 +162,9 @@ impl Project {
             .filter(|track| ids.contains(&track.id()))
         {
             let mut copy = track.clone();
-            if self.group_instrument_owner(track.id()).is_some() {
+            if Some(track.id()) != include_borrowed_instrument_on
+                && self.group_instrument_owner(track.id()).is_some()
+            {
                 // A copy plays the instrument of the group it lands in.
                 copy.instrument = None;
                 copy.instrument_position = None;

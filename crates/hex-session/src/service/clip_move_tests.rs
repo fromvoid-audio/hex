@@ -41,6 +41,20 @@ fn clip_move_worker_refuses_stale_or_unrelated_commands_without_history_changes(
         (1, placed.state.revision, move_command.clone()),
         (0, placed.state.revision + 1, move_command.clone()),
         (
+            0,
+            placed.state.revision,
+            Command::from(hex_project::ClipCommand::MoveClipWithChain {
+                clip,
+                source: track,
+                before_track: None,
+                position: hex_project::ClipGroupPosition::Midi(BeatTime::ONE),
+                setup: Some(Arc::new(
+                    hex_project::ClipTrackSetup::capture(&placed.state.project, track, None)
+                        .unwrap(),
+                )),
+            }),
+        ),
+        (
             1,
             placed.state.revision,
             Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {

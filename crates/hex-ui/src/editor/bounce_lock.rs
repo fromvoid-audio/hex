@@ -553,6 +553,7 @@ impl BounceLock {
             | ClipCommand::ConvertAudioClipToMidi(id)
             | ClipCommand::ConvertMidiClipToAudio { clip: id, .. }
             | ClipCommand::ApplyClipSettingsToAliases(id)
+            | ClipCommand::MoveClipWithChain { clip: id, .. }
             | ClipCommand::MoveClipToNewTrack { clip: id, .. } => {
                 self.locks_clip(*id).then_some(BOUNCE_LOCKED_CLIP_ERROR)
             }
@@ -1051,6 +1052,23 @@ mod tests {
         assert_eq!(lock.conflict_for_request(&project, &normalize(&[c1])), None);
 
         // Removing or modifying the bouncing clip is blocked.
+        assert_eq!(
+            lock.conflict_for_request(
+                &project,
+                &Request::MoveExistingClips {
+                    project_generation: 1,
+                    revision: 0,
+                    command: Command::from(ClipCommand::MoveClipWithChain {
+                        clip: c0,
+                        source: t0,
+                        before_track: None,
+                        position: hex_project::ClipGroupPosition::Midi(hex_project::BeatTime::ZERO),
+                        setup: None
+                    })
+                }
+            ),
+            Some(BOUNCE_LOCKED_CLIP_ERROR)
+        );
         assert_eq!(
             lock.conflict_for_request(
                 &project,

@@ -1,9 +1,8 @@
 //! Arrangement clip drop commit and drag-modifier refresh.
 
 use super::logic::{
-    ClipDrag, ClipDropDestination, DropState, context_is_current, copy_command,
-    copy_to_new_track_command, group_position, is_current, is_noop, move_command,
-    move_to_new_track_command,
+    ClipDrag, ClipDropDestination, DropState, context_is_current, copy_command, group_position,
+    is_current, is_noop, move_command, move_to_new_track_command,
 };
 use super::payloads::copy_cursor;
 use crate::editor::EditorView;
@@ -62,62 +61,70 @@ impl EditorView {
             return;
         }
         self.sync_held_clip_move_audition();
-        let defaults = self
-            .interaction
-            .clip_move_audition
-            .as_ref()
-            .and_then(|audition| audition.new_track_defaults.clone());
-        let (name, gain) = if let Some((name, gain)) = defaults {
-            (name.to_string(), gain)
-        } else {
-            let gain = match self.settings.track_defaults.captured_gain() {
-                Ok(gain) => gain,
-                Err(error) => {
-                    self.error = Some(error.into());
-                    self.clear_clip_drag(drag.project_generation, drag.clip);
-                    cx.notify();
-                    return;
-                }
-            };
-            let count = self
-                .state
-                .as_ref()
-                .map_or(0, |state| state.project.tracks().len());
-            (format!("track {}", count + 1), gain)
-        };
-        let is_group = drag.group.borrow().ids.len() > 1;
-        let command = if is_group {
-            let clips = drag.group.borrow().ids.clone();
-            if drag.alias_copy() {
-                Command::from(hex_project::ClipCommand::DuplicateAliasClipsToNewTracks {
-                    clips,
-                    anchor: drag.clip,
-                    before_track,
-                    position: group_position(position),
-                    initial_gain: Some(gain),
-                })
-            } else {
-                Command::from(hex_project::ClipCommand::MoveClipsToNewTracks {
-                    clips,
-                    anchor: drag.clip,
-                    before_track,
-                    position: group_position(position),
-                    copy: drag.copy_modifier.get(),
-                    initial_gain: Some(gain),
-                })
-            }
-        } else if drag.alias_copy() {
-            Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
-                initial_gain: Some(gain),
+        let command = if drag.moves_with_chain() {
+            Command::from(hex_project::ClipCommand::MoveClipWithChain {
                 clip: drag.clip,
-                name,
+                source: drag.source_track,
                 before_track,
                 position: group_position(position),
+                setup: None,
             })
-        } else if drag.copy_modifier.get() {
-            copy_to_new_track_command(drag.clip, name, before_track, position, gain)
         } else {
-            move_to_new_track_command(drag.clip, name, before_track, position, gain)
+            let defaults = self
+                .interaction
+                .clip_move_audition
+                .as_ref()
+                .and_then(|audition| audition.new_track_defaults.clone());
+            let (name, gain) = if let Some((name, gain)) = defaults {
+                (name.to_string(), gain)
+            } else {
+                let gain = match self.settings.track_defaults.captured_gain() {
+                    Ok(gain) => gain,
+                    Err(error) => {
+                        self.error = Some(error.into());
+                        self.clear_clip_drag(drag.project_generation, drag.clip);
+                        cx.notify();
+                        return;
+                    }
+                };
+                let count = self
+                    .state
+                    .as_ref()
+                    .map_or(0, |state| state.project.tracks().len());
+                (format!("track {}", count + 1), gain)
+            };
+            let is_group = drag.group.borrow().ids.len() > 1;
+            if is_group {
+                let clips = drag.group.borrow().ids.clone();
+                if drag.alias_copy() {
+                    Command::from(hex_project::ClipCommand::DuplicateAliasClipsToNewTracks {
+                        clips,
+                        anchor: drag.clip,
+                        before_track,
+                        position: group_position(position),
+                        initial_gain: Some(gain),
+                    })
+                } else {
+                    Command::from(hex_project::ClipCommand::MoveClipsToNewTracks {
+                        clips,
+                        anchor: drag.clip,
+                        before_track,
+                        position: group_position(position),
+                        copy: drag.copy_modifier.get(),
+                        initial_gain: Some(gain),
+                    })
+                }
+            } else if drag.alias_copy() {
+                Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
+                    initial_gain: Some(gain),
+                    clip: drag.clip,
+                    name,
+                    before_track,
+                    position: group_position(position),
+                })
+            } else {
+                move_to_new_track_command(drag.clip, name, before_track, position, gain)
+            }
         };
         let copy_intent = crate::editor::group_copy::Pending::capture(self, &command);
         let Some(source) = self
@@ -373,7 +380,7 @@ impl EditorView {
             let alignment_changed = self.set_clip_alignment(&drag, modifiers.shift);
             let snap_changed = drag.snap_modifier.replace(held) != held;
             let copy_changed = drag.copy_modifier.replace(copy) != copy;
-            cx.set_active_drag_cursor_style(copy_cursor(copy), window);
+            cx.set_active_drag_cursor_style(copy_cursor(drag.copies_clip()), window);
             if (snap_changed || copy_changed || alignment_changed)
                 && let Some((x, y)) = drag.last_pointer.get()
             {

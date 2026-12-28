@@ -44,6 +44,7 @@ impl Action {
                 Clip::MoveClip { .. }
                 | Clip::MoveClipWithOverwrite { .. }
                 | Clip::MoveClipToNewTrack { .. }
+                | Clip::MoveClipWithChain { .. }
                 | Clip::NudgeClip { .. } => "move clip",
                 Clip::CopyClipTo { .. } | Clip::CopyClipToNewTrack { .. } => "copy clip",
                 Clip::DuplicateClip(_) => "duplicate clip",

@@ -120,6 +120,7 @@ impl Command {
                 | ClipCommand::MoveClip { clip, .. }
                 | ClipCommand::MoveClipWithOverwrite { clip, .. }
                 | ClipCommand::MoveClipToNewTrack { clip, .. }
+                | ClipCommand::MoveClipWithChain { clip, .. }
                 | ClipCommand::CopyClipTo { clip, .. }
                 | ClipCommand::CopyClipToNewTrack { clip, .. }
                 | ClipCommand::CopyArrangementClipToConsoleCell { clip, .. }

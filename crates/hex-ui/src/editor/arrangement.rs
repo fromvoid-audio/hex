@@ -759,14 +759,14 @@ impl EditorView {
                 payload.last_pointer.set(Some(pointer));
                 payload.snap_modifier.set(event.event.modifiers.secondary());
                 payload.copy_modifier.set(event.event.modifiers.alt);
-                cx.set_active_drag_cursor_style(
-                    super::drag::copy_cursor(payload.copy_modifier.get()),
-                    window,
-                );
                 let (preview, lane_hovered) = clip_entity.update(cx, |view, _| {
                     view.set_clip_alignment(payload, event.event.modifiers.shift);
                     view.clip_drag_drop_position(payload, pointer.0, pointer.1)
                 });
+                cx.set_active_drag_cursor_style(
+                    super::drag::copy_cursor(payload.copies_clip()),
+                    window,
+                );
                 payload.preview.set(preview);
                 payload.lane_hovered.set(lane_hovered);
                 clip_entity.update(cx, |view, cx| {

@@ -344,6 +344,14 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("move_clips_to_new_tracks"; ["clips_count" => clips.len(), "anchor" => anchor.value(), "before_track" => before_track.map(|id| id.value()), "copy" => copy, "initial_gain" => initial_gain]; omitted="position")
         }
+        ClipCommand::MoveClipWithChain {
+            clip,
+            source,
+            before_track,
+            ..
+        } => {
+            describe!("move_clip_with_chain"; ["clip" => clip.value(), "source" => source.value(), "before_track" => before_track.map(|id| id.value())]; omitted="position,setup")
+        }
         ClipCommand::MoveClipToNewTrack {
             clip,
             name,

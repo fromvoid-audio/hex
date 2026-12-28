@@ -131,6 +131,7 @@ impl Target {
                 Command::Clip(cmd) => matches!(
                     cmd.as_ref(),
                     ClipCommand::MoveClipToNewTrack { .. }
+                        | ClipCommand::MoveClipWithChain { .. }
                         | ClipCommand::CopyClipToNewTrack { .. }
                         | ClipCommand::DuplicateAliasClipToNewTrack { .. }
                         | ClipCommand::MoveClipsToNewTracks { .. }
@@ -159,6 +160,7 @@ impl Target {
                         ClipCommand::MoveClipWithOverwrite { clip, .. }
                         | ClipCommand::CopyClipTo { clip, .. }
                         | ClipCommand::MoveClipToNewTrack { clip, .. }
+                        | ClipCommand::MoveClipWithChain { clip, .. }
                         | ClipCommand::CopyClipToNewTrack { clip, .. }
                         | ClipCommand::DuplicateAliasClipToNewTrack { clip, .. } => {
                             target.clips.len() == 1 && *clip == target.anchor
