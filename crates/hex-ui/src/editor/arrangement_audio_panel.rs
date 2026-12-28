@@ -306,6 +306,9 @@ pub(super) fn view(
             sample = sample.child(warp);
         }
     } else if !grouped_audio {
+        sample = sample.children(super::musical_audio_controls::detection::panel(
+            view, clip_id, cx,
+        ));
         let pitch = controls::number(view, window, Field::Pitch, "pitch", None, cx);
         let gain = controls::number(view, window, Field::Gain, "gain", None, cx);
         let levels = column()

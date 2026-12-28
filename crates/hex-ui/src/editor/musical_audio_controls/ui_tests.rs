@@ -673,3 +673,70 @@ fn shift_selected_warp_applies_to_every_clip_with_its_own_source_region(cx: &mut
     assert!(model.undo());
     assert_eq!(model.project(), &before);
 }
+
+#[gpui::test]
+fn detect_bpm_reviews_a_real_import_before_one_warp_edit(cx: &mut TestAppContext) {
+    use super::super::clip_drag_ui_test::{pump_move, upper_rail_fixture_with_samples};
+    let (_files, handle, editor) = upper_rail_fixture_with_samples(
+        cx,
+        Service::new(48_000, 32, 8_000_000).unwrap(),
+        48_000 * 16,
+        |frame| if frame % 24_000 == 4800 { 28000 } else { 0 },
+    );
+    let (clip, before) = editor.update(cx, |v, cx| {
+        let project = v.state.as_ref().unwrap().project.clone();
+        let track = &project.tracks()[0];
+        let id = track.clips()[0].id();
+        v.selected_track = Some(track.id());
+        v.selected_clip = Some(id);
+        v.audio_detail.clip_view_open = true;
+        v.device_panel.active = false;
+        cx.notify();
+        (id, project)
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.), px(900.)));
+    visual.run_until_parked();
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        let bounds = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click(&mut visual, "detect-bpm");
+    for id in ["beat-check-start", "beat-check-middle", "beat-check-end"] {
+        assert!(visual.debug_bounds(id).is_some(), "missing {id}");
+    }
+    click(&mut visual, "beat-cancel");
+    assert!(visual.debug_bounds("beat-apply").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, before)
+    });
+    click(&mut visual, "detect-bpm");
+    click(&mut visual, "beat-double");
+    click(&mut visual, "beat-half");
+    click(&mut visual, "beat-later");
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, before)
+    });
+    click(&mut visual, "beat-apply");
+    pump_move(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let item = project.clip(clip).unwrap();
+        let domain = &item.audio_edit().expect("applied warp").domain;
+        assert!(domain.warp_enabled);
+        assert!(domain.sample_bpm.unwrap().micro_bpm().abs_diff(120_000_000) < 10_000);
+        assert!(item.start() > 0);
+        assert_eq!(item.asset(), before.clip(clip).unwrap().asset());
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(hex_session::service::Request::Undo))
+    });
+    pump_move(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, before)
+    });
+}
