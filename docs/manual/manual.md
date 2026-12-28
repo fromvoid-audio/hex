@@ -62,6 +62,8 @@ turn off **include bpm in project names** in **settings → editing** to leave t
 
 set a **projects folder** in the same place to see your songs under **library → projects** in the browser. right-click a project folder there to give it a stage, such as **idea**, **mixing** or **complete**.
 
+select a project folder to hear its latest **main mix** export without opening the song. press play in the browser, click the waveform to start partway through, or turn on automatic audition to listen as you move between folders. double-click the folder to open the project.
+
 ### older projects
 
 if a song uses multisample, subtractive, fm4, sine or channel eq, hex opens it without those devices and lists the affected tracks. those parts can sound different or fall silent. presets containing a removed device cannot be loaded.

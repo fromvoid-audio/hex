@@ -378,6 +378,7 @@ impl EditorView {
         path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        self.browser.project_mix = None;
         if self.browser.playback_path != path {
             if self.browser.playback_output.is_some() {
                 self.cancel_browser_sample_playback();
@@ -392,7 +393,9 @@ impl EditorView {
             self.preview_replacement(cx);
             return;
         }
-        if self.browser.auto_audition
+        if path.is_none() && self.browser.section == BrowserSection::Projects {
+            self.refresh_project_mix(self.browser.auto_audition, cx);
+        } else if self.browser.auto_audition
             && let Some(path) = path
         {
             self.play_browser_sample(path, cx);
