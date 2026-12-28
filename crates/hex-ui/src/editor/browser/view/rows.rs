@@ -506,7 +506,7 @@ impl EditorView {
                     }
                     view.open_project_stage_menu(menu_path.clone(), event.position, window, cx);
                     if view.browser.selected_indices.len() <= 1 {
-                        view.append_folder_actions(&menu_path);
+                        view.append_entry_actions(&menu_path, click_kind);
                     }
                     return;
                 }
@@ -523,9 +523,7 @@ impl EditorView {
                         cx,
                     );
                 }
-                if click_kind == EntryKind::Directory {
-                    view.append_folder_actions(&menu_path);
-                }
+                view.append_entry_actions(&menu_path, click_kind);
                 view.append_rating_menu(menu_path.clone(), click_kind);
             }),
         );
@@ -575,7 +573,7 @@ impl EditorView {
             row = row.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone()));
         }
         if entry.kind == EntryKind::Directory && !self.browser_place_unavailable() {
-            row = self.file_drop_target(row, path.clone(), cx);
+            row = self.folder_row_drop_target(row, path.clone(), cx);
             let payload = self.browser_folder_drag(path.clone(), name);
             row = row.on_drag(payload, |payload, _, _, cx| {
                 cx.new(|_| folder_places::FolderGhost(payload.label.clone()))

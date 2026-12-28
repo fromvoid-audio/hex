@@ -151,7 +151,7 @@ pub(super) enum EditorContextAction {
         command: Box<Command>,
     },
     MoveTracksToGroup(MoveTracksToGroupAction),
-    BrowserFolder(super::browser::FolderAction, std::path::PathBuf, u64),
+    BrowserEntry(super::browser::EntryAction, std::path::PathBuf, u64),
     BrowserRating(
         std::path::PathBuf,
         hex_library::EntryKind,

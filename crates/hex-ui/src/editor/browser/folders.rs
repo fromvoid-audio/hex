@@ -1,4 +1,4 @@
-//! Folder menus capture native paths and a listing generation. Resolve and
+//! File and folder menus capture native paths and a listing generation. Resolve and
 //! mutate filesystem entries only on the browser worker.
 use super::super::context_menu::EditorContextAction;
 use super::*;
@@ -7,15 +7,32 @@ use gpui::{PromptButton, PromptLevel};
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::editor) enum FolderAction {
+pub(in crate::editor) enum EntryAction {
     New,
-    Rename,
-    Trash,
+    Rename(EntryKind),
+    Trash(EntryKind),
 }
 
-pub(super) enum FolderChange {
+impl EntryAction {
+    fn kind(self) -> EntryKind {
+        match self {
+            Self::New => EntryKind::Directory,
+            Self::Rename(kind) | Self::Trash(kind) => kind,
+        }
+    }
+
+    fn changed_message(self) -> &'static str {
+        if self.kind() == EntryKind::Directory {
+            "folder changed · choose it again"
+        } else {
+            "file changed · choose it again"
+        }
+    }
+}
+
+pub(super) enum EntryChange {
     Create(PathBuf),
-    Trash,
+    Trash(EntryKind),
 }
 
 impl EditorView {
@@ -56,22 +73,24 @@ impl EditorView {
             && !self.folder_roots().any(|root| root.starts_with(path))
     }
 
-    pub(super) fn folder_target_current(
+    pub(super) fn entry_target_current(
         &self,
         path: &Path,
         generation: u64,
-        create: bool,
+        action: EntryAction,
         cx: &App,
     ) -> bool {
+        let kind = action.kind();
+        let create = action == EntryAction::New;
         !self.folder_edit_busy()
             && self.browser.scan_generation() == generation
             && !self.browser_place_unavailable()
             && ((create && self.current_folder_target() == Some(path))
-                || ((create || self.can_edit_folder(path))
+                || ((create || kind != EntryKind::Directory || self.can_edit_folder(path))
                     && self
                         .browser_visible_entries(cx)
                         .iter()
-                        .any(|entry| entry.path == path && entry.kind == EntryKind::Directory)))
+                        .any(|entry| entry.path == path && entry.kind == kind)))
     }
 
     pub(super) fn open_current_folder_menu(
@@ -86,66 +105,79 @@ impl EditorView {
         window.prevent_default();
         cx.stop_propagation();
         self.open_browser_path_menu(path.clone(), None, event.position, window, cx);
-        self.append_folder_actions(&path);
+        self.append_entry_actions(&path, EntryKind::Directory);
     }
 
-    pub(super) fn append_folder_actions(&mut self, path: &Path) {
-        if self.folder_edit_busy() {
+    pub(super) fn append_entry_actions(&mut self, path: &Path, kind: EntryKind) {
+        // Trash in the ratings sidebar is a filter with a Restore command.
+        if self.folder_edit_busy() || self.browser.section == BrowserSection::Trash {
             return;
         }
         let generation = self.browser.scan_generation();
-        let editable = self.can_edit_folder(path);
+        let folder = kind == EntryKind::Directory;
+        let editable = !folder || self.can_edit_folder(path);
         let Some(menu) = self.interaction.context_menu.as_mut() else {
             return;
         };
-        for (label, action) in [
-            ("new folder…", FolderAction::New),
-            ("rename…", FolderAction::Rename),
-            ("move to trash…", FolderAction::Trash),
+        for (label, action, enabled) in [
+            ("new folder…", EntryAction::New, folder),
+            ("rename…", EntryAction::Rename(kind), editable),
+            ("move to trash…", EntryAction::Trash(kind), editable),
         ] {
-            if action == FolderAction::New || editable {
+            if enabled {
                 menu.items.push(MenuItem {
                     label,
                     swatch: None,
                     checked: false,
-                    action: EditorContextAction::BrowserFolder(action, path.to_owned(), generation),
+                    action: EditorContextAction::BrowserEntry(action, path.to_owned(), generation),
                 });
             }
         }
     }
 
-    pub(in crate::editor) fn browser_folder_action(
+    pub(in crate::editor) fn browser_entry_action(
         &mut self,
-        action: FolderAction,
+        action: EntryAction,
         path: PathBuf,
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.folder_target_current(&path, generation, action == FolderAction::New, cx) {
-            self.browser.tree.status = Some("folder changed · choose it again".into());
+        if !self.entry_target_current(&path, generation, action, cx) {
+            self.browser.tree.status = Some(action.changed_message().into());
             cx.notify();
             return;
         }
         match action {
-            FolderAction::New => self.begin_new_folder(path, window, cx),
-            FolderAction::Rename => {
+            EntryAction::New => self.begin_new_folder(path, window, cx),
+            EntryAction::Rename(kind) => {
                 let entries = self.browser_visible_entries(cx);
                 if let Some(entry) = entries
                     .iter()
-                    .find(|entry| entry.path == path && entry.kind == EntryKind::Directory)
+                    .find(|entry| entry.path == path && entry.kind == kind)
                 {
                     self.begin_file_rename(entry, window, cx);
                 }
             }
-            FolderAction::Trash => {
+            EntryAction::Trash(kind) => {
+                let (title, warning) = if kind == EntryKind::Directory {
+                    (
+                        "move folder to trash?",
+                        "this moves the folder and everything inside it to the system trash. other projects may use these files.",
+                    )
+                } else {
+                    (
+                        "move file to trash?",
+                        "this moves the file to the system trash. other projects may use this file.",
+                    )
+                };
                 let detail = theme::text(format!(
-                    "{}\n\nthis moves the folder and everything inside it to the system trash. other projects may use these files.",
+                    "{}\n\n{warning}",
                     hex_session::service::text::verbatim(path.display())
                 ));
                 let answer = window.prompt(
                     PromptLevel::Warning,
-                    &theme::text("move folder to trash?"),
+                    &theme::text(title),
                     Some(&detail),
                     &[
                         PromptButton::cancel(theme::text("cancel")),
@@ -156,11 +188,10 @@ impl EditorView {
                 cx.spawn(async move |this, cx| {
                     if answer.await == Ok(1) {
                         let _ = this.update(cx, |view, cx| {
-                            if view.folder_target_current(&path, generation, false, cx) {
-                                view.change_folder(path, FolderChange::Trash, cx);
+                            if view.entry_target_current(&path, generation, action, cx) {
+                                view.change_browser_entry(path, EntryChange::Trash(kind), cx);
                             } else {
-                                view.browser.tree.status =
-                                    Some("folder changed · choose it again".into());
+                                view.browser.tree.status = Some(action.changed_message().into());
                                 cx.notify();
                             }
                         });
@@ -171,10 +202,10 @@ impl EditorView {
         }
     }
 
-    pub(super) fn change_folder(
+    pub(super) fn change_browser_entry(
         &mut self,
         path: PathBuf,
-        change: FolderChange,
+        change: EntryChange,
         cx: &mut Context<Self>,
     ) {
         let files = self.protected_browser_files();
@@ -182,7 +213,12 @@ impl EditorView {
         let generation = self.browser.scan_generation();
         self.browser.file_transfer_pending = true;
         self.browser.tree.status = None;
-        let creating = matches!(change, FolderChange::Create(_));
+        let creating = matches!(change, EntryChange::Create(_));
+        let folder = matches!(change, EntryChange::Trash(EntryKind::Directory));
+        let item = match &change {
+            EntryChange::Trash(kind) if *kind != EntryKind::Directory => "file",
+            _ => "folder",
+        };
         if !creating {
             self.cancel_browser_sample_playback();
         }
@@ -195,11 +231,15 @@ impl EditorView {
                     #[cfg(test)]
                     let _environment = environment;
                     let result = match change {
-                        FolderChange::Create(destination) => {
+                        EntryChange::Create(destination) => {
                             std::fs::create_dir(&destination).map(|()| destination)
                         }
-                        FolderChange::Trash => {
+                        EntryChange::Trash(EntryKind::Directory) => {
                             hex_library::file_move::trash_folder(&path, files.paths().chain(roots))
+                                .map(|()| path.clone())
+                        }
+                        EntryChange::Trash(_) => {
+                            hex_library::file_move::trash_file(&path, files.paths())
                                 .map(|()| path.clone())
                         }
                     };
@@ -220,11 +260,12 @@ impl EditorView {
                             view.browser
                                 .preview_cache
                                 .retain(|key, _| !key.path.starts_with(&path));
-                            if view
-                                .browser
-                                .source_preferences
-                                .project_stage(&path)
-                                .is_some()
+                            if folder
+                                && view
+                                    .browser
+                                    .source_preferences
+                                    .project_stage(&path)
+                                    .is_some()
                                 && view
                                     .browser
                                     .source_preferences
@@ -239,8 +280,10 @@ impl EditorView {
                             "{} · {}",
                             if creating {
                                 "created folder"
-                            } else {
+                            } else if folder {
                                 "moved folder to trash"
+                            } else {
+                                "moved file to trash"
                             },
                             hex_session::service::text::verbatim(changed.display())
                         );
@@ -251,7 +294,7 @@ impl EditorView {
                                 "a file or folder with that name already exists".into()
                             } else {
                                 format!(
-                                    "could not {} folder · {error}",
+                                    "could not {} {item} · {error}",
                                     if creating { "create" } else { "trash" }
                                 )
                             });

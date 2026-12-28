@@ -270,10 +270,14 @@ impl EditorView {
                 directory,
                 generation,
             } => {
-                if !self.folder_target_current(directory, *generation, true, cx) {
+                if !self.entry_target_current(directory, *generation, EntryAction::New, cx) {
                     return Err("folder changed · choose it again");
                 }
-                self.change_folder(directory.clone(), folders::FolderChange::Create(path), cx);
+                self.change_browser_entry(
+                    directory.clone(),
+                    folders::EntryChange::Create(path),
+                    cx,
+                );
             }
             Target::Preset {
                 source: PresetSave::Unit(owner),
