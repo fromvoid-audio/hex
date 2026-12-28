@@ -75,6 +75,13 @@ pub(super) fn taxonomy_tag_input(
     }
     input
 }
+pub(super) fn metronome_pattern_name(cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "metro-pattern-name".into();
+    settings.placeholder = theme::text("pattern name");
+    settings.max_bytes = hex_preferences::metronome_patterns::MAX_NAME_BYTES;
+    TextInput::new(cx, settings)
+}
 pub(super) fn groove_name_input(name: &str, cx: &mut Context<TextInput>) -> TextInput {
     let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
     settings.id = "groove-name".into();

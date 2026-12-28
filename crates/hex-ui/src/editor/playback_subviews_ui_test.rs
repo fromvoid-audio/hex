@@ -3123,6 +3123,99 @@ fn automation_drag_reuses_other_tracks_during_playback_updates(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn metronome_presets_survive_new_editors_and_recall_only_into_the_draft(cx: &mut TestAppContext) {
+    use hex_engine::playback::{MetronomePattern, MetronomeSound};
+
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let dir = crate::test_temp::TestTempDir::new("hex-patterns");
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        let target = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_click(target.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    for first in [true, false] {
+        let (handle, editor) = open_hosted_editor_window(cx, Project::new(48_000).unwrap());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|w, _| w.activate_window());
+        visual.simulate_resize(size(px(880.), px(540.)));
+        editor.update(&mut visual, |v, _| {
+            v.settings.playback.path = Some(dir.join("playback.json"));
+        });
+        visual.run_until_parked();
+        let _audio = attach_metronome_output(&editor, &mut visual);
+        let settings = |visual: &VisualTestContext| {
+            editor.read_with(visual, |v, _| {
+                v.audio_status().unwrap().metronome_settings()
+            })
+        };
+        let initial = settings(&visual);
+        let button = visual.debug_bounds("toggle metronome").unwrap().center();
+        visual.simulate_mouse_down(button, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(button, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("up enter");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("metronome-pattern").is_some());
+        if first {
+            click(&mut visual, "metro-clear");
+            click(&mut visual, "metro-more-bars");
+            click(&mut visual, "metro-less-steps");
+            click(&mut visual, "metro-low-3");
+            click(&mut visual, "metro-high-3");
+            click(&mut visual, "metro-high-11");
+            click(&mut visual, "metro-save-as");
+            assert!(visual.debug_bounds("metro-pattern-name").is_some());
+            visual.simulate_input("Shifted");
+            visual.simulate_keystrokes("enter");
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("metro-save-as").is_some());
+            click(&mut visual, "metro-clear");
+            click(&mut visual, "metro-low-1");
+            click(&mut visual, "metro-more-steps");
+            click(&mut visual, "metro-save-as");
+            visual.simulate_input("Anchor");
+            click(&mut visual, "metro-save");
+            click(&mut visual, "metro-save-as");
+            click(&mut visual, "metro-save");
+            assert!(visual.debug_bounds("metro-preset-error").is_some());
+            visual.simulate_input("shifted");
+            click(&mut visual, "metro-save");
+            assert!(visual.debug_bounds("metro-preset-error").is_some());
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            assert_eq!(settings(&visual), initial);
+            click(&mut visual, "metro-cancel");
+        } else {
+            click(&mut visual, "metro-less-steps");
+            click(&mut visual, "metro-presets");
+            click(&mut visual, "metro-presets-option-1");
+            assert!(visual.debug_bounds("metro-high-16").is_some());
+            click(&mut visual, "metro-presets");
+            click(&mut visual, "metro-presets-option-0");
+            assert!(visual.debug_bounds("metro-high-16").is_none());
+            click(&mut visual, "metro-presets");
+            click(&mut visual, "metro-presets-option-2");
+            assert!(visual.debug_bounds("metro-high-16").is_none());
+            assert_eq!(settings(&visual), initial);
+            click(&mut visual, "metro-apply");
+            assert_eq!(
+                settings(&visual).sound,
+                MetronomeSound::Pattern(MetronomePattern::new(2, 15, 4, 0x404))
+            );
+            assert_eq!(settings(&visual).volume_percent(), initial.volume_percent());
+        }
+        assert!(visual.debug_bounds("metronome-pattern").is_none());
+        editor.update(&mut visual, |v, _| {
+            assert!(!v.state().unwrap().unsaved);
+            assert!(!v.metronome_enabled() && !v.metronome_pending());
+            v.audio.take().unwrap().control.close();
+        });
+    }
+}
+
+#[gpui::test]
 fn metronome_pattern_modal_edits_both_rows_without_changing_transport(cx: &mut TestAppContext) {
     use hex_engine::playback::{MetronomePattern, MetronomeSound};
 

@@ -65,7 +65,7 @@ impl EditorView {
             (MetronomeSound::Custom, "custom · set from a scene"),
             (MetronomeSound::LowHigh, "low + high"),
             (
-                MetronomeSound::Pattern(self.interaction.metronome_pattern.saved),
+                MetronomeSound::Pattern(self.interaction.metronome_pattern.last_applied),
                 "pattern…",
             ),
         ];
