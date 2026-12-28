@@ -129,9 +129,9 @@ impl QuantumProfile {
         (bound(self.max_traversals), bound(self.max_runs))
     }
 
-    /// With a shared origin of zero and at least one quantum between that
-    /// origin and any loop end, even several edits inside a partial quantum
-    /// cannot introduce a second wrap. Other loop changes need a fresh epoch.
+    /// Each active range must fit the worker's one-wrap reservation. The
+    /// instrument receives undelayed Arrangement origins, so live handoff
+    /// can check any wrap already staged in the open quantum at the real cut.
     pub fn keeps_instrument_epoch(
         frames: u16,
         before: Option<hex_project::LoopRegion>,
@@ -140,7 +140,7 @@ impl QuantumProfile {
         before == after
             || [before, after].into_iter().all(|region| {
                 region.is_none_or(|region| {
-                    !region.enabled() || (region.start() == 0 && region.end() >= u64::from(frames))
+                    !region.enabled() || region.end() - region.start() >= u64::from(frames)
                 })
             })
     }

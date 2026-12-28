@@ -13,6 +13,7 @@ const OPEN_AUTOMATION_CAPACITY: SessionPlaybackError =
 /// worker. Scratch and committed copies follow physical callback acceptance.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Quantum {
+    opening_loop_pass: u64,
     epoch: Option<NonZeroU64>,
     programs: [Option<NonZeroU64>; MAX_FOREIGN_TIMING_CHANGES + 1],
     points: Option<usize>,
@@ -21,6 +22,22 @@ pub(super) struct Quantum {
 }
 
 impl Quantum {
+    /// A loop edit cannot spend the same wrap twice. Even after several
+    /// edits, the pass at the first sample tells us whether this quantum
+    /// already crossed a loop end. An end at the next quantum is safe.
+    pub(super) fn allows_loop_end(
+        &self,
+        offset: u16,
+        frames: u16,
+        cut: &super::FrameContext,
+        end: u64,
+    ) -> bool {
+        offset == 0
+            || self.opening_loop_pass == cut.loop_pass
+            || end <= cut.arrangement
+            || end - cut.arrangement >= u64::from(frames.saturating_sub(offset))
+    }
+
     /// A same-clock parameter edit keeps the opening program until the
     /// committed SDK quantum closes. Compare ownership of every staged slice.
     pub(super) fn retains_open_programs(
@@ -68,10 +85,12 @@ impl Quantum {
         &mut self,
         offset: u16,
         playing: bool,
+        loop_pass: u64,
         program: Option<ForeignAutomation<'_>>,
     ) -> Result<(), SessionPlaybackError> {
         if offset == 0 {
             *self = Self {
+                opening_loop_pass: loop_pass,
                 epoch: program.and_then(|program| program.authored_clock_epoch),
                 points: program.and_then(|program| program.program.quantum_point_budget()),
                 playing,
@@ -166,13 +185,17 @@ mod tests {
 
         let mut quantum = Quantum::default();
         quantum
-            .observe(0, true, Some(at_epoch(&opening, 1)))
+            .observe(0, true, 0, Some(at_epoch(&opening, 1)))
             .unwrap();
         // This ordinary publication stays on the opening program and never
         // spends the newer program's point budget within the open block.
-        quantum.observe(1, true, Some(at_epoch(&edit, 1))).unwrap();
+        quantum
+            .observe(1, true, 0, Some(at_epoch(&edit, 1)))
+            .unwrap();
         quantum.preflight(2, first.borrow(), edit.borrow()).unwrap();
-        quantum.observe(2, true, Some(at_epoch(&first, 2))).unwrap();
+        quantum
+            .observe(2, true, 0, Some(at_epoch(&first, 2)))
+            .unwrap();
         assert_eq!(
             quantum.preflight(3, second.borrow(), first.borrow()),
             Err(OPEN_AUTOMATION_CAPACITY),
@@ -198,7 +221,7 @@ mod tests {
         // waits for the next quantum while the original program finishes.
         let mut quantum = Quantum::default();
         quantum
-            .observe(0, true, Some(at_epoch(&opening, 1)))
+            .observe(0, true, 0, Some(at_epoch(&opening, 1)))
             .unwrap();
         assert!(!quantum.retains_open_programs(4, edit.borrow(), opening.borrow()));
         edit.retain_previous_on_control(&opening).unwrap();
