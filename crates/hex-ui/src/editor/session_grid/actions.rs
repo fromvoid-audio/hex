@@ -92,23 +92,31 @@ pub(in crate::editor) fn action_matches_project(
         return false;
     };
     match command {
-        SessionPlaybackCommand::LaunchClip { clip, .. } | SessionPlaybackCommand::LaunchClipWithNoteChase { clip, .. } => project.session_cells().iter().any(
-            |cell| matches!(cell.content(), SessionCellContent::Midi(item) if item.id() == clip),
-        ),
+        SessionPlaybackCommand::LaunchClip { clip, .. }
+        | SessionPlaybackCommand::LaunchClipWithNoteChase { clip, .. } => project
+            .session_cells()
+            .iter()
+            .any(|cell| cell.clip_id() == Some(clip)),
         SessionPlaybackCommand::CueMidiClip { track, clip, .. } => {
             project.session_cells().iter().any(|cell| {
                 cell.track() == track
                     && matches!(cell.content(), SessionCellContent::Midi(item) if item.id() == clip)
             })
         }
-        SessionPlaybackCommand::LaunchScene { scene, .. } | SessionPlaybackCommand::LaunchSceneWithNoteChase { scene, .. } => {
+        SessionPlaybackCommand::LaunchScene { scene, .. }
+        | SessionPlaybackCommand::LaunchSceneWithNoteChase { scene, .. } => {
             project.scenes().iter().any(|item| item.id() == scene)
         }
         SessionPlaybackCommand::LaunchGroupScene { scene, group, .. } => {
-            project.track(group).is_some_and(hex_project::Track::is_group)
+            project
+                .track(group)
+                .is_some_and(hex_project::Track::is_group)
                 && project.scenes().iter().any(|item| item.id() == scene)
         }
-        SessionPlaybackCommand::StopTrack { track, .. } => project.track(track).is_some(),
+        SessionPlaybackCommand::StopTrack { track, .. }
+        | SessionPlaybackCommand::ReturnTrackToArrangement { track, .. } => {
+            project.track(track).is_some()
+        }
         SessionPlaybackCommand::StopAllClips { .. }
         | SessionPlaybackCommand::BackToArrangement { .. }
         | SessionPlaybackCommand::Play
@@ -156,6 +164,12 @@ pub(super) fn with_quantization(
             scene,
             quantization,
         },
+        SessionPlaybackCommand::ReturnTrackToArrangement { track, .. } => {
+            SessionPlaybackCommand::ReturnTrackToArrangement {
+                track,
+                quantization,
+            }
+        }
         SessionPlaybackCommand::StopTrack { track, .. } => SessionPlaybackCommand::StopTrack {
             track,
             quantization,
@@ -260,10 +274,16 @@ mod tests {
             quantization: LaunchQuantization::Immediate,
         };
         assert!(action_matches_project(Some(editor.project()), stop));
+        let resume = SessionPlaybackCommand::ReturnTrackToArrangement {
+            track,
+            quantization: LaunchQuantization::Immediate,
+        };
+        assert!(action_matches_project(Some(editor.project()), resume));
         editor
             .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
             .unwrap();
         assert!(!action_matches_project(Some(editor.project()), stop));
+        assert!(!action_matches_project(Some(editor.project()), resume));
     }
 
     #[test]
@@ -508,6 +528,17 @@ mod tests {
             ))
             .unwrap();
         let with_audio = editor.project().snapshot();
+        let clip = editor
+            .project()
+            .session_cell(track, audio_scene)
+            .unwrap()
+            .clip_id()
+            .unwrap();
+        let audio_launch = SessionPlaybackCommand::LaunchClip {
+            clip,
+            quantization: LaunchQuantization::Immediate,
+        };
+        assert!(action_matches_project(Some(editor.project()), audio_launch));
         let target = resolve_delete_target(
             Some(editor.project()),
             EditorMode::Session,
@@ -531,6 +562,10 @@ mod tests {
             }))
             .unwrap();
         assert!(editor.project().session_cell(track, audio_scene).is_none());
+        assert!(!action_matches_project(
+            Some(editor.project()),
+            audio_launch
+        ));
         assert!(editor.undo());
         assert!(matches!(
             editor.project().session_cell(track, audio_scene),
@@ -597,6 +632,10 @@ mod tests {
                 quantization: LaunchQuantization::Immediate,
                 note_chase: hex_engine::NoteChase::Off,
             },
+            SessionPlaybackCommand::ReturnTrackToArrangement {
+                track,
+                quantization: LaunchQuantization::Immediate,
+            },
             SessionPlaybackCommand::StopTrack {
                 track,
                 quantization: LaunchQuantization::Immediate,
@@ -646,6 +685,12 @@ mod tests {
                     SessionPlaybackCommand::LaunchScene { scene, .. } => {
                         SessionPlaybackCommand::LaunchScene {
                             scene,
+                            quantization,
+                        }
+                    }
+                    SessionPlaybackCommand::ReturnTrackToArrangement { track, .. } => {
+                        SessionPlaybackCommand::ReturnTrackToArrangement {
+                            track,
                             quantization,
                         }
                     }

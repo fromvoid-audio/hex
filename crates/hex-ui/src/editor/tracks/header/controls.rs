@@ -4,22 +4,13 @@ use super::super::*;
 pub(in crate::editor) const TRACK_RETURN_SENDS_GLYPH: &str = "↪";
 
 impl EditorView {
-    pub(in crate::editor) fn build_track_header(
-        &mut self,
-        state: &ViewState,
-        track: &Track,
-        track_index: usize,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        self.build_track_header_with_meter(state, track, track_index, true, cx)
-    }
-
     pub(in crate::editor) fn build_track_header_with_meter(
         &mut self,
         state: &ViewState,
         track: &Track,
         track_index: usize,
         include_meter: bool,
+        console: Option<crate::editor::track_header_cache::ConsoleOverride>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -152,6 +143,45 @@ impl EditorView {
             .len();
         let right_cut_inset = group_depth as f32 * crate::editor::track_header::GROUP_CHAMFER;
         let header_height = self.track_body_height(track_id);
+        let return_button = console.map(|route| {
+            let pending = route.pending;
+            let generation = self.project_generation;
+            let revision = state.revision;
+            let (bg, fg) = crate::editor::track_gain::activator_colors(active_theme, !pending);
+            let tip = if pending {
+                "return to arrangement queued"
+            } else if route.stopped {
+                "stopped in console · return track to arrangement"
+            } else {
+                "playing in console · return track to arrangement"
+            };
+            toggle_button_with_style(
+                if pending { "…" } else { "↩" },
+                tip,
+                ("arrangement-return", track_id.value()),
+                theme::action_style(active_theme).with_state_colors(bg, fg),
+            )
+            .debug_selector(move || format!("arrangement-return-{}", track_id.value()))
+            .flex_shrink_0()
+            .mr(px(2.0))
+            .w(px(23.0))
+            .h(px(16.0))
+            .px_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                if !pending && view.session_callback_current(revision, generation) {
+                    view.queue_session_command(
+                        hex_engine::SessionPlaybackCommand::ReturnTrackToArrangement {
+                            track: track_id,
+                            quantization: view.session_grid.quantization,
+                        },
+                        revision,
+                    );
+                    cx.notify();
+                }
+            }))
+        });
         let name_area = div()
             .id(("track-name-area", track_id.value()))
             .cursor_pointer()
@@ -182,6 +212,9 @@ impl EditorView {
                     .w_full()
                     .flex_shrink_0()
                     .pr(px(14.0))
+                    .flex()
+                    .items_center()
+                    .children(return_button)
                     .child(track_name_view),
             )
             .children(

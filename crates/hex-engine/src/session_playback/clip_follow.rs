@@ -167,6 +167,7 @@ impl SessionPlayback {
             };
             let (target, beat, note_chase) = start.route();
             self.scratch.routes[index].pending = Some(PendingRoute {
+                reset_scene_recall: false,
                 note_chase,
                 frame,
                 beat,

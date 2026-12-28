@@ -27,6 +27,26 @@ impl EditorView {
         } = timeline;
         let active_theme = theme::ActiveTheme::get(cx);
         let track_id = track.id();
+        use hex_audio::prepared::{SessionRouteOwner, SessionRouteTarget};
+        let console = self
+            .accepted_session_routes()
+            .and_then(|snapshot| {
+                let routes = &mut self.session_grid.routes;
+                let ready = routes.routes_available(
+                    snapshot,
+                    &state.project,
+                    state.revision,
+                    self.project_generation,
+                );
+                routes.entry_for_track(snapshot, ready, track_id.value())
+            })
+            .filter(|route| route.owner != SessionRouteOwner::Arrangement)
+            .map(|route| crate::editor::track_header_cache::ConsoleOverride {
+                stopped: route.owner == SessionRouteOwner::Silence,
+                pending: route
+                    .pending
+                    .is_some_and(|p| p.target == SessionRouteTarget::Arrangement),
+            });
         let Some(viewport_end) = viewport.end() else {
             return div().w_full().h(px(self.track_body_height(track_id)));
         };
@@ -187,6 +207,8 @@ impl EditorView {
                 .debug_selector(move || format!("arrangement-clip-layer-{}", track_id.value()))
                 .opacity(if self.tracks.automation_view.enabled {
                     0.22
+                } else if console.is_some() {
+                    0.32
                 } else if bounce_dimmed {
                     crate::editor::bounce_visual::BOUNCE_DIMMED_CLIP_OPACITY
                 } else {
@@ -366,7 +388,8 @@ impl EditorView {
                 cx,
             ));
         }
-        let header = self.track_header_element(state, track, track_index, scale_factor, cx);
+        let header =
+            self.track_header_element(state, track, track_index, scale_factor, console, cx);
         let row = div()
             .w_full()
             .h(px(self.track_body_height(track_id)))

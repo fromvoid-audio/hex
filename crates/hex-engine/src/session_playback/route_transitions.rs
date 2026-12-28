@@ -310,6 +310,65 @@ mod tests {
     }
 
     #[test]
+    fn returning_one_track_quantizes_on_its_own_without_disturbing_its_neighbor() {
+        let (project, a, b, scene, _, clip_a, clip_b, _) = build_two_track_session();
+        let rev = Arc::new(
+            PreparedRevision::prepare(&project, &BTreeMap::new(), Arc::new(SineTable::new()), None)
+                .unwrap(),
+        );
+        let mut p = SessionPlayback::new(rev).unwrap();
+        p.apply(SessionPlaybackCommand::LaunchScene {
+            scene,
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+        p.apply(SessionPlaybackCommand::Play).unwrap();
+        p.render(&mut [[0.0; 2]; 100]).unwrap();
+        let _ = drain_vec(&mut p);
+        p.apply(SessionPlaybackCommand::ReturnTrackToArrangement {
+            track: a,
+            quantization: LaunchQuantization::Quarter,
+        })
+        .unwrap();
+        assert_eq!(
+            p.owner(a),
+            Some(SessionPlaybackOwner::Session { clip: clip_a })
+        );
+        assert_eq!(
+            p.owner(b),
+            Some(SessionPlaybackOwner::Session { clip: clip_b })
+        );
+        assert_eq!(
+            p.route_status(0).unwrap().pending.unwrap().target,
+            SessionRouteTarget::Arrangement
+        );
+        assert!(p.route_status(1).unwrap().pending.is_none());
+        p.render(&mut vec![[0.0; 2]; 3901]).unwrap();
+        let (transitions, overflow) = drain_vec(&mut p);
+        assert!(!overflow);
+        assert_eq!(transitions.len(), 1);
+        assert_eq!(transitions[0].track, a);
+        assert_eq!(transitions[0].performance_frame, 4000);
+        assert_eq!(p.owner(a), Some(SessionPlaybackOwner::Arrangement));
+        assert_eq!(
+            p.owner(b),
+            Some(SessionPlaybackOwner::Session { clip: clip_b })
+        );
+        p.apply(SessionPlaybackCommand::StopTrack {
+            track: b,
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+        assert_eq!(p.owner(b), Some(SessionPlaybackOwner::Silence));
+        p.apply(SessionPlaybackCommand::ReturnTrackToArrangement {
+            track: b,
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+        assert_eq!(p.owner(b), Some(SessionPlaybackOwner::Arrangement));
+    }
+
+    #[test]
     fn quantized_launch_scene_stop_return_and_supersession_record_only_applied_transitions() {
         let (project, track_a, track_b, scene_1, _scene_2, clip_a1, clip_b1, clip_a2) =
             build_two_track_session();

@@ -3,6 +3,124 @@ use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
 use hex_project::{Command, Editor, Project};
 
 #[gpui::test]
+fn console_override_exposes_a_track_return_only_while_the_arranger_is_inactive(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::{
+        EditorMode,
+        device_panel::tests::eq_ui_tests::{graph_layout_tests, held_pointer_tests},
+        midi_canvas::creation_tests::{fixture, pump},
+    };
+    use hex_audio::prepared::{SessionRouteEntry, SessionRouteOwner};
+    use hex_engine::{LaunchQuantization, SessionPlaybackCommand};
+    use hex_session::service::Request;
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    let track = editor.update(cx, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                hex_project::ClipCommand::AddScene {
+                    name: "alternate".into()
+                }
+                .into()
+            ))
+        );
+        v.selected_track.unwrap()
+    });
+    pump(&editor, &mut visual);
+    editor.update(cx, |v, _| {
+        let scene = v.state.as_ref().unwrap().project.scenes()[0].id();
+        assert!(
+            v.enqueue(Request::Edit(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "variation".into(),
+                    source_length: hex_project::BeatTime::ONE,
+                }
+                .into()
+            ))
+        );
+    });
+    pump(&editor, &mut visual);
+    editor.update(cx, |v, cx| {
+        v.set_mode(EditorMode::Arrangement);
+        v.session_grid.quantization = LaunchQuantization::Immediate;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let (mut output, mut backend) =
+        held_pointer_tests::attach_actual_output(&editor, cx, &mut visual);
+    let button =
+        Box::leak(format!("arrangement-return-{}", track.value()).into_boxed_str()) as &'static str;
+    assert!(visual.debug_bounds(button).is_none());
+    let clip = editor.update(cx, |v, _| {
+        let state = v.state.as_ref().unwrap();
+        let clip = state.project.session_cells()[0].clip_id().unwrap();
+        v.queue_session_command(
+            SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Immediate,
+            },
+            state.revision,
+        );
+        clip
+    });
+    let owner = |visual: &gpui::VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            let mut entries: [_; hex_audio::prepared::SESSION_ROUTE_CAPACITY] =
+                std::array::from_fn(|_| SessionRouteEntry::default());
+            let snapshot = v.audio_status()?.session_routes(&mut entries)?;
+            entries[..snapshot.count]
+                .iter()
+                .find(|row| row.track_id == track.value())
+                .map(|row| row.owner)
+        })
+    };
+    for expected in [
+        SessionRouteOwner::Session {
+            clip_id: clip.value(),
+        },
+        SessionRouteOwner::Arrangement,
+    ] {
+        for _ in 0..16 {
+            held_pointer_tests::pump_output(&editor, cx, &mut output, &mut backend);
+            visual.run_until_parked();
+            if owner(&visual) == Some(expected) {
+                break;
+            }
+        }
+        assert_eq!(
+            owner(&visual),
+            Some(expected),
+            "status {:#?}",
+            editor.read_with(&visual, |v, _| (
+                v.status.clone(),
+                v.error.as_ref().map(|e| e.to_string()),
+                v.audio_pub.pending_audio_commands.len(),
+                v.session_grid.pending_session_ticket.is_some()
+            ))
+        );
+        if expected == SessionRouteOwner::Arrangement {
+            assert!(visual.debug_bounds(button).is_none());
+        } else {
+            let at = visual
+                .debug_bounds(button)
+                .expect("a Console-owned lane needs its own return button")
+                .center();
+            visual.simulate_mouse_move(at, None, gpui::Modifiers::default());
+            visual.run_until_parked();
+            visual.simulate_click(at, gpui::Modifiers::default());
+        }
+    }
+    editor.update(&mut visual, |v, _| {
+        v.audio.take();
+    });
+    backend.close();
+    drop(output);
+}
+
+#[gpui::test]
 fn audio_and_midi_grid_paint_stays_below_titles_on_shared_lane_columns(
     cx: &mut gpui::TestAppContext,
 ) {

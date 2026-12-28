@@ -49,6 +49,7 @@ impl RuntimeOwner {
                     | crate::SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
                     | crate::SessionPlaybackCommand::LaunchGroupScene { .. }
                     | crate::SessionPlaybackCommand::StopTrack { .. }
+                    | crate::SessionPlaybackCommand::ReturnTrackToArrangement { .. }
                     | crate::SessionPlaybackCommand::StopAllClips { .. }
                     | crate::SessionPlaybackCommand::BackToArrangement { .. }
                     | crate::SessionPlaybackCommand::CancelPending { .. },

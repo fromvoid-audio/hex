@@ -15,8 +15,15 @@ use gpui::{
 use hex_project::{Track, TrackId};
 use std::{collections::HashMap, sync::Arc};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ConsoleOverride {
+    pub(super) stopped: bool,
+    pub(super) pending: bool,
+}
+
 #[derive(Clone, PartialEq)]
 struct HeaderKey {
+    console: Option<ConsoleOverride>,
     generation: u64,
     revision: u64,
     track: TrackId,
@@ -142,6 +149,7 @@ impl Render for TrackHeaderView {
                     track,
                     self.key.track_index,
                     false,
+                    self.key.console,
                     cx,
                 )
                 .into_any_element()
@@ -211,6 +219,7 @@ impl EditorView {
         track: &Track,
         track_index: usize,
         scale_factor: f32,
+        console: Option<ConsoleOverride>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let track_id = track.id();
@@ -242,7 +251,14 @@ impl EditorView {
                 .h(px(header_height))
                 .flex_shrink_0()
                 .children([
-                    self.build_track_header(state, track, track_index, cx),
+                    self.build_track_header_with_meter(
+                        state,
+                        track,
+                        track_index,
+                        true,
+                        console,
+                        cx,
+                    ),
                     focal_overlay,
                 ])
                 .children(bounce_bar)
@@ -284,6 +300,7 @@ impl EditorView {
         let sample_source =
             super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(track_id));
         let key = HeaderKey {
+            console,
             generation: self.project_generation,
             revision: state.revision,
             track: track_id,

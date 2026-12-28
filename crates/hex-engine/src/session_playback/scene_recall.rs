@@ -107,7 +107,7 @@ impl SceneRecallState {
         if pending.leads_into.is_some() {
             return;
         }
-        if matches!(pending.target, RouteTarget::Arrangement) {
+        if pending.reset_scene_recall {
             self.start(None, None);
         } else if self.queued.is_some() && self.queued == pending.scene {
             self.start(self.queued, Some(pending.beat));
