@@ -512,6 +512,16 @@ impl WorkerAudioSink for NativeAudioSink {
         Some(crate::streamed_export::bounce)
     }
 
+    fn prepare_scene_pages(
+        &self,
+        prepared: &hex_engine::PreparedRevision,
+        files: &hex_session::service::ResidentFileSet,
+        scene: hex_session::service::MetronomeScene,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Box<dyn hex_session::service::ScenePages>, String> {
+        crate::streamed_export::scene_pages(prepared, files, scene, cancel)
+    }
+
     fn resident_file_seek_preparer(
         &self,
     ) -> Option<hex_session::service::ResidentFileSeekPreparer> {

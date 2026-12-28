@@ -4140,6 +4140,17 @@ impl WorkerAudioSink for ResidentSink {
     fn streamed_bouncer(&self) -> Option<hex_session::StreamedBouncer> {
         self.inner.streamed_bouncer()
     }
+    fn prepare_scene_pages(
+        &self,
+        prepared: &hex_engine::PreparedRevision,
+        files: &hex_session::service::ResidentFileSet,
+        scene: hex_session::service::MetronomeScene,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Box<dyn hex_session::service::ScenePages>, String> {
+        self.inner
+            .prepare_scene_pages(prepared, files, scene, cancel)
+    }
+
     fn resident_file_seek_preparer(
         &self,
     ) -> Option<hex_session::service::ResidentFileSeekPreparer> {
@@ -8392,6 +8403,138 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
             }
         }
     }
+}
+
+#[test]
+fn scene_metronome_captures_file_backed_audio_without_changing_live_playback() {
+    use hex_session::service::MetronomeScene;
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(8192);
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    let path = files.wav(48_000, 96_000);
+    let imported = h.run(Request::Import(path.clone()));
+    assert!(
+        imported
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .required_sources()
+            .any(|(_, file)| matches!(file, hex_session::AudioSourceBinding::VerifiedFile(_)))
+    );
+    let (applied, metadata) = h.applied(initial);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while h.render().iter().flatten().all(|sample| *sample == 0.) {
+        assert!(
+            Instant::now() < deadline,
+            "file-backed playback did not start"
+        );
+        std::thread::yield_now();
+    }
+    let status = |h: &ResidentHarness| {
+        let s = h.audio.as_ref().unwrap().status().unwrap();
+        (
+            s.applied_revision.load(Acquire),
+            s.playing.load(Acquire),
+            s.position.load(Acquire),
+        )
+    };
+    let before = status(&h);
+    assert_eq!((before.0, before.1), (applied, true));
+    let capture = |h: &mut ResidentHarness| {
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        let observed = h.run(Request::RenderMetronomeScene {
+            project_generation: metadata.context.project_generation,
+            revision: imported.state.revision,
+            source: MetronomeScene::Arrangement(
+                imported.state.project.arrangement_sections()[0].id(),
+            ),
+            cancel: Default::default(),
+            reply,
+        });
+        assert_eq!(observed.state.revision, imported.state.revision);
+        rx.try_recv().unwrap()
+    };
+    let scene = capture(&mut h).unwrap();
+    for beat in [1, 2, 3] {
+        assert!((scene.sample(beat << 32)[0] - 0.16).abs() < 0.0001);
+    }
+    assert_eq!(status(&h), before);
+    std::fs::remove_file(path).unwrap();
+    let error = capture(&mut h).unwrap_err();
+    assert!(
+        error.starts_with("cannot read scene audio · media file unavailable")
+            && error.contains("relink"),
+        "{error}"
+    );
+    assert_eq!(status(&h), before);
+}
+
+#[test]
+fn scene_metronome_reads_a_console_only_file_and_excludes_arrangement_tracks() {
+    use hex_project::ClipCommand;
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(8192);
+    assert!(h.next().error.is_none());
+    let (mut applied, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.constant_wav(
+        "cell.wav",
+        48000,
+        96000,
+        &[4096, 0],
+    )));
+    (applied, _) = h.applied(applied);
+    let track = &imported.state.project.tracks()[0];
+    let clip = &track.clips()[0];
+    let added = h.run(Request::Edit(
+        ClipCommand::AddScene {
+            name: "beat".into(),
+        }
+        .into(),
+    ));
+    (applied, _) = h.applied(applied);
+    let scene = added.state.project.scenes().last().unwrap().id();
+    h.run(Request::Edit(
+        ClipCommand::CreateSessionAudioClip {
+            track: track.id(),
+            scene,
+            name: "hit".into(),
+            asset: clip.asset(),
+            source_start: 48000,
+            source_end: 72000,
+        }
+        .into(),
+    ));
+    (applied, _) = h.applied(applied);
+    h.run(Request::Edit(ClipCommand::RemoveClip(clip.id()).into()));
+    (applied, _) = h.applied(applied);
+    let before = h.run(Request::ImportToNewTrack {
+        path: files.constant_wav("arrangement.wav", 48000, 96000, &[0, 4096]),
+        before_track: None,
+        start: 0,
+    });
+    let (_, metadata) = h.applied(applied);
+    let (reply, result) = std::sync::mpsc::sync_channel(1);
+    let after = h.run(Request::RenderMetronomeScene {
+        project_generation: metadata.context.project_generation,
+        revision: before.state.revision,
+        source: hex_session::service::MetronomeScene::Console(scene),
+        cancel: Default::default(),
+        reply,
+    });
+    let captured = result.try_recv().unwrap().unwrap();
+    assert_eq!(captured.print().frames()[12000], [0.125, 0.]);
+    assert_eq!(before.state.revision, after.state.revision);
+    assert_eq!(before.state.project, after.state.project);
 }
 
 #[test]

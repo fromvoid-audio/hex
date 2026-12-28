@@ -139,6 +139,65 @@ pub(crate) fn bounce_with_config(
     hex_export::render_arrangement_bounce_with_pages(spec, Some(&mut pages))
 }
 
+/// Keep Console-only clips in the selected row. A private scene never inherits
+/// the live clip routes or uses the linear exporter’s Arrangement-only demand.
+pub(super) fn scene_pages(
+    prepared: &hex_engine::PreparedRevision,
+    files: &hex_session::service::ResidentFileSet,
+    scene: hex_session::service::MetronomeScene,
+    cancel: &AtomicBool,
+) -> Result<Box<dyn hex_session::service::ScenePages>, String> {
+    use hex_engine::compile::PreparedAudioSource;
+    use hex_session::service::MetronomeScene;
+    if prepared.scalar_automation_binding().is_some() {
+        return Err("offline scalar source capture is not prepared".into());
+    }
+    let sources = || {
+        let arrangement = prepared
+            .arrangement_stream_sources()
+            .filter(|_| matches!(scene, MetronomeScene::Arrangement(_)));
+        let cells = prepared.session().audio_clips().iter().filter_map(|clip| {
+            if clip.active
+                && matches!(scene, MetronomeScene::Console(id) if clip.scene == id)
+                && let PreparedAudioSource::Streamed(source) = clip.source()
+            {
+                return Some(source.as_ref());
+            }
+            None
+        });
+        arrangement.chain(cells)
+    };
+    let pool = sources()
+        .count()
+        .saturating_mul(8)
+        .clamp(32, StreamConfig::initial().page_buffers);
+    let pages = VerifiedPages::capture_sources(
+        sources,
+        |key| {
+            files
+                .file(key.asset())
+                .ok_or(ExportError::Invalid("scene source binding is missing"))
+        },
+        files.repitches().requirements(),
+        DerivedCapture::Captured(files.granulars().requirements()),
+        None,
+        StreamConfig::with_pool_pages(pool),
+        cancel,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(Box::new(pages))
+}
+
+impl hex_session::service::ScenePages for VerifiedPages {
+    fn storage_bytes(&self) -> Result<usize, String> {
+        VerifiedPages::storage_bytes(self).map_err(|error| error.to_string())
+    }
+
+    fn finish(mut self: Box<Self>, cancel: &AtomicBool) -> Result<(), String> {
+        self.finish_pages(cancel).map_err(|error| error.to_string())
+    }
+}
+
 /// Quote the original stream constructor's listed data before any pool/thread
 /// exists, including this adapter's bounded metadata. No source I/O occurs here.
 pub(super) fn resident_seek_storage_bytes(

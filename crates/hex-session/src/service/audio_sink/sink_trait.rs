@@ -11,6 +11,14 @@ use hex_engine::{
 use std::time::Duration;
 use std::time::Instant;
 
+/// One private offline reader for a scene print. Construction quotes the bounded
+/// pool before I/O. Prepare each exact playback window before rendering and
+/// finish verification before the captured audio can leave the worker.
+pub trait ScenePages: hex_engine::PreparedPrerollPages {
+    fn storage_bytes(&self) -> Result<usize, String>;
+    fn finish(self: Box<Self>, cancel: &AtomicBool) -> Result<(), String>;
+}
+
 /// A single worker-owned desktop adapter. Initialization and every method run
 /// on the existing Session worker, including while the UI event queue is full.
 /// Construction must not start device work or hold an opened output: a failed
@@ -507,6 +515,17 @@ pub trait WorkerAudioSink: Send {
     /// Session worker during a bounce job and never touches the playing transport.
     fn streamed_bouncer(&self) -> Option<crate::StreamedBouncer> {
         None
+    }
+    /// Capture the selected graph's file facts without borrowing live readers.
+    /// The page worker may only start after the storage quote is admitted.
+    fn prepare_scene_pages(
+        &self,
+        _prepared: &PreparedRevision,
+        _files: &ResidentFileSet,
+        _scene: MetronomeScene,
+        _cancel: &AtomicBool,
+    ) -> Result<Box<dyn ScenePages>, String> {
+        Err("file-backed scene capture unavailable on this output".into())
     }
     /// Prepare ordinary file-backed history on the existing seek worker, using
     /// independent bounded offline pages and the exact captured compiler scope.

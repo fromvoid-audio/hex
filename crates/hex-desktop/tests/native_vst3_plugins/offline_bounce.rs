@@ -339,6 +339,28 @@ fn native_effect_export_case(limit: u64, refusal: Option<&str>) {
     assert_eq!(h.plugin_progress.lock().unwrap().binding, live);
     assert_eq!(queued.state.project, before);
     assert_eq!(fs::read(&original).unwrap(), original_bytes);
+    // The metronome uses the same independent processor and media on an
+    // interactive timeline. Compare the compensated print before monitor trim.
+    let (reply, result) = std::sync::mpsc::sync_channel(1);
+    let observed = run_callback(
+        &mut h,
+        Request::RenderMetronomeScene {
+            project_generation: 0,
+            revision: inserted.state.revision,
+            source: hex_session::service::MetronomeScene::Arrangement(
+                before.arrangement_sections()[0].id(),
+            ),
+            cancel: Default::default(),
+            reply,
+        },
+    );
+    let scene = result.try_recv().unwrap().unwrap();
+    assert_eq!(observed.state.project, before);
+    assert_eq!(h.plugin_progress.lock().unwrap().binding, live);
+    for (frame, expected) in scene.print().frames()[..1024].iter().zip(&pcm) {
+        assert!((frame[0] * 32768. - f32::from(*expected)).abs() <= 1.);
+    }
+
     let refused = super::super::resident_sections::run_callback(
         &mut h,
         Request::ExportRange {

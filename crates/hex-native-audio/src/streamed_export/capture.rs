@@ -205,7 +205,7 @@ impl VerifiedPages {
 
     pub(super) fn capture_files<'a>(
         prepared: &hex_engine::PreparedRevision,
-        mut file_for: impl FnMut(StreamSourceKey) -> Result<&'a VerifiedAudioFile, ExportError>,
+        file_for: impl FnMut(StreamSourceKey) -> Result<&'a VerifiedAudioFile, ExportError>,
         repitches: &[hex_engine::audio_transform::StreamedRepitchRequirement],
         derived: DerivedCapture<'_>,
         destination: Option<&std::path::Path>,
@@ -217,6 +217,29 @@ impl VerifiedPages {
                 "offline scalar source capture is not prepared",
             ));
         }
+        Self::capture_sources(
+            || prepared.arrangement_stream_sources(),
+            file_for,
+            repitches,
+            derived,
+            destination,
+            config,
+            control,
+        )
+    }
+
+    pub(super) fn capture_sources<'a, 'b, I>(
+        sources: impl Fn() -> I,
+        mut file_for: impl FnMut(StreamSourceKey) -> Result<&'a VerifiedAudioFile, ExportError>,
+        repitches: &[hex_engine::audio_transform::StreamedRepitchRequirement],
+        derived: DerivedCapture<'_>,
+        destination: Option<&std::path::Path>,
+        config: StreamConfig,
+        control: &impl Cancellation,
+    ) -> Result<Self, ExportError>
+    where
+        I: Iterator<Item = &'b hex_engine::StreamedSourceMetadata>,
+    {
         // These private composition inputs must be bounded before reserving Vecs.
         // The original stream constructor still validates its complete configuration.
         let maximum = StreamConfig::initial();
@@ -242,7 +265,7 @@ impl VerifiedPages {
         // counts are a cheap upper bound, including when many clips share a key.
         let mut definition_slots = 0usize;
         let mut granular_slots = 0usize;
-        for metadata in prepared.arrangement_stream_sources() {
+        for metadata in sources() {
             check(control)?;
             let slots = if metadata.key().granular_identity().is_some() {
                 &mut granular_slots
@@ -284,7 +307,7 @@ impl VerifiedPages {
             .map_err(media)?;
         files.try_reserve_exact(file_slots).map_err(media)?;
         let mut repitch_map_bytes = 0usize;
-        for metadata in prepared.arrangement_stream_sources() {
+        for metadata in sources() {
             check(control)?;
             let file = file_for(metadata.key())?;
             if let Some(destination) = &destination {

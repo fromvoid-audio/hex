@@ -20,9 +20,10 @@ pub(in crate::service) fn prepare_private_export(
             context,
             cancellation,
             control,
-            scene_frames: None,
+            scene: None,
         },
     )
+    .map(|render| (render.snapshot, render.owner))
 }
 
 /// Scene prints need Console routing and a bounded stereo buffer. Linear file
@@ -31,7 +32,29 @@ pub(in crate::service) struct PrivateRender<'a> {
     pub context: hex_engine::AudioSourceContext,
     pub cancellation: &'a RequestCancellation,
     pub control: &'a hex_export::ExportControl,
-    pub scene_frames: Option<usize>,
+    pub scene: Option<(MetronomeScene, usize, &'a AtomicBool)>,
+}
+
+pub(in crate::service) struct PreparedPrivateRender {
+    pub snapshot: Snapshot,
+    pub owner: Box<dyn OfflineBounceSource>,
+    pub pages: Option<Box<dyn ScenePages>>,
+}
+
+impl Snapshot {
+    /// Capture against the graph that will actually play. A private processor
+    /// preparation can have different file bindings from the live revision.
+    pub(in crate::service) fn scene_pages(
+        &self,
+        sink: &dyn WorkerAudioSink,
+        scene: MetronomeScene,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Box<dyn ScenePages>>, String> {
+        self.file_sources
+            .as_ref()
+            .map(|files| sink.prepare_scene_pages(&self.prepared, files, scene, cancel))
+            .transpose()
+    }
 }
 
 pub(in crate::service) fn prepare_private_render(
@@ -40,12 +63,12 @@ pub(in crate::service) fn prepare_private_render(
     admission: sampler_export::Admission<'_>,
     current: Option<&Snapshot>,
     render: PrivateRender<'_>,
-) -> Result<(Snapshot, Box<dyn OfflineBounceSource>), String> {
+) -> Result<PreparedPrivateRender, String> {
     let PrivateRender {
         context,
         cancellation,
         control,
-        scene_frames,
+        scene,
     } = render;
     let inputs = session
         .resident_seek_inputs(admission, current, None)
@@ -59,15 +82,15 @@ pub(in crate::service) fn prepare_private_render(
     // Hosted automation is compiled against the graph's transport loop and
     // refuses a transient section override. Print once on a private linear
     // timeline even when the live transport loops somewhere else.
-    let project =
-        if scene_frames.is_some() && project.loop_region().is_some_and(|region| region.enabled()) {
-            project
-                .preview_command(hex_project::TrackCommand::ToggleLoopRegion.into())
-                .map_err(|error| error.to_string())?
-                .0
-        } else {
-            project
-        };
+    let project = if scene.is_some() && project.loop_region().is_some_and(|region| region.enabled())
+    {
+        project
+            .preview_command(hex_project::TrackCommand::ToggleLoopRegion.into())
+            .map_err(|error| error.to_string())?
+            .0
+    } else {
+        project
+    };
     let input = ResidentEffectPreparation {
         import_cancellation: None,
         project: &project,
@@ -105,14 +128,20 @@ pub(in crate::service) fn prepare_private_render(
     if cancellation.is_cancelled() {
         return Err("export cancelled".into());
     }
-    let runtime = match scene_frames {
-        Some(frames) => {
+    let mut pages = None;
+    let runtime = match scene {
+        Some((source, frames, cancel)) => {
+            pages = snapshot.scene_pages(sink, source, cancel)?;
+            let page_bytes = pages
+                .as_ref()
+                .map_or(Ok(0), |reader| reader.storage_bytes())?;
             let pcm = frames
                 .checked_mul(2 * std::mem::size_of::<hex_engine::Frame>())
                 .ok_or("scene capture storage overflow")?;
             hex_engine::SessionPlayback::interactive_runtime_allowance(&snapshot.prepared)
                 .map_err(|error| error.to_string())?
                 .checked_add(pcm)
+                .and_then(|bytes| bytes.checked_add(page_bytes))
                 .ok_or("scene capture storage overflow")?
         }
         None => hex_engine::SessionPlayback::linear_export_runtime_allowance(&snapshot.prepared)
@@ -135,7 +164,11 @@ pub(in crate::service) fn prepare_private_render(
             snapshot.file_requirements(),
         )
         .map_err(|error| error.to_string())?;
-    Ok((snapshot, owner))
+    Ok(PreparedPrivateRender {
+        snapshot,
+        owner,
+        pages,
+    })
 }
 
 pub(in crate::service) struct PreparedDocumentReplacement {
