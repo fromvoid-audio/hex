@@ -395,6 +395,13 @@ drag the divider beside the inspector to make more room for controls or for the 
 
 ## warping and pitch
 
+select a complete audio recording in the arrangement and choose **detect bpm** in the clip inspector. hex checks the original file for a steady beat. you can cancel without changing the clip. use one unlinked, unlooped recording between six seconds and one hour.
+
+- check the source beat times near the start, middle and end. a positive offset means the attack falls after the proposed beat. **check pulse** or **weak pulse** calls for a closer listen. a single tempo may drift if the performance speeds up or slows down.
+- try **½** or **×2** if the pulse feels too fast or too slow. adjust the tempo by 1 bpm or hold `shift` for 0.01 bpm. move the first beat by 1 ms or hold `shift` for 10 ms.
+- switch between **keep start** and **align beat**. aligning moves the clip to put the first beat on the project grid. the displayed shift includes any space needed to keep the intro.
+- choose **apply warp** to follow the project tempo in **tones** mode. leave room on the track for the new length. undo restores the previous timing in one step.
+
 turn on **warp** to make a clip follow the tempo. choose a mode for the material.
 
 - **beats** keeps attacks sharp. use it for drums.

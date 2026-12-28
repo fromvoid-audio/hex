@@ -530,6 +530,7 @@ fn spec(window: ClipWindow, field: Field, horizon: u64) -> Option<NumericSpec> {
 
 impl EditorView {
     pub(crate) fn retire_clip_detail(&mut self) -> bool {
+        self.audio_detail.beat_detection = None;
         if self.audio_detail.clip_controls.has_scalar_preview() {
             self.set_held_gain_audition(None);
             self.service.retire_arrangement_gain_audition();

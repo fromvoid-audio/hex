@@ -4,6 +4,7 @@ use crate::theme;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use hex_project::{BeatTime, BeatsPreserve, BeatsTail, ClipId, WarpMode};
 mod actions;
+pub(super) mod detection;
 pub(crate) mod sample_bpm;
 mod sections;
 pub(crate) mod sliders;

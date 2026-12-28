@@ -573,7 +573,7 @@ pub(super) fn upper_rail_fixture_with_frames(
     upper_rail_fixture_with_samples(cx, service, frames, |_| 8192)
 }
 
-fn upper_rail_fixture_with_samples(
+pub(super) fn upper_rail_fixture_with_samples(
     cx: &mut TestAppContext,
     service: Service,
     frames: u32,
