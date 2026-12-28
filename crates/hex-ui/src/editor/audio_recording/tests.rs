@@ -984,6 +984,152 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
     std::fs::remove_file(path).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn routed_instrument_writes_a_playable_take_to_the_armed_arrangement_lane(cx: &mut TestAppContext) {
+    use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
+    let root = crate::test_temp::TestTempDir::new("hex-routed-take");
+    std::fs::write(root.join(".hex-project"), []).unwrap();
+    let mut fixture =
+        super::super::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
+            let project = edit(
+                TrackCommand::AddTrack {
+                    name: "print".into(),
+                }
+                .into(),
+            );
+            edit(
+                RoutingCommand::AssignTrackAudioInput {
+                    destination: project.tracks()[1].id(),
+                    source: Some(RoutingOwner::Track(project.tracks()[0].id())),
+                }
+                .into(),
+            );
+        });
+    let editor = fixture.editor.clone();
+    let track = editor.update(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.tracks()[1].id();
+        view.toggle_track_arm(track, view.project_generation, false);
+        view.mode = EditorMode::Session;
+        let audio = view.audio.as_mut().unwrap();
+        audio
+            .control
+            .bind_resident_transport(view.project_generation);
+        audio
+            .control
+            .command(hex_engine::PlaybackCommand::Play)
+            .unwrap();
+        track
+    });
+    fixture
+        .backend
+        .render_recording_fixture(&mut [[0.; 2]; 64], 0)
+        .unwrap();
+    editor.update(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let inputs = super::routed::inputs(&state.project, track);
+        let source = view
+            .audio
+            .as_ref()
+            .unwrap()
+            .control
+            .status()
+            .unwrap()
+            .recording_source()
+            .unwrap();
+        let binding = Binding {
+            source,
+            track,
+            context: AudioBatchContext {
+                project_generation: view.project_generation,
+                revision: state.revision,
+                active_gesture: false,
+            },
+        };
+        view.start_routed_take(binding, &inputs, Some(root.join("set.hex")));
+        assert!(
+            matches!(view.recording.audio.stage, Stage::Routed(_)),
+            "{:?}",
+            view.error
+        );
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let mut offset = 64;
+    let start = loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.; 2]; 64], offset)
+            .unwrap();
+        let capturing = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.audio
+                .as_ref()
+                .unwrap()
+                .control
+                .sample_recording_phase()
+                == Some(hex_audio::sample_recording::Phase::Capturing)
+        });
+        if capturing {
+            break offset;
+        }
+        assert!(Instant::now() < deadline, "writer did not start");
+        offset += 64;
+        std::thread::yield_now();
+    };
+    for _ in 0..3 {
+        offset += 64;
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.; 2]; 64], offset)
+            .unwrap();
+    }
+    editor.update(cx, |view, _| view.toggle_audio_recording());
+    loop {
+        offset += 64;
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.; 2]; 64], offset)
+            .unwrap();
+        let done = editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            !view.recording.audio.blocks_edits()
+                && view.persistence.audio_batch.is_none()
+                && view.worker_requests_pending == 0
+        });
+        if done {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "recording import did not complete"
+        );
+        std::thread::yield_now();
+    }
+    editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let clips = state.project.track(track).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].start(), u64::from(start));
+        assert_eq!(clips[0].duration(), 256);
+        let path = state.project.asset(clips[0].asset()).unwrap().path();
+        assert!(
+            path.canonicalize()
+                .unwrap()
+                .starts_with(root.path().canonicalize().unwrap())
+        );
+        let wav = hex_media::decode_wav_file(path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert!(
+            wav.audio()
+                .frames()
+                .iter()
+                .any(|frame| frame[0].abs() > 1e-6)
+        );
+    });
+    fixture.finish(cx);
+}
+
 #[gpui::test]
 fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut TestAppContext) {
     use hex_session::service::Service;

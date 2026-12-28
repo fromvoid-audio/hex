@@ -179,6 +179,25 @@ fn return_short_label(project: &Project, id: ReturnId) -> String {
         )
 }
 
+/// The sources shown by the input selector also feed an armed audio take.
+pub(super) fn audio_inputs(
+    project: &Project,
+    id: TrackId,
+) -> impl Iterator<Item = (RoutingOwner, f32)> + '_ {
+    project
+        .audio_feeds()
+        .iter()
+        .filter(move |feed| feed.destination() == id)
+        .map(|feed| (feed.source(), feed.gain()))
+        .chain(
+            project
+                .tracks()
+                .iter()
+                .filter(move |src| src.output_destination() == TrackOutputDestination::Track(id))
+                .map(|src| (RoutingOwner::Track(src.id()), 1.0)),
+        )
+}
+
 fn input_picker_label(project: &Project, track: &Track) -> String {
     let id = track.id();
     let midi_source = project
@@ -186,19 +205,7 @@ fn input_picker_label(project: &Project, track: &Track) -> String {
         .iter()
         .find(|route| route.destination() == id)
         .map(|route| route.source());
-    let audio_sources: Vec<RoutingOwner> = project
-        .audio_feeds()
-        .iter()
-        .filter(|feed| feed.destination() == id)
-        .map(|feed| feed.source())
-        .chain(
-            project
-                .tracks()
-                .iter()
-                .filter(|src| src.output_destination() == TrackOutputDestination::Track(id))
-                .map(|src| RoutingOwner::Track(src.id())),
-        )
-        .collect();
+    let audio_sources: Vec<_> = audio_inputs(project, id).map(|(owner, _)| owner).collect();
     if track.instrument().is_some() {
         if let Some(src) = midi_source {
             return format!("m:{}", track_short_label(project, src));

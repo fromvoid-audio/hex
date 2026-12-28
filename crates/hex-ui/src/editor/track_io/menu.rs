@@ -83,11 +83,8 @@ fn build_menu_rows(project: &Project, track: &Track, kind: TrackIoMenuKind) -> V
             let eligible_audio = project
                 .eligible_audio_input_sources(track_id)
                 .unwrap_or_default();
-            let active_audio: Vec<RoutingOwner> = project
-                .audio_feeds()
-                .iter()
-                .filter(|f| f.destination() == track_id)
-                .map(|f| f.source())
+            let active_audio: Vec<RoutingOwner> = super::audio_inputs(project, track_id)
+                .map(|(owner, _)| owner)
                 .collect();
             let ext_active = active_audio.is_empty();
             rows.push(TrackIoMenuRow::Item(TrackIoMenuItem {
@@ -106,8 +103,7 @@ fn build_menu_rows(project: &Project, track: &Track, kind: TrackIoMenuKind) -> V
             for candidate in project.tracks().iter().filter(|t| t.id() != track_id) {
                 let owner = RoutingOwner::Track(candidate.id());
                 let allowed = eligible_audio.contains(&owner);
-                let active = active_audio.contains(&owner)
-                    || candidate.output_destination() == TrackOutputDestination::Track(track_id);
+                let active = active_audio.contains(&owner);
                 let name = track_short_label(project, candidate.id());
                 rows.push(TrackIoMenuRow::Item(TrackIoMenuItem {
                     selector: format!("track-io-audio-track-{}", candidate.id().value()),

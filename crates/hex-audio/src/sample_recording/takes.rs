@@ -67,9 +67,18 @@ pub fn write_take_in_root(
 pub struct TakeWriteJob {
     result: Receiver<Result<Takes, TakeWriteError>>,
     handle: Option<JoinHandle<()>>,
+    stop: Option<(Arc<std::sync::atomic::AtomicU8>, Arc<crate::WakeSignal>)>,
 }
 
 impl TakeWriteJob {
+    /// Signal this take only, even if the output has since been replaced.
+    pub fn request_stop(&self) {
+        if let Some((state, wake)) = &self.stop {
+            super::request_stop(state);
+            wake.notify();
+        }
+    }
+
     /// Poll for writer completion without blocking. Reaps the worker thread once complete.
     pub fn try_recv(&mut self) -> Result<Result<Takes, TakeWriteError>, TryRecvError> {
         let received = self.result.try_recv();
@@ -90,6 +99,7 @@ impl TakeWriteJob {
         Self {
             result,
             handle: None,
+            stop: None,
         }
     }
 }
@@ -108,6 +118,7 @@ pub fn spawn_take_writer(
     dir_name: String,
 ) -> io::Result<TakeWriteJob> {
     let (complete, result) = mpsc::sync_channel(1);
+    let stop = Some((Arc::clone(&reader.state), Arc::clone(&reader.wake)));
     let handle = thread::Builder::new()
         .name("hex-sample-takes".into())
         .spawn(move || {
@@ -119,6 +130,7 @@ pub fn spawn_take_writer(
     Ok(TakeWriteJob {
         result,
         handle: Some(handle),
+        stop,
     })
 }
 

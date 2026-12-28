@@ -665,7 +665,12 @@ impl EditorView {
     ) -> Option<CaptureAttemptKey> {
         let generation = self.project_generation;
         let midi_enabled = self.midi_record_enabled();
-        let arm = if self.mode == EditorMode::Session {
+        let routed_audio = self
+            .recording
+            .audio
+            .armed_track_for(generation)
+            .is_some_and(|id| super::track_io::audio_inputs(project, id).next().is_some());
+        let arm = if self.mode == EditorMode::Session && !routed_audio {
             if !midi_enabled {
                 return None;
             }
@@ -846,6 +851,42 @@ mod tests {
             classify_track(project.track(midi_track).unwrap()),
             TrackRecordKind::Midi
         );
+    }
+
+    #[gpui::test]
+    fn routed_audio_arm_keeps_its_arrangement_target_in_the_console(cx: &mut TestAppContext) {
+        let (project, audio, instrument, destination) = hybrid_project();
+        let mut edits = hex_project::Editor::new(project, 8).unwrap();
+        for source in [audio, instrument] {
+            edits
+                .execute(Command::from(
+                    hex_project::RoutingCommand::AssignTrackAudioInput {
+                        destination,
+                        source: Some(hex_project::RoutingOwner::Track(source)),
+                    },
+                ))
+                .unwrap();
+            let (_, editor) = super::super::rendered_test_fixture::editor_window(
+                cx,
+                edits.project().clone(),
+                Arc::default(),
+            );
+            editor.update(cx, |view, _| {
+                view.toggle_track_arm(destination, view.project_generation, false);
+                let state = Arc::clone(view.state.as_ref().unwrap());
+                for mode in [EditorMode::Arrangement, EditorMode::Session] {
+                    view.mode = mode;
+                    for midi in [false, true] {
+                        view.recording.mode.set_midi_record(midi);
+                        assert_eq!(
+                            view.capture_attempt(&state.project, state.revision, 7)
+                                .map(|key| key.arm),
+                            Some(CaptureArm::Single(destination, TrackRecordKind::Audio))
+                        );
+                    }
+                }
+            });
+        }
     }
 
     #[gpui::test]

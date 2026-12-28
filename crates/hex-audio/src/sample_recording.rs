@@ -4,7 +4,8 @@
 //! capture endpoint to control. Stop uses a take-local atomic, independent of
 //! both command and PCM queue pressure. The reader belongs to a non-audio
 //! consumer and must recycle packets or the take ends with its confirmed prefix.
-//! Source-bound input recording retains timing and clock evidence without PCM.
+//! Physical input recording binds timing only. Routed input binds the same
+//! clock to post-fader PCM and sums the selected feeds on the reader thread.
 
 use hex_engine::{Frame, Invalid, ProjectSignal};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
@@ -119,6 +120,9 @@ pub struct Reader {
     state: Arc<AtomicU8>,
     wake: Arc<crate::WakeSignal>,
     sources: Box<[Source]>,
+    // When present, one weight per captured layer in canonical tap order.
+    // The writer sees just the destination, never separate source takes.
+    input_gains: Box<[f32]>,
     rate: u32,
     expected_source: Option<crate::prepared::AppliedAudioSource>,
     drain_count: u64,
@@ -192,8 +196,40 @@ impl Control {
         )
     }
 
+    pub(crate) fn start_bound_input(
+        &mut self,
+        source: crate::prepared::AppliedAudioSource,
+        destination: OutputCaptureId,
+        inputs: &[(OutputCaptureId, f32)],
+    ) -> Result<Reader, Invalid> {
+        let Track(track) = destination else {
+            return Err(Invalid("record onto an audio track"));
+        };
+        if inputs.is_empty()
+            || inputs.len() > hex_engine::MAX_OUTPUT_CAPTURES
+            || inputs.iter().any(|(id, gain)| {
+                *id == destination || !gain.is_finite() || *gain <= 0.0 || *gain > 2.0
+            })
+        {
+            return Err(Invalid("invalid routed recording input"));
+        }
+        let mut ordered = inputs.to_vec();
+        ordered.sort_unstable_by_key(|&(id, _)| id);
+        let (outputs, gains): (Vec<_>, Vec<_>) = ordered.into_iter().unzip();
+        let mut reader = self.start_inner(
+            source.context.project_generation,
+            &outputs,
+            false,
+            Some(source),
+            false,
+        )?;
+        reader.sources = Box::new([Source::Track(track.value())]);
+        reader.input_gains = gains.into_boxed_slice();
+        Ok(reader)
+    }
+
     crate::include_vst3_sdk_tests! {
-        /// Owning fixture access only: production bound capture remains timing-only.
+        /// Owning fixture access only. Arrangement recording never records Main.
         pub(crate) fn start_bound_main_for_test(
             &mut self,
             source: crate::prepared::AppliedAudioSource,
@@ -304,6 +340,7 @@ impl Control {
             state,
             wake,
             sources,
+            input_gains: Box::default(),
             rate: self.rate,
             expected_source,
             drain_count: 0,
@@ -408,11 +445,36 @@ impl Reader {
         // publishes the tail of the producer's confirmed prefix.
         let state = self.state.load(Acquire);
         for _ in 0..PACKETS {
-            let Ok(packet) = self.full.pop() else { break };
+            let Ok(mut packet) = self.full.pop() else {
+                break;
+            };
+            let pcm = if let Some((&first_gain, remaining)) = self.input_gains.split_first() {
+                // start_bound_input reserves one complete planar layer per gain.
+                // Reuse the first layer as the worker's stereo mix buffer.
+                let (mix, layers) = packet.pcm.split_at_mut(FRAMES);
+                for sample in &mut mix[..packet.frames] {
+                    sample[0] *= first_gain;
+                    sample[1] *= first_gain;
+                }
+                for (layer, gain) in layers.chunks_exact(FRAMES).zip(remaining) {
+                    for (dst, src) in mix[..packet.frames].iter_mut().zip(layer) {
+                        dst[0] += src[0] * gain;
+                        dst[1] += src[1] * gain;
+                    }
+                }
+                if !hex_engine::all_finite_frames(&mix[..packet.frames]) {
+                    self.stop();
+                    let _ = self.recycle.push(packet);
+                    return Some(End::InvalidBlock);
+                }
+                &mix[..]
+            } else {
+                &packet.pcm[..]
+            };
             block(
                 packet.frames,
                 &self.sources,
-                &packet.pcm,
+                pcm,
                 &packet.timing,
                 packet.output_clock,
             );
