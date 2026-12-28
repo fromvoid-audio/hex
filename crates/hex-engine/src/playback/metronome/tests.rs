@@ -11,6 +11,114 @@ fn beat(numerator: u64, denominator: u64) -> BeatTime {
     BeatTime::from_ratio(numerator, denominator).unwrap()
 }
 
+#[test]
+#[ignore = "manual release timing for active monitor playback"]
+fn profile_metronome_mix() {
+    let timing =
+        PreparedTempoMap::prepare(TempoMap::constant(48_000, Tempo::DEFAULT).unwrap(), 48_000)
+            .unwrap();
+    let meter = MeterMap::common_time();
+    let mut click = Metronome::prepare(48_000, 128).unwrap();
+    click.set_settings(MetronomeSettings::new(MetronomeSound::KickHat, 100));
+    click.set_enabled(true);
+    let mut times = [0; 7];
+    for elapsed in &mut times {
+        click.reset();
+        let start = std::time::Instant::now();
+        for block in 0..8192 {
+            let mut out = [[0.; 2]; 128];
+            click.mix(&timing, &meter, block * 128, None, &mut out);
+            std::hint::black_box(&out);
+        }
+        *elapsed = start.elapsed().as_micros();
+    }
+    times.sort_unstable();
+    eprintln!(
+        "8192 blocks of 128 at 48 kHz, median {} µs, runs {times:?}",
+        times[3]
+    );
+}
+
+#[test]
+fn low_and_high_are_short_distinct_and_can_coincide_or_rest() {
+    let source = revision(None);
+    let render = |sound, block| {
+        let mut player = playing(Arc::clone(&source));
+        player.set_metronome_settings(MetronomeSettings::new(sound, 100));
+        render_partitioned(&mut player, 18_000, block)
+    };
+    let pair = render(MetronomeSound::LowHigh, 63);
+    let low = &pair[..160];
+    let high = &pair[2000..2160];
+    let crossings = |samples: &[Frame]| {
+        samples
+            .windows(2)
+            .filter(|s| s[0][0].is_sign_positive() != s[1][0].is_sign_positive())
+            .count()
+    };
+    assert!(low[0][0] > 0.1 && high[0][0] > 0.1);
+    assert!(crossings(low) > 16 && crossings(high) > 2 * crossings(low));
+    assert!(pair[160..2000].iter().all(|f| *f == [0.; 2]));
+    assert_eq!(pair, render(MetronomeSound::LowHigh, 18_000));
+    let pattern = MetronomeSound::Pattern(MetronomePattern::new(1, 8, 0b0101, 0b0110));
+    let audio = render(pattern, 113);
+    assert_eq!(audio, render(pattern, 1));
+    assert_eq!(&audio[..160], low);
+    assert_eq!(&audio[2000..2160], high);
+    for (i, frame) in audio[4000..4160].iter().enumerate() {
+        assert!((frame[0] - (low[i][0] + high[i][0])).abs() < 1e-6);
+    }
+    // The meter marker starts a fresh 3/8 bar at 6000. The tempo halves at 8000.
+    assert_eq!(&audio[6000..6160], low);
+    assert_eq!(&audio[6750..6910], high);
+    assert!(audio[8000..16000].iter().all(|f| *f == [0.; 2]));
+    assert_eq!(&audio[16000..16160], low);
+    assert!(
+        render(
+            MetronomeSound::Pattern(MetronomePattern::new(4, 16, 0, 0)),
+            128
+        )
+        .iter()
+        .all(|sample| *sample == [0.; 2])
+    );
+}
+
+#[test]
+fn pattern_is_meter_relative_across_multiple_bars_seek_loop_and_latency() {
+    let timing =
+        PreparedTempoMap::prepare(TempoMap::constant(8_000, Tempo::DEFAULT).unwrap(), 8_000)
+            .unwrap();
+    let meter = MeterMap::common_time();
+    let mut click = Metronome::prepare(8_000, 37).unwrap();
+    click.set_enabled(true);
+    let pattern = MetronomePattern::new(2, 3, 0b001, 0b100);
+    click.set_settings(MetronomeSettings::new(
+        MetronomeSound::Pattern(pattern),
+        100,
+    ));
+    let region = LoopRegion::new(0, 32_409, true).unwrap();
+    let mut whole = vec![[0.; 2]; 65_000];
+    click.mix(&timing, &meter, 0, Some(region), &mut whole);
+    for base in [37, 32_409 + 37] {
+        assert_ne!(whole[base], [0.; 2]);
+        assert!(
+            whole[base + 160..base + 21_333]
+                .iter()
+                .all(|s| *s == [0.; 2])
+        );
+        assert_ne!(whole[base + 21_333], [0.; 2]);
+        assert_eq!(whole[base + 32_000], whole[base]);
+    }
+    click.reset();
+    let mut after_seek = [[0.; 2]; 480];
+    click.mix(&timing, &meter, 21_320, None, &mut after_seek);
+    assert_eq!(after_seek, whole[21_320..21_800]);
+    assert_eq!(MetronomePattern::new(0, 0, 0, 0).steps(), 1);
+    assert_eq!(MetronomePattern::new(255, 255, 0, 0).steps(), 16);
+    assert_eq!(MetronomePattern::new(0, 0, 0, 0).bars(), 1);
+    assert_eq!(MetronomePattern::new(255, 255, 0, 0).bars(), 4);
+}
+
 fn revision(loop_region: Option<LoopRegion>) -> Arc<PreparedRevision> {
     let mut snapshot = Project::new(8_000).unwrap().snapshot();
     snapshot.tempo_points = vec![
