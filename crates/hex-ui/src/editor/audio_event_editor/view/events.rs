@@ -3,7 +3,8 @@
 use super::super::*;
 use super::{
     EVENT_BORDER_WIDTH, EVENT_GAIN_INNER_INSET, EVENT_GAIN_MIN_WIDTH, EVENT_GAIN_STRIP_HEIGHT,
-    EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, RenderFrame, prepared_waveform_position,
+    EVENT_HEADER_HEIGHT, EVENT_HEADER_LAST_ROW, EVENT_TOP, EVENT_TRIM_BOTTOM, RenderFrame,
+    prepared_waveform_position,
 };
 use crate::editor::{
     clip_automation::Span,
@@ -16,7 +17,6 @@ use crate::editor::{
 };
 use crate::theme;
 use gpui::{Context, Div, Stateful, div, prelude::*, px, relative, rgb};
-use hex_widgets::RangeSelectionZones;
 use std::{rc::Rc, sync::Arc};
 
 pub(super) fn add_event_elements(
@@ -131,7 +131,6 @@ pub(super) fn add_event_elements(
     {
         spans.push(span);
     }
-    let mut header_height = 0.;
     let scale = window.scale_factor();
     let stroke = 1.0 / scale.max(1.0);
     let mut bars = narrow_clips::Bars::default();
@@ -237,19 +236,8 @@ pub(super) fn add_event_elements(
                     cx.notify();
                 }
             }));
-        let handle_height = view
-            .audio_detail
-            .event
-            .bounds
-            .and_then(|bounds| {
-                RangeSelectionZones::new(f32::from(bounds.size.height) - EVENT_RULER_HEIGHT, 0.0)
-            })
-            .map_or(0.0, |zones| (zones.handle_height() - 3.0).max(0.0));
-        if view.audio_detail.automation.is_some() {
-            header_height = handle_height;
-            if grouped.is_none() {
-                let _ = automation_spans(frame, *event, visible_start, visible_end, &mut spans);
-            }
+        if view.audio_detail.automation.is_some() && grouped.is_none() {
+            let _ = automation_spans(frame, *event, visible_start, visible_end, &mut spans);
         }
         let show_left =
             event.start >= bounds_content.0 && i128::from(start) >= frame.root_window.start;
@@ -261,6 +249,19 @@ pub(super) fn add_event_elements(
         // Keep the side strips below the header free for time selection.
         let trim = trim::handle_width(event_pixel_width);
         let inset = px(trim);
+        element = element.child(
+            div()
+                .absolute()
+                .top(px(-EVENT_BORDER_WIDTH))
+                .left(if show_left { inset } else { px(0.) })
+                .right(if show_right { inset } else { px(0.) })
+                .h(px(EVENT_HEADER_LAST_ROW))
+                .cursor(if view.interaction.option_held {
+                    gpui::CursorStyle::DragCopy
+                } else {
+                    gpui::CursorStyle::OpenHand
+                }),
+        );
         if narrow {
             bars.push(
                 f64::from(left)..f64::from(left + width_fraction),
@@ -272,28 +273,10 @@ pub(super) fn add_event_elements(
                     .top(px(EVENT_TOP))
                     .bottom(px(3.))
                     .left(relative(left))
-                    .w(relative(width_fraction))
-                    .cursor(if view.interaction.option_held {
-                        gpui::CursorStyle::DragCopy
-                    } else {
-                        gpui::CursorStyle::OpenHand
-                    }),
+                    .w(relative(width_fraction)),
             );
             continue;
         }
-        element = element.child(
-            div()
-                .absolute()
-                .top_0()
-                .left(if show_left { inset } else { px(0.) })
-                .right(if show_right { inset } else { px(0.) })
-                .h(px(handle_height))
-                .cursor(if view.interaction.option_held {
-                    gpui::CursorStyle::DragCopy
-                } else {
-                    gpui::CursorStyle::OpenHand
-                }),
-        );
         let wave = |surface: Div| {
             clip_waveform_body(div().child(waveform::clip_waveform_activity(surface, event_active)))
         };
@@ -634,7 +617,7 @@ pub(super) fn add_event_elements(
                     outline: colors.color,
                     hover_outline: colors.hover,
                     stroke,
-                    header_height: clip_name::CLIP_NAME_HEIGHT,
+                    header_height: EVENT_HEADER_HEIGHT,
                     header_gradient: gradient,
                     notch: clip_boundary::Notch::new(show_right && border),
                 },
@@ -651,7 +634,11 @@ pub(super) fn add_event_elements(
     if !spans.is_empty()
         && let Some(graph) = view.automation_graph(spans, cx)
     {
-        body = body.child(graph.top(px(EVENT_TOP + header_height)).bottom(px(3.)));
+        body = body.child(
+            graph
+                .top(px(EVENT_TOP + EVENT_HEADER_HEIGHT))
+                .bottom(px(3.)),
+        );
     }
     Some(body)
 }

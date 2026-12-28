@@ -722,7 +722,7 @@ fn event_grid_paints_over_opaque_audio_at_full_and_zoomed_extents(cx: &mut TestA
 
 #[gpui::test]
 fn event_pointer_matches_arrangement_and_retains_move_and_trim_targets(cx: &mut TestAppContext) {
-    let (handle, _, _, _) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
+    let (handle, editor, _, _) = super::super::clip_view_ui_test::audio_detail_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let b = visual.debug_bounds("audio-events-waveform").unwrap();
@@ -787,6 +787,32 @@ fn event_pointer_matches_arrangement_and_retains_move_and_trim_targets(cx: &mut 
         visual.simulate_mouse_move(position, None, modifiers);
         visual.run_until_parked();
         assert_eq!(visual.rendered_cursor_style(), Some(expected));
+    }
+    for height in [160., 360.] {
+        editor.update(&mut visual, |view, cx| {
+            view.audio_detail.detail_body_height = height;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let title = visual.debug_bounds("audio-event-1-active").unwrap();
+        for (modifiers, grab) in [
+            (Modifiers::default(), gpui::CursorStyle::OpenHand),
+            (option, gpui::CursorStyle::DragCopy),
+        ] {
+            visual.simulate_modifiers_change(modifiers);
+            for (y, expected) in [
+                (title.bottom() - px(1.), grab),
+                (title.bottom(), gpui::CursorStyle::Arrow),
+            ] {
+                visual.simulate_mouse_move(point(title.center().x, y), None, modifiers);
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.rendered_cursor_style(),
+                    Some(expected),
+                    "height {height}, y {y:?}"
+                );
+            }
+        }
     }
 }
 
