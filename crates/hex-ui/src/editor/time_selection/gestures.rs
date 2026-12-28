@@ -5,6 +5,7 @@ use super::*;
 use crate::editor::{
     EditorMode,
     edit_cursor::{EditCursor, POINT_CLICK_SLOP_PX},
+    scrub::RulerClick,
 };
 
 impl EditorView {
@@ -310,7 +311,7 @@ impl EditorView {
             moved: anchor.is_some(),
             tail_press: None,
             locator_strip_press: false,
-            ruler_press: false,
+            ruler_click: None,
             scenes: !mute_brush,
             main_lane_click_beat,
             pointer_x: x,
@@ -485,7 +486,7 @@ impl EditorView {
             moved: anchor.is_some(),
             tail_press: None,
             locator_strip_press: true,
-            ruler_press: false,
+            ruler_click: None,
             scenes: false,
             main_lane_click_beat: None,
             pointer_x: x,
@@ -505,22 +506,22 @@ impl EditorView {
         lane: super::super::drag::LaneBounds,
         free: bool,
     ) -> bool {
-        self.prepare_project_range(x, y, lane, free, false)
+        self.prepare_project_range(x, y, lane, free, None)
     }
 
     /// Both beat rulers draw the same project range on the top ruler's
-    /// projection. Returns false when a range cannot start, so the press can
-    /// still seek.
+    /// projection. An empty project falls back to the seconds row gesture.
     pub(in super::super) fn prepare_ruler_time_selection(
         &mut self,
         x: f32,
         y: f32,
         free: bool,
+        click: RulerClick,
     ) -> bool {
         let Some(lane) = self.ruler_range_lane() else {
             return false;
         };
-        if !self.prepare_project_range(x, y, lane, free, true) {
+        if !self.prepare_project_range(x, y, lane, free, Some(click)) {
             return false;
         }
         self.clear_timeline_cursor_hover(None);
@@ -543,7 +544,7 @@ impl EditorView {
         y: f32,
         lane: super::super::drag::LaneBounds,
         free: bool,
-        ruler_press: bool,
+        ruler_click: Option<RulerClick>,
     ) -> bool {
         if !self.range_input_available()
             || self.interaction.time_selection_gesture.is_some()
@@ -585,13 +586,13 @@ impl EditorView {
             moved: false,
             tail_press: Some((x, y)),
             locator_strip_press: false,
-            ruler_press,
+            ruler_click,
             scenes: false,
             main_lane_click_beat: None,
             pointer_x: x,
             pointer_y: y,
             free_modifier: free,
-            mute_brush: !ruler_press && self.interaction.mute_brush_key_held,
+            mute_brush: ruler_click.is_none() && self.interaction.mute_brush_key_held,
             last_tick: Instant::now(),
         });
         true
@@ -687,7 +688,7 @@ impl EditorView {
             moved: anchor.is_some(),
             tail_press: None,
             locator_strip_press: false,
-            ruler_press: false,
+            ruler_click: None,
             scenes: false,
             main_lane_click_beat: None,
             pointer_x: x,
@@ -812,7 +813,7 @@ impl EditorView {
                 pulse_started: Instant::now(),
             });
             self.interaction.edit_cursor_in_selected_clip = None;
-            if gesture.ruler_press {
+            if gesture.ruler_click.is_some() {
                 self.interaction.loop_start_over_clip = None;
                 self.clear_track_context_for_range();
             }
@@ -885,11 +886,11 @@ impl EditorView {
             self.apply_mute_brush_selection(gesture);
             return true;
         }
-        if gesture.ruler_press
+        if let Some(click) = gesture.ruler_click
             && !gesture.moved
             && let Some((x, _)) = gesture.tail_press
         {
-            return self.seek_from_ruler_click(x, gesture.free_modifier);
+            return self.finish_ruler_click(x, gesture.free_modifier, click);
         }
         if gesture.tail_press.is_some() && !gesture.moved {
             // The point cursor was already placed on press. Only trigger a

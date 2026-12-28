@@ -102,11 +102,23 @@ fn arrangement_leading_buffer_aligns_all_rows_and_clamps_pointer_interactions(
     let ruler_buffer_pt = point(buffer.center().x, ruler.center().y);
     visual.simulate_mouse_down(ruler_buffer_pt, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(ruler_buffer_pt, MouseButton::Left, Modifiers::default());
-    editor.update(&mut visual, |view, _| {
-        assert!(
-            view.scrub_active(),
-            "clicking inside leading buffer at ruler height must begin ruler scrub"
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.project_point_cursor().map(|cursor| cursor.frame),
+            Some(0)
         );
+        assert!(!view.scrub_active());
+    });
+
+    // A seconds drag back into the buffer still scrubs to the first frame.
+    let seconds = visual.debug_bounds("arrangement-elapsed-row").unwrap();
+    let start = point(seconds.center().x, seconds.center().y);
+    let end = point(buffer.center().x, seconds.center().y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.scrub_target(), Some(0));
         view.audio_pub.pending_seek_ticket = None;
         let _ = view.cancel_scrub();
     });

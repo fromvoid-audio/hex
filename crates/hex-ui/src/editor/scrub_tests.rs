@@ -24,6 +24,7 @@ fn context() -> ScrubContext {
 fn latest_target_replaces_moves_and_release_survives_an_in_flight_destination() {
     let mut gesture = ScrubGesture {
         context: context(),
+        press: None,
         last_x: 10.0,
         latest: Some(100),
         last_issued: None,
@@ -81,6 +82,169 @@ mod ui {
             bounds.origin.x + bounds.size.width * fraction,
             bounds.origin.y + bounds.size.height / 2.0,
         )
+    }
+
+    fn double_click(visual: &mut VisualTestContext, position: gpui::Point<Pixels>) {
+        visual.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    }
+
+    #[gpui::test]
+    fn ruler_double_click_waits_for_the_captured_launch_grid(cx: &mut TestAppContext) {
+        use crate::editor::{arrangement_seek::SeekStage, worker_ui_fixture};
+        use hex_engine::LaunchQuantization;
+        use std::sync::atomic::Ordering::Acquire;
+
+        cx.update(crate::editor::bind_editor_keys);
+        let mut fixture = worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "percussion".into(),
+                },
+            )],
+            false,
+            true,
+        );
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let editor = &fixture.editor;
+        editor.update(&mut visual, |view, cx| {
+            view.viewport = Some(Viewport {
+                start: 0,
+                length: 96_000,
+            });
+            view.session_grid.quantization = LaunchQuantization::Quarter;
+            cx.notify();
+        });
+        ruler(&mut visual);
+        let top = visual.debug_bounds("arrangement-beat-row").unwrap();
+        let bottom = visual.debug_bounds("bottom-beat-row").unwrap();
+        let first = pointer(top, 0.25);
+        let destination = pointer(bottom, 0.75);
+        visual.simulate_click(first, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert!(view.test_probes.last_transport_command.is_none());
+            assert_eq!(view.project_point_cursor().map(|c| c.frame), Some(24_000));
+        });
+        double_click(&mut visual, first);
+        editor.read_with(&visual, |view, _| {
+            assert!(matches!(
+                view.test_probes.last_transport_command,
+                Some(PlaybackCommand::PlayFromWithNoteChase { frame: 24_000, .. })
+            ));
+        });
+        // At rest there is no running grid to wait for. Advance to 16 frames
+        // before the next quarter at 48 kHz and 120 bpm.
+        for block in vec![[0.0; 2]; 23_984].chunks_mut(128) {
+            fixture.backend.render(block).unwrap();
+        }
+        editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.audio_status().unwrap().position.load(Acquire), 47_984);
+        });
+        visual.simulate_click(destination, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.scrub_active());
+            assert!(view.audio_pub.prepared_seek.is_none());
+            assert_eq!(view.audio_status().unwrap().position.load(Acquire), 47_984);
+        });
+        double_click(&mut visual, destination);
+        editor.update(&mut visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(
+                view.audio_pub
+                    .prepared_seek
+                    .as_ref()
+                    .unwrap()
+                    .destination_frame,
+                72_000
+            );
+            view.session_grid.quantization = LaunchQuantization::Immediate;
+        });
+        let deadline = crate::test_wait::hang_deadline();
+        while !editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            matches!(
+                view.audio_pub.prepared_seek.as_ref().map(|seek| seek.stage),
+                Some(SeekStage::Published { .. })
+            )
+        }) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ruler launch publication"
+            );
+            std::thread::yield_now();
+        }
+        visual.run_until_parked();
+        let pulse = visual
+            .debug_bounds("ruler-launch-pulse")
+            .expect("pending triangle");
+        assert!((pulse.left() - destination.x).abs() <= px(1.0));
+        assert!(visual.debug_bounds("bottom-ruler-launch-pulse").is_some());
+        fixture.backend.render(&mut [[0.0; 2]; 15]).unwrap();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.audio_status().unwrap().position.load(Acquire), 47_999);
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 2]).unwrap();
+        editor.update(&mut visual, |view, cx| {
+            // The desktop poller repaints when tick reports a visible change.
+            assert!(view.tick(cx), "an applied launch must trigger a repaint");
+            cx.notify();
+            assert_eq!(view.audio_status().unwrap().position.load(Acquire), 72_001);
+            assert!(view.audio_pub.prepared_seek.is_none());
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("ruler-launch-pulse").is_none());
+        editor.update(&mut visual, |view, _| {
+            view.test_probes.last_transport_command = None;
+        });
+        double_click(&mut visual, first);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.audio_pub.prepared_seek.is_none());
+            assert!(matches!(
+                view.test_probes.last_transport_command,
+                Some(PlaybackCommand::PlayFromWithNoteChase { frame: 24_000, .. })
+            ));
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 160]).unwrap();
+        editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert_eq!(view.audio_status().unwrap().position.load(Acquire), 24_032);
+            view.session_grid.quantization = LaunchQuantization::OneBar;
+        });
+        let seconds = visual.debug_bounds("arrangement-elapsed-row").unwrap();
+        let target = pointer(seconds, 0.5);
+        visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
+        editor.update(&mut visual, |view, _| {
+            assert!(!view.tick_scrub(), "holding still must not start a seek");
+        });
+        visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        double_click(&mut visual, target);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("ruler-launch-pulse").is_some());
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.valid_locked_play_start().is_none());
+            view.stop();
+            cx.notify();
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 256]).unwrap();
+        editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert!(!view.audio_status().unwrap().playing.load(Acquire));
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("ruler-launch-pulse").is_none());
+        drop(visual);
+        fixture.finish(cx);
     }
 
     #[gpui::test]
@@ -193,6 +357,7 @@ mod ui {
                     viewport,
                     bounds,
                     false,
+                    RulerClick::PlaceCursor,
                 ));
                 match change {
                     0 => {
@@ -214,7 +379,13 @@ mod ui {
         editor.update(cx, |view, _| {
             view.update_scrub_geometry(bounds);
             let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
-            assert!(view.begin_scrub(f32::from(pointer(bounds, 0.3).x), viewport, bounds, false,));
+            assert!(view.begin_scrub(
+                f32::from(pointer(bounds, 0.3).x),
+                viewport,
+                bounds,
+                false,
+                RulerClick::PlaceCursor
+            ));
             let state = view.state.as_ref().unwrap();
             view.state = Some(Arc::new(hex_session::service::ViewState {
                 canonical_audio_source: None,
@@ -282,7 +453,13 @@ mod ui {
         });
         editor.update(cx, |view, _| {
             let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
-            assert!(view.begin_scrub(f32::from(pointer(bounds, 0.5).x), viewport, bounds, false,));
+            assert!(view.begin_scrub(
+                f32::from(pointer(bounds, 0.5).x),
+                viewport,
+                bounds,
+                false,
+                RulerClick::PlaceCursor
+            ));
             view.stop();
             assert!(view.interaction.scrub.gesture.is_none());
             assert_eq!(
@@ -314,7 +491,12 @@ mod ui {
             (snapped, free)
         });
 
-        visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_down(
+            pointer(bounds, 0.1),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |view, _| {
             assert_eq!(
                 view.interaction.scrub.gesture.unwrap().latest,
@@ -349,7 +531,12 @@ mod ui {
         });
 
         // With SnapGrid::Off, plain scrub is free and Cmd-scrub snaps.
-        visual.simulate_mouse_down(target, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_down(
+            pointer(bounds, 0.1),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |view, _| {
             assert_eq!(
                 view.interaction.scrub.gesture.unwrap().latest,
@@ -360,7 +547,8 @@ mod ui {
         editor.update(&mut visual, |view, _| {
             view.cancel_scrub();
         });
-        visual.simulate_mouse_down(target, MouseButton::Left, cmd);
+        visual.simulate_mouse_down(pointer(bounds, 0.1), MouseButton::Left, cmd);
+        visual.simulate_mouse_move(target, MouseButton::Left, cmd);
         editor.read_with(&visual, |view, _| {
             let actual = view.interaction.scrub.gesture.unwrap().latest.unwrap();
             assert_ne!(

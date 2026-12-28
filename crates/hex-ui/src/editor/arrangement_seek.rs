@@ -10,7 +10,7 @@ mod lifecycle;
 pub(super) use admission::LAST_SEEK_RETIREMENT;
 use admission::*;
 pub(super) use admission::{
-    PendingSeek, SeekIntent, SeekKind, SeekStage, audio_ready_for_seek,
+    LaunchPoint, PendingSeek, SeekIntent, SeekKind, SeekStage, audio_ready_for_seek,
     resolve_prepared_seek_terminal,
 };
 use hex_audio::prepared::{FreshRuntimeCancellationResult, FreshRuntimeFence};
@@ -405,17 +405,26 @@ impl EditorView {
         self.submit_prepared_seek_intent(intent, audio_revision);
     }
 
-    pub(super) fn request_quantized_locator_launch(
-        &mut self,
-        frame: u64,
-        quantization: hex_engine::LaunchQuantization,
-    ) {
+    pub(super) fn launch_timeline_point(&mut self, frame: u64, point: LaunchPoint) {
+        let quantization = self.session_grid.quantization;
+        if quantization == hex_engine::LaunchQuantization::Immediate
+            || !self
+                .audio_status()
+                .is_some_and(|status| status.playing.load(Acquire))
+        {
+            if let Some(source) = self.normal_start_source() {
+                self.queue_applied_source_play(frame, source, true);
+            } else {
+                self.queue_normal_play(frame);
+            }
+            return;
+        }
         if self.section_install_pending() {
             self.error = Some("applying edit · wait for audio".into());
             return;
         }
         self.cancel_section_launch_wait();
-        self.request_prepared_seek_with_kind(frame, true, SeekKind::Locator(quantization));
+        self.request_prepared_seek_with_kind(frame, true, SeekKind::Point(point, quantization));
     }
 
     fn request_prepared_seek_with_kind(
@@ -431,7 +440,10 @@ impl EditorView {
                     SeekKind::Section(_) => {
                         "scene playback is unavailable in verified streaming mode"
                     }
-                    SeekKind::Locator(_) => {
+                    SeekKind::Point(LaunchPoint::Ruler, _) => {
+                        "ruler launch quantization is unavailable in verified streaming mode"
+                    }
+                    SeekKind::Point(LaunchPoint::Locator, _) => {
                         "locator launch quantization is unavailable in verified streaming mode"
                     }
                     _ => "stateful arrangement seek is unavailable for verified streaming audio",
@@ -450,7 +462,12 @@ impl EditorView {
             self.error = Some(
                 match kind {
                     SeekKind::Section(_) => "scene playback source is unavailable",
-                    SeekKind::Locator(_) => "locator playback source is unavailable",
+                    SeekKind::Point(LaunchPoint::Ruler, _) => {
+                        "ruler playback source is unavailable"
+                    }
+                    SeekKind::Point(LaunchPoint::Locator, _) => {
+                        "locator playback source is unavailable"
+                    }
                     _ => "stateful arrangement seek source is unavailable",
                 }
                 .into(),
@@ -468,7 +485,7 @@ impl EditorView {
             prepared_revision,
             device_preview_identity: self.active_seek_preview(),
         };
-        if matches!(kind, SeekKind::Section(_) | SeekKind::Locator(_))
+        if matches!(kind, SeekKind::Section(_) | SeekKind::Point(..))
             || (matches!(kind, SeekKind::Fresh) && start_playing)
         {
             self.queue_normal_start(super::playback_settings::Start::Prepared {
@@ -688,7 +705,14 @@ impl super::EditorView {
     }
 
     pub(super) fn locator_launch_queued(&self, frame: u64) -> bool {
-        matches!(self.queued_launch(), Some((SeekKind::Locator(_) | SeekKind::CommittedLocator { .. }, target)) if target == frame)
+        matches!(self.queued_launch(), Some((SeekKind::Point(LaunchPoint::Locator, _) | SeekKind::CommittedLocator { .. }, target)) if target == frame)
+    }
+
+    pub(super) fn queued_ruler_launch(&self) -> Option<u64> {
+        match self.queued_launch()? {
+            (SeekKind::Point(LaunchPoint::Ruler, _), frame) => Some(frame),
+            _ => None,
+        }
     }
 
     pub(super) fn scene_launch_queued(&self, frame: u64) -> bool {

@@ -219,11 +219,11 @@ fn both_beat_rulers_select_the_same_project_range_in_both_directions(cx: &mut Te
 }
 
 #[gpui::test]
-fn ruler_clicks_and_the_seconds_row_still_seek(cx: &mut TestAppContext) {
+fn ruler_clicks_place_a_cursor_and_only_seconds_drags_scrub(cx: &mut TestAppContext) {
     let (handle, editor, _) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, cx| {
-        // Hold the seek so its target can be read.
+        // Hold any scrub so even an accidental seek on a click stays observable.
         view.audio_pub.pending_seek_ticket = Some(1);
         cx.notify();
     });
@@ -232,17 +232,26 @@ fn ruler_clicks_and_the_seconds_row_still_seek(cx: &mut TestAppContext) {
     let bottom = visual.debug_bounds("bottom-beat-row").unwrap();
     let (x, expected) =
         editor.read_with(&visual, |view, _| (position(view, 3).x, frames(view, 3, 4)));
-    for row in [top, bottom] {
-        let press = ruler_point(row, x);
+    let seconds = visual.debug_bounds("arrangement-elapsed-row").unwrap();
+    for (row, beat) in [(top, 1), (bottom, 2), (seconds, 3)] {
+        let (press, frame) = editor.read_with(&visual, |view, _| {
+            (
+                ruler_point(row, position(view, beat).x),
+                frames(view, beat, beat + 1).0,
+            )
+        });
         visual.simulate_mouse_down(press, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(press, MouseButton::Left, Modifiers::default());
-        editor.update(&mut visual, |view, _| {
-            assert_eq!(view.scrub_target(), Some(expected.0));
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.scrub_active(), "a click must not scrub");
+            assert_eq!(
+                view.project_point_cursor().map(|cursor| cursor.frame),
+                Some(frame)
+            );
             assert!(view.interaction.time_selection.is_none());
-            view.cancel_scrub();
+            assert!(view.test_probes.last_transport_command.is_none());
         });
     }
-    let seconds = visual.debug_bounds("arrangement-elapsed-row").unwrap();
     let from = ruler_point(seconds, seconds.left() + px(20.0));
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(

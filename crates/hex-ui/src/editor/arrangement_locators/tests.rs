@@ -1,6 +1,7 @@
 //! Arrangement locator UI integration tests.
 use super::*;
 use crate::editor::{
+    arrangement_seek::LaunchPoint,
     clip_drag_ui_test::{editor_window, pump_move},
     external_audio_drop_ui_test::BatchFiles,
     musical_time::SnapGrid,
@@ -1427,7 +1428,7 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
         assert_eq!(seek.note_chase, hex_engine::NoteChase::Off);
         assert!(matches!(
             seek.kind,
-            SeekKind::Locator(LaunchQuantization::Quarter)
+            SeekKind::Point(LaunchPoint::Locator, LaunchQuantization::Quarter)
         ));
         assert_eq!(seek.destination_frame, 48_000);
         view.session_grid.quantization = LaunchQuantization::Immediate;
@@ -2588,7 +2589,7 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
             .expect("queued locator seek");
         assert!(matches!(
             seek.kind,
-            SeekKind::Locator(LaunchQuantization::Quarter)
+            SeekKind::Point(LaunchPoint::Locator, LaunchQuantization::Quarter)
         ));
     });
 }

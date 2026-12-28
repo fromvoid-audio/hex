@@ -136,7 +136,7 @@ impl EditorView {
             start_playing: intent.start_playing,
             section: intent.kind.section(),
             locator_quantization: match intent.kind {
-                SeekKind::Locator(quantization) => Some(quantization),
+                SeekKind::Point(_, quantization) => Some(quantization),
                 SeekKind::CommittedLocator { quantization, .. } => quantization,
                 _ => None,
             },
@@ -206,7 +206,10 @@ impl EditorView {
                 pending.stage = SeekStage::Published { audio_revision };
                 match pending.kind {
                     SeekKind::Section(_) => self.status = "section launch queued".into(),
-                    SeekKind::Locator(_)
+                    SeekKind::Point(LaunchPoint::Ruler, _) => {
+                        self.status = "ruler launch queued".into()
+                    }
+                    SeekKind::Point(LaunchPoint::Locator, _)
                     | SeekKind::CommittedLocator {
                         quantization: Some(_),
                         ..

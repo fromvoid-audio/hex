@@ -49,6 +49,13 @@ impl SeekAudioControl for Client {
     }
 }
 
+/// Both point launches use the same timing. Only their feedback differs.
+#[derive(Clone, Copy)]
+pub(crate) enum LaunchPoint {
+    Locator,
+    Ruler,
+}
+
 /// One start law retained through intent, deferral and exact acknowledgement.
 /// History and section launches cannot be combined.
 #[derive(Clone, Copy)]
@@ -62,7 +69,7 @@ pub(crate) enum SeekKind {
     },
     History,
     Section(hex_session::arrangement_seek::SectionLaunch),
-    Locator(hex_engine::LaunchQuantization),
+    Point(LaunchPoint, hex_engine::LaunchQuantization),
 }
 
 impl SeekKind {
@@ -75,7 +82,7 @@ impl SeekKind {
     pub(crate) fn quantization(self) -> Option<hex_engine::LaunchQuantization> {
         match self {
             Self::Section(section) => Some(section.quantization),
-            Self::Locator(quantization) => Some(quantization),
+            Self::Point(_, quantization) => Some(quantization),
             Self::CommittedLocator { quantization, .. } => quantization,
             _ => None,
         }
@@ -84,7 +91,8 @@ impl SeekKind {
     pub(crate) fn preparation_status(self) -> &'static str {
         match self {
             Self::Section(_) => "preparing section launch",
-            Self::Locator(_)
+            Self::Point(LaunchPoint::Ruler, _) => "preparing ruler launch",
+            Self::Point(LaunchPoint::Locator, _)
             | Self::CommittedLocator {
                 quantization: Some(_),
                 ..
@@ -98,7 +106,7 @@ impl SeekKind {
             Self::Fresh
             | Self::LatencyRestore
             | Self::CommittedLocator { .. }
-            | Self::Locator(_) => ArrangementSeekMode::Interactive,
+            | Self::Point(..) => ArrangementSeekMode::Interactive,
             Self::History => ArrangementSeekMode::HistoryPreservingInteractive,
             Self::Section(section) => section.mode(),
         }
@@ -398,7 +406,8 @@ pub(crate) fn resolve_prepared_seek_terminal<E: From<String> + std::ops::Deref<T
     } else if !cancelled {
         *status = match kind {
             SeekKind::Section(_) => "section launch applied",
-            SeekKind::Locator(_)
+            SeekKind::Point(LaunchPoint::Ruler, _) => "ruler launch applied",
+            SeekKind::Point(LaunchPoint::Locator, _)
             | SeekKind::CommittedLocator {
                 quantization: Some(_),
                 ..
