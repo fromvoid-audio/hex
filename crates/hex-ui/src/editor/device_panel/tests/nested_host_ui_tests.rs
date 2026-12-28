@@ -607,8 +607,16 @@ fn browser_drag_reveals_empty_chain_and_can_cancel_or_drop_inside(cx: &mut TestA
         Box::leak(format!("device-{}-nested-toggle", parent.value()).into_boxed_str());
     let slot: &'static str =
         Box::leak(format!("device-{}-append-nested", parent.value()).into_boxed_str());
-    let arrow = visual.debug_bounds(toggle).unwrap().center();
-    visual.simulate_mouse_move(arrow, None, Modifiers::default());
+    let button = visual.debug_bounds(toggle).unwrap();
+    assert_eq!(
+        visual.rendered_background(toggle),
+        Some(rgb(theme::action_style(&visual).background).into()),
+        "the closed chain has a neutral fill"
+    );
+    let scale = visual.update(|window, _| window.scale_factor());
+    let (corners, _) = visual.rendered_surface_geometry(toggle).unwrap();
+    assert_eq!(corners.top_left, (button.size.width / 2.0).scale(scale));
+    visual.simulate_mouse_move(button.center(), None, Modifiers::default());
     visual.run_until_parked();
     for cancel in [true, false] {
         assert!(visual.debug_bounds(slot).is_none());
@@ -622,7 +630,7 @@ fn browser_drag_reveals_empty_chain_and_can_cancel_or_drop_inside(cx: &mut TestA
             MouseButton::Left,
             Modifiers::default(),
         );
-        visual.simulate_mouse_move(arrow, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(button.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         let target = visual
             .debug_bounds(slot)
@@ -631,6 +639,12 @@ fn browser_drag_reveals_empty_chain_and_can_cancel_or_drop_inside(cx: &mut TestA
         visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         assert!(visual.debug_bounds(slot).is_some());
+        assert_eq!(visual.debug_bounds(toggle), Some(button));
+        assert_eq!(
+            visual.rendered_background(toggle),
+            Some(rgb(theme::color_in(&visual, theme::PaletteRole::Primary)).into()),
+            "the open chain stays accented after the drag leaves the button"
+        );
         if cancel {
             visual.simulate_keystrokes("escape");
             visual.run_until_parked();
@@ -638,7 +652,7 @@ fn browser_drag_reveals_empty_chain_and_can_cancel_or_drop_inside(cx: &mut TestA
                 assert_eq!(view.state.as_ref().unwrap().project, original);
                 assert_eq!(view.worker_requests_pending, 0);
             });
-            visual.simulate_click(arrow, Modifiers::default());
+            visual.simulate_click(button.center(), Modifiers::default());
             visual.run_until_parked();
         } else {
             visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
@@ -707,7 +721,7 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
         |visual: &mut VisualTestContext, device: DeviceId, parent: DeviceId, suffix: &str| {
             let selector =
                 Box::leak(format!("device-{}-{suffix}", parent.value()).into_boxed_str());
-            let arrow = visual
+            let toggle = visual
                 .debug_bounds(Box::leak(
                     format!("device-{}-nested-toggle", parent.value()).into_boxed_str(),
                 ))
@@ -716,7 +730,7 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
             let append: &'static str =
                 Box::leak(format!("device-{}-append-nested", parent.value()).into_boxed_str());
             if suffix == "append-nested" {
-                visual.simulate_click(arrow, Modifiers::default());
+                visual.simulate_click(toggle, Modifiers::default());
                 visual.run_until_parked();
             }
             assert!(visual.debug_bounds(append).is_none());
@@ -727,7 +741,7 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
                 DevicePanelOwner::Track(track),
                 true,
             );
-            visual.simulate_mouse_move(arrow, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(toggle, MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
             assert_eq!(
                 visual.debug_bounds(append).is_some(),
