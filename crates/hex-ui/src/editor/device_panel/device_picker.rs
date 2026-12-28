@@ -527,7 +527,7 @@ fn activate(
     };
     if finalize_controls(view, cx) && view.enqueue_catalog_device(request) {
         if let Some(parent) = nested_parent_to_expand {
-            view.device_panel.collapsed_children.remove(&parent);
+            view.device_panel.chain_expansion.insert(parent, true);
         }
         view.device_panel.message = None;
         close(view, window, cx);

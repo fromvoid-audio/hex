@@ -85,8 +85,8 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) wave_banks: HashMap<DeviceId, wave_bank_panel::Panel>,
     pub(super) expanded_wavetable: Option<DeviceId>,
     pub(super) collapsed: HashSet<DeviceId>,
-    /// Pure UI-only collapse of a parent device's nested child chain; never alters audio.
-    pub(super) collapsed_children: HashSet<DeviceId>,
+    /// View overrides. Populated chains start expanded and empty chains start closed.
+    pub(super) chain_expansion: HashMap<DeviceId, bool>,
     pub(super) selection_anchor: Option<DeviceId>,
     /// View-only chain gap chosen for paste; exclusive with device selection.
     pub(super) insertion: Option<InsertionPoint>,

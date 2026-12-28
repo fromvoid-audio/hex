@@ -148,7 +148,7 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
     visual.run_until_parked();
     let arrow = visual
         .debug_bounds(Box::leak(
-            format!("device-{}-add-nested", instrument.value()).into_boxed_str(),
+            format!("device-{}-nested-toggle", instrument.value()).into_boxed_str(),
         ))
         .unwrap()
         .center();
