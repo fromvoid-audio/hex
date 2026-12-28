@@ -3,6 +3,7 @@ mod project;
 
 use super::CaptureRenderParts;
 use crate::prepared::*;
+use hex_engine::playback::METRONOME_BLOCK_FRAMES;
 
 struct StreamedBlockContext<'a> {
     domain_pages: &'a mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
@@ -20,6 +21,28 @@ struct StreamedBlockTaps<'a, 'b, 'c> {
 impl Callback {
     pub fn render(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
         let _rt_guard = hex_lattice_contract::enter_realtime_callback();
+        // Latch once for the graph and independent monitor across all cuts.
+        self.scene_metronome.settings = self.transport.status().metronome_settings();
+        // The device already delivers bounded quanta. Keep larger direct
+        // renders on the same path when a separate built-in click is needed.
+        if output.len() > METRONOME_BLOCK_FRAMES && self.builtin_click_enabled() {
+            for block in output.chunks_mut(METRONOME_BLOCK_FRAMES) {
+                self.render_quantum(block)?;
+            }
+            return Ok(());
+        }
+        self.render_quantum(output)
+    }
+
+    fn builtin_click_enabled(&self) -> bool {
+        self.custody
+            .active()
+            .and_then(ActivePublication::current)
+            .is_some_and(|active| active.playback.metronome_enabled())
+            && self.scene_metronome.settings.sound != hex_engine::playback::MetronomeSound::Custom
+    }
+
+    fn render_quantum(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
         let entry = self.transport.host_callback_entry();
         if let Some(pool) = self.transport.wave_pool_mut() {
             if pool.awaiting_tasks() {
@@ -31,8 +54,6 @@ impl Callback {
             pool.begin_render(entry.unwrap_or_else(Instant::now));
         }
         let block = self.scheduled_transport();
-        // Latch once for the graph and the independent monitor across all cuts.
-        self.scene_metronome.settings = self.transport.status().metronome_settings();
         let result = self.render_inner(output, block);
         if matches!(
             &result,
@@ -354,13 +375,19 @@ impl Callback {
         } else {
             initial
         };
+        let mut samples = [0.0; METRONOME_BLOCK_FRAMES];
+        let click = if self.builtin_click_enabled() {
+            samples.get_mut(..output.len()).unwrap_or_default()
+        } else {
+            &mut []
+        };
         let scheduled = if self.transport.status().closing.load(Acquire) {
             section_launch::ScheduledCutRender::NotHandled
         } else {
-            self.render_scheduled_cut(output)?
+            self.render_scheduled_cut(output, click)?
         };
         if matches!(scheduled, section_launch::ScheduledCutRender::NotHandled) {
-            self.render_project(output, 0)?;
+            self.render_project(output, 0, click)?;
         }
         let valid_output = !self.transport.status().closing.load(Acquire)
             && !self.transport.status().render_fault.load(Acquire)
@@ -369,10 +396,11 @@ impl Callback {
             self.capture.rolling_recorder_mut().observe_main(output);
         } else if !valid_output {
             self.capture.rolling_recorder_mut().discard_stage();
+            click.fill(0.0);
         }
         self.report_sampler_keyboard_rejection();
         if !self.transport.status().closing.load(Acquire) {
-            self.render_reference_player(output);
+            self.render_reference_player(output, click);
             self.capture.sample_preview_mut().mix(output);
         }
         Ok(RenderOutcome {
@@ -381,7 +409,7 @@ impl Callback {
         })
     }
 
-    fn render_reference_player(&mut self, output: &mut [Frame]) {
+    fn render_reference_player(&mut self, output: &mut [Frame], click: &mut [f32]) {
         let mut ref_buf = [[0.0_f32; 2]; crate::spectrum_worker::MAX_CAPTURE_FRAMES];
         let mut offset = 0usize;
         while offset < output.len() {
@@ -391,7 +419,13 @@ impl Callback {
             let active = self
                 .capture
                 .reference_player_mut()
-                .render_and_mix(out_chunk, ref_chunk);
+                .render_and_mix_with_click(
+                    out_chunk,
+                    ref_chunk,
+                    click
+                        .get_mut(offset..offset + chunk_len)
+                        .unwrap_or_default(),
+                );
             if active
                 && let Some(project) = self
                     .capture

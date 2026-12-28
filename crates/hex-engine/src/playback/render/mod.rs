@@ -646,7 +646,14 @@ impl Playback {
             if completed {
                 self.complete_transport_fade();
             }
-            if self.transport_fade.apply_device_insert_cut(chunk, frames)
+            let click = self
+                .metronome
+                .as_mut()
+                .and_then(|m| m.monitor_part(part_len))
+                .unwrap_or_default();
+            if self
+                .transport_fade
+                .apply_device_insert_cut(chunk, frames, click)
                 && let Some(runtime) = self.runtime.session_mut()
             {
                 runtime.set_playing_at_device_insert_cut(false);

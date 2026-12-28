@@ -136,6 +136,7 @@ impl Callback {
     pub(super) fn render_scheduled_cut(
         &mut self,
         output: &mut [Frame],
+        click: &mut [f32],
     ) -> Result<ScheduledCutRender, Invalid> {
         let Some((due, tempo, streamed)) =
             self.custody.deferred().and_then(|deferred| match deferred {
@@ -180,7 +181,8 @@ impl Callback {
             old.playback.audible_timing().1,
         );
         let (before, after) = output.split_at_mut(prefix);
-        self.render_project(before, 0)?;
+        let (before_click, after_click) = click.split_at_mut(prefix.min(click.len()));
+        self.render_project(before, 0, before_click)?;
         // Revalidate immediately before the swap, including a cancellation or
         // priority Stop racing the old prefix. Retired owners keep ordinary
         // fixed return-ring custody, including under backpressure.
@@ -195,7 +197,7 @@ impl Callback {
             .and_then(ActivePublication::current)
             .is_some_and(|active| active.revision != old_revision);
         let suffix_start = self.scheduled_transport();
-        self.render_project(after, prefix)?;
+        self.render_project(after, prefix, after_click)?;
         if switched {
             if tempo || self.transport.last_install_kept_audible_clock() {
                 self.transport.audible_clock_mut().push(
@@ -663,6 +665,40 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    fn monitor_click_uses_the_new_downbeat_at_the_exact_section_cut() {
+        let source = source();
+        let render = |enabled| {
+            let (mut control, mut callback) = active(&source, 3_997, true);
+            control
+                .reference_player
+                .set_monitor_band(crate::reference_player::MonitorBand::Sub)
+                .unwrap();
+            control
+                .action_with_ticket(PlaybackAction::SetMetronome(enabled))
+                .unwrap();
+            callback.begin_block();
+            let fence = control.capture_fresh_runtime_fence().unwrap();
+            control
+                .publish_with_policy(
+                    candidate(&source),
+                    PublicationPolicy::InstallQuantizedSeekWhenReady {
+                        fence,
+                        quantization: LaunchQuantization::Quarter,
+                    },
+                )
+                .unwrap();
+            let mut out = [[0.0; 2]; 128];
+            render_checked(&mut callback, &mut out);
+            assert_eq!(control.status.position.load(Relaxed), 16_125);
+            out
+        };
+        let dry = render(false);
+        let clicked = render(true);
+        assert_eq!(dry[..3], clicked[..3]);
+        assert!((clicked[3][0] - dry[3][0] - 0.16).abs() <= f32::EPSILON);
     }
 
     #[test]

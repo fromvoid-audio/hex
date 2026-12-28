@@ -103,13 +103,23 @@ impl Callback {
         self.active.is_none() && self.incoming.is_empty()
     }
 
-    /// Render the reference track into `ref_scratch` and apply smooth A/B
-    /// crossfade onto `output`. Returns `true` when active reference audio
-    /// (including de-click tail) was written into `ref_scratch`.
+    #[cfg(test)]
     pub(crate) fn render_and_mix(
         &mut self,
         output: &mut [Frame],
         ref_scratch: &mut [Frame],
+    ) -> bool {
+        self.render_and_mix_with_click(output, ref_scratch, &mut [])
+    }
+
+    /// Render the reference track into `ref_scratch` and apply smooth A/B
+    /// crossfade onto `output`. Returns `true` when active reference audio
+    /// (including de-click tail) was written into `ref_scratch`.
+    pub(crate) fn render_and_mix_with_click(
+        &mut self,
+        output: &mut [Frame],
+        ref_scratch: &mut [Frame],
+        click: &mut [f32],
     ) -> bool {
         let count = output.len().min(ref_scratch.len());
         if count == 0 {
@@ -237,7 +247,11 @@ impl Callback {
             0.0_f32
         };
         if self.monitor_mix != 0.0 || target_mix != 0.0 {
-            for (out, ref_frame) in output[..count].iter_mut().zip(&ref_scratch[..count]) {
+            for (i, (out, ref_frame)) in output[..count]
+                .iter_mut()
+                .zip(&ref_scratch[..count])
+                .enumerate()
+            {
                 let delta = target_mix - self.monitor_mix;
                 self.monitor_mix = if delta.abs() <= self.crossfade_step {
                     target_mix
@@ -245,6 +259,9 @@ impl Callback {
                     self.monitor_mix + self.crossfade_step.copysign(delta)
                 };
                 let m = self.monitor_mix;
+                if let Some(sample) = click.get_mut(i) {
+                    *sample *= 1.0 - m;
+                }
                 if m == 1.0 {
                     *out = *ref_frame;
                 } else if m > 0.0 {
@@ -258,6 +275,12 @@ impl Callback {
         // Filter only the listening bus. Reference analysis reads the unfiltered scratch.
         self.monitor
             .process(&mut output[..count], &self.shared.monitor);
+        // The click follows the project side of A/B, outside the listening
+        // filter and before the final mono fold and monitor ceiling.
+        for (frame, sample) in output[..count].iter_mut().zip(click) {
+            frame[0] += *sample;
+            frame[1] += *sample;
+        }
         produced_active
     }
 

@@ -348,12 +348,20 @@ impl TransportFade {
 
     /// Attenuate the complete output, including anything mixed after the
     /// project signal. Returns true when the owner must freeze playback.
-    pub(crate) fn apply_device_insert_cut(&mut self, output: &mut [Frame], frames: u32) -> bool {
+    pub(crate) fn apply_device_insert_cut(
+        &mut self,
+        output: &mut [Frame],
+        frames: u32,
+        click: &mut [f32],
+    ) -> bool {
         match self.device_insert_cut {
             Some(DeviceInsertCut::FadingOut(mut elapsed)) => {
-                for [left, right] in output {
+                for (i, [left, right]) in output.iter_mut().enumerate() {
                     elapsed = (elapsed + 1).min(frames);
                     let gain = (frames - elapsed) as f32 / frames as f32;
+                    if let Some(sample) = click.get_mut(i) {
+                        *sample *= gain;
+                    }
                     *left *= gain;
                     *right *= gain;
                 }
@@ -366,9 +374,12 @@ impl TransportFade {
                 }
             }
             Some(DeviceInsertCut::FadingIn(mut remaining)) => {
-                for [left, right] in output.iter_mut().take(remaining as usize) {
+                for (i, [left, right]) in output.iter_mut().take(remaining as usize).enumerate() {
                     remaining -= 1;
                     let gain = (frames - remaining) as f32 / frames as f32;
+                    if let Some(sample) = click.get_mut(i) {
+                        *sample *= gain;
+                    }
                     *left *= gain;
                     *right *= gain;
                 }

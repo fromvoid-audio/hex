@@ -11,6 +11,91 @@ fn prepared_channel_accepts_only_supported_sample_rates() {
 }
 
 #[test]
+fn metronome_bypasses_the_monitor_bands_without_bypassing_music() {
+    use crate::reference_player::MonitorBand::{self, *};
+
+    fn render(band: MonitorBand, click: bool) -> Vec<Frame> {
+        let (mut control, mut callback) = channel(48_000).unwrap();
+        control.publish(fresh_spectrum_eq_graph().0).unwrap();
+        callback.begin_block();
+        control.reference_player.set_monitor_band(band).unwrap();
+        control
+            .action_with_ticket(PlaybackAction::SetMetronome(click))
+            .unwrap();
+        control.command(PlaybackCommand::Play).unwrap();
+        let mut out = vec![[0.0; 2]; 1_024];
+        let mut offset = 0;
+        for len in [17, 128, 256, 111, 256, 256] {
+            callback.begin_block();
+            callback.render(&mut out[offset..offset + len]).unwrap();
+            offset += len;
+        }
+        out
+    }
+
+    let dry = render(Full, false);
+    let clicked = render(Full, true);
+    assert_ne!(dry, clicked);
+    for band in [Sub, Low, Mid, Presence, High] {
+        let music = render(band, false);
+        assert_ne!(music, dry, "{band:?} must still filter music");
+        let mix = render(band, true);
+        for i in 0..mix.len() {
+            for ch in 0..2 {
+                let expected = clicked[i][ch] - dry[i][ch];
+                let actual = mix[i][ch] - music[i][ch];
+                // Allow rounding when subtracting two different backing signals.
+                assert!(
+                    (actual - expected).abs() <= 2.0 * f32::EPSILON,
+                    "{band:?} at {i}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn metronome_follows_project_audition_during_band_switches_and_loop_wraps() {
+    use crate::reference_player::MonitorBand;
+    let (mut control, mut callback) = channel(8_000).unwrap();
+    control.publish(metronome_graph()).unwrap();
+    callback.begin_block();
+    control
+        .action_with_ticket(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let player = &mut control.reference_player;
+    player
+        .load(Arc::new(
+            hex_engine::Audio::new(8_000, vec![[0.0; 2]; 8_000]).unwrap(),
+        ))
+        .unwrap();
+    player.set_playing(true).unwrap();
+    player.set_monitor(true).unwrap();
+    player.set_monitor_band(MonitorBand::Sub).unwrap();
+    callback.begin_block();
+    let mut output = [[0.0; 2]; 4_032];
+    callback.render(&mut output).unwrap();
+    assert!(output[0][0] > 0.0);
+    assert!(output[64..].iter().all(|&frame| frame == [0.0; 2]));
+    player.set_monitor(false).unwrap();
+    player.set_monitor_band(MonitorBand::High).unwrap();
+    callback.begin_block();
+    let mut back = [[0.0; 2]; 128];
+    callback.render(&mut back).unwrap();
+    // The loop restarts at 4050, nineteen samples into the 40-frame A/B fade.
+    assert!((back[18][0] - 0.16 * 19.0 / 40.0).abs() < 1e-6);
+    let mut direct = metronome_graph();
+    direct
+        .try_apply_action(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    direct.apply(PlaybackCommand::Play);
+    let mut expected = [[0.; 2]; 110];
+    direct.render(&mut expected).unwrap();
+    assert_eq!(&back[64..], &expected[46..]);
+}
+
+#[test]
 fn metronome_settings_follow_the_output_without_transport_commands() {
     use hex_engine::playback::{MetronomeSettings, MetronomeSound};
     let (mut control, mut callback) = channel(8_000).unwrap();

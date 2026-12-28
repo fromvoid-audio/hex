@@ -17,7 +17,19 @@ pub use scene::MetronomeLoop;
 use sounds::{Hit, Sounds};
 pub use sounds::{MetronomePattern, MetronomeSettings, MetronomeSound};
 
+/// One native output quantum. The device splits larger buffers before rendering.
+pub const METRONOME_BLOCK_FRAMES: usize = 256;
+
+/// A separate mono send within the existing prepared allocation. One block
+/// can contain multiple transport parts and streamed renders of this graph.
+struct MonitorClick {
+    samples: [f32; METRONOME_BLOCK_FRAMES],
+    start: usize,
+    cursor: usize,
+}
+
 pub(super) struct Metronome {
+    monitor: Option<MonitorClick>,
     sounds: Sounds,
     rate: u32,
     settings: MetronomeSettings,
@@ -42,6 +54,7 @@ impl Metronome {
         ledger: &mut crate::AudioRootStorageLedger<'a>,
     ) -> Result<(), crate::AudioStorageError> {
         let Self {
+            monitor: _,
             sounds:
                 Sounds {
                     wood,
@@ -90,6 +103,7 @@ impl Metronome {
             .map_err(|_| Invalid("metronome delay allocation refused"))?;
         delay.resize(latency_frames as usize, 0.0);
         Ok(Self {
+            monitor: None,
             sounds: Sounds::prepare(rate)?,
             rate,
             settings: MetronomeSettings::default(),
@@ -103,6 +117,37 @@ impl Metronome {
             delay_cursor: 0,
             delay_dirty: false,
         })
+    }
+
+    pub(super) fn begin_monitor(&mut self, frames: usize) -> bool {
+        self.monitor = (frames <= METRONOME_BLOCK_FRAMES
+            && self.enabled
+            && self.settings.sound != MetronomeSound::Custom)
+            .then_some(MonitorClick {
+                samples: [0.0; METRONOME_BLOCK_FRAMES],
+                start: 0,
+                cursor: 0,
+            });
+        self.monitor.is_some()
+    }
+
+    pub(super) fn monitor_part(&mut self, frames: usize) -> Option<&mut [f32]> {
+        let send = self.monitor.as_mut()?;
+        // Paused parts are silent but still occupy their output range.
+        let end = send.start.checked_add(frames)?;
+        let samples = send.samples.get_mut(send.start..end)?;
+        send.start = end;
+        send.cursor = end;
+        Some(samples)
+    }
+
+    pub(super) fn finish_monitor(&mut self, output: &mut [f32]) {
+        if let Some(send) = &self.monitor
+            && let Some(samples) = send.samples.get(..output.len())
+        {
+            output.copy_from_slice(samples);
+        }
+        self.monitor = None;
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -284,8 +329,15 @@ impl Metronome {
                 self.gain += (target - self.gain).clamp(-step, step);
             }
             let audible = self.delayed(click) * self.gain;
-            frame[0] += audible;
-            frame[1] += audible;
+            if let Some(send) = &mut self.monitor
+                && let Some(sample) = send.samples.get_mut(send.cursor)
+            {
+                *sample = audible;
+                send.cursor += 1;
+            } else {
+                frame[0] += audible;
+                frame[1] += audible;
+            }
         }
     }
 }

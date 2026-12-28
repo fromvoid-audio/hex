@@ -6,6 +6,36 @@ impl Callback {
         &mut self,
         output: &mut [Frame],
         capture_offset: usize,
+        click: &mut [f32],
+    ) -> Result<(), Invalid> {
+        // A scheduled cut can install a different graph between render spans.
+        // Collect each span before its owner can retire, including on refusal.
+        let separate = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::current_mut)
+            .is_some_and(|mut active| {
+                active
+                    .playback
+                    .set_metronome_settings(self.scene_metronome.settings);
+                !click.is_empty() && active.playback.begin_monitor_click(click.len())
+            });
+        let result = self.render_project_span(output, capture_offset);
+        if separate
+            && let Some(mut active) = self
+                .custody
+                .active_mut()
+                .and_then(ActivePublication::current_mut)
+        {
+            active.playback.finish_monitor_click(click);
+        }
+        result
+    }
+
+    fn render_project_span(
+        &mut self,
+        output: &mut [Frame],
+        capture_offset: usize,
     ) -> Result<(), Invalid> {
         if self.native_effects_revoked() {
             self.reject_paused_monitors(input_monitor::MonitorStatus::OutputFault);
@@ -24,16 +54,6 @@ impl Callback {
             } else {
                 Ok(())
             };
-        }
-        // A scheduled cut can install a different graph between render spans.
-        if let Some(mut active) = self
-            .custody
-            .active_mut()
-            .and_then(ActivePublication::current_mut)
-        {
-            active
-                .playback
-                .set_metronome_settings(self.scene_metronome.settings);
         }
         self.read_sampler_keyboard();
         if !output.is_empty() {

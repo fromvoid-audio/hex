@@ -226,7 +226,7 @@ choose **save as…**, type a name and press `enter` or click **save**. use a di
 
 choose a name from the **pattern** dropdown to recall both rows, bars and steps. **working pattern** brings back the grid you were editing. choose **use pattern** or press `enter` to hear the grid when the metronome is on. **cancel** or `esc` leaves the active rhythm alone. saving a pattern and switching sounds leave the metronome volume unchanged.
 
-volume ranges from 0% to 400%. 100% is the original level. during metronome playback, hex limits the combined listening mix to −1 dbfs. the metronome and this ceiling stay out of exports.
+volume ranges from 0% to 400%. 100% is the original level. when you listen to selected frequency bands in insight, the metronome stays full range. during metronome playback, hex limits the combined listening mix to −1 dbfs. the metronome and this ceiling stay out of exports.
 
 to use a scene, right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding a track. save the project to keep the sound, its name and its timing.
 
