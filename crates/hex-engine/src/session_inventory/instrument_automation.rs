@@ -248,7 +248,7 @@ fn prepare_lanes_with_input(
             .iter()
             .any(|lane| lane.target.provider_parameter().is_some());
     let current = if has_provider_targets {
-        crate::device_automation::current_instrument_state(definition, state)
+        crate::device_automation::current_device_state(definition, state)
             .map_err(|_| Invalid("instrument automation state migration failed"))?
     } else {
         std::borrow::Cow::Borrowed(state)

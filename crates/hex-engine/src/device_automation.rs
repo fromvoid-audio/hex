@@ -446,7 +446,7 @@ pub fn build_live_parameter_preview_batch(
                 let Some(def) = registry.definition(type_id) else {
                     return Ok(None);
                 };
-                let Ok(descriptors) = instrument_descriptors(def, current.state()) else {
+                let Ok(descriptors) = current_descriptors(def, current.state()) else {
                     return Ok(None);
                 };
                 descriptors
@@ -456,9 +456,7 @@ pub fn build_live_parameter_preview_batch(
                 let Some(def) = registry.definition(type_id) else {
                     return Ok(None);
                 };
-                let Ok(descriptors) =
-                    hex_lattice_contract::validated_state_descriptors(def, current.state())
-                else {
+                let Ok(descriptors) = current_descriptors(def, current.state()) else {
                     return Ok(None);
                 };
                 descriptors
@@ -505,28 +503,28 @@ pub fn global_native_parameter_targets(
     collect_parameter_targets(project, InputScope::Global)
 }
 
-// Samplers can retain a compatible older encoding in the project. Descriptor
-// validation, like envelope admission, requires the registry-current state.
-pub(crate) fn current_instrument_state<
-    'a,
-    D: hex_lattice_contract::NativeDeviceMetadata + ?Sized,
->(
+// Projects retain their saved device encodings. Descriptors and parameter
+// semantics must both be read from the same current encoding used for playback.
+pub(crate) fn current_device_state<'a, D: hex_lattice_contract::NativeDeviceMetadata + ?Sized>(
     definition: &D,
     state: &'a NativeDeviceState,
 ) -> Result<std::borrow::Cow<'a, NativeDeviceState>, hex_lattice_contract::DeviceContractError> {
     if state.state_version() == definition.state_version() {
         Ok(std::borrow::Cow::Borrowed(state))
     } else {
-        definition.migrate_state(state).map(std::borrow::Cow::Owned)
+        definition
+            .migrate_state(state)?
+            .with_host_metadata_from(state)
+            .map(std::borrow::Cow::Owned)
     }
 }
 
-fn instrument_descriptors<D: hex_lattice_contract::NativeDeviceMetadata + ?Sized>(
+fn current_descriptors<D: hex_lattice_contract::NativeDeviceMetadata + ?Sized>(
     definition: &D,
     state: &NativeDeviceState,
 ) -> Result<Vec<hex_lattice_contract::ParameterDescriptor>, hex_lattice_contract::DeviceContractError>
 {
-    let current = current_instrument_state(definition, state)?;
+    let current = current_device_state(definition, state)?;
     hex_lattice_contract::validated_state_descriptors(definition, &current)
 }
 
@@ -573,21 +571,21 @@ fn collect_parameter_targets(
                 let Some(def) = instrument_registry.definition(device.state().type_id()) else {
                     return Ok(());
                 };
-                instrument_descriptors(def, device.state())
+                current_descriptors(def, device.state())
                     .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
             }
             NativeDeviceClass::MidiProcessor => {
                 let Some(def) = midi_processor_registry.definition(device.state().type_id()) else {
                     return Ok(());
                 };
-                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                current_descriptors(def, device.state())
                     .map_err(|_| Invalid("midi processor descriptor metadata is invalid"))?
             }
             NativeDeviceClass::Effect => {
                 let Some(def) = effect_registry.definition(device.state().type_id()) else {
                     return Ok(());
                 };
-                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                current_descriptors(def, device.state())
                     .map_err(|_| Invalid("device descriptor metadata is invalid"))?
             }
         };

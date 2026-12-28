@@ -216,6 +216,60 @@ fn streamed_open_service(max_resident_frames: u64) -> Service {
     .unwrap()
 }
 
+#[test]
+fn open_prepares_older_effect_automation_without_rewriting_the_document() {
+    use hex_devices::utility::{UTILITY_TYPE_ID, parameter};
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+        DeviceCommand, Editor, Project,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    // Utility v1 ends after the first 19 bytes of the current settings.
+    let current = hex_engine::default_native_device_state(UTILITY_TYPE_ID).unwrap();
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        UTILITY_TYPE_ID,
+        1,
+        current.payload()[..19].to_vec(),
+    )
+    .unwrap()
+    .with_output_gain_db(-3.)
+    .unwrap();
+    let hex_project::Created::Device(device) = editor
+        .execute(Command::from(DeviceCommand::InsertMainDevice {
+            before: None,
+            state,
+        }))
+        .unwrap()
+    else {
+        panic!("main effect")
+    };
+    editor
+        .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: parameter::GAIN,
+            points: vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(0.5).unwrap(),
+                outgoing: AutomationInterpolation::Step,
+            }],
+        }))
+        .unwrap();
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("older-effect.hex");
+    let original = hex_storage::encode(editor.project()).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    let service = streamed_open_service(8_000_000);
+    sampler_export::tests::event(&service);
+    service.submit(Request::Open(path.clone())).unwrap();
+    let opened = sampler_export::tests::event(&service);
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    assert!(opened.open_complete && opened.project_replaced);
+    assert_eq!(opened.state.project.as_ref(), editor.project());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
 fn write_pcm16_wav(path: &std::path::Path, rate: u32, frames: usize) {
     let data = u32::try_from(frames * 4).unwrap();
     let mut bytes = Vec::with_capacity(44 + data as usize);

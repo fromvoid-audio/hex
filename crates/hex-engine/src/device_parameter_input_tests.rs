@@ -31,6 +31,81 @@ fn fixture() -> (Editor, hex_project::TrackId, DeviceId) {
 }
 
 #[test]
+fn older_effect_settings_prepare_the_same_automation_inputs_as_current_settings() {
+    use hex_devices::kiln::{KILN_DEFINITION, KILN_TYPE_ID};
+
+    let (mut editor, track, device) = fixture();
+    // Kiln v1 stored 42 controls, before the three band mutes were added.
+    let mut bytes = KILN_DEFINITION.default_state().unwrap().payload()[..42 * 4].to_vec();
+    bytes[8..12].copy_from_slice(&7_f32.to_le_bytes());
+    let saved = NativeDeviceState::new(KILN_TYPE_ID, 1, bytes).unwrap();
+    let replace =
+        |state| Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state });
+    editor.execute(replace(saved.clone())).unwrap();
+    let project = editor.project();
+    let targets = global_native_parameter_targets(project).unwrap();
+    let drive = ParameterId::from_static(3);
+    let input =
+        native_parameter_input_target(project, device, DeviceAutomationTarget::Parameter(drive))
+            .unwrap();
+    assert!(targets.contains(&input));
+    assert_eq!(
+        armed_track_native_parameter_targets(project, &[track]).unwrap(),
+        targets
+    );
+    assert_eq!(
+        effect_chain_targets(
+            project,
+            project.tracks()[0].devices(),
+            ProcessorChainOwner::Track(track.value())
+        )
+        .unwrap(),
+        targets
+    );
+    let revision = crate::PreparedRevision::prepare_with_armed_automation_tracks(
+        project,
+        &Default::default(),
+        std::sync::Arc::new(crate::SineTable::new()),
+        None,
+        &Default::default(),
+        &[track],
+    )
+    .unwrap();
+    assert!(revision.supports_native_parameter_input(input));
+    assert!(
+        build_live_parameter_preview_batch(
+            project,
+            Some(&revision),
+            device,
+            &[(drive, ParameterValue::Float(5.))]
+        )
+        .unwrap()
+        .is_some()
+    );
+    assert_eq!(project.device(device).unwrap().state(), &saved);
+
+    editor
+        .execute(replace(KILN_DEFINITION.migrate_state(&saved).unwrap()))
+        .unwrap();
+    assert_eq!(
+        global_native_parameter_targets(editor.project()).unwrap(),
+        targets
+    );
+}
+
+#[test]
+fn older_effect_settings_must_pass_the_device_migration() {
+    let (mut editor, _, device) = fixture();
+    let state = NativeDeviceState::new(hex_devices::kiln::KILN_TYPE_ID, 1, vec![0; 4]).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
+        .unwrap();
+    assert!(global_native_parameter_targets(editor.project()).is_err());
+}
+
+#[test]
 fn global_record_prepares_rattle_drive_after_more_than_4096_other_targets() {
     let (mut editor, track, _) = fixture();
     // The sampler's compatible saved state must not prevent arming other tracks.

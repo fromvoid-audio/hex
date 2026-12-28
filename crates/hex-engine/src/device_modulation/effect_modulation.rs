@@ -532,7 +532,7 @@ impl EffectModulation {
         // A sampler can retain a compatible older encoding in the project.
         // Validate modulation and automation-only targets against the same
         // current metadata used to prepare the instrument lanes.
-        let current = crate::device_automation::current_instrument_state(metadata, state)
+        let current = crate::device_automation::current_device_state(metadata, state)
             .map_err(|_| Invalid("instrument modulation state migration failed"))?;
         let state = current.as_ref();
         let targets = self.prepare_targets(state, metadata, |parameter| {
