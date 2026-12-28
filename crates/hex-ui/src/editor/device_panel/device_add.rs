@@ -307,6 +307,10 @@ fn first_chain_before_anchor(
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
+    DrumPad {
+        target: drum_panel::Target,
+        class: NativeDeviceClass,
+    },
     First {
         generation: u64,
         owner: DevicePanelOwner,
@@ -338,6 +342,7 @@ impl Target {
 
     pub(super) fn is_valid(&self, generation: u64, state: &ViewState) -> bool {
         let (target_generation, owner) = match *self {
+            Self::DrumPad { target, .. } => return target.valid(generation, state),
             Self::First { generation, owner }
             | Self::OutFirst { generation, owner }
             | Self::After {
@@ -417,6 +422,8 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
         });
     };
     match target {
+        // A pad insertion must never fall back to editing the outer track.
+        Target::DrumPad { .. } => None,
         Target::First {
             generation,
             owner: target_owner,

@@ -118,7 +118,6 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) drum_grids: HashMap<DeviceId, drum_panel::grid::Grid>,
     pub(super) drum_sample: Option<drum_panel::sample::Controls>,
     pub(super) drum_voice: Option<drum_panel::voice::CachedVoice>,
-    pub(super) drum_picker: Option<(DeviceId, std::num::NonZeroU64)>,
     pub(super) drum_chain: drum_panel::ChainState,
     pub(super) drum_pad: Option<(DeviceId, std::num::NonZeroU64)>,
     pub(super) operator_pages: HashMap<DeviceId, operator_panel::OperatorPanelState>,

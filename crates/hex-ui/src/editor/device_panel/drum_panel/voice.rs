@@ -411,7 +411,7 @@ pub(in crate::editor::device_panel) fn visible_filters(
                     .drum_chain
                     .collapsed
                     .contains(&(t.device, t.pad, *slot))
-                || panel.drum_picker == Some((t.device, t.pad))
+                || !chain::expanded(view, t.device, true)
                 || t.current_rack(view) != Some(t.device)
             {
                 return None;

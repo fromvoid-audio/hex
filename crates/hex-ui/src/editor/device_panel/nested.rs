@@ -239,6 +239,46 @@ pub(in crate::editor) fn membership_marker(
     )
 }
 
+pub(super) fn chain_toggle(
+    active_theme: theme::ActiveTheme,
+    selector: String,
+    expanded: bool,
+) -> Stateful<Div> {
+    let (glyph, description, style) = if expanded {
+        (
+            "▶",
+            "collapse nested device chain",
+            theme::device_header_action_style(
+                active_theme,
+                false,
+                theme::DeviceActionRole::Enabled,
+            ),
+        )
+    } else {
+        (
+            "○",
+            "expand nested device chain",
+            theme::action_style(active_theme),
+        )
+    };
+    hex_widgets::action(theme::text(glyph), style)
+        .id(ElementId::Name(selector.clone().into()))
+        .debug_selector(move || selector.clone())
+        .size(px(10.0))
+        .flex_shrink_0()
+        .when(expanded, |button| button.rounded_sm())
+        .text_size(px(8.0))
+        .line_height(px(10.0))
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: theme::text(description),
+            })
+            .into()
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 /// Right-end nested-device controls placed at the top of the device's meter strip.
 /// Emits no decorative controls when a device neither has children nor admits nesting.
 pub(in crate::editor) fn end_slot_controls(
@@ -263,23 +303,6 @@ pub(in crate::editor) fn end_slot_controls(
         .unwrap_or(descendants > 0);
     let active_theme = theme::ActiveTheme::get(cx);
     let selector = format!("device-{}-nested-toggle", id.value());
-    let (glyph, description, style) = if expanded {
-        (
-            "▶",
-            "collapse nested device chain",
-            theme::device_header_action_style(
-                active_theme,
-                false,
-                theme::DeviceActionRole::Enabled,
-            ),
-        )
-    } else {
-        (
-            "○",
-            "expand nested device chain",
-            theme::action_style(active_theme),
-        )
-    };
     let current = move |view: &EditorView| {
         view.project_generation == generation
             && view.device_panel.owner == owner
@@ -288,22 +311,7 @@ pub(in crate::editor) fn end_slot_controls(
                 .as_ref()
                 .is_some_and(|state| state.project.device(id).is_some())
     };
-    let button = hex_widgets::action(theme::text(glyph), style)
-        .id(ElementId::Name(selector.clone().into()))
-        .debug_selector(move || selector.clone())
-        .size(px(10.0))
-        .flex_shrink_0()
-        .when(expanded, |button| button.rounded_sm())
-        .text_size(px(8.0))
-        .line_height(px(10.0))
-        .tooltip(move |_, cx| {
-            cx.new(|_| super::super::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::Identification,
-                description: theme::text(description),
-            })
-            .into()
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    let button = chain_toggle(active_theme, selector, expanded)
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
             if current(view) && finalize_controls(view, cx) {

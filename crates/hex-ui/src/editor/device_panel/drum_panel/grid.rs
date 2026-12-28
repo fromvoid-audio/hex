@@ -9,6 +9,8 @@ pub(in crate::editor::device_panel) struct Grid {
     pub(super) selection: u128,
     pub(super) start: usize,
     pub(super) expanded: bool,
+    /// An explicit toggle follows pad selection within this rack.
+    pub(super) chain_expanded: Option<bool>,
     follow: bool,
     wheel: f32,
     pub(super) velocity: [u8; 128],
@@ -20,6 +22,7 @@ impl Default for Grid {
             selection: 0,
             start: 36,
             expanded: false,
+            chain_expanded: None,
             follow: false,
             wheel: 0.,
             velocity: [0; 128],

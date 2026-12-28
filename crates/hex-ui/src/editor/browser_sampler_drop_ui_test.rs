@@ -194,6 +194,11 @@ fn wavetable_card_imports_browser_audio_without_replacing_the_instrument(cx: &mu
     exercise_sample_drops(cx, &["wavetable-card"]);
 }
 
+#[gpui::test]
+fn sample_dropped_on_an_empty_pad_creates_one_pad_sampler(cx: &mut TestAppContext) {
+    exercise_sample_drops(cx, &["drum-card"]);
+}
+
 fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
     use crate::editor::{EditorMode, device_panel::DevicePanelOwner, worker_ui_fixture};
     use gpui::size;
@@ -205,7 +210,9 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
         let path = directory.0.join("loop.WAV");
         std::fs::write(&path, mono_pcm_wav(480)).unwrap();
         let existing = route.ends_with("-card");
-        let type_id = if route == "wavetable-card" {
+        let type_id = if route == "drum-card" {
+            "hex.rack.drum"
+        } else if route == "wavetable-card" {
             "hex.instrument.wavetable"
         } else if route == "package-card" {
             "hex.pkg.sampler.modes"
@@ -300,6 +307,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
         );
         visual.run_until_parked();
         let selector = match route {
+            "drum-card" => format!("drum-pad-{}-37", old_sampler.unwrap().value()),
             "panel" => format!("device-drop-end-{}", track.value()),
             "arrangement-header" => format!("arrangement-track-header-{}", track.value()),
             "console-header" => format!("session-track-label-{}", track.value()),
@@ -363,6 +371,20 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
                 })
             );
             assert_eq!(sampler.state().asset_references().len(), 1);
+            if route == "drum-card" {
+                let pads = hex_devices::drum_rack_drop::full_grid(sampler.state()).unwrap();
+                assert_eq!(
+                    pads.iter()
+                        .filter(|pad| pad.occupied_type.is_some())
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    pads[37].occupied_type.unwrap().as_str(),
+                    Ok("hex.instrument.sampler")
+                );
+                assert!(pads[37].has_sample_asset);
+            }
             assert_eq!(state.project.assets().count(), 1);
             if let Some(id) = old_sampler {
                 assert_eq!(sampler.id(), id);

@@ -1,39 +1,36 @@
 //! The selected pad owns its instrument and ordered stereo inserts.
 use super::*;
 
-fn copy_sources(view: &EditorView) -> impl Iterator<Item = &hex_project::NativeSource> {
-    view.state
-        .iter()
-        .flat_map(|state| state.project.native_sources())
-        .filter(|source| rack::is_supported_pad_instrument(source.instrument().state().type_id()))
-}
-
-fn chooser(view: &EditorView, cx: &mut Context<EditorView>, target: Target) -> Stateful<Div> {
-    let mut chooser = div()
-        .id(("drum-choices", target.device.value()))
-        .h_full()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(3.))
-        .overflow_y_scroll();
-    for source in copy_sources(view) {
-        let instrument = source.instrument();
-        let label = format!("{} · {}", source.name(), name(instrument.state().type_id()));
-        chooser = chooser.child(
-            button(cx, target, &label, Edit::Copy(instrument.id()))
-                .mb(px(3.))
-                .truncate(),
-        );
-    }
-    chooser
-}
-
-const PICKER_WIDTH: f32 = 210.;
 const SLOT_WIDTH: f32 = 34.;
-pub(super) fn dimensions(loaded: Option<DeviceTypeId>, picker: bool) -> (f32, f32) {
-    let rack = if loaded.is_some() { 566. } else { 446. };
-    (rack, SLOT_WIDTH + if picker { PICKER_WIDTH } else { 0. })
+const EMPTY_WIDTH: f32 = 136.;
+
+pub(super) fn rack_width(loaded: Option<DeviceTypeId>) -> f32 {
+    if loaded.is_some() { 566. } else { 446. }
+}
+
+pub(super) fn expanded(view: &EditorView, id: DeviceId, occupied: bool) -> bool {
+    view.device_panel
+        .drum_grids
+        .get(&id)
+        .and_then(|grid| grid.chain_expanded)
+        .unwrap_or(occupied)
+}
+
+pub(super) fn set_expanded(view: &mut EditorView, id: DeviceId, open: bool) {
+    view.device_panel
+        .drum_grids
+        .entry(id)
+        .or_default()
+        .chain_expanded = Some(open);
+    if !open
+        && view
+            .device_panel
+            .drum_chain
+            .selected
+            .is_some_and(|(rack, _, _)| rack == id)
+    {
+        view.device_panel.drum_chain.selected = None;
+    }
 }
 
 fn card_width(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary, slot: u8) -> f32 {
@@ -80,7 +77,7 @@ pub(super) fn reveal(view: &EditorView, target: Target, slot: u8) {
     let Some(pad) = pads.iter().find(|p| p.pad_id == target.pad) else {
         return;
     };
-    let mut left = dimensions(pad.occupied_type, false).0 + SLOT_WIDTH;
+    let mut left = rack_width(pad.occupied_type) + SLOT_WIDTH;
     for id in std::iter::once(0).chain(pad.effect_ids.iter().copied()) {
         let width = card_width(view, target.device, pad, id);
         if id == slot {
@@ -93,15 +90,13 @@ pub(super) fn reveal(view: &EditorView, target: Target, slot: u8) {
     }
 }
 
-fn layout(
-    view: &EditorView,
-    id: DeviceId,
-    pad: &rack::DrumRackPadSummary,
-    picker: bool,
-) -> (f32, f32) {
-    let (rack, width) = dimensions(pad.occupied_type, picker);
-    if picker || pad.occupied_type.is_none() {
-        return (rack, width);
+fn layout(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary) -> (f32, f32) {
+    let rack = rack_width(pad.occupied_type);
+    if !expanded(view, id, pad.occupied_type.is_some()) {
+        return (rack, SLOT_WIDTH);
+    }
+    if pad.occupied_type.is_none() {
+        return (rack, SLOT_WIDTH + EMPTY_WIDTH);
     }
     let width = SLOT_WIDTH
         + card_width(view, id, pad, 0)
@@ -126,15 +121,7 @@ fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
             .iter()
             .find(|p| Some(p.pad_id) == selected)
             .or_else(|| pads.iter().find(|p| p.receive_note == 36));
-        pad.map_or(dimensions(None, false), |pad| {
-            layout(
-                view,
-                id,
-                pad,
-                view.device_panel.drum_picker == Some((id, pad.pad_id))
-                    && copy_sources(view).next().is_some(),
-            )
-        })
+        pad.map_or((rack_width(None), SLOT_WIDTH), |pad| layout(view, id, pad))
     };
     if let Some((_, pads)) = view
         .device_panel
@@ -145,7 +132,7 @@ fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
     {
         return resolve(pads);
     }
-    rack::full_grid(device.state()).map_or(dimensions(None, false), |pads| resolve(&pads))
+    rack::full_grid(device.state()).map_or((rack_width(None), SLOT_WIDTH), |pads| resolve(&pads))
 }
 
 pub(in crate::editor::device_panel) fn width(
@@ -163,6 +150,45 @@ pub(in crate::editor::device_panel) fn chain_width(
     sizes(view, device).1
 }
 
+fn add_button(
+    target: Target,
+    empty: bool,
+    color: u32,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
+    let id = target.device.value();
+    let class = if empty {
+        NativeDeviceClass::Instrument
+    } else {
+        NativeDeviceClass::Effect
+    };
+    hex_widgets::action_surface(theme::device_segment_style(
+        theme::ActiveTheme::get(cx),
+        false,
+    ))
+    .id(("drum-chain-add", id))
+    .debug_selector(move || format!("drum-chain-add-{id}"))
+    .relative()
+    .h_full()
+    .w(px(if empty { EMPTY_WIDTH - 5. } else { 26. }))
+    .flex_shrink_0()
+    .flex()
+    .items_center()
+    .justify_center()
+    .child(theme::text(if empty { "+ instrument" } else { "+" }))
+    .when(empty, |slot| {
+        slot.child(nested::colored_marker(color).debug_selector(move || format!("drum-empty-{id}")))
+    })
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .on_click(cx.listener(move |view, _, window, cx| {
+        cx.stop_propagation();
+        if target.current_rack(view) == Some(target.device) && finalize_controls(view, cx) {
+            view.device_panel.add_menu_target = Some(device_add::Target::DrumPad { target, class });
+            device_picker::open(view, window, cx);
+        }
+    }))
+}
+
 pub(super) fn render(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -172,33 +198,31 @@ pub(super) fn render(
     voice: Option<voice::Voice>,
 ) -> Div {
     let active = theme::ActiveTheme::get(cx);
-    let key = (target.device, target.pad);
-    let copy_available = copy_sources(view).next().is_some();
-    let picker = view.device_panel.drum_picker == Some(key) && copy_available;
-    let (_, width) = layout(view, target.device, pad, picker);
+    let occupied = pad.occupied_type.is_some();
+    let open = expanded(view, target.device, occupied);
+    let (_, width) = layout(view, target.device, pad);
     let id = target.device.value();
-    let insert = div()
-        .id(("drum-drop", id))
-        .w(px(25.))
-        .h_full()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .child(hex_widgets::device_identity_marker(organize::accent(
-            active, pad.color,
-        )))
-        .when(copy_available, |slot| {
-            slot.debug_selector(move || format!("drum-insert-{id}"))
-                .cursor_pointer()
-                .child(theme::text(if picker { "×" } else { "+" }))
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    cx.stop_propagation();
-                    v.device_panel.drum_picker = (!picker).then_some(key);
+    let color = organize::accent(active, pad.color);
+    let toggle = nested::chain_toggle(active, format!("drum-chain-toggle-{id}"), open)
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            if target.current_rack(view) == Some(target.device) && finalize_controls(view, cx) {
+                set_expanded(view, target.device, !open);
+                cx.notify();
+            }
+        }))
+        .when(!open, |toggle| {
+            toggle.on_mouse_move(cx.listener(move |view, _: &gpui::MouseMoveEvent, _, cx| {
+                if cx.has_active_drag()
+                    && (view.device_panel.active_native_drag.is_some()
+                        || view.browser.active_audio_drag.is_some())
+                    && target.current_rack(view) == Some(target.device)
+                    && !expanded(view, target.device, occupied)
+                {
+                    set_expanded(view, target.device, true);
                     cx.notify();
-                }))
+                }
+            }))
         });
     let mut slot = div()
         .id(("drum-chain", id))
@@ -210,12 +234,22 @@ pub(super) fn render(
         .pl(px(4.))
         .text_size(px(10.))
         .text_color(rgb(active.color(Role::Text)))
-        .child(insert)
+        .child(
+            div()
+                .w(px(25.))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .child(toggle)
+                .child(hex_widgets::device_identity_marker(color)),
+        )
         .drag_over::<drag::NativeDeviceDrag>(|s, _, _, _| s.opacity(0.65))
         .drag_over::<drag::BrowserAudioDrag>(|s, _, _, _| s.opacity(0.65));
-    if picker {
-        slot = slot.child(chooser(view, cx, target));
-    } else if let Some(voice) = voice {
+    if open && let Some(voice) = voice {
         match voice {
             Err(e) => slot = slot.child(theme::text(e.message())),
             Ok(v) => {
@@ -232,21 +266,12 @@ pub(super) fn render(
                 for (index, fx) in v.effects.iter().enumerate() {
                     slot = slot.child(card(view, cx, fx.id, index));
                 }
-                let end = div()
-                    .id(("drum-fx-end", id))
-                    .debug_selector(move || format!("drum-fx-end-{id}"))
-                    .h_full()
-                    .w(px(26.))
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(hex_widgets::device_identity_marker(organize::accent(
-                        active, pad.color,
-                    )));
+                let end = add_button(target, false, color, cx);
                 slot = slot.child(cards::destination(end, target, v.effects.len(), cx));
             }
         }
+    } else if open {
+        slot = slot.child(add_button(target, true, color, cx));
     }
     div()
         .w(px(width))

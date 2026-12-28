@@ -128,6 +128,10 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     let nested_parent = device_add::nested_parent(view, owner);
+    let pad_class = match view.device_panel.add_menu_target {
+        Some(device_add::Target::DrumPad { class, .. }) => Some(class),
+        _ => None,
+    };
     let out_section = device_add::is_out_section(view, owner);
     let track_ref = match owner {
         DevicePanelOwner::Track(track) => view
@@ -143,7 +147,9 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
         NativeDeviceClass::Effect,
         NativeDeviceClass::Instrument,
     ] {
-        if (nested_parent.is_some() || out_section) && class != NativeDeviceClass::Effect {
+        if pad_class.is_some_and(|required| class != required)
+            || ((nested_parent.is_some() || out_section) && class != NativeDeviceClass::Effect)
+        {
             continue;
         }
         if class != NativeDeviceClass::Effect
@@ -163,6 +169,11 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
         match catalog {
             Ok(catalog) => {
                 for entry in catalog {
+                    if pad_class == Some(NativeDeviceClass::Instrument)
+                        && !hex_devices::drum_rack_drop::is_supported_pad_instrument(entry.type_id)
+                    {
+                        continue;
+                    }
                     if let Some(parent) = nested_parent
                         && !view.state.as_ref().is_some_and(|state| {
                             hex_engine::native_effect_admitted_for_nested_parent(
@@ -199,14 +210,17 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
                     if midi_chain_full {
                         continue;
                     }
-                    let replacing = match (class, owner) {
-                        (NativeDeviceClass::Instrument, DevicePanelOwner::Track(track)) => view
-                            .state
-                            .as_ref()
-                            .is_some_and(|state| state.project.own_instrument(track).is_some()),
-                        _ => false,
-                    };
-                    let prefix = if nested_parent.is_some() {
+                    let replacing = pad_class.is_none()
+                        && match (class, owner) {
+                            (NativeDeviceClass::Instrument, DevicePanelOwner::Track(track)) => view
+                                .state
+                                .as_ref()
+                                .is_some_and(|state| state.project.own_instrument(track).is_some()),
+                            _ => false,
+                        };
+                    let prefix = if pad_class.is_some() {
+                        "pad"
+                    } else if nested_parent.is_some() {
                         "nested"
                     } else {
                         match owner {
@@ -232,7 +246,7 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
             Err(error) => errors.push(format!("device catalog error · {error}")),
         }
     }
-    if nested_parent.is_none() {
+    if nested_parent.is_none() && pad_class.is_none() {
         let has_instrument = track_ref.is_some_and(|track| {
             view.state
                 .as_ref()
@@ -389,6 +403,20 @@ fn activate(
         PluginEffectControl, PluginEffectDestination, TrackCatalogPlacement,
     };
 
+    if let Some(device_add::Target::DrumPad {
+        target,
+        class: requested,
+    }) = view.device_panel.add_menu_target
+    {
+        if let EntryKind::Native { class, type_id } = kind
+            && class == requested
+            && finalize_controls(view, cx)
+        {
+            target.add_device(view, class, type_id, cx);
+        }
+        close(view, window, cx);
+        return;
+    }
     let Some(destination) = device_add::destination(view, owner) else {
         view.device_panel.message = Some("device insertion cancelled · chain changed".into());
         close(view, window, cx);
