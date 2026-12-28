@@ -12,10 +12,10 @@ fn audio_origin_capture_uses_window_distance_at_wide_zoom(cx: &mut TestAppContex
 
 #[gpui::test]
 fn horizontal_moves_are_free_with_the_grid_off(cx: &mut TestAppContext) {
-    for midi in [false, true] {
+    for midi in [&[false][..], &[true], &[false, true]] {
         assert_drag_handoff_at_grab(
             cx,
-            &[midi],
+            midi,
             true,
             false,
             false,

@@ -603,9 +603,23 @@ fn command_modifier_bypasses_adaptive_snap_while_drag_is_held_and_on_release(
 
     let free_preview = visual.debug_bounds("clip-drop-preview").unwrap();
     assert_clip_move_guides(&mut visual, free_preview.left());
+    let guide = visual
+        .debug_bounds("clip-timing-guide")
+        .expect("free audio timing guide");
+    assert!(guide.size.width > px(0.0));
+    assert!(guide.top() >= target_lane.top() && guide.bottom() <= target_lane.bottom());
+    assert!(
+        (guide.left() - free_preview.left()).abs() < px(1.0)
+            || (guide.right() - free_preview.left()).abs() < px(1.0)
+    );
     visual.simulate_modifiers_change(Modifiers::default());
     visual.run_until_parked();
     let snapped_preview = visual.debug_bounds("clip-drop-preview").unwrap();
+    assert!(visual.debug_bounds("clip-timing-guide").is_none());
+    assert!(
+        (guide.left() - snapped_preview.left()).abs() < px(1.0)
+            || (guide.right() - snapped_preview.left()).abs() < px(1.0)
+    );
     assert_clip_move_guides(&mut visual, snapped_preview.left());
     let grid_released = visual
         .debug_bounds("arrangement-grid-line-0")
@@ -642,6 +656,7 @@ fn command_modifier_bypasses_adaptive_snap_while_drag_is_held_and_on_release(
         ));
     });
     visual.run_until_parked();
+    assert!(visual.debug_bounds("clip-timing-guide").is_none());
 }
 
 #[gpui::test]
@@ -698,8 +713,10 @@ fn command_modifier_temporarily_bypasses_beat_anchored_midi_drag_snap(cx: &mut T
             _ => panic!("midi drag stays beat anchored"),
         }
     });
+    assert!(visual.debug_bounds("clip-timing-guide").is_some());
     visual.simulate_modifiers_change(Modifiers::default());
     visual.run_until_parked();
+    assert!(visual.debug_bounds("clip-timing-guide").is_none());
     let snapped_start = editor.read_with(cx, |view, _| {
         let drag = view
             .interaction

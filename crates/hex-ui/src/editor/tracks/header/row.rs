@@ -255,6 +255,8 @@ impl EditorView {
             track,
             overlay_timeline,
         ));
+        clip_area =
+            clip_area.children(self.clip_timing_guide(state, track, viewport, active_theme));
         clip_area = clip_area.children(self.focal_lane_overlays(
             state,
             track,

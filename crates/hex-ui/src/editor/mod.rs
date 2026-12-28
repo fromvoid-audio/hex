@@ -311,6 +311,7 @@ mod time_selection_tool;
 mod timeline_strip;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod timeline_strip_ui_tests;
+mod timing_gradient;
 mod track_clipboard;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod track_clipboard_ui_test;

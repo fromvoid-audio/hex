@@ -1327,6 +1327,13 @@ fn assert_drag_handoff_at_grab(
         .collect();
     let anchor_x = previews[0].1.left();
     assert_clip_move_guides(&mut visual, anchor_x);
+    if origin.is_some_and(|probe| probe.grid.is_off() || probe.bypass) {
+        let guide = visual.debug_bounds("clip-timing-guide").expect("free move");
+        assert!(
+            (guide.left() - anchor_x).abs() < px(1.0) || (guide.right() - anchor_x).abs() < px(1.0)
+        );
+        assert!(visual.rendered_background("clip-timing-guide").is_some());
+    }
     let destination = editor.read_with(&visual, |v, _| {
         v.interaction
             .active_clip_drag
@@ -1376,6 +1383,7 @@ fn assert_drag_handoff_at_grab(
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
         assert_clip_move_guides(&mut visual, anchor_x);
+        assert!(visual.debug_bounds("clip-timing-guide").is_none());
         assert!(
             visual.debug_bounds("clip-drop-overlap-0").is_none(),
             "release retires hover feedback independently of destination paint"
