@@ -429,7 +429,7 @@ pub(in crate::editor) fn clear_owner_state(
         view.device_panel.wave_banks.clear();
         view.device_panel.dyadra = None;
         view.device_panel.collapsed.clear();
-        view.device_panel.collapsed_children.clear();
+        view.device_panel.chain_expansion.clear();
         view.device_panel.generation = view.project_generation;
     } else {
         view.device_panel.message = None;

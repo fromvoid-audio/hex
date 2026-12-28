@@ -532,6 +532,11 @@ pub(super) fn rail_geometry<'a>(
         if next_parent == Some(device.id()) {
             parents.push(device.id());
         } else {
+            // An explicitly opened empty chain ends on its own parent card,
+            // inside any other chains ending at that same card.
+            if view.device_panel.chain_expansion.get(&device.id()) == Some(&true) {
+                parents.push(device.id());
+            }
             while let Some(&parent) = parents.last() {
                 if next_parent == Some(parent) {
                     break;
@@ -738,7 +743,7 @@ fn after_anchor(view: &EditorView, owner: DevicePanelOwner, device: DeviceId) ->
             .and_then(|id| project.native_source(id))
         && let Some(last) = source.post_instrument_effects().iter().rfind(|effect| {
             !nested::hidden_by_collapsed_ancestor(
-                &view.device_panel.collapsed_children,
+                &view.device_panel.chain_expansion,
                 project,
                 effect.id(),
             )

@@ -125,8 +125,8 @@ pub(in crate::editor) fn view(
             .collapsed
             .retain(|device| state.project.device(*device).is_some());
         view.device_panel
-            .collapsed_children
-            .retain(|device| state.project.device(*device).is_some());
+            .chain_expansion
+            .retain(|device, _| state.project.device(*device).is_some());
         let devices = state
             .project
             .native_sources()

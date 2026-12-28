@@ -19,7 +19,7 @@ pub(super) fn render_chain(
         .filter(|device| {
             view.state.as_ref().is_none_or(|state| {
                 !nested::hidden_by_collapsed_ancestor(
-                    &view.device_panel.collapsed_children,
+                    &view.device_panel.chain_expansion,
                     &state.project,
                     device.id(),
                 )

@@ -76,13 +76,13 @@ fn is_descendant_of(project: &Project, candidate: DeviceId, ancestor: DeviceId) 
 }
 
 /// Whether `device` is hidden purely in the UI because any strict ancestor is
-/// currently collapsed in `collapsed_children`. Never alters audio or project state.
+/// currently collapsed in `chain_expansion`. Never alters audio or project state.
 pub(in crate::editor) fn hidden_by_collapsed_ancestor(
-    collapsed_children: &HashSet<DeviceId>,
+    chain_expansion: &HashMap<DeviceId, bool>,
     project: &Project,
     device: DeviceId,
 ) -> bool {
-    if collapsed_children.is_empty() {
+    if chain_expansion.is_empty() {
         return false;
     }
     let Some(mut current) = project.device(device) else {
@@ -92,7 +92,7 @@ pub(in crate::editor) fn hidden_by_collapsed_ancestor(
         let Some(parent) = current.parent() else {
             return false;
         };
-        if collapsed_children.contains(&parent) {
+        if chain_expansion.get(&parent) == Some(&false) {
             return true;
         }
         let Some(next) = project.device(parent) else {
@@ -253,104 +253,95 @@ pub(in crate::editor) fn end_slot_controls(
     if descendants == 0 && !can_add {
         return None;
     }
-    let owner = view.device_panel.owner;
     let generation = view.project_generation;
+    let owner = view.device_panel.owner;
+    let expanded = view
+        .device_panel
+        .chain_expansion
+        .get(&id)
+        .copied()
+        .unwrap_or(descendants > 0);
     let active_theme = theme::ActiveTheme::get(cx);
-    let mut column = div()
-        .debug_selector(move || format!("device-{}-nested-slot", id.value()))
-        .w_full()
-        .flex()
-        .flex_col()
+    let selector = format!("device-{}-nested-toggle", id.value());
+    let (glyph, description, style) = if expanded {
+        (
+            "▾",
+            "collapse nested device chain",
+            theme::action_style(active_theme),
+        )
+    } else {
+        (
+            "▸",
+            "expand nested device chain",
+            theme::device_header_action_style(
+                active_theme,
+                false,
+                theme::DeviceActionRole::Enabled,
+            ),
+        )
+    };
+    let current = move |view: &EditorView| {
+        view.project_generation == generation
+            && view.device_panel.owner == owner
+            && view
+                .state
+                .as_ref()
+                .is_some_and(|state| state.project.device(id).is_some())
+    };
+    let button = hex_widgets::action(theme::text(glyph), style)
+        .id(ElementId::Name(selector.clone().into()))
+        .debug_selector(move || selector.clone())
+        .size(px(10.0))
         .flex_shrink_0()
-        .items_center()
-        .gap(px(2.0));
-
-    if descendants > 0 {
-        let collapsed = view.device_panel.collapsed_children.contains(&id);
-        let toggle_selector = format!("device-{}-nested-toggle", id.value());
-        let glyph = if collapsed { "▸" } else { "▾" };
-        let tooltip_label: gpui::SharedString = if collapsed {
-            format!("expand {descendants} nested")
-        } else {
-            format!("collapse {descendants} nested")
-        }
-        .into();
-        let style = if collapsed {
-            theme::device_header_action_style(active_theme, false, theme::DeviceActionRole::Enabled)
-        } else {
-            theme::action_style(active_theme)
-        };
-        column = column.child(
-            hex_widgets::action(theme::text(glyph), style)
-                .id(ElementId::Name(toggle_selector.clone().into()))
-                .debug_selector(move || toggle_selector.clone())
-                .size(px(10.0))
-                .flex_shrink_0()
-                .rounded_sm()
-                .text_size(px(8.0))
-                .line_height(px(10.0))
-                .tooltip(move |_, cx| {
-                    let description = tooltip_label.clone();
-                    cx.new(|_| super::super::transport::MiniTooltip {
-                        kind: crate::tooltips::Kind::Identification,
-                        description,
-                    })
-                    .into()
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    if view.project_generation != generation {
-                        return;
-                    }
-                    if !finalize_controls(view, cx) {
-                        return;
-                    }
-                    if !view.device_panel.collapsed_children.remove(&id) {
-                        view.device_panel.collapsed_children.insert(id);
-                    }
-                    cx.notify();
-                })),
-        );
-    }
-
-    if can_add {
-        let add_selector = format!("device-{}-add-nested", id.value());
-        let add_button = hex_widgets::action(theme::text("↳"), theme::action_style(active_theme))
-            .id(ElementId::Name(add_selector.clone().into()))
-            .debug_selector(move || add_selector.clone())
-            .size(px(10.0))
-            .flex_shrink_0()
-            .rounded_sm()
-            .text_size(px(8.0))
-            .line_height(px(10.0))
-            .tooltip(|_, cx| {
-                cx.new(|_| super::super::transport::MiniTooltip {
-                    kind: crate::tooltips::Kind::Identification,
-                    description: theme::text("insert nested device"),
-                })
-                .into()
+        .rounded_sm()
+        .text_size(px(8.0))
+        .line_height(px(10.0))
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: theme::text(description),
             })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                let Some(owner) = owner.filter(|owner| {
-                    generation == view.project_generation
-                        && view.device_panel.owner == Some(*owner)
+            .into()
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            if current(view) && finalize_controls(view, cx) {
+                view.device_panel.chain_expansion.insert(id, !expanded);
+                cx.notify();
+            }
+        }))
+        .when(can_add && !expanded, |button| {
+            // Use the button's hit-tested move event so clipped or covered cards
+            // cannot open. Revalidate again on drop, where the actual edit lives.
+            button.on_mouse_move(
+                cx.listener(move |view, event: &gpui::MouseMoveEvent, _, cx| {
+                    if cx.has_active_drag()
+                        && current(view)
+                        && let Some(payload) = &view.device_panel.active_native_drag
                         && view
-                            .state
-                            .as_ref()
-                            .is_some_and(|state| can_accept_nested_child(&state.project, id))
-                }) else {
-                    return;
-                };
-                view.device_panel.add_menu_target =
-                    Some(device_add::Target::nested(generation, owner, id));
-                device_picker::open(view, window, cx);
-            }));
-        column = column.child(drop_target(add_button, id, cx));
-    }
-    Some(column)
+                            .nested_drop_request(payload, id, event.modifiers.alt, cx)
+                            .is_ok()
+                    {
+                        view.device_panel.chain_expansion.insert(id, true);
+                        cx.notify();
+                    }
+                }),
+            )
+        });
+    Some(
+        div()
+            .debug_selector(move || format!("device-{}-nested-slot", id.value()))
+            .w_full()
+            .flex()
+            .flex_shrink_0()
+            .justify_center()
+            .child(if can_add {
+                drop_target(button, id, cx)
+            } else {
+                button
+            }),
+    )
 }
 
 /// Both the parent's arrow and the trailing bar own their drop, ahead of
@@ -386,7 +377,7 @@ impl EditorView {
             Err(message) => self.device_panel.message = Some(message.into()),
             Ok(request) => {
                 if finalize_controls(self, cx) && self.enqueue_catalog_device(request) {
-                    self.device_panel.collapsed_children.remove(&parent);
+                    self.device_panel.chain_expansion.insert(parent, true);
                     self.device_panel.message = None;
                 }
             }
