@@ -238,6 +238,7 @@ use a scene with resident audio. hex renders hosted plug-ins in private instance
 - click a clip's header to select it. drag the header to move it.
 - drag just inside either end of a clip header to trim that clip, even when both touching clips are selected. hold `option` on an edge to loop or `shift` to stretch.
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
+- when you move a clip freely, a coloured bar shows how early or late its start is. it fades from the nearest grid line towards the clip, from green for slightly off to red for almost halfway. with several clips selected, watch the one you grabbed.
 - hold `command+option` and drag to slide the contents without moving the clip.
 - `d` makes an independent copy. `command+d` makes a [linked copy](#linked-copies).
 - `shift+d` extends each selected clip as a loop. keep `shift` held and tap `d` again to add each clip’s original length. if the selected clips would collide, the whole edit stops. with time selected, `shift+d` loops that range.

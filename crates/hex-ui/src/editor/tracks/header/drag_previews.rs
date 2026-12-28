@@ -2,6 +2,57 @@
 use super::super::*;
 
 impl EditorView {
+    /// Only the held anchor shows timing, even while a released group preview remains.
+    pub(super) fn clip_timing_guide(
+        &self,
+        state: &ViewState,
+        track: &Track,
+        viewport: Viewport,
+        theme: theme::ActiveTheme,
+    ) -> Option<Div> {
+        let drag = self.interaction.active_clip_drag.as_ref()?;
+        let (target, start) = drag.cursor_position()?;
+        if target != Some(track.id())
+            || !(drag.snap_modifier.get() || drag.snap_grid.is_off())
+            || drag.preview.get()?.position == drag.position
+            || !self.drag_start_is_current(drag)
+        {
+            return None;
+        }
+        // Keep the density chosen for this zoom when snapping is disabled.
+        let grid = if drag.snap_grid.is_off() {
+            drag.snap_grid.toggled()
+        } else {
+            drag.snap_grid
+        };
+        let width = self.timeline_caches.drag_lanes.get(&track.id())?.width;
+        let line = grid.snap_frame(&state.project, start, viewport, width)?;
+        if line == start {
+            return None;
+        }
+        let other = grid.adjacent_frame(&state.project, start, viewport, width, start > line)?;
+        let step = line.abs_diff(other);
+        if step == 0 {
+            return None;
+        }
+        let gap = start.abs_diff(line);
+        let left = i128::from(start.min(line)) - i128::from(viewport.start);
+        Some(
+            div()
+                .debug_selector(|| "clip-timing-guide".into())
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative((left as f64 / viewport.length as f64) as f32))
+                .w(relative((gap as f64 / viewport.length as f64) as f32))
+                .bg(crate::editor::timing_gradient::timing_gradient(
+                    gap as f32 / step as f32,
+                    start < line,
+                    theme,
+                )),
+        )
+    }
+
     pub(super) fn group_clip_drag_overlays(
         &self,
         theme: impl theme::ThemeSource,
