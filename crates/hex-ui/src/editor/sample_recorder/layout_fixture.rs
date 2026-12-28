@@ -67,7 +67,12 @@ pub(crate) fn exercise(cx: &mut TestAppContext, root: std::path::PathBuf) {
     for (width, height) in [(880.0, 540.0), (1440.0, 800.0)] {
         visual.simulate_resize(gpui::size(px(width), px(height)));
         visual.run_until_parked();
+        let spectrogram = check(&mut visual, "show-spectrogram", "spectrogram");
+        let terrain = check(&mut visual, "show-terrain", "terrain");
         let mode = check(&mut visual, "sample-recorder-mode", "recorder");
+        let plot = visual.debug_bounds("project-spectrum-plot").unwrap();
+        assert!(plot.left() <= spectrogram.left() && spectrogram.right() <= terrain.left());
+        assert!(terrain.right() <= mode.left() && mode.right() <= plot.right());
         visual.simulate_click(mode.center(), Modifiers::default());
         visual.run_until_parked();
         let panel = visual.debug_bounds("sample-recorder").unwrap();
