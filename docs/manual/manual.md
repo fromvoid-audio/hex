@@ -632,9 +632,10 @@ click **sub**, **low**, **mid**, **presence** or **high** to hear only that band
 ## reference track
 
 1. click **reference** and drop an audio file onto the player.
-2. press `shift+r` to switch between your mix and the reference.
-3. click **match** to bring the reference to the loudness of your mix.
-4. click **cmp** to draw both spectrums together.
+2. click the reference waveform to listen from that position, or click **play** to listen from the current position. both switch monitoring to the reference.
+3. press `shift+r` to switch between your mix and the reference.
+4. click **match** to bring the reference to the loudness of your mix.
+5. click **cmp** to draw both spectrums together.
 
 drag across the reference waveform to loop a part of it. slots **1** to **4** store loops: click an empty slot to save and a filled one to recall. the reference is saved with the project.
 

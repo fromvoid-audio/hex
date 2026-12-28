@@ -112,14 +112,18 @@ impl EditorView {
                     pill(
                         "reference-play-toggle",
                         if playing { "pause" } else { "play" }.into(),
-                        "play or pause reference track",
+                        "play and listen to the reference, or pause it",
                         playing,
                         accent,
                         bg,
                     )
                     .on_click(cx.listener(|view, _, _, cx| {
                         cx.stop_propagation();
-                        view.reference_toggle_play(cx);
+                        if view.device_panel.reference_player.is_playing() {
+                            view.reference_toggle_play(cx);
+                        } else {
+                            view.set_reference_audition(true, cx);
+                        }
                     })),
                 )
                 .child(
