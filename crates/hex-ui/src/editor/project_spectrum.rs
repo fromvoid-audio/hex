@@ -32,9 +32,11 @@ mod layout;
 mod presets;
 mod processing;
 mod render;
+mod spectrogram;
 mod terrain;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
+mod window;
 
 pub(super) use canvas::{
     ProjectSpectrumCanvas, ProjectSpectrumControlsCanvas, ProjectStereoCanvas,
@@ -47,6 +49,7 @@ pub(super) use presets::{PeakMode, RangePreset, SlopePreset, SmoothingPreset};
 use processing::{
     map_bands_to_curve, process_display_bands, sample_normalized_curve, truncate_label,
 };
+use window::Floating;
 
 const MIN_PLOT_HZ: f32 = 20.0;
 const SLOPE_PIVOT_HZ: f32 = 1_000.0;
@@ -70,6 +73,13 @@ struct SpectrumSelection {
     ids: Rc<[u64]>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Spectrum,
+    Terrain,
+    Spectrogram,
+}
+
 pub(super) struct ProjectSpectrumState {
     selection_cache: Option<SpectrumSelection>,
     range_source: Option<RangeSpectrumSource>,
@@ -78,9 +88,10 @@ pub(super) struct ProjectSpectrumState {
     pub(super) expanded: bool,
     height: f32,
     other_height: f32,
-    terrain_shown: bool,
-    terrain_mounted: bool,
+    panel: Panel,
+    mounted: Panel,
     terrain: Option<Entity<terrain::Terrain>>,
+    spectrogram: Option<Entity<spectrogram::Spectrogram>>,
     pub(super) detail_height: Option<f32>,
     waveform_width: Option<f32>,
     resize: Option<Resize>,
@@ -103,6 +114,18 @@ pub(super) struct ProjectSpectrumState {
 }
 
 impl ProjectSpectrumState {
+    fn set_panel(&mut self, panel: Panel) {
+        if self.panel == panel {
+            return;
+        }
+        // The two history displays share the taller workspace height.
+        if self.panel == Panel::Spectrum || panel == Panel::Spectrum {
+            std::mem::swap(&mut self.height, &mut self.other_height);
+        }
+        self.panel = panel;
+        self.mounted = Panel::Spectrum;
+    }
+
     pub(super) fn resize_is_active(&self) -> bool {
         self.resize.is_some()
     }
@@ -146,9 +169,10 @@ impl Default for ProjectSpectrumState {
             expanded: true,
             height: 120.0,
             other_height: 300.0,
-            terrain_shown: false,
-            terrain_mounted: false,
+            panel: Panel::Spectrum,
+            mounted: Panel::Spectrum,
             terrain: None,
+            spectrogram: None,
             detail_height: None,
             waveform_width: None,
             resize: None,

@@ -9,9 +9,11 @@ pub(super) enum Mode {
 }
 
 pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui::App) -> gpui::Div {
+    let in_spectrum = matches!(mode, Mode::Spectrum);
     let button = |id: &'static str, label, tooltip| {
         super::super::waveform::button(cx, label, tooltip, (id, 0))
             .w(px(76.0))
+            .when(in_spectrum, |b| b.w_auto().px_1().text_size(px(9.5)))
             .flex_shrink_0()
             .whitespace_nowrap()
             .debug_selector(move || id.into())
@@ -23,15 +25,26 @@ pub(super) fn mode_button(editor: WeakEntity<EditorView>, mode: Mode, cx: &gpui:
         .flex_shrink_0()
         .items_center()
         .h(px(22.0))
-        .when(matches!(mode, Mode::Spectrum), |row| {
+        .when(in_spectrum, |row| {
             let terrain_editor = editor.clone();
+            let spectrogram_editor = editor.clone();
             row.child(
+                button(
+                    "show-spectrogram",
+                    "spectrogram",
+                    "show mix frequencies over time",
+                )
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = spectrogram_editor.update(cx, |view, cx| view.show_spectrogram(cx));
+                }),
+            )
+            .child(
                 button(
                     "show-terrain",
                     "terrain",
                     "compare the reference and mix over time",
                 )
-                .w(px(60.0))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = terrain_editor.update(cx, |view, cx| view.show_terrain(true, cx));
@@ -110,8 +123,12 @@ impl EditorView {
                 .is_some_and(|state| state.project.main_mono()),
         };
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
-        self.device_panel.project_spectrum.terrain_mounted =
-            full_plot && self.device_panel.project_spectrum.terrain_shown;
+        let mounted = if full_plot {
+            self.device_panel.project_spectrum.panel
+        } else {
+            Panel::Spectrum
+        };
+        self.device_panel.project_spectrum.mounted = mounted;
         let options = self.device_panel.project_spectrum.options;
         let (remaining_w, stereo_w) = layout::panel_widths(window, height);
         let editor = cx.entity().downgrade();
@@ -126,7 +143,9 @@ impl EditorView {
             self.device_panel.project_spectrum.waveform_width,
         );
         let spectrum_w = remaining_w - waveform_w;
-        let show_analyzer_pills = full_plot && spectrum_w >= 420.0;
+        let has_reference = self.has_reference_track();
+        let show_analyzer_pills =
+            full_plot && spectrum_w >= if has_reference { 480.0 } else { 420.0 };
 
         let mut panel = div()
             .relative()
@@ -136,7 +155,11 @@ impl EditorView {
             .flex()
             .flex_col()
             .text_xs();
-        if self.device_panel.project_spectrum.terrain_mounted
+        if mounted == Panel::Spectrogram
+            && let Some(view) = self.device_panel.project_spectrum.spectrogram.clone()
+        {
+            panel = panel.child(self.device_overlay_slot_or_inline(view));
+        } else if mounted == Panel::Terrain
             && let Some(view) = self.device_panel.project_spectrum.terrain.clone()
         {
             self.tick_terrain(!self.persistence.opening_project, cx);
@@ -194,7 +217,6 @@ impl EditorView {
                             created
                         }
                     };
-                let has_reference = self.has_reference_track();
                 let monitor_reference = self.device_panel.reference_player.monitor_reference;
                 controls_entity.update(cx, |view, cx| {
                     if view.sync(
