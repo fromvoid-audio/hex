@@ -441,9 +441,11 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
                 // overview_waveform; physical 1x display acceptance is separate.
                 let scale = visual.update(|window, _| window.scale_factor());
                 assert_eq!(scale, 2.0);
+                let tools = visual.debug_bounds("sampler-source-tools").unwrap();
+                assert_eq!(tools.bottom(), waveform.bottom());
                 let canvas_bounds = gpui::Bounds::new(
                     waveform.origin,
-                    gpui::size(waveform.size.width, waveform.size.height - gpui::px(14.0)),
+                    gpui::size(waveform.size.width, tools.top() - waveform.top()),
                 );
                 editor.read_with(&visual, |view, _| {
                     let source = super::super::overview_waveform::Source::Sampler {

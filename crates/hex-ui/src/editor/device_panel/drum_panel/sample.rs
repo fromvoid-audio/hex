@@ -181,7 +181,8 @@ impl Controls {
                 .debug_selector(move || selector.clone())
                 .w_full()
                 .text_size(px(10.))
-                .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                .when(!active, |b| b.opacity(0.5))
+                .when(!enabled, |b| b.cursor_default())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, window, cx| {

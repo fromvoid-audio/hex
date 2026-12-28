@@ -817,12 +817,15 @@ fn unrelated_pending_edit_keeps_sampler_paint_and_blocks_new_controls(cx: &mut T
             "unrelated pending edit flashes sampler controls"
         );
     }
-    let at = visual
-        .debug_bounds("sampler-start-at-cursor")
-        .unwrap()
-        .center();
-    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    for control in [
+        "sampler-start-at-cursor",
+        "sampler-reverse-toggle",
+        "sampler-gate-toggle",
+    ] {
+        let at = visual.debug_bounds(control).unwrap().center();
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    }
     editor.read_with(cx, |view, _| {
         assert_eq!(view.worker_requests_pending, 1);
         assert!(view.pending_requests.is_empty());
