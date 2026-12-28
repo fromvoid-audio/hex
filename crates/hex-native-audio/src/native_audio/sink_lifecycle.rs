@@ -67,6 +67,8 @@ impl NativeAudioSink {
     }
 
     pub(super) fn request_open(&mut self, rate: Option<u32>, request: Option<u64>) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.plugins.begin_output_request();
         self.lifecycle.request_open(rate, request);
     }
 

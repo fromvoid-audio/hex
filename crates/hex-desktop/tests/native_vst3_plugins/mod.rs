@@ -2801,6 +2801,53 @@ fn native_effect_metadata_hold_survives_profile_refusal_without_opening_a_device
     let retained = sink.native_sampler_hold();
     assert_eq!(retained.retained_bytes, held.retained_bytes);
     assert_eq!(retained.construction_bytes, held.construction_bytes);
+    assert!(!sink.plugins.wants_profile());
+}
+
+#[test]
+#[ignore = "explicit original SDK helper receipt required"]
+fn native_effect_profile_recovers_on_a_new_output_at_the_same_rate() {
+    let _native = native_fixture();
+    let (sender, events) = mpsc::sync_channel(4);
+    let mut sink = NativeAudioSink::new(sender);
+    sink.plugins = crate::native_audio::plugins::Plugins::with_fixture(host(), None);
+    let service = Service::new(44_100, 8, 0).unwrap();
+    let source = unsealed_admission::next_snapshot(&service);
+    let generation = source.context().project_generation;
+    sink.canonical_changed(source);
+
+    // Reproduce a failed bridge open followed by an unavailable fallback.
+    sink.restart_audio(generation, 2).unwrap();
+    let missing = "selected audio output device is unavailable";
+    sink.plugins.refuse_profile(missing.into());
+    sink.hooks.output_factory = Some(Box::new(move |_| Err(missing.into())));
+    sink.poll();
+    assert!(matches!(
+        events.try_recv(),
+        Ok(EditorAudioEvent::Unavailable {
+            restart_request: Some(2),
+            ..
+        })
+    ));
+    assert!(!sink.plugins.wants_profile());
+
+    let (output, backend) = hex_audio::worker_fixture::open_after_retirement(44_100, true).unwrap();
+    let mut replacement = Some(output);
+    sink.hooks.output_factory = Some(Box::new(move |_| Ok(replacement.take())));
+    sink.restart_audio(generation, 3).unwrap();
+    assert!(sink.plugins.wants_profile());
+    assert!(!sink.plugins.pool_held);
+    sink.poll();
+    assert!(matches!(
+        events.try_recv(),
+        Ok(EditorAudioEvent::Opened {
+            restart_request: Some(3),
+            ..
+        })
+    ));
+    assert!(sink.plugins.pool_held);
+    drop(backend);
+    sink.close();
 }
 
 #[test]

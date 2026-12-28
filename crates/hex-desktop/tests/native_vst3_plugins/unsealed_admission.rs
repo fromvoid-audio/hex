@@ -2,7 +2,7 @@
 use super::*;
 use hex_session::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterValue};
 
-fn next_snapshot(service: &Service) -> Arc<CanonicalAudioSourceSnapshot> {
+pub(super) fn next_snapshot(service: &Service) -> Arc<CanonicalAudioSourceSnapshot> {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         if let Ok(event) = service.try_event() {

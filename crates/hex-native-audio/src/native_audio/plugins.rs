@@ -437,6 +437,15 @@ impl Plugins {
             }
         }
     }
+    /// A refusal belongs to one output request, including its fallback.
+    /// The next device can support the bridge. Host startup failures persist.
+    pub(super) fn begin_output_request(&mut self) {
+        if self.profile_failed {
+            self.profile_failed = false;
+            self.unavailable = None;
+        }
+    }
+
     pub fn wants_profile(&self) -> bool {
         self.host.is_some() && !self.profile_failed
     }
