@@ -8471,7 +8471,7 @@ fn scene_metronome_captures_file_backed_audio_without_changing_live_playback() {
     std::fs::remove_file(path).unwrap();
     let error = capture(&mut h).unwrap_err();
     assert!(
-        error.starts_with("cannot read scene audio · audio file unavailable")
+        error.starts_with("cannot read scene audio · media file unavailable")
             && error.contains("relink"),
         "{error}"
     );

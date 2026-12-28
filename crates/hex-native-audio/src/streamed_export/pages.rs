@@ -361,7 +361,7 @@ pub(super) fn seek_error(error: ExportError) -> hex_engine::ArrangementPrerollEr
             hex_engine::ArrangementPrerollError::MediaPreparation(message)
         }
         _ => hex_engine::ArrangementPrerollError::MediaPreparation(
-            "audio file unavailable · reopen or relink the source",
+            "media file unavailable · reopen or relink the source",
         ),
     }
 }
