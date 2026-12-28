@@ -2,6 +2,57 @@
 use super::*;
 
 #[gpui::test]
+fn audio_refresh_waits_for_held_midi_and_audible_previews_only(cx: &mut gpui::TestAppContext) {
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let held = Arc::new(hex_midi::HeldNoteInput::default());
+    let mut decoder = hex_midi::Decoder::default();
+    let mut send = |packet: &[u8]| {
+        hex_midi::deliver_packets(
+            &mut decoder,
+            0,
+            Default::default(),
+            [packet],
+            &held,
+            &|_| {},
+        );
+    };
+    let input = Arc::new(
+        hex_live_input::ComputerKeyboardInput::default()
+            .with_live_notes()
+            .unwrap(),
+    );
+    fixture.editor.update(cx, |view, _| {
+        view.recording.controller_input.held_notes = Some(Arc::clone(&held));
+        view.recording.computer_keyboard.input = Some(Arc::clone(&input));
+        assert!(!view.live_notes_block_audio_refresh());
+        send(&[0x90, 60, 100, 64, 80]);
+        send(&[0x80, 60, 0]);
+        assert!(view.live_notes_block_audio_refresh());
+        send(&[0x80, 64, 0]);
+        assert!(!view.live_notes_block_audio_refresh());
+
+        let applied = view
+            .audio_status()
+            .unwrap()
+            .applied_revision
+            .load(std::sync::atomic::Ordering::Acquire);
+        input
+            .trigger_live_note_audition_on_control(&[(67, 100)], 128)
+            .unwrap();
+        view.recording.computer_keyboard.published_audio_revision = Some(applied + 1);
+        assert!(
+            !view.live_notes_block_audio_refresh(),
+            "preview cannot run on a refused graph"
+        );
+        view.recording.computer_keyboard.published_audio_revision = Some(applied);
+        assert!(view.live_notes_block_audio_refresh());
+        input.cancel_live_note_audition_on_control();
+        assert!(!view.live_notes_block_audio_refresh());
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explicit_selection(
     cx: &mut gpui::TestAppContext,
 ) {

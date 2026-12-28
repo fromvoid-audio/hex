@@ -1488,24 +1488,56 @@ mod tests {
 
     #[gpui::test]
     fn play_pressed_while_paused_republish_is_in_flight_starts_once_ready(cx: &mut TestAppContext) {
+        play_during_republish(cx, KeyboardAction::None);
+    }
+
+    #[gpui::test]
+    fn play_recovers_after_rejected_loop_and_keyboard_track_change(cx: &mut TestAppContext) {
+        play_during_republish(cx, KeyboardAction::Release);
+    }
+
+    #[gpui::test]
+    fn stop_cancels_play_waiting_for_a_keyboard_release(cx: &mut TestAppContext) {
+        play_during_republish(cx, KeyboardAction::Stop);
+    }
+
+    enum KeyboardAction {
+        None,
+        Release,
+        Stop,
+    }
+
+    fn play_during_republish(cx: &mut TestAppContext, action: KeyboardAction) {
+        use crate::editor::audio_admission::PausedRepublish;
         use hex_project::Command;
         use std::sync::atomic::Ordering::{Acquire, Release};
 
-        let mut fixture = open_with_section_support(
-            cx,
-            vec![
-                Command::from(hex_project::TrackCommand::AddTrack {
-                    name: "track".into(),
-                }),
-                Command::from(hex_project::TrackCommand::SetLoopRegion {
-                    start: 0,
-                    end: 48_000,
-                    enabled: false,
-                }),
-            ],
-            false,
-            true,
-        );
+        let switch_keyboard = !matches!(action, KeyboardAction::None);
+        let mut commands = vec![
+            Command::from(hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            }),
+            Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48_000,
+                enabled: false,
+            }),
+        ];
+        if switch_keyboard {
+            commands.push(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Instrument,
+                        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
+                    )
+                    .unwrap(),
+                },
+            ));
+        }
+        let mut fixture = open_with_section_support(cx, commands, false, true);
         let editor = fixture.editor.clone();
         let deadline = crate::test_wait::hang_deadline();
 
@@ -1559,6 +1591,40 @@ mod tests {
             std::thread::yield_now();
         };
 
+        if switch_keyboard {
+            // Same project edit, newer refused audio revision for the selected instrument.
+            fixture
+                .consume_next_inherited_candidate
+                .store(true, Release);
+            let waiting_revision = |view: &EditorView| match view.audio_pub.paused_republish {
+                Some(PausedRepublish::WaitingForPause { audio_revision, .. }) => {
+                    Some(audio_revision)
+                }
+                _ => None,
+            };
+            let first = editor.update(cx, |view, _| {
+                view.selected_track = Some(view.state.as_ref().unwrap().project.tracks()[1].id());
+                view.recording.computer_keyboard.enabled = true;
+                waiting_revision(view).unwrap()
+            });
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                if editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    !view.edit_pending() && waiting_revision(view).is_some_and(|next| next > first)
+                }) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "keyboard refusal did not settle");
+                std::thread::yield_now();
+            }
+            editor.update(cx, |view, _| {
+                assert!(view.recording.computer_keyboard.input.is_some());
+                assert!(view.recording.computer_keyboard.key_down("a", false));
+                view.publish_computer_keyboard();
+            });
+        }
+
         // Pause and wait until the callback reports !playing, then immediately
         // press Play before the republished audio revision installs.
         editor.update(cx, |view, _| view.toggle_play());
@@ -1571,7 +1637,7 @@ mod tests {
             }
             assert!(Instant::now() < deadline);
         }
-        editor.update(cx, |view, _| {
+        editor.update(cx, |view, cx| {
             view.toggle_play();
             assert!(
                 view.error.is_none(),
@@ -1579,7 +1645,41 @@ mod tests {
                 view.error
             );
             assert!(view.audio_pub.deferred_play.is_some());
+            if switch_keyboard {
+                assert!(
+                    view.paused_republish_waiting_for_current(),
+                    "a held note must wait"
+                );
+                if matches!(action, KeyboardAction::Stop) {
+                    view.stop_from_transport();
+                    assert!(view.audio_pub.deferred_play.is_none());
+                } else {
+                    assert!(view.computer_keyboard_up("a"));
+                    view.tick(cx);
+                    assert!(
+                        !view.paused_republish_waiting_for_current(),
+                        "idle keyboard blocked the paused edit"
+                    );
+                }
+            }
         });
+
+        if matches!(action, KeyboardAction::Stop) {
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                if editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    assert!(!view.audio_status().unwrap().playing.load(Acquire));
+                    view.applied_project_revision() == Some(edited_revision)
+                        && view.audio_pub.stopped_playback_restore.is_none()
+                }) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "stop did not restore the edit");
+                std::thread::yield_now();
+            }
+            editor.update(cx, |view, _| view.toggle_play());
+        }
 
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();

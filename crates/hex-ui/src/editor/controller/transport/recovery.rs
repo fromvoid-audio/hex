@@ -337,7 +337,7 @@ impl EditorView {
             || self.device_panel.gesture.snapshot().is_some()
             || self.settings.tuning.client.snapshot().is_some()
             || self.any_recording_blocks_edits()
-            || self.recording.computer_keyboard.input.is_some()
+            || self.live_notes_block_audio_refresh()
             || self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.section_launch_waiting()

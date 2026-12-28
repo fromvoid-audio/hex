@@ -1788,8 +1788,9 @@ impl WorkerAudioSink for Sink {
                 .is_some_and(|armed| armed.swap(false, AcqRel))
         {
             // A used candidate refuses ordinary inheritance on the actual
-            // callback. The worker still owns its committed prepared revision.
-            playback.apply(PlaybackCommand::Stop);
+            // callback. Pause consumes the candidate without cancelling the
+            // keyboard input shared with the worker's committed revision.
+            playback.apply(PlaybackCommand::Pause);
         }
         let control = self.output.publication.control().unwrap();
         let output_identity = control.output_identity().unwrap();
