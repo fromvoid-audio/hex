@@ -50,6 +50,9 @@ impl super::EditorView {
         now: Instant,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(frame) = frame {
+            self.warm_arrangement(frame, now, cx);
+        }
         let audio_status = self.audio.as_ref().and_then(|audio| audio.control.status());
         let drain_peak = || {
             audio_status

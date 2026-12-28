@@ -3,7 +3,6 @@
 //! Canonical track identity, gain trim, and 4 storable cue/loop slots live in
 //! `hex-project::ReferenceTrack`; real-time playback, click-free A/B monitor
 //! crossfade, and concurrent reference spectrum capture live in `hex-audio`.
-mod pages;
 mod panel;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
@@ -238,9 +237,11 @@ impl ReferencePlayerState {
         cx.background_executor()
             .spawn(async move {
                 let region = now.loop_enabled.then_some(now.loop_start..now.loop_end);
-                pages::visit_playback(audio.frames(), now.position, horizon, region, |frame| {
+                for frame in
+                    super::playback_pages::samples(audio.frames(), now.position, horizon, region)
+                {
                     std::hint::black_box(frame);
-                });
+                }
                 reading.store(false, Ordering::Relaxed);
             })
             .detach();

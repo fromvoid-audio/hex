@@ -20,6 +20,7 @@ mod arrangement_leading_buffer_ui_test;
 mod arrangement_locators;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod arrangement_main_track_ui_test;
+mod arrangement_read_ahead;
 mod arrangement_sections;
 mod arrangement_seek;
 mod audio_admission;
@@ -194,6 +195,7 @@ mod midi_recording;
 mod midi_viewport_grid;
 mod missing_media;
 mod native_automation_recording;
+mod playback_pages;
 mod playback_settings;
 mod project_search;
 mod reference_player;
