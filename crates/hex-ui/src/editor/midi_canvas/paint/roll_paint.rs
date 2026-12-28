@@ -151,7 +151,7 @@ pub(super) fn paint_roll_content(
             if draw_mode || window.modifiers().secondary() {
                 gpui::CursorStyle::Crosshair
             } else {
-                gpui::CursorStyle::IBeam
+                gpui::CursorStyle::Arrow
             },
             hitbox,
         );
