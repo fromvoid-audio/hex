@@ -3,7 +3,7 @@ use super::*;
 
 impl SessionPlayback {
     pub(crate) fn can_switch_keyboard_from(&self, old: &Self) -> bool {
-        old.playing()
+        (old.playing() || self.can_reuse_paused_keyboard_monitor(old))
             && self.handoff_policy.candidate_admission_open
             && self.capture_gain.capture_epoch < u64::MAX
             && old.capture_gain.capture_epoch < u64::MAX
@@ -25,8 +25,23 @@ impl SessionPlayback {
                 || self.foreign_arrangement.has_keyboard())
     }
 
+    // Redirect an existing keyboard without replacing the mixer that is
+    // already monitoring it. First activation after a seek can still need
+    // to release authored gates, and a private monitor owns its own history.
+    fn can_reuse_paused_keyboard_monitor(&self, old: &Self) -> bool {
+        (old.live_input.computer_keyboard.is_some() || old.foreign_arrangement.has_keyboard())
+            && (!self.handoff_policy.monitor_source_releases
+                || old.handoff_policy.monitor_source_releases)
+            && self.handoff_policy.stopped_input.is_none()
+            && old.handoff_policy.stopped_input.is_none()
+            && self.live_input.defer_paused_source_monitor
+                == old.live_input.defer_paused_source_monitor
+            && self.live_input.paused_source_monitor.is_some()
+                == old.live_input.paused_source_monitor.is_some()
+    }
+
     /// Keep all authored voices, delay lines and processor clocks on the
-    /// running owner. The unused candidate retires the old input on control.
+    /// active owner. The unused candidate retires the old input on control.
     pub(crate) fn swap_keyboard_inputs(&mut self, old: &mut Self) {
         // Invalidate pre-publication capture plans on both owners, just as
         // the general handoff does, even though the mixer stays in place.

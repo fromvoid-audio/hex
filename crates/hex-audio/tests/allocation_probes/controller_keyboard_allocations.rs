@@ -228,14 +228,23 @@ fn live_audition_trigger_expiry_and_hardware_release_are_allocation_free()
 
 #[test]
 fn playing_keyboard_selection_and_retirement_allocate_nothing() -> Result<(), Box<dyn Error>> {
-    switch_keyboard(None)?;
-    let center = switch_keyboard(Some(0))?;
-    let bent = switch_keyboard(Some(8191))?;
+    check_keyboard_selection(true)
+}
+
+#[test]
+fn stopped_keyboard_selection_and_retirement_allocate_nothing() -> Result<(), Box<dyn Error>> {
+    check_keyboard_selection(false)
+}
+
+fn check_keyboard_selection(playing: bool) -> Result<(), Box<dyn Error>> {
+    switch_keyboard(playing, None)?;
+    let center = switch_keyboard(playing, Some(0))?;
+    let bent = switch_keyboard(playing, Some(8191))?;
     assert_ne!(center, bent, "Vector must receive the paired pitch bend");
     Ok(())
 }
 
-fn switch_keyboard(bend: Option<i16>) -> Result<[[f32; 2]; 128], Box<dyn Error>> {
+fn switch_keyboard(playing: bool, bend: Option<i16>) -> Result<[[f32; 2]; 128], Box<dyn Error>> {
     use hex_engine::playback::PlaybackCommand;
 
     let mut editor = Editor::new(Project::new(44_100)?, 8)?;
@@ -279,9 +288,12 @@ fn switch_keyboard(bend: Option<i16>) -> Result<[[f32; 2]; 128], Box<dyn Error>>
     let mut output = [[0.0; 2]; 128];
     callback.begin_block();
     callback.render(&mut output)?;
-    control.command(PlaybackCommand::Play).map_err(|_| "play")?;
+    if playing {
+        control.command(PlaybackCommand::Play).map_err(|_| "play")?;
+    }
     callback.begin_block();
     callback.render(&mut output)?;
+    let mut previous: Option<Arc<ComputerKeyboardInput>> = None;
     for (i, track) in tracks.into_iter().enumerate() {
         let mut next = make()?;
         let keys = if let Some(bend) = bend.filter(|_| i == 1) {
@@ -340,6 +352,16 @@ fn switch_keyboard(bend: Option<i16>) -> Result<[[f32; 2]; 128], Box<dyn Error>>
         );
         control.reclaim();
         assert!(!keys.is_cancelled());
+        if let Some(old) = previous.replace(keys) {
+            assert!(old.is_cancelled());
+        }
+        assert_eq!(
+            control
+                .status
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire),
+            playing
+        );
         assert_eq!(output.iter().flatten().any(|s| *s != 0.0), i == 1);
     }
     Ok(output)

@@ -244,6 +244,18 @@ fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
 
 #[test]
 fn switching_idle_keyboard_tracks_keeps_the_running_mixer_and_compensated_audio() {
+    check_idle_keyboard_selection(true);
+}
+
+#[test]
+fn switching_idle_keyboard_tracks_while_paused_keeps_the_mixer_and_position() {
+    check_idle_keyboard_selection(false);
+}
+
+fn keyboard_selection_fixture() -> (
+    crate::signal_graph::tests::Fixture,
+    [hex_project::TrackId; 2],
+) {
     use hex_project::{Command, Created, TrackCommand, TrackDeviceSlot};
     let mut f = fixture(&[&[19]], 4096);
     for (i, sample) in f.samples.iter_mut().enumerate() {
@@ -265,6 +277,40 @@ fn switching_idle_keyboard_tracks_keeps_the_running_mixer_and_compensated_audio(
         };
         track
     });
+    (f, tracks)
+}
+
+#[test]
+fn stopped_keyboard_selection_requires_an_existing_compatible_monitor() {
+    let (f, tracks) = keyboard_selection_fixture();
+    let revision = prepare(&f).unwrap();
+    let make = || Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+    let mut old = make();
+    let mut next = make();
+    next.prepare_computer_keyboard(f.editor.project(), tracks[1], Arc::default())
+        .unwrap();
+    next.request_keyboard_selection();
+    assert!(!next.can_switch_keyboard_from(&old), "first activation");
+    old.prepare_computer_keyboard(f.editor.project(), tracks[0], Arc::default())
+        .unwrap();
+    assert!(next.can_switch_keyboard_from(&old));
+    next.prepare_resident_paused_source_monitor(None).unwrap();
+    assert!(
+        !next.can_switch_keyboard_from(&old),
+        "different monitor routes"
+    );
+    old.prepare_resident_paused_source_monitor(None).unwrap();
+    assert!(next.can_switch_keyboard_from(&old));
+    old.try_apply_action(PlaybackAction::Transport(PlaybackCommand::Seek(256)))
+        .unwrap();
+    assert!(
+        !next.can_switch_keyboard_from(&old),
+        "frozen source after seek"
+    );
+}
+
+fn check_idle_keyboard_selection(playing: bool) {
+    let (f, tracks) = keyboard_selection_fixture();
     let revision = prepare(&f).unwrap();
     let make = || Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
     let mut oracle = make();
@@ -272,9 +318,19 @@ fn switching_idle_keyboard_tracks_keeps_the_running_mixer_and_compensated_audio(
     let mut expected = [[0.0; 2]; 128];
     let mut actual = expected;
     for playback in [&mut active, &mut oracle] {
+        if !playing {
+            playback
+                .prepare_computer_keyboard(f.editor.project(), tracks[1], Arc::default())
+                .unwrap();
+        }
         playback.apply(PlaybackCommand::Play);
         playback.render(&mut actual).unwrap();
+        if !playing {
+            playback.apply(PlaybackCommand::Pause);
+            playback.render(&mut actual).unwrap();
+        }
     }
+    let position = active.position();
     let mixer = std::ptr::from_ref(active.runtime.session().unwrap());
     for track in tracks.into_iter().cycle().take(6) {
         let mut next = make();
@@ -316,14 +372,30 @@ fn switching_idle_keyboard_tracks_keeps_the_running_mixer_and_compensated_audio(
         next.render(&mut actual).unwrap();
         oracle.render(&mut expected).unwrap();
         assert_eq!(actual, expected);
-        assert!(actual.iter().flatten().any(|s| *s != 0.0));
+        if playing {
+            assert!(actual.iter().flatten().any(|s| *s != 0.0));
+        } else {
+            assert_eq!(next.position(), position);
+            assert!(!next.playing());
+        }
         assert_eq!(next.position(), oracle.position());
         assert_eq!(
             std::ptr::from_ref(next.runtime.session().unwrap()),
             mixer,
-            "input-only selection replaced the running mixer"
+            "input-only selection replaced the mixer"
         );
         active = next;
+    }
+    if !playing {
+        for playback in [&mut active, &mut oracle] {
+            playback.apply(PlaybackCommand::Play);
+        }
+        active.render(&mut actual).unwrap();
+        oracle.render(&mut expected).unwrap();
+        assert_eq!(actual, expected, "resume must preserve compensation");
+        for playback in [&mut active, &mut oracle] {
+            playback.apply(PlaybackCommand::Pause);
+        }
     }
     let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
