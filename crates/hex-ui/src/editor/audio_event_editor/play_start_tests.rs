@@ -40,6 +40,59 @@ fn terminal(
     }
 }
 #[gpui::test]
+fn ruler_sets_start_here_from_audio_cursor_and_undo_restores_the_clip(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    let ruler = visual.debug_bounds("audio-events-time-ruler").unwrap();
+    visual.simulate_click(ruler.center(), Modifiers::default());
+    visual.run_until_parked();
+    let (cursor, before, transport) = editor.read_with(&visual, |v, _| {
+        let cursor = v.audio_detail.event.cursor;
+        assert_ne!(v.audio_play_start_position(), Some(cursor));
+        (
+            cursor,
+            v.state.as_ref().unwrap().project.snapshot(),
+            v.audio_pub.offline_cursor,
+        )
+    });
+    let at = point(ruler.left() + ruler.size.width * 0.75, ruler.center().y);
+    for cancel in [true, false] {
+        visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let item = visual
+            .debug_bounds("context-menu-item")
+            .expect("clip ruler menu");
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.interaction.context_menu.as_ref().unwrap().items[0].label,
+                "set start here"
+            );
+            assert_eq!(v.audio_detail.event.cursor, cursor);
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        });
+        if cancel {
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("context-menu-item").is_none());
+        } else {
+            visual.simulate_click(item.center(), Modifiers::default());
+        }
+    }
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let state = v.state.as_ref().unwrap();
+        let source = state.project.clip(clip).unwrap();
+        assert_eq!(source.audio_event_root().view_start, cursor);
+        assert_eq!(v.audio_pub.offline_cursor, transport);
+    });
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+}
+
+#[gpui::test]
 fn audio_start_drag_submits_held_marker_and_escape_cancels(cx: &mut TestAppContext) {
     use crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::{
         headless_status_output, status_fixture_guard,

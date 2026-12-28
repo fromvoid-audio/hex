@@ -8,6 +8,27 @@ use gpui::{
 };
 
 impl EditorView {
+    pub(in crate::editor) fn audio_start_cursor(&self) -> Option<u64> {
+        let event = &self.audio_detail.event;
+        if event.source_view
+            || !self.event_context_current()
+            || event.pending.is_some()
+            || event.gesture.is_some()
+            || self.audio_pub.recovery.generation().is_some()
+        {
+            return None;
+        }
+        Some(event.cursor)
+    }
+
+    pub(super) fn editable_audio_start_cursor(&self) -> Option<u64> {
+        let position = self.audio_start_cursor()?;
+        let anchor = self.audio_play_start_position()?;
+        // A drag may clamp to a playable edge. The menu promises the exact cursor.
+        (position != anchor && self.resolve_audio_play_start(anchor, position)? == position)
+            .then_some(position)
+    }
+
     pub(in crate::editor) fn held_audio_clip_end_position(&self) -> Option<u64> {
         let gesture = self.audio_detail.event.gesture.as_ref()?;
         if !self.event_context_current() {
@@ -221,6 +242,12 @@ impl EditorView {
         } else {
             raw
         };
+        self.resolve_audio_play_start(gesture.anchor, position)
+    }
+
+    fn resolve_audio_play_start(&self, anchor: u64, position: u64) -> Option<u64> {
+        let state = self.state.as_ref()?;
+        let tempo = state.project.tempo_map();
         // The live musical phase can change its processing clock. Reuse the
         // owner's scalar resolution for held, pending and canonical markers.
         let source = state.project.clip(self.detail_clip_id()?)?;
@@ -247,9 +274,9 @@ impl EditorView {
         // the last legal root tick depends on the projected tempo and rounding.
         // An intact short import can keep its existing start.
         if original_end < minimum_end {
-            return Some(gesture.anchor);
+            return Some(anchor);
         }
-        let mut valid = gesture.anchor;
+        let mut valid = anchor;
         let mut invalid = position;
         while invalid.saturating_sub(valid) > 1 {
             let mid = u64::midpoint(valid, invalid);

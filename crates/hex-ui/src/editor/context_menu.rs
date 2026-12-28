@@ -1,7 +1,9 @@
 #[path = "adaptive_grid_menu.rs"]
 mod adaptive_grid_menu;
 mod clip_color;
+mod clip_start;
 use clip_color::ClipColorChoice;
+pub(super) use clip_start::{ClipStart, ClipStartAction};
 mod clip_follow;
 mod scene_lead_in;
 mod scene_recall;
@@ -67,6 +69,7 @@ pub(super) struct ClipAliasAction {
 #[derive(Clone)]
 pub(super) enum EditorContextAction {
     AudioEvent(super::audio_event_editor::EventAction),
+    SetClipStart(ClipStartAction),
     TakeLane {
         track: TrackId,
         generation: u64,

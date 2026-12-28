@@ -204,6 +204,26 @@ pub(in crate::editor) fn view(
     let body = div()
         .id("audio-events-waveform")
         .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                let selection = &view.audio_detail.event;
+                if selection.owner == Some(owner)
+                    && selection.revision == revision
+                    && let Some(bounds) = selection.bounds
+                    && (0.0..EVENT_RULER_HEIGHT)
+                        .contains(&f32::from(event.position.y - bounds.top()))
+                    && let Some(position) = view.editable_audio_start_cursor()
+                {
+                    view.open_clip_start_menu(
+                        event.position,
+                        crate::editor::context_menu::ClipStart::Audio(position),
+                        window,
+                        cx,
+                    );
+                }
+            }),
+        )
+        .on_mouse_down(
             MouseButton::Middle,
             cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
                 if view.begin_audio_pan(false, event.position, window, cx) {
