@@ -125,7 +125,7 @@ pub use audio_sink::{
     ResidentPublicationInputs, ResidentPublicationMetadata, ResidentPublicationPolicy,
     ResidentPublicationReadiness, ResidentPublicationRefusal, ResidentPublicationRequest,
     ResidentRunningPowerOff, ResidentRuntimeLoop, ResidentSourceOrigin, ResidentTempoEdit,
-    ResidentTempoEditOutcome, WorkerAudioSink,
+    ResidentTempoEditOutcome, ScenePages, WorkerAudioSink,
 };
 pub use comparison_audio::ComparisonAudioBinding;
 use export_lane::ExportLane;

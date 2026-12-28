@@ -2,7 +2,9 @@
 //! ownership keeps borrowed device resources within the existing admission.
 //! No audio-graph installation, project edits, playback commands or file writes.
 use super::WorkerState;
-use crate::service::{OfflineBounceSource, RequestCancellation, resident_audio};
+use crate::service::{
+    MetronomeScene, OfflineBounceSource, RequestCancellation, ScenePages, resident_audio,
+};
 use hex_engine::{Audio, SessionPlayback, native_device_resources::ControlSamplerSelection};
 use std::sync::{
     Arc,
@@ -13,10 +15,9 @@ pub(super) fn render_scene(
     worker: &mut WorkerState<'_>,
     generation: u64,
     revision: u64,
-    source: crate::service::MetronomeScene,
+    source: MetronomeScene,
     cancel: &AtomicBool,
 ) -> Result<hex_engine::playback::MetronomeLoop, String> {
-    use crate::service::MetronomeScene;
     use hex_engine::playback::MetronomeLoop;
     use hex_project::BeatTime;
 
@@ -24,18 +25,18 @@ pub(super) fn render_scene(
         return Err("project changed · choose the scene again".into());
     }
     let project = worker.doc.session.project();
-    let (start, end, console) = match source {
+    let (start, end) = match source {
         MetronomeScene::Arrangement(id) => {
             let section = project
                 .arrangement_section(id)
                 .ok_or("scene no longer exists")?;
-            (section.start(), section.end(), None)
+            (section.start(), section.end())
         }
         MetronomeScene::Console(id) => {
             let end = project
                 .console_scene_copy_end(id, BeatTime::ZERO)
                 .map_err(|e| e.to_string())?;
-            (BeatTime::ZERO, end, Some(id))
+            (BeatTime::ZERO, end)
         }
     };
     let map = project.shared_tempo_map();
@@ -51,7 +52,14 @@ pub(super) fn render_scene(
             MetronomeLoop::MAX_FRAMES / map.sample_rate() as usize
         ));
     }
-    let pcm = render_pass(worker, revision, first, frames as usize, console, cancel)?;
+    let pcm = render_pass(
+        worker,
+        revision,
+        first,
+        frames as usize,
+        Some(source),
+        cancel,
+    )?;
     MetronomeLoop::new(pcm, &map, start, end).map_err(|e| e.to_string())
 }
 
@@ -87,9 +95,13 @@ fn render_pass(
     revision: u64,
     start: u64,
     frames: usize,
-    console: Option<hex_project::SceneId>,
+    scene: Option<MetronomeScene>,
     cancel: &AtomicBool,
 ) -> Result<Audio, String> {
+    let console = match scene {
+        Some(MetronomeScene::Console(id)) => Some(id),
+        _ => None,
+    };
     let doc = &worker.doc;
     let session = &doc.session;
     let rate = session.project().sample_rate();
@@ -112,13 +124,13 @@ fn render_pass(
         .ok_or("audition requires a current audio graph")?;
     let requires_host = doc.state.playback_requires_plugin_profile();
     let (region, latency) = pass.region(prepared)?;
-    let resources = if worker.io.events.resident_publication_enabled() {
+    let (resources, pages) = if worker.io.events.resident_publication_enabled() {
         let snapshot = media
             .resident_snapshot
             .as_ref()
             .filter(|s| Arc::ptr_eq(&s.prepared, prepared))
             .ok_or("audition source is changing")?;
-        if snapshot.file_sources.is_some() {
+        if scene.is_none() && snapshot.file_sources.is_some() {
             return Err("audition requires fully resident sources".into());
         }
         let sink = worker
@@ -146,7 +158,7 @@ fn render_pass(
                 project_generation: doc.project_generation,
                 editor_revision: revision,
             };
-            let (snapshot, owner) = resident_audio::prepare_private_render(
+            let private = resident_audio::prepare_private_render(
                 session,
                 sink,
                 admission,
@@ -155,12 +167,10 @@ fn render_pass(
                     context,
                     cancellation: &cancellation,
                     control: &control,
-                    scene_frames: Some(frames),
+                    scene: scene.map(|source| (source, frames, cancel)),
                 },
             )?;
-            if snapshot.file_sources.is_some() {
-                return Err("scene capture requires fully resident sources".into());
-            }
+            let snapshot = private.snapshot;
             let (_, latency) = pass.region(&snapshot.prepared)?;
             let mut runtime =
                 SessionPlayback::prepare_interactive_arrangement_preroll_with_device_resources(
@@ -173,24 +183,39 @@ fn render_pass(
                 )
                 .map_err(|e| format!("cannot prepare metronome scene · {e:?}").to_lowercase())?;
             let host = Hosted {
-                owner,
+                owner: private.owner,
                 control,
                 cancellation,
             };
-            return pass.print(&mut runtime, latency, console, Some(host), cancel);
+            return pass.print(
+                &mut runtime,
+                latency,
+                console,
+                Some(host),
+                private.pages,
+                cancel,
+            );
         }
+        let pages = match scene {
+            Some(source) => snapshot.scene_pages(sink, source, cancel)?,
+            None => None,
+        };
+        let page_bytes = pages
+            .as_ref()
+            .map_or(Ok(0), |reader| reader.storage_bytes())?;
         let bytes = SessionPlayback::section_runtime_allowance(prepared, region)
             .map_err(|e| e.to_string())?
             .checked_add(frames * std::mem::size_of::<hex_engine::Frame>() * 2)
+            .and_then(|bytes| bytes.checked_add(page_bytes))
             .ok_or("audition storage overflow")?;
         session
             .admit_resident_seek(snapshot, sink, admission, bytes)
             .map_err(|e| e.to_string())?;
-        Some(&snapshot.resources)
+        (Some(&snapshot.resources), pages)
     } else if requires_host {
         return Err("scene capture requires a private plug-in host".into());
     } else {
-        None
+        (None, None)
     };
     let mut runtime = SessionPlayback::prepare_section_arrangement_preroll(
         Arc::clone(prepared),
@@ -200,7 +225,7 @@ fn render_pass(
         cancel,
     )
     .map_err(|e| format!("cannot prepare arrangement audition · {e:?}").to_lowercase())?;
-    pass.print(&mut runtime, latency, console, None, cancel)
+    pass.print(&mut runtime, latency, console, None, pages, cancel)
 }
 
 struct Hosted {
@@ -242,6 +267,7 @@ impl Section {
         mut latency: usize,
         console: Option<hex_project::SceneId>,
         mut hosted: Option<Hosted>,
+        mut pages: Option<Box<dyn ScenePages>>,
         cancel: &AtomicBool,
     ) -> Result<Audio, String> {
         let frames = self.frames;
@@ -282,19 +308,13 @@ impl Section {
             }
         }
         let mut render = |block: &mut [hex_engine::Frame]| {
-            if cancel.load(Ordering::Acquire) {
-                return Err("audition cancelled".to_owned());
-            }
-            if let Some(host) = &mut hosted {
-                if host.cancellation.is_cancelled() {
-                    return Err("scene capture cancelled".to_owned());
-                }
-                host.owner
-                    .render_block(runtime, block, None, &host.control)
-                    .map_err(|e| e.to_string())
-            } else {
-                runtime.render(block).map_err(|e| e.to_string())
-            }
+            render_block(
+                runtime,
+                block,
+                hosted.as_mut(),
+                pages.as_deref_mut(),
+                cancel,
+            )
         };
         let mut scratch = [[0.; 2]; 256];
         while latency > 0 {
@@ -317,11 +337,73 @@ impl Section {
                 return Err("scene capture cancelled".into());
             }
         }
+        if let Some(pages) = pages {
+            pages.finish(cancel)?;
+        }
         if cancel.load(Ordering::Acquire) {
             return Err("audition cancelled".into());
         }
         Audio::new(self.rate, pcm).map_err(|e| e.to_string())
     }
+}
+
+fn scene_page_error(error: hex_engine::ArrangementPrerollError) -> String {
+    use hex_engine::ArrangementPrerollError;
+    match error {
+        ArrangementPrerollError::Cancelled => "scene capture cancelled".into(),
+        ArrangementPrerollError::MediaPreparation(message) => {
+            format!("cannot read scene audio · {message}")
+        }
+        other => format!("cannot prepare scene audio · {other:?}").to_lowercase(),
+    }
+}
+
+/// Page demand can split a block at a loop, launch or tempo boundary. Keep
+/// the exact window pinned through DSP, including during latency compensation.
+fn render_block(
+    runtime: &mut SessionPlayback,
+    mut output: &mut [hex_engine::Frame],
+    mut hosted: Option<&mut Hosted>,
+    mut pages: Option<&mut (dyn ScenePages + 'static)>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    while !output.is_empty() {
+        if cancel.load(Ordering::Acquire) {
+            return Err("audition cancelled".into());
+        }
+        let width = match pages.as_deref_mut() {
+            Some(reader) => reader
+                .prepare_chunk(runtime, output.len(), cancel)
+                .map_err(scene_page_error)?,
+            None => output.len(),
+        };
+        if width == 0 || width > output.len() {
+            return Err("invalid scene audio window".into());
+        }
+        let (block, rest) = output.split_at_mut(width);
+        if let Some(host) = &mut hosted {
+            if host.cancellation.is_cancelled() {
+                return Err("scene capture cancelled".into());
+            }
+            let media = pages
+                .as_deref_mut()
+                .map(|p| p as &mut dyn hex_engine::MediaPages);
+            host.owner
+                .render_block(runtime, block, media, &host.control)
+                .map_err(|e| e.to_string())?;
+        } else if let Some(reader) = pages.as_deref_mut() {
+            runtime
+                .render_with_pages_and_post_node_observer(block, reader, None)
+                .map_err(|e| e.to_string())?;
+        } else {
+            runtime.render(block).map_err(|e| e.to_string())?;
+        }
+        if let Some(reader) = pages.as_deref_mut() {
+            reader.complete_chunk().map_err(scene_page_error)?;
+        }
+        output = rest;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

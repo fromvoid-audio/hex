@@ -17,7 +17,7 @@ pub use file_sources::{
 pub use native_sampler::{
     NativeSamplerInput, NativeSamplerReservationHold, NativeSamplerRetryFacts,
 };
-pub use sink_trait::WorkerAudioSink;
+pub use sink_trait::{ScenePages, WorkerAudioSink};
 pub(in crate::service) use types::ResidentHostedMove;
 pub use types::{
     ArrangementEditPosition, DeviceInsertAudioReceipt, DeviceInsertAudioState, OfflineBounceSource,
