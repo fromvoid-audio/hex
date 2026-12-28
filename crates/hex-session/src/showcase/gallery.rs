@@ -14,7 +14,10 @@ use hex_devices::{
     device_view::{NativeDeviceClass, native_device_catalog_for_class},
     drum_rack_drop, eq,
     modulation::{adsr, ahd_release, note_counter, note_snapshots, ramp},
-    sampler::state::SamplerState,
+    sampler::{
+        Envelope, Region,
+        state::{AuthoredMode, SamplerState},
+    },
     utility::UTILITY_TYPE_ID,
     wavetable::WAVETABLE_TYPE_ID,
 };
@@ -116,7 +119,31 @@ fn device(ids: &mut IdAlloc, state: NativeDeviceState) -> DeviceSnapshot {
 
 fn loaded_sampler(asset: u64, frames: u64) -> Result<NativeDeviceState, String> {
     let frames = contract(usize::try_from(frames), "sample length")?;
-    let state = contract(SamplerState::for_source_frames(frames), "sampler")?;
+    let mut state = contract(SamplerState::for_source_frames(frames), "sampler")?;
+    // Give the manual illustration visible trim, loop and envelope landmarks.
+    // These are settings for the gallery's disposable sample only.
+    let eighth = frames / 8;
+    state.region = Region {
+        start: eighth,
+        end: frames - eighth,
+    };
+    state.mode = AuthoredMode::Classic {
+        loop_enabled: true,
+        loop_region: Region {
+            start: 3 * eighth,
+            end: state.region.end,
+        },
+    };
+    state.v4.source_frames = frames;
+    state.loop_crossfade_ms = 24.;
+    state.envelope = Envelope {
+        attack_seconds: 0.18,
+        decay_seconds: 0.56,
+        sustain: 0.52,
+        release_seconds: 0.6,
+    };
+    state.v4.amp_hold_seconds = 0.14;
+    state.v4.amp_curve = 0.45;
     let reference = DeviceAssetReference {
         slot: contract(DeviceAssetSlot::new(1), "sampler slot")?,
         asset: contract(DeviceAssetKey::new(asset), "sampler asset")?,

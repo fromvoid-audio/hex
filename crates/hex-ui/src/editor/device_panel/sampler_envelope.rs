@@ -124,14 +124,14 @@ pub(super) struct Layout {
 /// Project the entire played region before clipping to the viewport. The signed
 /// width makes a reverse edit use the same conversion as the drawn contour.
 #[derive(Clone, Copy)]
-struct Timeline {
+pub(super) struct Timeline {
     origin: f64,
     width: f64,
     duration_ms: f64,
 }
 
 impl Timeline {
-    fn read(
+    pub(super) fn read(
         source: SourceTarget,
         layout: Layout,
         read: &impl Fn(SamplerParameter) -> Option<f64>,
@@ -145,7 +145,6 @@ impl Timeline {
                 source.frames,
             )?,
         };
-        layout.view_range.map_span(span)?;
         let frames = span.width() * source.frames as f64;
         let beats = read(SyncBeats)?;
         let duration_ms = if beats > 0. {
@@ -177,6 +176,30 @@ impl Timeline {
         (self.origin + self.width * progress) as f32
     }
 
+    pub(super) fn duration_ms(self) -> f64 {
+        self.duration_ms
+    }
+
+    /// Choose a readable 1, 2 or 5 division of the visible time scale. Start
+    /// at a multiple of the division so marks stay on the sound while panning.
+    pub(super) fn ticks(self) -> impl Iterator<Item = (f32, f64)> {
+        let target = (self.duration_ms / self.width.abs() / 10.).max(0.001);
+        let unit = 10f64.powf(target.log10().floor());
+        let step = [1., 2., 5.]
+            .into_iter()
+            .map(|n| n * unit)
+            .find(|ms| *ms >= target)
+            .unwrap_or(10. * unit);
+        let [left, right] = self.visible();
+        let first = (left * self.duration_ms / step).ceil().max(1.);
+        (0..=10).filter_map(move |i| {
+            let ms = (first + f64::from(i)) * step;
+            let position = ms / self.duration_ms;
+            let x = self.x(position);
+            (position < right && (0.06..=0.93).contains(&x)).then_some((x, ms))
+        })
+    }
+
     fn visible(self) -> [f64; 2] {
         let a = -self.origin / self.width;
         let b = (1. - self.origin) / self.width;
@@ -198,8 +221,8 @@ impl Graph {
     pub(super) fn read(
         tab: SamplerTab,
         device: &NativeDeviceState,
-        source: SourceTarget,
-        layout: Layout,
+        timeline: Option<Timeline>,
+        reverse: bool,
         read: impl Fn(SamplerParameter) -> Option<f64>,
     ) -> Option<Self> {
         use SamplerParameter::*;
@@ -230,8 +253,8 @@ impl Graph {
             SamplerTab::Mod => {
                 return Some(Self {
                     timeline: Timeline {
-                        origin: if layout.reverse { 0.54 } else { 0. },
-                        width: if layout.reverse { -0.54 } else { 0.54 },
+                        origin: if reverse { 0.54 } else { 0. },
+                        width: if reverse { -0.54 } else { 0.54 },
                         duration_ms: 1.,
                     },
                     contour: Contour::Pitch {
@@ -246,8 +269,14 @@ impl Graph {
                 });
             }
         };
+        // The duration readout still needs the clock when panned past the trim.
+        let timeline = timeline?;
+        let [start, end] = timeline.visible();
+        if start >= end {
+            return None;
+        }
         Some(Self {
-            timeline: Timeline::read(source, layout, &read)?,
+            timeline,
             contour,
             attack: read(a)?,
             decay: read(d)?,
@@ -357,6 +386,25 @@ fn instantaneous_stages_have_no_horizontal_run() {
     assert_eq!(stages(0., 0., 0., Some(0.)), [0., 0., 0., 1., 1.]);
     let [a, h, d, r, _] = stages(0.01, 0.10, 0., None);
     assert!(a > 0. && h > a && h == d && r == 1.);
+}
+
+#[test]
+fn time_marks_follow_the_played_region_while_zooming_and_panning() {
+    // At 2x zoom the middle half of a 2 s sound is visible.
+    let mut timeline = Timeline {
+        origin: -0.5,
+        width: 2.,
+        duration_ms: 2000.,
+    };
+    let mark = |t: Timeline| t.ticks().find(|(_, ms)| *ms == 700.).unwrap().0;
+    assert!((mark(timeline) - 0.2).abs() < 1e-6);
+    timeline.origin -= 0.1;
+    assert!((mark(timeline) - 0.1).abs() < 1e-6);
+    timeline.origin = 1.5;
+    timeline.width = -2.;
+    assert!((mark(timeline) - 0.8).abs() < 1e-6);
+    timeline.duration_ms = 0.001;
+    assert_eq!(timeline.ticks().count(), 0);
 }
 
 #[test]
