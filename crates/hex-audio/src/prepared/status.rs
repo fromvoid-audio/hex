@@ -1,7 +1,6 @@
 //! Atomic status mirror published by the prepared callback for control readers.
 use super::*;
-use hex_engine::playback::{MetronomeSettings, MetronomeSound};
-use std::sync::atomic::AtomicU16;
+use hex_engine::playback::{MetronomePattern, MetronomeSettings, MetronomeSound};
 
 mod output_overloads;
 
@@ -31,7 +30,7 @@ pub struct Status {
 
     // --- Control-written atomics (isolated on their own 128-byte cache lines) ---
     pub(super) _pad_control: CacheLinePad,
-    metronome_settings: AtomicU16,
+    metronome_settings: AtomicU64,
     pub(super) diagnostics_flags: AtomicU32,
     pub(super) pending_stop_marker: AtomicU64,
     pub(super) audition_stop_marker: AtomicU64,
@@ -163,15 +162,23 @@ impl Default for Status {
     }
 }
 
-fn pack_metronome(settings: MetronomeSettings) -> u16 {
+// Low 16 bits hold the voice and gain. The remaining bytes hold the bar
+// and step counts and the two 16-bit masks, all visible in one block update.
+fn pack_metronome(settings: MetronomeSettings) -> u64 {
     let sound = match settings.sound {
         MetronomeSound::Wood => 0,
         MetronomeSound::Click => 1,
         MetronomeSound::KickHat => 2,
         MetronomeSound::Custom => 3,
+        MetronomeSound::LowHigh => 4,
+        MetronomeSound::Pattern(p) => {
+            5 | (u64::from(p.bars()) << 16)
+                | (u64::from(p.steps()) << 24)
+                | (u64::from(p.low) << 32)
+                | (u64::from(p.high) << 48)
+        }
     };
-    // Keep sound and gain in one atomic update. Two low bits select the voice.
-    (settings.volume_percent() << 2) | sound
+    (u64::from(settings.volume_percent()) << 4) | sound
 }
 
 impl Status {
@@ -185,11 +192,18 @@ impl Status {
 
     pub fn metronome_settings(&self) -> MetronomeSettings {
         let settings = self.metronome_settings.load(Relaxed);
-        let volume = settings >> 2;
-        let sound = match settings & 3 {
+        let volume = (settings as u16) >> 4;
+        let sound = match settings & 0xf {
             1 => MetronomeSound::Click,
             2 => MetronomeSound::KickHat,
             3 => MetronomeSound::Custom,
+            4 => MetronomeSound::LowHigh,
+            5 => MetronomeSound::Pattern(MetronomePattern::new(
+                (settings >> 16) as u8,
+                (settings >> 24) as u8,
+                (settings >> 32) as u16,
+                (settings >> 48) as u16,
+            )),
             _ => MetronomeSound::Wood,
         };
         MetronomeSettings::new(sound, volume)
@@ -383,7 +397,7 @@ impl Status {
     }
     pub(super) fn with_route_slots(route_slots: Box<[AtomicRouteSlot]>) -> Self {
         Self {
-            metronome_settings: AtomicU16::new(pack_metronome(MetronomeSettings::default())),
+            metronome_settings: AtomicU64::new(pack_metronome(MetronomeSettings::default())),
             sampler_edit: Default::default(),
             sampler_keyboard: Default::default(),
             keyboard_activation: Arc::default(),
@@ -830,6 +844,9 @@ mod tests {
             MetronomeSound::Click,
             MetronomeSound::KickHat,
             MetronomeSound::Custom,
+            MetronomeSound::LowHigh,
+            MetronomeSound::Pattern(MetronomePattern::new(4, 16, 0x8001, 0xffff)),
+            MetronomeSound::Pattern(MetronomePattern::new(2, 7, 0x33, 0x57)),
         ] {
             for level in [0, 100, 200, 201, 255, 256, 399, 400, 401, u16::MAX] {
                 status.set_metronome_settings(MetronomeSettings::new(sound, level));
