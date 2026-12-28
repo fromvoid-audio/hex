@@ -153,6 +153,31 @@ fn mixer_values_start_with_their_scene_in_every_block_size_and_end_with_the_next
 }
 
 #[test]
+fn returning_one_lane_keeps_scene_values_until_a_global_return() {
+    let mut fixture = fixture();
+    let [one, two] = tracks(&fixture);
+    set(&mut fixture, 0, &[(Target::Gain(two), 0.5)]);
+    let mut playback = playing(&fixture);
+    advance(&mut playback, QUEUED_AT);
+    playback
+        .apply(SessionPlaybackCommand::ReturnTrackToArrangement {
+            track: one,
+            quantization: LaunchQuantization::Quarter,
+        })
+        .unwrap();
+    advance(&mut playback, BOUNDARY);
+    assert_eq!(playback.recalled_scene(), Some((fixture.scenes[0], 1)));
+    assert_eq!(playing_clip(&playback, 1), Some(fixture.other));
+    playback
+        .apply(SessionPlaybackCommand::BackToArrangement {
+            quantization: LaunchQuantization::Quarter,
+        })
+        .unwrap();
+    advance(&mut playback, BOUNDARY);
+    assert_eq!(playback.recalled_scene(), None);
+}
+
+#[test]
 fn effect_values_follow_their_device_and_yield_to_an_edit() {
     let mut fixture = fixture();
     let [one, _] = tracks(&fixture);

@@ -101,6 +101,7 @@ pub(super) fn wakes_stream_workers(action: PlaybackAction) -> bool {
             | hex_engine::SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
             | hex_engine::SessionPlaybackCommand::LaunchGroupScene { .. }
             | hex_engine::SessionPlaybackCommand::StopTrack { .. }
+            | hex_engine::SessionPlaybackCommand::ReturnTrackToArrangement { .. }
             | hex_engine::SessionPlaybackCommand::StopAllClips { .. }
             | hex_engine::SessionPlaybackCommand::BackToArrangement { .. } => true,
             hex_engine::SessionPlaybackCommand::Pause
@@ -485,6 +486,12 @@ mod tests {
         assert!(wakes_stream_workers(PlaybackAction::Session(
             SessionPlaybackCommand::StopAllClips {
                 quantization: LaunchQuantization::Immediate,
+            },
+        )));
+        assert!(wakes_stream_workers(PlaybackAction::Session(
+            SessionPlaybackCommand::ReturnTrackToArrangement {
+                track,
+                quantization: LaunchQuantization::Quarter,
             },
         )));
         assert!(wakes_stream_workers(PlaybackAction::Session(

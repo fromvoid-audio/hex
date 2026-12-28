@@ -246,6 +246,7 @@ impl SessionPlayback {
             | SessionPlaybackCommand::LaunchSceneWithNoteChase { quantization, .. }
             | SessionPlaybackCommand::LaunchGroupScene { quantization, .. }
             | SessionPlaybackCommand::StopTrack { quantization, .. }
+            | SessionPlaybackCommand::ReturnTrackToArrangement { quantization, .. }
             | SessionPlaybackCommand::StopAllClips { quantization }
             | SessionPlaybackCommand::BackToArrangement { quantization } => {
                 self.scheduled_at(quantization)?
@@ -341,6 +342,17 @@ impl SessionPlayback {
                     self.set_route(index, RouteTarget::Silence, None, moment, None, note_chase)?;
                 }
             }
+            SessionPlaybackCommand::ReturnTrackToArrangement { track, .. } => {
+                let index = self.route_index(track)?;
+                self.set_route(
+                    index,
+                    RouteTarget::Arrangement,
+                    None,
+                    moment,
+                    None,
+                    note_chase,
+                )?;
+            }
             SessionPlaybackCommand::BackToArrangement { .. } => {
                 for index in 0..self.scratch.routes.len() {
                     self.set_route(
@@ -351,6 +363,9 @@ impl SessionPlayback {
                         None,
                         note_chase,
                     )?;
+                    if let Some(pending) = &mut self.scratch.routes[index].pending {
+                        pending.reset_scene_recall = true;
+                    }
                 }
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),

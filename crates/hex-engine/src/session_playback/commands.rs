@@ -22,6 +22,7 @@ impl SessionPlayback {
                     | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
                     | SessionPlaybackCommand::LaunchGroupScene { .. }
                     | SessionPlaybackCommand::StopTrack { .. }
+                    | SessionPlaybackCommand::ReturnTrackToArrangement { .. }
                     | SessionPlaybackCommand::StopAllClips { .. }
                     | SessionPlaybackCommand::BackToArrangement { .. }
                     | SessionPlaybackCommand::CancelPending { .. }

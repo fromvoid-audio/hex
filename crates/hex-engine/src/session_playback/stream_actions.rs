@@ -167,6 +167,7 @@ impl SessionPlayback {
                         .any(|cell| cell.scene == scene && cell.track == track)
             }
             SessionPlaybackCommand::StopTrack { track: target, .. }
+            | SessionPlaybackCommand::ReturnTrackToArrangement { track: target, .. }
             | SessionPlaybackCommand::CueMidiClip { track: target, .. } => track == target,
             SessionPlaybackCommand::StopAllClips { .. }
             | SessionPlaybackCommand::BackToArrangement { .. } => true,
@@ -210,6 +211,7 @@ impl SessionPlayback {
                 | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }
                 | SessionPlaybackCommand::LaunchGroupScene { .. }
                 | SessionPlaybackCommand::StopTrack { .. }
+                | SessionPlaybackCommand::ReturnTrackToArrangement { .. }
                 | SessionPlaybackCommand::StopAllClips { .. }
                 | SessionPlaybackCommand::BackToArrangement { .. }),
             )

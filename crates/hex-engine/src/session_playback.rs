@@ -113,6 +113,11 @@ pub enum SessionPlaybackCommand {
         track: TrackId,
         quantization: LaunchQuantization,
     },
+    /// Resume just this arrangement lane, keeping the scene mix and other routes.
+    ReturnTrackToArrangement {
+        track: TrackId,
+        quantization: LaunchQuantization,
+    },
     StopAllClips {
         quantization: LaunchQuantization,
     },
@@ -218,6 +223,8 @@ struct CurrentPendingCut {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingRoute {
+    /// Only a global return relinquishes the scene's mixer and effect values.
+    reset_scene_recall: bool,
     note_chase: crate::NoteChase,
     frame: u64,
     beat: BeatTime,

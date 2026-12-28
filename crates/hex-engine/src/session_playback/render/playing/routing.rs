@@ -435,6 +435,7 @@ impl SessionPlayback {
                 .is_none_or(|existing| existing.frame > performance_frame)
             {
                 self.scratch.routes[track_index].pending = Some(PendingRoute {
+                    reset_scene_recall: false,
                     note_chase: follow.note_chase,
                     frame: performance_frame,
                     beat: follow.trigger_beat,

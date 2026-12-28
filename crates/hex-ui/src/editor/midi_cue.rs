@@ -137,7 +137,7 @@ impl EditorView {
         )
     }
 
-    fn accepted_session_routes(&self) -> Option<SessionRouteSnapshot> {
+    pub(super) fn accepted_session_routes(&self) -> Option<SessionRouteSnapshot> {
         use std::sync::atomic::Ordering::Acquire;
         let state = self.state.as_ref()?;
         let audible = self.audio_pub.audible_playback.as_ref()?;

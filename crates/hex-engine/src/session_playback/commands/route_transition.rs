@@ -325,6 +325,7 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::ReleaseBankFull);
             }
             route.pending = Some(PendingRoute {
+                reset_scene_recall: false,
                 note_chase,
                 frame: moment.target_frame,
                 beat: moment.target_beat,
