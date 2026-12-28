@@ -2093,3 +2093,159 @@ fn sampler_browser_preview_prepares_a_new_original_without_committing_it() {
     assert_eq!(session.project().snapshot(), before);
     assert!(session.native_source(next).is_none());
 }
+
+#[test]
+fn saved_sampler_clip_reimports_with_its_source_and_recovers_earlier_library_items() {
+    use crate::service::{TrackClipboardAction, saved_project_tracks};
+    use sampler_export::tests::{Files, event};
+    let files = Files::new(true);
+    let directory = crate::test_temp::TempDir::new("clip-roundtrip");
+    let service = sample_service();
+    let initial = event(&service);
+    let project_generation = initial
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+    let run = |request| {
+        service.submit(request).unwrap();
+        let reply = event(&service);
+        assert!(reply.error.is_none(), "{:?}", reply.error);
+        reply
+    };
+    let loaded = run(Request::LoadFirstSampler {
+        request_id: 9,
+        project_generation,
+        revision: initial.state.revision,
+        target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+        path: files.source().to_owned(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let track = loaded.state.project.tracks()[0].id();
+    let placed = run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::ONE,
+        },
+    )));
+    let clip = placed.state.project.tracks()[0].midi_clips()[0].id();
+    let original = run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: hex_project::BeatTime::ZERO,
+            duration: hex_project::BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 80,
+        },
+    )));
+    run(Request::SaveLibraryItem {
+        project_generation,
+        revision: original.state.revision,
+        track,
+        clip: Some(clip),
+        directory: directory.path().to_owned(),
+        control: Default::default(),
+    });
+    let path = std::fs::read_dir(directory.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "hexclip"))
+        .unwrap();
+    let (saved, _) = hex_storage::library_item::load_with_token(&path).unwrap();
+    assert!(saved.assets().next().unwrap().original_source().is_some());
+    let source = saved_project_tracks(path)
+        .unwrap()
+        .remove(0)
+        .at_library_drop(None, hex_project::BeatTime::ONE);
+    let inserted = run(Request::TrackClipboard {
+        project_generation,
+        revision: original.state.revision,
+        action: TrackClipboardAction::Import {
+            source,
+            before: Some(track),
+        },
+    });
+    let tracks = inserted.state.project.tracks();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[1].id(), track);
+    assert_eq!(
+        tracks[0].midi_clips()[0].start(),
+        hex_project::BeatTime::ONE
+    );
+    assert!(tracks[0].instrument().is_some());
+    assert_eq!(
+        run(Request::Undo).state.project.tracks(),
+        original.state.project.tracks()
+    );
+    assert_eq!(run(Request::Redo).state.project.tracks(), tracks);
+
+    // Earlier files saved only the collected sample's byte fingerprint.
+    let mut image = saved.snapshot();
+    image.assets[0].original_source = None;
+    let legacy = directory.path().join("legacy.hexclip");
+    let project = hex_project::Project::from_snapshot(image).unwrap();
+    hex_storage::library_item::save_new(&legacy, &project, &[]).unwrap();
+    let destination = sample_service();
+    let before = event(&destination);
+    let source = saved_project_tracks(legacy).unwrap().remove(0);
+    let import = || Request::TrackClipboard {
+        project_generation: before
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .context()
+            .project_generation,
+        revision: before.state.revision,
+        action: TrackClipboardAction::Import {
+            source: source.clone(),
+            before: None,
+        },
+    };
+    let sample = directory
+        .path()
+        .join(project.assets().next().unwrap().path());
+    let original = std::fs::read(&sample).unwrap();
+    let mut changed = original.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&sample, changed).unwrap();
+    destination.submit(import()).unwrap();
+    let refused = event(&destination);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|s| s.contains("could not be verified"))
+    );
+    assert_eq!(refused.state.revision, before.state.revision);
+    assert!(refused.state.project.tracks().is_empty());
+    std::fs::write(&sample, original).unwrap();
+    destination.submit(import()).unwrap();
+    let restored = event(&destination);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert_eq!(restored.state.project.tracks()[0].midi_clips().len(), 1);
+    let restored_image = directory.path().join("recovered.hex");
+    destination
+        .submit(Request::SaveNew(restored_image.clone()))
+        .unwrap();
+    let saved = event(&destination);
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    destination.submit(Request::Open(restored_image)).unwrap();
+    let reopened = event(&destination);
+    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    assert!(
+        reopened
+            .state
+            .project
+            .assets()
+            .next()
+            .unwrap()
+            .original_source()
+            .is_some()
+    );
+}

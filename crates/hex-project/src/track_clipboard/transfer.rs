@@ -209,6 +209,38 @@ impl Project {
 }
 
 impl TrackClipboard {
+    /// Return the device bindings after library chain selection and ID remapping.
+    /// Only library items can recover device originals from collected files.
+    pub fn library_device_assets(&self) -> Result<BTreeSet<AssetId>, Invalid> {
+        if self.transfer.as_ref().and_then(|t| t.placement).is_none() {
+            return Ok(BTreeSet::new());
+        }
+        let ids: BTreeSet<_> = self.tracks.iter().flat_map(track_device_assets).collect();
+        if ids.is_empty() {
+            return Ok(ids);
+        }
+        let mut audio = self
+            .tracks
+            .iter()
+            .flat_map(|track| track.clips())
+            .flat_map(|clip| clip.referenced_assets())
+            .chain(
+                self.tracks
+                    .iter()
+                    .filter_map(|track| track.frozen().map(|f| f.asset)),
+            )
+            .chain(self.cells.iter().filter_map(|cell| match cell.content() {
+                SessionCellContent::Audio(clip) => Some(clip.asset()),
+                _ => None,
+            }));
+        if audio.any(|id| ids.contains(&id)) {
+            return Err(Invalid(
+                "device-original media cannot be used as a clip derivative",
+            ));
+        }
+        Ok(ids)
+    }
+
     pub fn imported_assets(&self) -> impl Iterator<Item = &Asset> {
         self.transfer
             .iter()

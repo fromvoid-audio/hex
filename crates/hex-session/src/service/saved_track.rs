@@ -169,6 +169,7 @@ pub(super) fn with_media<T>(
     let mut bins = session.resident_waveform_bins;
     let mut bytes = session.resident_waveform_bytes;
     let limit = || SessionError::Invalid("saved track exceeds resident media limits");
+    let device_assets = clipboard.library_device_assets()?;
     for asset in clipboard.imported_assets() {
         let id = asset.id();
         if session.media.contains_key(&id)
@@ -183,13 +184,34 @@ pub(super) fn with_media<T>(
         if cancel.load(Ordering::Acquire) {
             return Err(SessionError::Invalid("saved track import cancelled"));
         }
-        missing_media::verify_relink_fingerprint(asset, asset.path(), || {
-            cancel.load(Ordering::Acquire)
-        })
-        .map_err(SessionError::NativeAudio)?;
+        // Early library saves have a collected file fingerprint but no PCM
+        // identity. Require that exact file and bind the decode to it.
+        let legacy_identity = if asset.original_source().is_none() && device_assets.contains(&id) {
+            let expected = asset.source_fingerprint().ok_or(SessionError::Invalid(
+                "library device sample has no identity · save it again from the original project",
+            ))?;
+            let (actual, identity) = hex_media::source_file_fingerprint_with_identity(
+                asset.path(),
+                expected.byte_len(),
+                || cancel.load(Ordering::Acquire),
+            )?;
+            if actual != expected || identity.is_none() {
+                return Err(SessionError::Invalid(
+                    "library device sample could not be verified",
+                ));
+            }
+            identity
+        } else {
+            missing_media::verify_relink_fingerprint(asset, asset.path(), || {
+                cancel.load(Ordering::Acquire)
+            })
+            .map_err(SessionError::NativeAudio)?;
+            None
+        };
         // A saved group can reference whole recordings even for short clips.
         // Device originals still require decoded PCM and native admission.
-        if asset.original_source().is_none() && session.source_reservation.is_some() {
+        let device_original = asset.original_source().is_some() || legacy_identity.is_some();
+        if !device_original && session.source_reservation.is_some() {
             let required = if asset.source_sample_rate() == session.project().sample_rate() {
                 asset.playback_frames()
             } else {
@@ -234,19 +256,25 @@ pub(super) fn with_media<T>(
         {
             return Err(SessionError::Invalid("audio differs from saved track"));
         }
-        if let Some(expected) = asset.original_source() {
+        if device_original {
             let reservation = session.native_reservation.ok_or(SessionError::Invalid(
                 "device media requires native resources",
             ))?;
-            let actual = hex_engine::native_device_resources::original_pcm_facts_on_control(
-                decoded.sample_rate(),
-                decoded.audio().frames(),
-                reservation.max_scan_frames,
-                cancel,
-            )?;
-            if actual != expected {
+            if let Some(expected) = asset.original_source() {
+                let actual = hex_engine::native_device_resources::original_pcm_facts_on_control(
+                    decoded.sample_rate(),
+                    decoded.audio().frames(),
+                    reservation.max_scan_frames,
+                    cancel,
+                )?;
+                if actual != expected {
+                    return Err(SessionError::Invalid(
+                        "instrument sample differs from saved track",
+                    ));
+                }
+            } else if decoded.file_identity() != legacy_identity {
                 return Err(SessionError::Invalid(
-                    "instrument sample differs from saved track",
+                    "library device sample changed during import",
                 ));
             }
             remaining = remaining

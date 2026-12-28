@@ -33,6 +33,20 @@ pub struct TrackClipboard {
     external_sidechains: Vec<crate::SidechainRoute>,
 }
 
+fn track_device_assets(track: &Track) -> impl Iterator<Item = AssetId> + '_ {
+    track
+        .owned_devices()
+        .chain(
+            track
+                .instrument
+                .iter()
+                .flat_map(|binding| binding.devices()),
+        )
+        .flat_map(|device| device.authored_states())
+        .flat_map(|state| state.asset_references())
+        .map(|reference| AssetId(reference.asset.value()))
+}
+
 impl TrackClipboard {
     /// True when any captured track carries an instrument or MIDI clip, or any
     /// captured Session cell carries a MIDI clip.
@@ -111,19 +125,7 @@ impl Project {
                     .iter()
                     .flat_map(|clip| clip.referenced_assets()),
             );
-            for device in track.owned_devices().chain(
-                track
-                    .instrument
-                    .iter()
-                    .flat_map(|binding| binding.devices()),
-            ) {
-                asset_ids.extend(
-                    device
-                        .authored_states()
-                        .flat_map(|s| s.asset_references())
-                        .map(|r| AssetId(r.asset.value())),
-                );
-            }
+            asset_ids.extend(track_device_assets(track));
         }
         for cell in &cells {
             if let SessionCellContent::Audio(clip) = cell.content() {
