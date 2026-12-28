@@ -186,23 +186,11 @@ pub(super) fn commit_planned(
         let (destination, start) = if matches!(target, BounceTarget::PasteClipboard { .. }) {
             let track = item.track;
             let start = item.start;
-            project.apply(Command::from(
-                crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
-                    crate::ClipCommand::DeleteTimeRange {
-                        range: TimeRange::new(vec![track], start, start + span)?,
-                    },
-                ))),
-            ))?;
+            crate::time_range::clear_before_bounce(project, track, start, start + span)?;
             (track, start)
         } else if let Some(placements) = &placements {
             let (track, start) = placements[index];
-            project.apply(Command::from(
-                crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
-                    crate::ClipCommand::DeleteTimeRange {
-                        range: TimeRange::new(vec![track], start, start + span)?,
-                    },
-                ))),
-            ))?;
+            crate::time_range::clear_before_bounce(project, track, start, start + span)?;
             (track, start)
         } else if in_place && original.is_group() {
             (collapse_group_in_place(project, item.track)?, file.start)
@@ -221,13 +209,9 @@ pub(super) fn commit_planned(
                     }
                 }
                 BounceTarget::Range(_) => {
-                    project.apply(Command::from(
-                        crate::AutomationCommand::WithLockedAutomation(Box::new(Command::from(
-                            crate::ClipCommand::DeleteTimeRange {
-                                range: TimeRange::new(vec![item.track], item.start, item.end)?,
-                            },
-                        ))),
-                    ))?;
+                    crate::time_range::clear_before_bounce(
+                        project, item.track, item.start, item.end,
+                    )?;
                 }
                 BounceTarget::AudioGroup { .. }
                 | BounceTarget::ConsoleScene { .. }

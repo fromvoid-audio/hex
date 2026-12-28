@@ -562,9 +562,102 @@ pub(crate) fn clear_with_policy(
     range: &TimeRange,
     policy: AutomationPolicy,
 ) -> Result<Created, Invalid> {
-    range.validate_canonical_subset(project)?;
+    let rows = range.validate_canonical_subset(project)?;
+    let mutes = affected_group_mutes(project, range, &rows)?;
     clear_rows(project, &range.tracks, range.start, range.end, policy)?;
+    // Cuts preserve the track hierarchy. Check the complete subtree, including
+    // folded or filtered siblings, before unmuting any part of the selection.
+    for MuteCut { group, mute, cut } in mutes {
+        if group_has_content(project, group, cut)? {
+            continue;
+        }
+        let remove = if cut != mute && group_has_content(project, group, mute)? {
+            cut
+        } else {
+            mute
+        };
+        project.remove_group_output_mute(group.id(), remove)?;
+    }
     Ok(Created::None)
+}
+
+struct MuteCut {
+    group: crate::TrackHierarchyRow,
+    mute: crate::GroupOutputMuteRange,
+    cut: crate::GroupOutputMuteRange,
+}
+
+fn affected_group_mutes(
+    project: &Project,
+    range: &TimeRange,
+    rows: &[usize],
+) -> Result<Vec<MuteCut>, Invalid> {
+    let mut affected = Vec::new();
+    if !project
+        .tracks()
+        .iter()
+        .any(|t| !t.group_output_mutes().is_empty())
+    {
+        return Ok(affected);
+    }
+    for &group in project.track_hierarchy()?.rows() {
+        let subtree = group.subtree_range();
+        let mutes = project.tracks()[subtree.start].group_output_mutes();
+        if mutes.is_empty()
+            || rows
+                .get(rows.partition_point(|&row| row < subtree.start))
+                .is_none_or(|&row| row >= subtree.end)
+        {
+            continue;
+        }
+        for &mute in mutes {
+            let start = mute.start().max(range.start);
+            let end = mute.end().min(range.end);
+            if start >= end {
+                continue;
+            }
+            let cut = crate::GroupOutputMuteRange::new(start, end)?;
+            // An explicitly authored mute over an already empty span is unrelated.
+            if group_has_content(project, group, cut)? {
+                reserve(&mut affected, 1)?;
+                affected.push(MuteCut { group, mute, cut });
+            }
+        }
+    }
+    Ok(affected)
+}
+
+fn group_has_content(
+    project: &Project,
+    group: crate::TrackHierarchyRow,
+    span: crate::GroupOutputMuteRange,
+) -> Result<bool, Invalid> {
+    for track in &project.tracks()[group.subtree_range()] {
+        if track.clips().iter().any(|clip| {
+            clip.start() < span.end() && span.start() < clip.start().saturating_add(clip.duration())
+        }) || (!track.midi_clips().is_empty()
+            && track
+                .midi_clips_in_audio_overwrite(project.tempo_map(), span.start(), span.end())?
+                .next()
+                .is_some())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A bounce replaces the cleared material within the same command. Preserve
+/// parent mutes and automation across that temporary gap.
+pub(crate) fn clear_before_bounce(
+    project: &mut Project,
+    track: TrackId,
+    start: u64,
+    end: u64,
+) -> Result<(), Invalid> {
+    let range = TimeRange::new(vec![track], start, end)?;
+    range.validate_canonical_subset(project)?;
+    clear_rows(project, &range.tracks, start, end, AutomationPolicy::Locked)
 }
 
 fn clear_rows(
@@ -1007,6 +1100,158 @@ pub(crate) fn insert_empty_with_policy(
 mod tests {
     use super::*;
     use crate::{Command, Editor};
+
+    #[test]
+    fn deleting_last_group_content_clears_only_its_mute_in_one_edit() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut tracks = Vec::new();
+        for name in ["a", "b"] {
+            let Created::Track(track) = editor
+                .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            editor
+                .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                }))
+                .unwrap();
+            tracks.push(track);
+        }
+        let Created::Track(group) = editor
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&tracks).unwrap(),
+                name: "group".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group")
+        };
+        let end = editor
+            .project()
+            .tempo_map()
+            .beat_to_frame(BeatTime::from_quarters(4).unwrap())
+            .unwrap();
+        for start in [0, 2 * end] {
+            editor
+                .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+                    range: TimeRange::new(vec![group], start, start + end).unwrap(),
+                    active: false,
+                }))
+                .unwrap();
+        }
+        let delete = |rows| {
+            Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: TimeRange::new(rows, 0, end).unwrap(),
+            })
+        };
+        editor.execute(delete(vec![tracks[0]])).unwrap();
+        let muted = editor.project().snapshot();
+        assert_eq!(
+            editor
+                .project()
+                .track(group)
+                .unwrap()
+                .group_output_mutes()
+                .len(),
+            2
+        );
+        editor.execute(delete(vec![tracks[1]])).unwrap();
+        assert!(
+            editor
+                .project()
+                .track(tracks[1])
+                .unwrap()
+                .midi_clips()
+                .is_empty()
+        );
+        let other = crate::GroupOutputMuteRange::new(2 * end, 3 * end).unwrap();
+        assert_eq!(
+            editor.project().track(group).unwrap().group_output_mutes(),
+            &[other]
+        );
+        let cleared = editor.project().snapshot();
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), muted);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), cleared);
+        editor
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                track: tracks[0],
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().track(group).unwrap().group_output_mutes(),
+            &[other]
+        );
+    }
+
+    #[test]
+    fn deleting_group_audio_with_locked_automation_trims_empty_mutes_at_each_depth() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Imported { track, .. } = editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: "child".into(),
+                path: "audio.wav".into(),
+                sample_rate: 48_000,
+                frames: 96_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let mut rows = vec![track];
+        for name in ["inner", "outer"] {
+            let Created::Track(group) = editor
+                .execute(Command::from(crate::TrackCommand::GroupTracks {
+                    tracks: crate::TrackSelectionIds::new(&[rows[0]]).unwrap(),
+                    name: name.into(),
+                }))
+                .unwrap()
+            else {
+                panic!("group")
+            };
+            rows.insert(0, group);
+            editor
+                .execute(Command::from(crate::ClipCommand::SetTimeRangeActive {
+                    range: TimeRange::new(vec![group], 0, 96_000).unwrap(),
+                    active: false,
+                }))
+                .unwrap();
+        }
+        let delete = |start, end| {
+            Command::from(crate::ClipCommand::DeleteTimeRange {
+                range: TimeRange::new(rows.clone(), start, end).unwrap(),
+            })
+            .with_locked_automation(true)
+        };
+        editor.execute(delete(0, 48_000)).unwrap();
+        for &group in &rows[..2] {
+            assert_eq!(
+                editor.project().track(group).unwrap().group_output_mutes(),
+                &[crate::GroupOutputMuteRange::new(48_000, 96_000).unwrap()]
+            );
+        }
+        editor.execute(delete(48_000, 96_000)).unwrap();
+        assert!(editor.project().track(track).unwrap().clips().is_empty());
+        for &group in &rows[..2] {
+            assert!(
+                editor
+                    .project()
+                    .track(group)
+                    .unwrap()
+                    .group_output_mutes()
+                    .is_empty()
+            );
+        }
+    }
 
     #[test]
     fn time_range_validates_tracks_bounds_and_captures_empty_span() {
