@@ -131,48 +131,20 @@ pub(super) fn picker_row(active_theme: theme::ActiveTheme, active: bool, missing
         .text_color(rgb(picker_ink(active_theme, active, missing)))
 }
 
-// Keep the full capture gutter independent of its visible separator. The leading
-// line sits alongside the panel without consuming layout width.
+// The gutter owns the resize cursor and pointer capture. Its one-pixel
+// separator keeps the same color throughout the gesture.
 pub(in crate::editor::browser) fn resize_divider_line(
-    active_theme: theme::ActiveTheme,
-    group: &'static str,
     selector: &'static str,
-    active: bool,
+    left: f32,
+    color: u32,
 ) -> Div {
     div()
         .absolute()
-        .left(px(0.0))
+        .left(px(left))
         .top(px(0.0))
         .w(px(1.0))
         .h_full()
-        .bg(rgb(active_theme.color(if active {
-            theme::PaletteRole::Secondary
-        } else {
-            theme::PaletteRole::Border
-        })))
-        .group_hover(group, move |style| {
-            style.bg(rgb(active_theme.color(theme::PaletteRole::Secondary)))
-        })
-        .debug_selector(move || selector.to_owned())
-}
-
-// The outer divider changes only the cursor on hover. Show its line during a drag.
-pub(in crate::editor::browser) fn crevice_resize_divider_line(
-    active_theme: theme::ActiveTheme,
-    selector: &'static str,
-    active: bool,
-) -> Div {
-    div()
-        .absolute()
-        .left(px(1.0))
-        .top(px(0.0))
-        .w(px(1.0))
-        .h_full()
-        .bg(rgb(if active {
-            active_theme.color(theme::PaletteRole::Secondary)
-        } else {
-            theme::workspace_gutter_fill(active_theme)
-        }))
+        .bg(rgb(color))
         .debug_selector(move || selector.to_owned())
 }
 

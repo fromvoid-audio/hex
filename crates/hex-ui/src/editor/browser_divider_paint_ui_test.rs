@@ -125,9 +125,9 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
 ) {
     let (handle, editor, _directory) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    let secondary: gpui::Background = gpui::rgb(crate::theme::color_in(
+    let border: gpui::Background = gpui::rgb(crate::theme::color_in(
         &*visual,
-        crate::theme::PaletteRole::Secondary,
+        crate::theme::PaletteRole::Border,
     ))
     .into();
     for open in [false, true] {
@@ -164,12 +164,12 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
                         visual.rendered_cursor_style(),
                         Some(gpui::CursorStyle::ResizeLeftRight | gpui::CursorStyle::ResizeColumn)
                     ));
-                    let hover = if handle == "browser-resize-handle" {
+                    let neutral = if handle == "browser-resize-handle" {
                         gpui::rgb(crate::theme::workspace_gutter_fill(&*visual)).into()
                     } else {
-                        secondary
+                        border
                     };
-                    assert_eq!(visual.rendered_background(line), Some(hover), "{handle}");
+                    assert_eq!(visual.rendered_background(line), Some(neutral), "{handle}");
                     assert_thin(visual, handle, line);
                     let before_sidebar = visual.debug_bounds("browser-sidebar").unwrap();
                     visual.simulate_mouse_down(point, MouseButton::Left, Modifiers::default());
@@ -194,7 +194,7 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
                             "transparent padding must actually resize the outer browser"
                         );
                     }
-                    assert_eq!(visual.rendered_background(line), Some(secondary));
+                    assert_eq!(visual.rendered_background(line), Some(neutral));
                     assert_thin(visual, handle, line);
                     let outside = gpui::point(
                         target.x,
@@ -203,8 +203,8 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
                     visual.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
                     assert_eq!(
                         visual.rendered_background(line),
-                        Some(secondary),
-                        "PR324 active color must survive pointer departure"
+                        Some(neutral),
+                        "the divider must stay neutral outside the handle"
                     );
                     assert_thin(visual, handle, line);
                     visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
