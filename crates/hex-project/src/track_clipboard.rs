@@ -522,7 +522,25 @@ pub(crate) fn paste(
             }
         }
     }
+    let mut transferred_banks = Vec::new();
     for track in &mut copies {
+        if clipboard.transfer.is_some() {
+            for device in track.owned_devices().chain(
+                track
+                    .instrument
+                    .iter()
+                    .flat_map(|binding| binding.devices()),
+            ) {
+                if !device.modulation().is_empty() {
+                    let bank = project.import_track_modulation(
+                        device.modulation(),
+                        &device_copies,
+                        &remap,
+                    )?;
+                    transferred_banks.push((device.id(), bank));
+                }
+            }
+        }
         track.remap_group_device_automation(&device_copies, |device| {
             clipboard.transfer.is_none() && project.device(device).is_some()
         });
@@ -540,6 +558,13 @@ pub(crate) fn paste(
         .map_err(|_| Invalid("could not reserve pasted tracks"))?;
     for (offset, track) in copies.into_iter().enumerate() {
         project.tracks.insert(index + offset, track);
+    }
+    // Update canonical sources and their newly installed bindings together.
+    for (device, bank) in transferred_banks {
+        project.edit_device(device, |entry| {
+            entry.modulation = bank;
+            Ok(())
+        })?;
     }
     if !clipboard.cells.is_empty() {
         project

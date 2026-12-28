@@ -3426,6 +3426,8 @@ fn in_place_and_new_track_bounce_render_with_unrelated_routing_and_custom_output
     );
 }
 
+mod modulation;
+
 #[test]
 fn isolated_bounce_prunes_device_output_routes_to_dropped_tracks_and_returns() {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();

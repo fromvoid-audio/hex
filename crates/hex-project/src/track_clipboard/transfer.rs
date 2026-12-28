@@ -16,6 +16,58 @@ pub(super) struct Transfer {
 }
 
 impl Project {
+    /// An archived track uses a new project ID space. Remap its banks only
+    /// after every device is known, including targets later in the chain.
+    pub(super) fn import_track_modulation(
+        &mut self,
+        bank: &crate::DeviceModulation,
+        devices: &BTreeMap<DeviceId, DeviceId>,
+        tracks: &BTreeMap<TrackId, TrackId>,
+    ) -> Result<crate::DeviceModulation, Invalid> {
+        use crate::{
+            MixerModulationTarget as Mixer, ModulationDestination as Destination,
+            ModulationRouteId, ModulationSourceId,
+        };
+        let mut sources = bank.sources().to_vec();
+        let mut ids = BTreeMap::new();
+        for source in &mut sources {
+            let id = ModulationSourceId::new(self.allocate_id()?)
+                .map_err(|_| Invalid("copied modulation source identity is invalid"))?;
+            ids.insert(source.id, id);
+            source.id = id;
+        }
+        let source_id = |id| {
+            ids.get(&id)
+                .copied()
+                .ok_or(Invalid("copied modulation source is missing"))
+        };
+        let mut routes = Vec::with_capacity(bank.routes().len());
+        for mut route in bank.routes().iter().copied() {
+            match &mut route.destination {
+                Destination::Device { .. } => {}
+                Destination::Modulator { source, .. } => *source = source_id(*source)?,
+                Destination::PeerDevice { device, .. } => {
+                    let Some(&mapped) = devices.get(device) else {
+                        continue;
+                    };
+                    *device = mapped;
+                }
+                Destination::Mixer(Mixer::TrackGain(track) | Mixer::TrackPan(track)) => {
+                    let Some(&mapped) = tracks.get(track) else {
+                        continue;
+                    };
+                    *track = mapped;
+                }
+                // Neither returns nor the original Main belong to the imported track.
+                Destination::Mixer(_) => continue,
+            }
+            route.source = source_id(route.source)?;
+            route.id = ModulationRouteId::new(self.allocate_id()?)?;
+            routes.push(route);
+        }
+        crate::DeviceModulation::new(sources, routes)
+    }
+
     /// Capture one saved track (including a group's subtree) for this project.
     /// The caller must prepare every returned asset before publishing the edit.
     pub fn prepare_track_transfer(

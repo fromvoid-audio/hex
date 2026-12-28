@@ -338,6 +338,7 @@ pub(super) fn isolate_merge_sources(
     snapshot.retain_clip_aliases_after_projection();
     snapshot.retain_automatic_track_names_after_projection();
     snapshot.retain_device_chain_out_sections_after_projection();
+    snapshot.retain_modulation_after_projection();
     let isolated_project = Project::from_snapshot(snapshot).map_err(|e| e.to_string())?;
     let offline: Vec<_> = project
         .offline_assets()
