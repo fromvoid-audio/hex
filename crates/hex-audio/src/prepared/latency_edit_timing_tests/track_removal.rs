@@ -567,6 +567,146 @@ fn removing_compensated_audio_track_drains_its_faded_pcm_before_installing() {
     assert_eq!(resumed.last(), original_pcm.last());
 }
 
+#[test]
+fn removing_the_slowest_track_keeps_buffered_audio_in_order_until_stop() {
+    use hex_devices::limiter::{DEFINITION, parameter::LOOKAHEAD};
+
+    const CUT: usize = 512;
+    const FADE: usize = RATE.div_ceil(200) as usize;
+    const FRAMES: usize = 2048;
+    for sounding in [false, true] {
+        let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
+        let mut media = BTreeMap::new();
+        let mut import = |name: &str, pcm: Vec<Frame>| {
+            let Created::Imported { track, asset, .. } = editor
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                    name: name.into(),
+                    path: format!("{name}.wav").into(),
+                    sample_rate: RATE,
+                    frames: FRAMES as u64,
+                }))
+                .unwrap()
+            else {
+                panic!("audio track");
+            };
+            media.insert(asset, hex_engine::Audio::new(RATE, pcm).unwrap());
+            track
+        };
+        // Distinct samples on the left expose even a one-frame slip. The
+        // right channel isolates the departing track's post-device fade.
+        import(
+            "ramp",
+            (0..FRAMES)
+                .map(|i| [0.125 + i as f32 / 65536.0, 0.0])
+                .collect(),
+        );
+        let removed = if sounding {
+            let track = import("limited", vec![[0.0, 0.125]; FRAMES]);
+            import("bed", vec![[0.0625, 0.0]; FRAMES]);
+            track
+        } else {
+            let Created::Track(track) = editor
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: "empty".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("empty track");
+            };
+            track
+        };
+        let limiter = DEFINITION
+            .patch_parameter(
+                &DEFINITION.default_state().unwrap(),
+                LOOKAHEAD,
+                ParameterValue::Choice(0),
+            )
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: removed,
+                before: None,
+                state: limiter,
+            }))
+            .unwrap();
+        let table = Arc::new(hex_devices::SineTable::new());
+        let prepare = |project: &Project| {
+            Arc::new(
+                hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)
+                    .unwrap(),
+            )
+        };
+        let old = prepare(editor.project());
+        assert_eq!(old.arrangement().main_latency_frames() as usize, DELAY);
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTracks(
+                vec![removed],
+            )))
+            .unwrap();
+        let next = prepare(editor.project());
+        assert_eq!(next.arrangement().main_latency_frames(), 0);
+
+        let mut reference = Playback::try_from_prepared_with_session(Arc::clone(&old)).unwrap();
+        reference.apply(PlaybackCommand::Play);
+        let mut expected = [[0.0; 2]; CUT + FADE + BLOCK * 2];
+        reference.render(&mut expected).unwrap();
+        assert!(expected[CUT][0] > 0.0);
+        assert_eq!(expected[CUT][1] > 0.0, sounding);
+        for partition in [1, 128, BLOCK] {
+            let (control, mut callback, source, receipt) =
+                begin_insert_with_pending_track(Arc::clone(&old), Arc::clone(&next), None, CUT);
+            let mut actual = [[0.0; 2]; FADE + BLOCK * 2];
+            for block in actual.chunks_mut(partition) {
+                measured_render(&mut callback, block);
+            }
+            assert_eq!(receipt.state(), PublicationReceiptState::Installed);
+            assert_eq!(
+                control.status.recording_source().unwrap().output_identity,
+                source.output_identity
+            );
+            assert_eq!(
+                control.status.position.load(Acquire),
+                (CUT + actual.len()) as u64
+            );
+            for (i, frame) in actual.iter().enumerate() {
+                let [left, right] = expected[CUT + i];
+                let gain = FADE.saturating_sub(i + 1) as f32 / FADE as f32;
+                assert_eq!(frame[0], left, "frame {i}, block {partition}");
+                assert!(
+                    (frame[1] - right * gain).abs() < 1e-6,
+                    "frame {i}, block {partition}: {frame:?}"
+                );
+            }
+            let latency = |callback: &Callback| {
+                callback
+                    .custody
+                    .active()
+                    .and_then(ActivePublication::current)
+                    .and_then(|active| active.playback.main_output_latency_frames())
+            };
+            assert_eq!(latency(&callback), Some(DELAY as u32));
+            control.stop();
+            measured_render(&mut callback, &mut actual[..1]);
+            assert_eq!(latency(&callback), Some(0));
+        }
+
+        // Cancelling during the fade must leave the donor's rings intact.
+        let (control, mut callback, source, receipt) =
+            begin_insert_with_pending_track(old, next, None, CUT);
+        let mut block = [[0.0; 2]; FADE / 2 + BLOCK];
+        measured_render(&mut callback, &mut block[..FADE / 2]);
+        assert_eq!(receipt.state(), PublicationReceiptState::Pending);
+        assert_eq!(receipt.cancel(), FreshRuntimeCancellationResult::Cancelled);
+        measured_render(&mut callback, &mut block[FADE / 2..]);
+        assert_eq!(receipt.state(), PublicationReceiptState::Cancelled);
+        assert_eq!(control.status.recording_source(), Some(source));
+        for (frame, reference) in block.iter().zip(&expected[CUT..]) {
+            assert_eq!(frame[0], reference[0]);
+        }
+        assert_eq!(block.last(), expected.get(CUT + block.len() - 1));
+    }
+}
+
 fn measured_render(callback: &mut Callback, output: &mut [Frame]) {
     let stats = allocation_counter::measure(|| {
         callback.begin_block();

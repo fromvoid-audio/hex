@@ -119,30 +119,33 @@ impl SessionPlayback {
     }
 
     /// A direct track's post-fader output feeds Main and ordinary sends.
-    /// The fader follows the whole chain, so native zero-latency effects
-    /// can run through the fade and retire with the outgoing track.
+    /// The fader follows the whole chain. If its removal shortens the pass,
+    /// each surviving Main feed also needs its queued alignment samples.
     pub(super) fn direct_track_removal_from(&self, previous: &Self) -> Option<usize> {
         let index = self.removed_track_index(previous)?;
         let old = previous.revision.arrangement().tracks();
         let track = old.get(index)?;
+        let shorter = self.revision.arrangement().main_latency_frames()
+            < previous.revision.arrangement().main_latency_frames();
         if track.has_gain_automation()
             || !track.device_chain.iter().all(|effect| {
                 effect.foreign_processor().is_none()
-                    && effect.algorithmic_latency_frames() == Some(0)
+                    && effect
+                        .algorithmic_latency_frames()
+                        .is_some_and(|frames| frames == 0 || shorter)
             })
         {
             return None;
         }
         if track.foreign_instrument.is_some() {
             let id = previous.direct_hosted_removal(index)?;
-            return self
-                .direct_track_removal_keeps_timing(previous, id)
+            return (!shorter && self.direct_track_removal_keeps_timing(previous, id))
                 .then_some(index);
         }
         let id = track.canonical_track_id()?;
         let route = previous.route_state.routes.get(index)?;
         let direct_audio = match route.owner {
-            RouteOwner::Arrangement => !track.clips.is_empty(),
+            RouteOwner::Arrangement => !track.clips.is_empty() || shorter,
             RouteOwner::SessionAudio { clip, .. } => previous
                 .revision
                 .session()
@@ -152,15 +155,22 @@ impl SessionPlayback {
         };
         let can_retire_chain = track.device_chain.is_empty()
             || (route.pending.is_none() && route.audio_release.is_none());
-        (route.id == id
-            && direct_audio
-            && can_retire_chain
-            && track.instrument_id.is_none()
-            && track.source_id.is_none()
-            && track.midi_source_index.is_none()
-            && previous.revision.gain_recording_track() != Some(id)
-            && self.direct_track_removal_keeps_timing(previous, id))
-        .then_some(index)
+        if route.id != id
+            || !direct_audio
+            || !can_retire_chain
+            || track.instrument_id.is_some()
+            || track.source_id.is_some()
+            || track.midi_source_index.is_some()
+            || previous.revision.gain_recording_track() == Some(id)
+        {
+            return None;
+        }
+        let keeps_timing = if shorter {
+            self.can_keep_track_pass_from(previous, index)
+        } else {
+            self.direct_track_removal_keeps_timing(previous, id)
+        };
+        keeps_timing.then_some(index)
     }
 
     fn direct_track_removal_keeps_timing(&self, previous: &Self, id: hex_project::TrackId) -> bool {

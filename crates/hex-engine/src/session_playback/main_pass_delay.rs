@@ -1,7 +1,7 @@
 //! General pass-level latency compensation floor retained at Main until Stop
 //! and next Play per `docs/design/live-repatching-brief.md` rule 10.
 //!
-//! When a live device removal, power-off, or return removal reduces the
+//! When a live device, track or return removal or power-off reduces the
 //! compiled graph's Main output latency (`after < before`), a passive
 //! `MainPassDelay` retains only the needed compensation delay delta
 //! (`old.main_output_latency_frames() - after_main_latency`, up to
@@ -151,6 +151,65 @@ impl SessionPlayback {
         Some((removed.id, needed_floor))
     }
 
+    /// Only direct, unshifted feeds can move their entire alignment history
+    /// after Main. A shared bus or a Main processor would need its own history.
+    pub(super) fn can_keep_track_pass_from(&self, old: &Self, removed: usize) -> bool {
+        let before = old.revision.arrangement();
+        let after = self.revision.arrangement();
+        let latency = before.main_latency_frames();
+        let Some(signal) = old.committed_main_pass_signal() else {
+            return false;
+        };
+        if after.tracks().is_empty()
+            || after.main_latency_frames() != 0
+            || latency > MAX_MAIN_PASS_DELAY_FRAMES
+            || old.device_transitions.main_pass_delay.is_some()
+            || !old.main_chain.is_empty()
+            || !self.main_chain.is_empty()
+            || before.master_mix() != after.master_mix()
+            || !signal.graph.independent_main_routes()
+            || after
+                .signal_graph
+                .as_ref()
+                .is_some_and(|graph| !graph.independent_main_routes())
+            || !signal.delays.history_ready()
+            || !old.route_state.releases.is_empty()
+            || old.tails.output_active.iter().any(|active| *active)
+            || old
+                .return_effect_tails
+                .slots()
+                .iter()
+                .flatten()
+                .any(|tail| tail.output_active)
+            || old.revision.gain_recording_track().is_some()
+            || self.revision.gain_recording_track().is_some()
+        {
+            return false;
+        }
+        // removed_track_index already proved the exact surviving ID order.
+        after.tracks().iter().enumerate().all(|(index, next)| {
+            let donor = index + usize::from(index >= removed);
+            let Some(previous) = before.tracks().get(donor) else {
+                return false;
+            };
+            previous.mix == next.mix
+                && previous.clips.len() == next.clips.len()
+                && previous
+                    .clips
+                    .iter()
+                    .zip(&next.clips)
+                    .all(|(a, b)| super::track_route::same_clip(a, b, a.audio.is_none()))
+                && self
+                    .device_chains
+                    .get(index)
+                    .zip(old.device_chains.get(donor))
+                    .is_some_and(|(new, old)| {
+                        new.len() == old.len() && new.configuration_matches_range(old, 0..old.len())
+                    })
+                && signal.has_committed_main_alignment(donor, latency)
+        })
+    }
+
     /// Build the passive `MainPassDelay` for a Return removal directly into
     /// `out`. When all tracks have committed direct-Main alignment rings at the
     /// exact reduced latency, sums them bit-for-bit for click-free dry
@@ -167,8 +226,8 @@ impl SessionPlayback {
         };
         let tracks = self.revision.arrangement().tracks().len();
         if self.device_transitions.main_pass_delay.is_none()
-            && let Some(signal) = self.committed_return_pass_signal()
-            && signal.write_committed_resident_main_sum(tracks, latency, out)
+            && let Some(signal) = self.committed_main_pass_signal()
+            && signal.write_committed_resident_main_sum(tracks, None, latency, out)
         {
             return true;
         }
@@ -317,7 +376,7 @@ impl SessionPlayback {
             && !bus.muted
             && bus.gain > 0.0
             && bus.matrix.is_none()
-            && let Some(signal) = self.committed_return_pass_signal()
+            && let Some(signal) = self.committed_main_pass_signal()
             && signal
                 .delays
                 .latest_stamp()
@@ -334,7 +393,7 @@ impl SessionPlayback {
         self.write_committed_return_main_pass(latency, out)
     }
 
-    fn committed_return_pass_signal(&self) -> Option<&crate::signal_graph::SignalRuntime> {
+    fn committed_main_pass_signal(&self) -> Option<&crate::signal_graph::SignalRuntime> {
         let signal = self.compensation.as_ref()?;
         let stamp = signal.delays.latest_stamp()?;
         if !stamp.transport_is_running

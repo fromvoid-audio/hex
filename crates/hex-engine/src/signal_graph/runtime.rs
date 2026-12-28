@@ -210,16 +210,18 @@ impl SignalRuntime {
         out
     }
 
-    /// Sum the committed Fader→Main alignment rings of `0..track_count` direct
-    /// resident tracks at any bounded `latency` (`1..=MAX_MAIN_PASS_DELAY_FRAMES`)
+    /// Sum the surviving direct Fader→Main alignment rings in track order
+    /// at any bounded `latency` (`1..=MAX_MAIN_PASS_DELAY_FRAMES`)
     /// directly into `out` without heap allocation or 32 KiB stack returns.
     pub(crate) fn write_committed_resident_main_sum(
         &self,
         track_count: usize,
+        removed: Option<usize>,
         latency: u32,
         out: &mut Option<hex_lattice::MainPassDelay>,
     ) -> bool {
-        if track_count == 0 {
+        if track_count == 0 || removed.is_some_and(|index| index >= track_count || track_count == 1)
+        {
             *out = None;
             return false;
         }
@@ -237,6 +239,9 @@ impl SignalRuntime {
             return false;
         };
         for track in 0..track_count {
+            if removed == Some(track) {
+                continue;
+            }
             let Some(edge) = self.resident_main_pass_edge(track) else {
                 *out = None;
                 return false;
@@ -270,7 +275,7 @@ impl SignalRuntime {
         let Some((frames, next)) = self.delays.committed_main_pass_pcm_at(edge, latency) else {
             return false;
         };
-        if !self.write_committed_resident_main_sum(tracks, latency, out) {
+        if !self.write_committed_resident_main_sum(tracks, None, latency, out) {
             return false;
         }
         let Some(pass) = out.as_mut() else {
@@ -291,6 +296,12 @@ impl SignalRuntime {
             ]
         });
         true
+    }
+
+    pub(crate) fn has_committed_main_alignment(&self, track: usize, latency: u32) -> bool {
+        self.resident_main_pass_edge(track)
+            .and_then(|edge| self.delays.committed_main_pass_pcm_at(edge, latency))
+            .is_some()
     }
 
     pub(super) fn resident_main_pass_edge(&self, track: usize) -> Option<usize> {

@@ -16,6 +16,7 @@ pub(super) struct PreflightPlan {
     pub(super) continuous_insert: bool,
     pub(super) main_pass_cut: Option<hex_lattice::NativeRemovalTransition>,
     pub(super) return_pass_latency: Option<u32>,
+    pub(super) track_pass_index: Option<usize>,
     pub(super) keeps_pass_clock: bool,
     pub(super) tail_policy: DeviceEditTailPolicy,
     pub(super) fresh: Option<TrackId>,
@@ -117,7 +118,16 @@ impl SessionPlayback {
             .device_transitions
             .native_removal
             .and_then(|pending| pending.return_pass_latency());
-        let keeps_pass_clock = main_pass_cut.is_some() || return_pass_latency.is_some();
+        let track_pass_index = self
+            .device_transitions
+            .native_removal
+            .and_then(|pending| pending.staged_track_index())
+            .filter(|_| {
+                self.revision.arrangement().main_latency_frames()
+                    < previous.revision.arrangement().main_latency_frames()
+            });
+        let keeps_pass_clock =
+            main_pass_cut.is_some() || return_pass_latency.is_some() || track_pass_index.is_some();
         let tail_policy = if let Some(removal) = self
             .device_transitions
             .native_removal
@@ -452,6 +462,7 @@ impl SessionPlayback {
             continuous_insert,
             main_pass_cut,
             return_pass_latency,
+            track_pass_index,
             keeps_pass_clock,
             tail_policy,
             fresh,

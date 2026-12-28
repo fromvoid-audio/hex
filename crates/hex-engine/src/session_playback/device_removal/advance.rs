@@ -295,6 +295,10 @@ impl SessionPlayback {
                             pass_latency: Some(latency),
                         })
                 })
+                .or_else(|| {
+                    self.direct_track_removal_from(previous)
+                        .map(RemovalTransition::Track)
+                })
         };
         let Some(transition) = transition else {
             return Ok(false);
