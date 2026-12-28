@@ -716,9 +716,36 @@ fn report_distinguishes_the_missed_block_from_current_transport() {
         performance_frame: 8000,
         playing: true,
     };
-    let report = miss_report::report_text(&status, 42, 1, 0, &[miss]);
+    let report = miss_report::report_text(&status, 42, 1, 0, &[miss], |_| None);
     assert!(report.contains("frame 9000 · playing false"));
     assert!(report.contains("#42 · 3.000001 ms / 2.666666 ms budget · +333335 ns"));
     assert!(report.contains("128 frames at 48000 hz · rev 7 · playing"));
     assert!(report.contains("end frame 1200 · performance frame 8000"));
+    assert!(!report.contains("worker wait"));
+    assert!(!report.contains("process page-ins"));
+
+    let timing = hex_audio::audio_diagnostics::CallbackPhases {
+        playing_at_entry: false,
+        playing_at_exit: true,
+        cpu_ns: Some(1_809_250),
+        begin_block_ns: Some(16_542),
+        render_ns: Some(2_810_840),
+        post_render_ns: None,
+        workers: Some(hex_audio::audio_diagnostics::WorkerTiming {
+            parallel_waves: 1,
+            inline_waves: 0,
+            join_ns: Some(114_834),
+            worker_paused_ns: Some(886_374),
+        }),
+    };
+    let report = miss_report::report_text(&status, 42, 1, 0, &[miss], |_| Some((timing, Some(23))));
+    assert!(report.contains("playback started"));
+    assert!(report.contains("cpu 1.809 ms · setup 0.017 ms · render 2.811 ms · post —"));
+    assert!(report.contains("worker wait 0.115 ms · longest worker pause 0.886 ms"));
+    assert!(report.contains("process page-ins near callback 23"));
+    let repeated = hex_audio::cpu_meter::DeadlineMiss { number: 41, ..miss };
+    let report = miss_report::report_text(&status, 42, 2, 0, &[miss, repeated], |_| {
+        Some((timing, Some(23)))
+    });
+    assert!(!report.contains("cpu 1.809"));
 }

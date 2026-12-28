@@ -3,8 +3,9 @@
 use super::{App, SessionDiagnostics};
 use gpui::DrawStats;
 use hex_audio::audio_diagnostics::{
-    AudioDiagnosticEvent, AudioDiagnosticKind, process_page_ins_on_control,
+    AudioDiagnosticEvent, AudioDiagnosticKind, CallbackPhases, process_page_ins_on_control,
 };
+use hex_audio::cpu_meter::DeadlineMiss;
 use hex_diagnostics::{Category, Level};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -137,6 +138,38 @@ impl History {
         }
     }
 
+    // The trace sequence counts all event types. It is independent of the
+    // meter's miss number, and either history may lose a record.
+    fn miss_timing(
+        &self,
+        output: u64,
+        miss: &DeadlineMiss,
+    ) -> Option<(CallbackPhases, Option<u32>)> {
+        let mut matches = self.late.iter().filter_map(|(event, page_ins)| {
+            let AudioDiagnosticKind::CallbackTiming {
+                elapsed_ns,
+                deadline_ns,
+                phases: Some(phases),
+                ..
+            } = event.kind
+            else {
+                return None;
+            };
+            (event.output == output
+                && event.applied_revision == miss.revision
+                && event.arrangement_frame == miss.arrangement_frame
+                && event.performance_frame == miss.performance_frame
+                && event.rate == miss.rate
+                && event.frames == miss.frames
+                && elapsed_ns == miss.elapsed_ns
+                && deadline_ns == miss.deadline_ns
+                && phases.playing_at_exit == miss.playing)
+                .then_some((phases, *page_ins))
+        });
+        let timing = matches.next()?;
+        matches.next().is_none().then_some(timing)
+    }
+
     fn summary(&self, output: Option<u64>, now: Instant) -> String {
         let age = |time| now.saturating_duration_since(time).as_millis();
         let mut text = String::from("editor poll gaps >=150 ms (session, includes sleep)\n");
@@ -212,6 +245,16 @@ impl History {
     }
 }
 
+pub(crate) fn miss_timing(
+    cx: &App,
+    output: u64,
+    miss: &DeadlineMiss,
+) -> Option<(CallbackPhases, Option<u32>)> {
+    cx.try_global::<SessionDiagnostics>()?
+        .performance
+        .miss_timing(output, miss)
+}
+
 pub(crate) fn performance_summary(cx: &App, output: Option<u64>, now: Instant) -> String {
     cx.try_global::<SessionDiagnostics>().map_or_else(
         || "session diagnostics unavailable\n".into(),
@@ -222,7 +265,6 @@ pub(crate) fn performance_summary(cx: &App, output: Option<u64>, now: Instant) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_audio::audio_diagnostics::CallbackPhases;
 
     #[test]
     fn redraw_summary_covers_only_periods_with_frames() {
@@ -286,13 +328,8 @@ mod tests {
         assert_eq!(history.page_ins.len(), PAGE_IN_SAMPLES);
     }
 
-    #[test]
-    fn report_keeps_only_recent_late_callbacks_on_the_selected_output() {
-        let now = Instant::now();
-        let mut history = History::default();
-        history.poll(now - Duration::from_millis(300));
-        history.poll(now);
-        let mut event = AudioDiagnosticEvent {
+    fn late_callback(now: Instant) -> AudioDiagnosticEvent {
+        AudioDiagnosticEvent {
             sequence: 0,
             host_callback_entry: Some(now - Duration::from_millis(20)),
             output: 1,
@@ -320,7 +357,63 @@ mod tests {
                     workers: None,
                 }),
             },
+        }
+    }
+
+    #[test]
+    fn miss_timing_requires_one_exact_callback_on_the_same_output() {
+        let mut history = History::default();
+        let miss = DeadlineMiss {
+            number: 22,
+            elapsed_ns: 4_100_000,
+            deadline_ns: 2_902_494,
+            frames: 128,
+            rate: 44_100,
+            arrangement_frame: 6,
+            performance_frame: 5,
+            revision: 3,
+            playing: true,
         };
+        let mut event = late_callback(Instant::now());
+        history.late.push_back((event, Some(23)));
+        let (phases, page_ins) = history
+            .miss_timing(1, &miss)
+            .expect("matched late callback");
+        assert_eq!(phases.cpu_ns, Some(3_900_000));
+        assert_eq!(page_ins, Some(23));
+        assert!(history.miss_timing(2, &miss).is_none());
+        for other in [
+            DeadlineMiss {
+                revision: 4,
+                ..miss
+            },
+            DeadlineMiss {
+                performance_frame: 7,
+                ..miss
+            },
+            DeadlineMiss {
+                elapsed_ns: 4_100_001,
+                ..miss
+            },
+            DeadlineMiss {
+                playing: false,
+                ..miss
+            },
+        ] {
+            assert!(history.miss_timing(1, &other).is_none());
+        }
+        event.sequence += 1;
+        history.late.push_back((event, None));
+        assert!(history.miss_timing(1, &miss).is_none());
+    }
+
+    #[test]
+    fn report_keeps_only_recent_late_callbacks_on_the_selected_output() {
+        let now = Instant::now();
+        let mut history = History::default();
+        history.poll(now - Duration::from_millis(300));
+        history.poll(now);
+        let mut event = late_callback(now);
         for sequence in 0..=16 {
             event.sequence = sequence;
             if sequence == 16
