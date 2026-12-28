@@ -765,8 +765,10 @@ fn save_library_item(
     if !directory.is_dir() {
         return Err("choose a library folder".into());
     }
+    // Capture original PCM facts before library isolation assigns new asset IDs.
+    let image = recovery::project_for_save(&doc.session, doc.media_base.as_deref())?;
     let item = selection.capture(
-        doc.session.project(),
+        &image,
         doc.media_base.as_deref(),
         &directory,
         hex_engine::AudioSourceContext {
