@@ -2,6 +2,52 @@ use hex_project::{
     BeatTime, Command, Created, Editor, Project, Tempo, WarpMode, default_audio_warp,
 };
 #[test]
+fn reviewed_grid_replaces_import_warp_and_reopens_at_the_previewed_position() {
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "recording".into(),
+            path: "recording.wav".into(),
+            sample_rate: 44_100,
+            frames: 18_000_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let settings = editor
+        .project()
+        .audio_warp_settings_for_enable(clip)
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        }))
+        .unwrap();
+    let tempo = Tempo::new(138_125_000).unwrap();
+    for first_beat_frame in [None, Some(3_145)] {
+        let preview = editor
+            .project()
+            .preview_audio_beat_grid(clip, tempo, first_beat_frame)
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ApplyAudioBeatGrid {
+                    clip,
+                    tempo,
+                    first_beat_frame,
+                },
+            ))
+            .unwrap();
+        assert_eq!(editor.project().clip(clip).unwrap(), &preview);
+        assert_eq!(preview.start() == 0, first_beat_frame.is_none());
+        let bytes = hex_storage::encode(editor.project()).unwrap();
+        assert_eq!(hex_storage::decode(&bytes).unwrap(), *editor.project());
+    }
+}
+
+#[test]
 fn frozen_tempo_map_roundtrips_and_rejects_malformed_current_timing() {
     use hex_project::{AudioClipTiming, AudioEventEdit};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();

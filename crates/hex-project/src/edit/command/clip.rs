@@ -497,6 +497,13 @@ pub enum ClipCommand {
         clip: ClipId,
         enabled: bool,
     },
+    /// Warp the complete Arrangement source to its reviewed tempo. An optional
+    /// source frame aligns its beat to the nearest feasible project beat.
+    ApplyAudioBeatGrid {
+        clip: ClipId,
+        tempo: crate::Tempo,
+        first_beat_frame: Option<u64>,
+    },
     /// Change the declared original sample tempo while Warp is active.
     SetAudioClipSampleBpm {
         clip: ClipId,

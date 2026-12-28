@@ -343,6 +343,7 @@ pub struct AudioClipEdit {
 }
 
 mod anchor;
+mod beat_grid;
 mod projection;
 mod queries;
 mod validate;

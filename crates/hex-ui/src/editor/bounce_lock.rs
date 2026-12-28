@@ -537,6 +537,7 @@ impl BounceLock {
             | ClipCommand::SetAudioClipGain { clip: id, .. }
             | ClipCommand::SetAudioClipPitch { clip: id, .. }
             | ClipCommand::SetAudioClipMusical { clip: id, .. }
+            | ClipCommand::ApplyAudioBeatGrid { clip: id, .. }
             | ClipCommand::SetAudioClipSampleBpm { clip: id, .. }
             | ClipCommand::StretchAudioClipEdge { clip: id, .. }
             | ClipCommand::ResizeAudioClipView { clip: id, .. }

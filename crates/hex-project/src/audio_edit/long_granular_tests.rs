@@ -1,6 +1,110 @@
 use crate::{ClipEdit, Command, Created, Editor, Project, TrimEdge, WarpMode};
 
 #[test]
+fn applying_a_reviewed_grid_preserves_the_intro_and_follows_tempo_in_one_edit() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, asset, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "full recording".into(),
+            path: "full.wav".into(),
+            sample_rate: 48_000,
+            frames: 19_200_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let set_tempo = |bpm: u32| {
+        Command::from(crate::TrackCommand::SetProjectTempo {
+            tempo: crate::Tempo::new(bpm * 1_000_000).unwrap(),
+        })
+    };
+    editor.execute(set_tempo(120)).unwrap();
+    let before = editor.project().snapshot();
+    let tempo = crate::Tempo::new(150_000_000).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::ApplyAudioBeatGrid {
+            clip,
+            tempo,
+            first_beat_frame: Some(4_800),
+        }))
+        .unwrap();
+    let item = editor.project().clip(clip).unwrap();
+    assert_eq!(
+        (item.asset(), item.source_offset(), item.source_length()),
+        (asset, 0, 19_200_000)
+    );
+    assert_eq!((item.start(), item.duration()), (18_000, 24_000_000));
+    let edit = item.audio_edit().unwrap();
+    assert!(edit.is_streamed_granular_root());
+    assert_eq!(edit.domain.sample_bpm, Some(tempo));
+    let after = editor.project().snapshot();
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), after);
+    editor.execute(set_tempo(100)).unwrap();
+    let item = editor.project().clip(clip).unwrap();
+    assert_eq!((item.start(), item.duration()), (21_600, 28_800_000));
+}
+
+#[test]
+fn reviewed_grid_refuses_invalid_phase_or_displacing_audio_and_midi() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, track, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "short".into(),
+            path: "short.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    editor
+        .execute(Command::from(crate::TrackCommand::SetProjectTempo {
+            tempo: crate::Tempo::new(120_000_000).unwrap(),
+        }))
+        .unwrap();
+    let tempo = crate::Tempo::new(160_000_000).unwrap();
+    assert!(
+        editor
+            .project()
+            .preview_audio_beat_grid(clip, tempo, Some(48_000))
+            .is_err()
+    );
+    for neighbour in [
+        Command::from(crate::ClipCommand::DuplicateClip(clip)),
+        Command::from(crate::MidiCommand::PlaceMidiClip {
+            track,
+            start: crate::BeatTime::from_quarters(2).unwrap(),
+            length: crate::BeatTime::ONE,
+        }),
+    ] {
+        editor.execute(neighbour).unwrap();
+        let before = editor.project().snapshot();
+        assert!(
+            editor
+                .project()
+                .preview_audio_beat_grid(clip, tempo, None)
+                .is_err()
+        );
+        assert!(
+            editor
+                .execute(Command::from(crate::ClipCommand::ApplyAudioBeatGrid {
+                    clip,
+                    tempo,
+                    first_beat_frame: None,
+                }))
+                .is_err()
+        );
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.undo());
+    }
+}
+
+#[test]
 fn long_neutral_warp_can_be_disabled_without_losing_settings_or_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
