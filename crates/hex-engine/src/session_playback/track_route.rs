@@ -268,7 +268,7 @@ fn same_devices(
         })
 }
 
-fn same_clip(a: &crate::Clip, b: &crate::Clip, streamed: bool) -> bool {
+pub(super) fn same_clip(a: &crate::Clip, b: &crate::Clip, streamed: bool) -> bool {
     let same_audio = if streamed {
         a.audio.is_none() && b.audio.is_none()
     } else {

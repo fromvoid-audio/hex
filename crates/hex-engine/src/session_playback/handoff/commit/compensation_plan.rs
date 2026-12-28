@@ -62,6 +62,7 @@ impl SessionPlayback {
             continuous_insert,
             main_pass_cut,
             return_pass_latency,
+            track_pass_index,
             keeps_pass_clock,
             tail_policy,
             fresh,
@@ -121,7 +122,23 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
         }
         let needed_floor = old_output_latency.saturating_sub(new_main_latency);
-        if return_pass_latency.is_some()
+        if let Some(removed) = track_pass_index {
+            // Snapshot the survivors at the actual cut, after the outgoing
+            // fade. Never prime with silence if the alignment proof fails.
+            *main_pass_delay_out = None;
+            if demand.is_none()
+                && !previous.compensation.as_ref().is_some_and(|signal| {
+                    signal.write_committed_resident_main_sum(
+                        previous.revision.arrangement().tracks().len(),
+                        Some(removed),
+                        needed_floor,
+                        main_pass_delay_out,
+                    )
+                })
+            {
+                return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
+            }
+        } else if return_pass_latency.is_some()
             || main_pass_cut.is_some()
             || previous.device_transitions.main_pass_delay.is_some()
         {

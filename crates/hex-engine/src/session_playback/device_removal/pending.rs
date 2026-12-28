@@ -272,14 +272,9 @@ impl PendingNativeRemoval {
         }
     }
 
-    pub(in crate::session_playback) fn staged_track_id(
-        self,
-        previous: &SessionPlayback,
-    ) -> Option<hex_project::TrackId> {
+    pub(in crate::session_playback) fn staged_track_index(self) -> Option<usize> {
         match self.transition {
-            RemovalTransition::Track(index) => {
-                previous.route_state.routes.get(index).map(|route| route.id)
-            }
+            RemovalTransition::Track(index) => Some(index),
             RemovalTransition::Device(_)
             | RemovalTransition::MainPass(_)
             | RemovalTransition::Reorder(_)
@@ -290,6 +285,17 @@ impl PendingNativeRemoval {
             | RemovalTransition::ReturnPowerOn { .. }
             | RemovalTransition::Mute(_) => None,
         }
+    }
+
+    pub(in crate::session_playback) fn staged_track_id(
+        self,
+        previous: &SessionPlayback,
+    ) -> Option<hex_project::TrackId> {
+        previous
+            .route_state
+            .routes
+            .get(self.staged_track_index()?)
+            .map(|route| route.id)
     }
 
     pub(in crate::session_playback) fn ready_on(self, previous: &SessionPlayback) -> bool {

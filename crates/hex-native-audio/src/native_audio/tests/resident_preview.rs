@@ -7247,8 +7247,32 @@ fn cutting_limiter_from_file_backed_playback_requires_consent_and_commits_clipbo
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-fn removing_track_with_limiter_requires_consent_and_keeps_the_same_output() {
-    confirmed_limiter_keeps_the_same_output(262_144, false, LimiterEdit::RemoveTrack);
+fn removing_track_with_limiter_keeps_the_other_track_audible() {
+    confirmed_limiter_keeps_the_same_output(
+        262_144,
+        false,
+        LimiterEdit::RemoveTrack { routed: false },
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn removing_track_with_limiter_keeps_the_other_stream_audible() {
+    confirmed_limiter_keeps_the_same_output(
+        8_192,
+        true,
+        LimiterEdit::RemoveTrack { routed: false },
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn removing_track_with_limiter_and_return_requires_consent_and_keeps_the_same_output() {
+    confirmed_limiter_keeps_the_same_output(
+        262_144,
+        false,
+        LimiterEdit::RemoveTrack { routed: true },
+    );
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -8176,7 +8200,7 @@ fn verified_file_native_removal(stop_during_fade: bool) {
 enum LimiterEdit {
     Insert,
     CutDevice,
-    RemoveTrack,
+    RemoveTrack { routed: bool },
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -8215,7 +8239,7 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
         )
         .unwrap()
     };
-    let track = if edit == LimiterEdit::RemoveTrack {
+    let track = if let LimiterEdit::RemoveTrack { routed } = edit {
         let added = h.run(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {
                 name: "limiter".into(),
@@ -8225,6 +8249,26 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
         let Some(Created::Track(track)) = added.created else {
             panic!("limiter track was not created");
         };
+        if routed {
+            // A second path through a return cannot move its history to Main.
+            let bus = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "shared".into(),
+                },
+            )));
+            let Some(Created::ReturnTrack(bus)) = bus.created else {
+                panic!("return track");
+            };
+            applied = h.applied(applied).0;
+            h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track: bus,
+                    gain: 0.5,
+                },
+            )));
+            applied = h.applied(applied).0;
+        }
         Some(track)
     } else {
         None
@@ -8271,6 +8315,21 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
         std::thread::yield_now();
     }
     h.enable_confirmed_device_inserts();
+    if let (LimiterEdit::RemoveTrack { routed: false }, Some(track)) = (edit, track) {
+        let installed = install_running_device_edit_observing(
+            &mut h,
+            "remove direct limiter track",
+            Request::Edit(Command::from(hex_project::TrackCommand::RemoveTracks(
+                vec![track],
+            ))),
+            &before,
+            |block| assert_eq!(*block, [[0.25; 2]; 64]),
+        );
+        assert!(installed.state.project.track(track).is_none());
+        assert!(status(&h).playing.load(Acquire));
+        assert_eq!(h.render(), [[0.25; 2]; 64]);
+        return;
+    }
     for proceed in [false, true] {
         let request = match edit {
             LimiterEdit::Insert => Request::Edit(insert()),
@@ -8283,7 +8342,7 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
                         .unwrap(),
                 },
             },
-            LimiterEdit::RemoveTrack => Request::Edit(Command::from(
+            LimiterEdit::RemoveTrack { .. } => Request::Edit(Command::from(
                 hex_project::TrackCommand::RemoveTrack(track.unwrap()),
             )),
         };
@@ -8301,7 +8360,7 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
             match edit {
                 LimiterEdit::Insert => GraphEditOperation::InsertDevice,
                 LimiterEdit::CutDevice => GraphEditOperation::RemoveDevice,
-                LimiterEdit::RemoveTrack => GraphEditOperation::RemoveTrack,
+                LimiterEdit::RemoveTrack { .. } => GraphEditOperation::RemoveTrack,
             }
         );
         assert_eq!(
