@@ -274,7 +274,7 @@ impl EditorView {
                 .spawn(async move {
                     let result = scan_directory(&folder)
                         .map_err(|error| error.user_message())
-                        .and_then(latest_build);
+                        .and_then(project_to_open);
                     (folder, result)
                 })
                 .await;
@@ -312,23 +312,37 @@ impl EditorView {
     }
 }
 
-fn latest_build(listing: DirectoryListing) -> Result<Option<PathBuf>, &'static str> {
+fn project_to_open(listing: DirectoryListing) -> Result<Option<PathBuf>, &'static str> {
     if listing.truncated {
         return Err("folder listing incomplete · choose a project file directly");
     }
-    Ok(listing
+    let mut projects = listing
         .entries
-        .into_iter()
+        .iter()
         .filter(|entry| entry.kind == EntryKind::Project)
-        .filter_map(|entry| {
-            let (base, digits) = entry.path.file_stem()?.to_str()?.rsplit_once("_b")?;
+        .map(|entry| &entry.path);
+    let latest = projects
+        .clone()
+        .filter_map(|path| {
+            let (base, digits) = path.file_stem()?.to_str()?.rsplit_once("_b")?;
             if base.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
-            Some((digits.parse::<u64>().ok()?, entry.path))
+            Some((digits.parse::<u64>().ok()?, path))
         })
-        .max()
-        .map(|(_, path)| path))
+        .max();
+    if let Some((_, path)) = latest {
+        return Ok(Some(path.clone()));
+    }
+
+    // Older projects can have a plain filename. Never guess between saves
+    // or treat an ordinary folder containing a lone document as a project.
+    let (Some(only), None) = (projects.next(), projects.next()) else {
+        return Ok(None);
+    };
+    let marked = hex_session::service::is_project_folder(&listing.directory)
+        .map_err(|_| "could not verify project folder · choose a project file directly")?;
+    Ok(marked.then(|| only.clone()))
 }
 
 pub(super) fn file_row_tooltip(
@@ -350,7 +364,31 @@ mod tests {
     use crate::editor::transport::MiniTooltip;
 
     #[test]
-    fn latest_build_requires_a_complete_listing_and_a_numeric_project_suffix() {
+    fn only_a_marked_folder_can_open_a_single_unnumbered_project() {
+        let environment = crate::editor::test_environment::Environment::new().unwrap();
+        let folder = environment.root().join("song");
+        std::fs::create_dir_all(folder.join("samples")).unwrap();
+        let file = folder.join("song.hex");
+        std::fs::write(&file, []).unwrap();
+        let choose = || project_to_open(scan_directory(&folder).unwrap()).unwrap();
+        assert_eq!(choose(), None);
+        std::fs::write(folder.join(".hex-project"), b"invalid").unwrap();
+        assert!(project_to_open(scan_directory(&folder).unwrap()).is_err());
+        std::fs::write(folder.join(".hex-project"), []).unwrap();
+        assert_eq!(choose(), Some(file));
+        let mut incomplete = scan_directory(&folder).unwrap();
+        incomplete.truncated = true;
+        assert!(project_to_open(incomplete).is_err());
+        std::fs::write(folder.join("another.hex"), []).unwrap();
+        assert_eq!(choose(), None);
+        for name in ["song_b12.hex", "song_b9.hex"] {
+            std::fs::write(folder.join(name), []).unwrap();
+        }
+        assert_eq!(choose(), Some(folder.join("song_b12.hex")));
+    }
+
+    #[test]
+    fn numbered_builds_require_a_complete_listing_and_a_numeric_project_suffix() {
         let mut listing = DirectoryListing {
             directory: "renamed".into(),
             entries: Vec::new(),
@@ -372,14 +410,14 @@ mod tests {
             listing.enumerated_entries += 1;
         }
         assert_eq!(
-            latest_build(listing.clone()).unwrap(),
+            project_to_open(listing.clone()).unwrap(),
             Some(listing.directory.join("song_b10.hex"))
         );
         listing.truncated = true;
-        assert!(latest_build(listing.clone()).is_err());
+        assert!(project_to_open(listing.clone()).is_err());
         listing.truncated = false;
         listing.entries.truncate(3);
-        assert_eq!(latest_build(listing).unwrap(), None);
+        assert_eq!(project_to_open(listing).unwrap(), None);
     }
 
     #[gpui::test]

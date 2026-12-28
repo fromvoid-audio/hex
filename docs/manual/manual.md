@@ -62,7 +62,9 @@ turn off **include bpm in project names** in **settings → editing** to leave t
 
 set a **projects folder** in the same place to see your songs under **library → projects** in the browser. right-click a project folder there to give it a stage, such as **idea**, **mixing** or **complete**.
 
-select a project folder to hear its latest **main mix** export without opening the song. press play in the browser, click the waveform to start partway through, or turn on automatic audition to listen as you move between folders. double-click the folder to open the project.
+select a project folder to hear its latest **main mix** export without opening the song. press play in the browser, click the waveform to start partway through, or turn on automatic audition to listen as you move between folders.
+
+double-click a folder in **projects** to open its highest numbered build. if a project folder has only one `.hex` file, it also opens without a build number. if there are several unnumbered files and no builds, the folder expands so you can choose one.
 
 ### older projects
 

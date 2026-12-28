@@ -1811,12 +1811,25 @@ fn selected_project_folder_refreshes_when_an_export_finishes(cx: &mut TestAppCon
 
 #[gpui::test]
 fn projects_double_click_starts_project_open(cx: &mut TestAppContext) {
+    check_project_folder_open(cx, "song_b1.hex", false);
+}
+
+#[gpui::test]
+fn projects_double_click_opens_a_single_unnumbered_project(cx: &mut TestAppContext) {
+    check_project_folder_open(cx, "song.hex", true);
+}
+
+fn check_project_folder_open(cx: &mut TestAppContext, name: &str, marked: bool) {
     let (handle, editor, environment, _) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let root = environment.root().join("Projects");
     let folder = root.join("renamed");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("song_b1.hex"), []).unwrap();
+    if marked {
+        std::fs::write(folder.join(".hex-project"), []).unwrap();
+    }
+    let path = folder.join(name);
+    std::fs::write(&path, []).unwrap();
     settle_catalog(&editor, visual);
     editor.update(visual, |view, cx| {
         view.set_projects_folder(Some(root), cx);
@@ -1840,7 +1853,7 @@ fn projects_double_click_starts_project_open(cx: &mut TestAppContext) {
             tree::Disclosure::Collapsed
         );
         assert!(
-            view.persistence.pending_open_path.as_ref() == Some(&folder.join("song_b1.hex"))
+            view.persistence.pending_open_path.as_ref() == Some(&path)
                 || view.persistence.project_open.busy()
                 || view.persistence.opening_project,
             "expected project open, got {} {:?} {:?}",
