@@ -5,6 +5,21 @@ use hex_project::{BeatTime, Command};
 use hex_session::service::Request;
 
 #[gpui::test]
+fn ordinary_piano_roll_hover_uses_the_arrow_in_empty_lanes(cx: &mut TestAppContext) {
+    let (mut visual, _editor, _environment, _) = fixture(cx);
+    for surface in ["midi-note-roll", "midi-velocity-lane"] {
+        let location = visual.debug_bounds(surface).unwrap().center();
+        visual.simulate_mouse_move(location, None, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.rendered_cursor_style(),
+            Some(CursorStyle::Arrow),
+            "{surface}"
+        );
+    }
+}
+
+#[gpui::test]
 fn passive_note_hover_tracks_both_edges_and_clears_without_editing(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
