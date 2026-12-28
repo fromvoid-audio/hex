@@ -161,7 +161,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
-- the selection stays available from other panels and the separate terrain window. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
+- the selection stays available from other panels and the separate terrain and spectrogram windows. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -580,6 +580,12 @@ the button that starts at **1/24** sets how smooth the curve is. click **spectru
 - **sub** follows the bass over four beats, with the fundamental in blue and its overtones in orange.
 
 click the chart to freeze it.
+
+### spectrogram
+
+click **spectrogram** beside the spectrum to see the last ten seconds of the mix. new sound enters on the right and moves left. low notes appear at the bottom, high notes at the top. brighter colors mean louder sound at that frequency.
+
+choose **pop out** to keep the spectrogram in its own resizable window while you work. you can hide insight and keep watching the mix. choose **dock** to bring it back, then **spectrum** to return to the usual display.
 
 ### terrain
 

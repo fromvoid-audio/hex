@@ -648,9 +648,15 @@ fn browser_and_spectrum_share_columns_in_both_workspaces(cx: &mut TestAppContext
             assert_eq!(controls.top(), plot.top());
             assert_eq!(controls.right(), plot.right());
             assert!(controls.size.width < plot.size.width);
-            for selector in ["project-spectrum-toggle", "sample-recorder-mode"] {
+            for selector in [
+                "project-spectrum-toggle",
+                "show-spectrogram",
+                "show-terrain",
+                "sample-recorder-mode",
+            ] {
                 let control = visual.debug_bounds(selector).unwrap();
                 assert!(spectrum.contains(&control.center()));
+                assert!(control.left() >= plot.left() && control.right() <= plot.right());
             }
             let status = visual.debug_bounds("editor-status-bar").unwrap();
             // Full-width top insight strip sits directly under the toolbar and spans above the browser.
@@ -1580,4 +1586,98 @@ fn terrain_switch_has_equal_panes_and_restores_the_original_plot(cx: &mut TestAp
 #[test]
 fn replacing_a_terrain_image_preserves_in_flight_textures() {
     TestAppContext::verify_image_retirement().expect("offscreen image retirement");
+}
+
+#[gpui::test]
+fn spectrogram_moves_between_insight_and_one_resizable_window(cx: &mut TestAppContext) {
+    fn click(visual: &mut VisualTestContext, id: &'static str) {
+        let bounds = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+    }
+
+    let (project, _, _, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut main = VisualTestContext::from_window(handle, cx);
+    main.simulate_resize(size(px(1280.), px(800.)));
+    main.run_until_parked();
+    let original = main.debug_bounds("project-spectrum-plot").unwrap();
+    let revision = editor.read_with(&main, |v, _| v.state.as_ref().unwrap().revision);
+
+    click(&mut main, "show-spectrogram");
+    assert!(main.debug_bounds("spectrogram-plot").is_some());
+    assert!(main.debug_bounds("project-spectrum-plot").is_none());
+    click(&mut main, "spectrogram-pop-out");
+    assert_eq!(main.debug_bounds("project-spectrum-plot"), Some(original));
+    assert!(main.debug_bounds("spectrogram-plot").is_none());
+    let other = cx.windows().into_iter().find(|h| *h != handle).unwrap();
+    let mut detached = VisualTestContext::from_window(other, cx);
+    detached.simulate_resize(size(px(520.), px(180.)));
+    detached.run_until_parked();
+    let small = detached.debug_bounds("spectrogram-plot").unwrap();
+    detached.simulate_resize(size(px(1000.), px(500.)));
+    detached.run_until_parked();
+    let large = detached.debug_bounds("spectrogram-plot").unwrap();
+    assert!(large.size.width > small.size.width && large.size.height > small.size.height);
+    click(&mut main, "show-spectrogram");
+    assert_eq!(cx.windows().len(), 2);
+    click(&mut main, "project-spectrum-pane-toggle");
+    assert!(main.debug_bounds("project-spectrum").is_none());
+    assert!(detached.debug_bounds("spectrogram-message").is_some());
+    editor.update(&mut main, |view, cx| {
+        let live = view
+            .active_spectrogram(false, cx)
+            .expect("detached capture");
+        let mix = result(view, Instant::now());
+        live.update(cx, |plot, cx| {
+            plot.observe(view.project_generation, None, Some(&mix), cx)
+        });
+    });
+    detached.run_until_parked();
+    assert!(detached.debug_bounds("spectrogram-message").is_none());
+    click(&mut detached, "spectrogram-dock");
+    assert_eq!(cx.windows().len(), 1);
+    assert!(main.debug_bounds("spectrogram-plot").is_some());
+    assert!(
+        main.debug_bounds("spectrogram-message").is_none(),
+        "dock preserves history"
+    );
+    editor.update(&mut main, |view, cx| {
+        assert!(view.active_spectrogram(false, cx).is_none());
+        let live = view.active_spectrogram(true, cx).unwrap();
+        live.update(cx, |plot, cx| {
+            plot.observe(view.project_generation + 1, None, None, cx)
+        });
+    });
+    main.run_until_parked();
+    assert!(
+        main.debug_bounds("spectrogram-message").is_some(),
+        "clear old project audio"
+    );
+    click(&mut main, "show-spectrum");
+    assert_eq!(main.debug_bounds("project-spectrum-plot"), Some(original));
+
+    for close_owner in [false, true] {
+        click(&mut main, "show-spectrogram");
+        click(&mut main, "spectrogram-pop-out");
+        assert_eq!(cx.windows().len(), 2);
+        if close_owner {
+            main.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+            assert!(cx.windows().is_empty());
+        } else {
+            let other = cx.windows().into_iter().find(|h| *h != handle).unwrap();
+            VisualTestContext::from_window(other, cx).update(|window, _| window.remove_window());
+            main.run_until_parked();
+            assert_eq!(main.debug_bounds("project-spectrum-plot"), Some(original));
+            assert_eq!(cx.windows().len(), 1);
+            assert!(editor.read_with(&main, |v, cx| v.active_spectrogram(true, cx).is_none()));
+        }
+    }
+    editor.read_with(cx, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().revision, revision);
+        assert!(v.pending_requests.is_empty());
+    });
 }
