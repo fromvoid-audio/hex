@@ -23,6 +23,26 @@ mod idle_tests {
     }
 
     #[test]
+    fn new_output_request_discards_only_the_previous_profile_refusal() {
+        let (sender, _events) = std::sync::mpsc::sync_channel(4);
+        let mut sink = NativeAudioSink::new(sender);
+        sink.request_open(Some(44_100), Some(2));
+        let reason = "selected audio output device is unavailable";
+        sink.plugins.refuse_profile(reason.into());
+        // Completing a fallback within this request must not retry the bridge.
+        sink.plugins.fresh_output();
+        assert_eq!(sink.plugins.unavailable.as_deref(), Some(reason));
+        sink.request_open(Some(44_100), Some(3));
+        assert_eq!(sink.plugins.unavailable, None);
+
+        sink.plugins.initialize_for_home(None);
+        let unavailable = sink.plugins.unavailable.clone().unwrap();
+        sink.request_open(Some(44_100), Some(4));
+        assert!(!sink.plugins.wants_profile());
+        assert_eq!(sink.plugins.unavailable, Some(unavailable));
+    }
+
+    #[test]
     fn missing_plugin_helpers_are_named_in_the_log() {
         let home = std::env::temp_dir().join(format!("hex-missing-helpers-{}", std::process::id()));
         let mut log = hex_diagnostics::SessionLog::start(home.join("logs")).unwrap();
