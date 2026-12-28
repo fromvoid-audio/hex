@@ -150,10 +150,14 @@ pub(super) fn attach_pointer_handlers(
                 } else if event.modifiers.shift && !gain {
                     Kind::Select
                 } else if event.modifiers.alt && event.modifiers.secondary() {
-                    Kind::Move {
-                        event: hit,
-                        limits: None,
-                        duplicate: false,
+                    if can_move {
+                        Kind::Move {
+                            event: hit,
+                            limits: None,
+                            duplicate: false,
+                        }
+                    } else {
+                        Kind::Slide(hit)
                     }
                 } else if gain {
                     let gain_target = if let Some((path, id)) = view

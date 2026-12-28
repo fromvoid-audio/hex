@@ -5385,6 +5385,76 @@ fn shift_d_loops_only_the_explicit_time_and_preserves_its_gap(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn releasing_slip_modifiers_below_the_header_cannot_move_or_copy_the_event(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [24_000, 48_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    editor.update(&mut visual, |view, _| {
+        view.audio_detail.event.grid = SnapGrid::Off
+    });
+    let slip = Modifiers {
+        platform: true,
+        control: true,
+        alt: true,
+        ..Modifiers::default()
+    };
+    let title = visual.debug_bounds("audio-event-2-active").unwrap();
+    let down = point(title.center().x, title.bottom());
+    let up = point(down.x + title.size.width * 0.4, down.y);
+    let current = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .clone()
+        })
+    };
+    let original = current(&visual);
+    for remaining in [
+        Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        },
+        Modifiers { alt: false, ..slip },
+        Modifiers::default(),
+    ] {
+        visual.simulate_mouse_down(down, MouseButton::Left, slip);
+        visual.simulate_mouse_move(up, MouseButton::Left, slip);
+        visual.run_until_parked();
+        let preview = editor.read_with(&visual, |v, _| {
+            let gesture = v.audio_detail.event.gesture.as_ref().unwrap();
+            gesture
+                .placement
+                .as_ref()
+                .expect("slipped source")
+                .clip()
+                .clone()
+        });
+        assert_ne!(preview, original);
+        let events = preview.audio_events();
+        assert_eq!(events.events.len(), 3);
+        assert_eq!(
+            (events.events[1].start, events.events[1].end),
+            (24_000, 48_000)
+        );
+        visual.simulate_modifiers_change(remaining);
+        visual.simulate_mouse_up(up, MouseButton::Left, remaining);
+        visual.simulate_modifiers_change(Modifiers::default());
+        pump(&editor, &mut visual);
+        assert_eq!(current(&visual), preview, "released with {remaining:?}");
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        assert_eq!(current(&visual), original);
+    }
+}
+
+#[gpui::test]
 fn modified_event_gestures_hold_cancel_and_commit_the_same_read(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     for at in [24_000, 48_000] {

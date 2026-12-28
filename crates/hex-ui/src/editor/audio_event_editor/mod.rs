@@ -375,6 +375,7 @@ enum Kind {
         beat: hex_project::BeatTime,
         event: Option<u64>,
     },
+    Slide(AudioEvent),
     Leading(AudioEvent),
     Trailing(AudioEvent),
     Fade(fades::FadeGesture),
