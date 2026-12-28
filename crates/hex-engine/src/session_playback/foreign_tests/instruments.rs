@@ -6364,6 +6364,26 @@ fn visual_track_reorder_preserves_compensated_playback_and_playing_vst3_instrume
 #[test]
 fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_playing_vst3_instrument()
  {
+    streamed_track_edits(None);
+}
+
+#[test]
+fn live_two_track_bounce_and_mute_keeps_playing_instrument_and_solo() {
+    streamed_track_edits(Some(BatchEdit::Bounce));
+}
+
+#[test]
+fn live_two_track_duplicate_keeps_playing_instrument_and_solo() {
+    streamed_track_edits(Some(BatchEdit::Duplicate));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum BatchEdit {
+    Bounce,
+    Duplicate,
+}
+
+fn streamed_track_edits(batch: Option<BatchEdit>) {
     use crate::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
     use crate::{BorrowedMediaPage, MediaPages, StreamSourceKey, StreamedSourceMetadata};
     use std::collections::BTreeMap;
@@ -6385,7 +6405,8 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
         }
     }
 
-    let (mut editor, identity) = fixture();
+    let rate = if batch.is_some() { 44_100 } else { 48_000 };
+    let (mut editor, identity) = fixture_at_rate(rate, BeatTime::ONE);
     let synth_track = editor.project().tracks()[0].id();
     editor
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
@@ -6405,7 +6426,7 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
             hex_project::ClipCommand::ImportPreparedAudioTrack {
                 name: "existing".into(),
                 path: "existing.wav".into(),
-                source_sample_rate: 48_000,
+                source_sample_rate: rate,
                 source_frames: 1_024,
                 playback_frames: 1_024,
                 conversion_version: hex_project::IDENTITY_CONVERSION,
@@ -6431,8 +6452,8 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
         crate::compile::PreparedAudioSource::Streamed(Arc::new(
             StreamedSourceMetadata::new(
                 existing_key,
-                48_000,
-                48_000,
+                rate,
+                rate,
                 1_024,
                 1_024,
                 hex_project::IDENTITY_CONVERSION,
@@ -6447,13 +6468,14 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
                             sources: &BTreeMap<
         hex_project::AssetId,
         crate::compile::PreparedAudioSource,
-    >| {
+    >,
+                            epoch| {
         let definition = InstrumentDefinition {
             identity,
             second: None,
             paired_move_timing: false,
             instrument_profile: true,
-            epoch: 1,
+            epoch,
         };
         let definitions: [&dyn NativeDeviceDefinition; 2] =
             [&definition, &hex_devices::limiter::LimiterDefinition];
@@ -6493,7 +6515,7 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
         pages: BTreeMap::from([(existing_key, existing_samples.as_slice())]),
     };
 
-    let mut current = prepare_streamed(editor.project(), &sources);
+    let mut current = prepare_streamed(editor.project(), &sources, 1);
     assert!(current.revision.arrangement().main_latency_frames() > 0);
     current.apply(SessionPlaybackCommand::Play).unwrap();
     let mut ep = NoteEndpoint {
@@ -6519,7 +6541,7 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
                 before_track: Some(existing_audio),
                 start: 0,
                 path: "bounced.wav".into(),
-                source_sample_rate: 48_000,
+                source_sample_rate: rate,
                 source_frames: 1_024,
                 playback_frames: 1_024,
                 conversion_version: hex_project::IDENTITY_CONVERSION,
@@ -6539,8 +6561,8 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
         crate::compile::PreparedAudioSource::Streamed(Arc::new(
             StreamedSourceMetadata::new(
                 added_key,
-                48_000,
-                48_000,
+                rate,
+                rate,
                 1_024,
                 1_024,
                 hex_project::IDENTITY_CONVERSION,
@@ -6551,7 +6573,7 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
     );
     pages.pages.insert(added_key, added_samples.as_slice());
 
-    let mut after_add = prepare_streamed(editor.project(), &sources);
+    let mut after_add = prepare_streamed(editor.project(), &sources, 1);
     let mut demanded_added = false;
     after_add
         .preview_stream_handoff_with_continuation_and_report(
@@ -6593,6 +6615,145 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
         "newly added streamed audio track must become audible after handoff"
     );
 
+    if let Some(batch) = batch {
+        let tracks = [added_track, existing_audio];
+        let command = match batch {
+            BatchEdit::Duplicate => Command::from(hex_project::TrackCommand::DuplicateTracks {
+                tracks: hex_project::TrackSelectionIds::new(&tracks).unwrap(),
+                without_clips: false,
+            }),
+            BatchEdit::Bounce => {
+                let target = hex_project::BounceTarget::Clips(
+                    tracks
+                        .iter()
+                        .map(|&id| editor.project().track(id).unwrap().clips()[0].id())
+                        .collect(),
+                );
+                let files = editor
+                    .project()
+                    .plan_arrangement_bounce(&target, false)
+                    .unwrap()
+                    .into_iter()
+                    .map(|part| hex_project::BounceFile {
+                        source: part.source,
+                        track: part.track,
+                        start: part.start,
+                        frames: part.end - part.start,
+                        path: format!("print-{}.wav", part.track.value()).into(),
+                    })
+                    .collect();
+                Command::from(hex_project::ClipCommand::CommitArrangementBounce {
+                    target,
+                    in_place: false,
+                    adoption: hex_project::BounceAdoption::NewTracksMutingSources,
+                    files,
+                })
+            }
+        };
+        let before = editor.project().clone();
+        editor.execute(command).unwrap();
+        assert_eq!(editor.project().tracks().len(), before.tracks().len() + 2);
+        for asset in editor
+            .project()
+            .assets()
+            .filter(|asset| before.asset(asset.id()).is_none())
+        {
+            let key = StreamSourceKey::new(1, asset.id());
+            sources.insert(
+                asset.id(),
+                crate::compile::PreparedAudioSource::Streamed(Arc::new(
+                    StreamedSourceMetadata::new(
+                        key,
+                        rate,
+                        rate,
+                        1024,
+                        1024,
+                        hex_project::IDENTITY_CONVERSION,
+                        [3; 32],
+                    )
+                    .unwrap(),
+                )),
+            );
+            pages.pages.insert(key, added_samples.as_slice());
+        }
+        let after = editor.project().clone();
+        let mut playing = after_add;
+        assert_eq!(ep.notes.len(), 1);
+        assert_eq!(ep.notes[0].1.kind, On);
+        for step in ["edit", "solo", "unsolo", "undo", "redo"] {
+            match step {
+                "unsolo" => {
+                    assert!(editor.undo());
+                    assert_eq!(editor.project(), &after);
+                }
+                "undo" => {
+                    assert!(editor.undo());
+                    // Issued identities are never reused after Undo.
+                    let mut expected = before.snapshot();
+                    expected.next_id = after.snapshot().next_id;
+                    assert_eq!(editor.project().snapshot(), expected);
+                }
+                "redo" => {
+                    assert!(editor.redo());
+                    assert_eq!(editor.project(), &after);
+                }
+                "solo" => {
+                    editor
+                        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
+                            track: synth_track,
+                            exclusive: true,
+                        }))
+                        .unwrap();
+                }
+                _ => {}
+            }
+            let mut next = prepare_streamed(editor.project(), &sources, 1);
+            let cursor = playing.performance_frame();
+            if step == "edit" {
+                // Changing the hosted worker during the batch still refuses.
+                // The following valid publication must use the untouched donor.
+                let mut changed = prepare_streamed(editor.project(), &sources, 2);
+                assert!(changed.try_inherit_state_live_from(&mut playing).is_err());
+                assert_eq!(playing.performance_frame(), cursor);
+                // A stale boundary must never exclude an existing track.
+                assert!(!next.compensation.as_ref().unwrap().can_copy_from(
+                    playing.compensation.as_ref().unwrap(),
+                    Some(crate::signal_graph::FreshHistory::AudioBatch {
+                        first: existing_audio,
+                        removing: false,
+                    }),
+                ));
+            }
+            next.preview_stream_handoff_with_continuation_and_report(
+                &mut playing,
+                HandoffPreviewSpec {
+                    maximum_frames: 128,
+                    playing: None,
+                    ordinary: true,
+                    fenced_restart: false,
+                    continuation: None,
+                    anchor: None,
+                },
+                &mut |_| Ok(()),
+            )
+            .unwrap_or_else(|e| panic!("{batch:?} {step} stream preflight: {e:?}"));
+            let report = next
+                .try_inherit_state_live_from(&mut playing)
+                .unwrap_or_else(|e| panic!("{batch:?} {step} commit: {e:?}"));
+            assert!(!report.running_audio_restart());
+            assert_eq!(next.performance_frame(), cursor);
+            ep.next_offset = 0;
+            let mut block = [[0.; 2]; 128];
+            next.render_with_foreign_processors(&mut block, Some(&mut pages), None, None, &mut ep)
+                .unwrap();
+            assert_eq!(next.performance_frame(), cursor + 128);
+            assert!(block.iter().flatten().any(|v| v.abs() > 0.001));
+            assert_eq!(ep.notes.len(), 1, "{step} must preserve the held note");
+            playing = next;
+        }
+        return;
+    }
+
     // Removing that plain audio track again (e.g. cancelling a live new-track
     // drag preview) must also succeed seamlessly while the VST3 instrument plays.
     editor
@@ -6600,7 +6761,7 @@ fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_p
             added_track,
         )))
         .unwrap();
-    let mut after_remove = prepare_streamed(editor.project(), &sources);
+    let mut after_remove = prepare_streamed(editor.project(), &sources, 1);
     after_remove
         .preview_stream_handoff_with_continuation_and_report(
             &mut after_add,

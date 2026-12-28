@@ -334,6 +334,7 @@ impl SignalRuntime {
                 && (matches!(
                     owner,
                     FreshHistory::RemovedTrack { .. }
+                        | FreshHistory::AudioBatch { removing: true, .. }
                         | FreshHistory::ChangedTrack {
                             cut_predecessor_pcm: true,
                             ..

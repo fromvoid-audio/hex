@@ -38,17 +38,32 @@ enum NodeId {
     Main,
 }
 impl NodeId {
+    fn track_value(self) -> Option<u64> {
+        match self {
+            Self::Audio(id)
+            | Self::TrackInput(id)
+            | Self::Generator(id)
+            | Self::Merge(id)
+            | Self::PrintedMerge(id)
+            | Self::Fader(id) => Some(id),
+            _ => None,
+        }
+    }
+
     fn belongs_to_track(self, track: TrackId) -> bool {
-        matches!(self,
-            Self::Audio(id) | Self::TrackInput(id) | Self::Generator(id)
-            | Self::Merge(id) | Self::PrintedMerge(id) | Self::Fader(id)
-            if id == track.value())
+        self.track_value() == Some(track.value())
     }
 }
-/// One changed owner excluded from retained compensation history.
+/// Changed owners excluded from retained compensation history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FreshHistory {
     Track(TrackId),
+    /// Plain audio tracks minted together above all retained track IDs.
+    /// Their positions in the mixer need not be adjacent.
+    AudioBatch {
+        first: TrackId,
+        removing: bool,
+    },
     /// An inserted or removed track with no source or devices. Its group
     /// output and Return sends may be excluded only when their rings are silent.
     ColdTrack(TrackId),
@@ -81,6 +96,9 @@ pub(crate) enum FreshHistory {
 impl FreshHistory {
     fn contains(self, node: NodeId) -> bool {
         match self {
+            Self::AudioBatch { first, .. } => {
+                node.track_value().is_some_and(|id| id >= first.value())
+            }
             Self::Track(id) | Self::ColdTrack(id) | Self::RemovedTrack { track: id, .. } => {
                 node.belongs_to_track(id)
             }
