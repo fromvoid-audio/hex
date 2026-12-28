@@ -371,6 +371,7 @@ select an audio clip to open the clip editor. **events** shows the pieces inside
 drag the divider beside the inspector to make more room for controls or for the timeline. the width carries over when you switch between audio and midi. press `escape` during a drag to restore the previous width.
 
 - the loop brace sets the repeating part, and the play start marker sets the first sound you hear.
+- in **events**, click the ruler to place the cursor. right-click the ruler and choose **set start here** to move the clip's play start to that cursor.
 - the inspector on the left shows the clip's length, source range, pitch and warp settings.
 - split a clip with `e` in the editor to make separate events. each has its own gain, fades and pitch.
 - drag a header edge to trim an event, hold `option` to loop it or hold `shift` to stretch it. drag the header to move it.
@@ -419,6 +420,7 @@ press `command+shift+m` to create a midi clip on the selected track, then click 
 select a note to see its start, pitch, length and velocity. use **−** and **+** to adjust one note or a whole selection. with several notes selected the inspector shows the change per click. drag across time to see the start, end and length of the range. scroll down for clip settings in a narrow inspector.
 
 - drag empty space in the piano roll or velocity lane to select time across both lanes. hold `2` to start over a note or stem.
+- click empty space in the piano roll to place the cursor. right-click the ruler and choose **set start here** to start the clip at that cursor. a regular click on the ruler cues playback.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.
 - double-click to add a note, or press `b` for draw mode.
 - drag notes to move them, and drag their edges to change the length.

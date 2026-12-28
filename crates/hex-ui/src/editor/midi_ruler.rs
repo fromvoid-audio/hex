@@ -416,11 +416,29 @@ impl EditorView {
             .min_w_0()
             .track_focus(&self.midi_editor.focus)
             .key_context("hex_midi")
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    if let Some(context) = rendered
+                        && view.midi_ruler_context(context.bounds) == Some(context)
+                        && let Some(cursor) = view.midi_editor.marker
+                        && cursor != context.values.source_start
+                        && let Some(values) = context.with_start(cursor)
+                    {
+                        view.open_clip_start_menu(
+                            event.position,
+                            super::context_menu::ClipStart::Midi(values),
+                            window,
+                            cx,
+                        );
+                    }
+                }),
+            )
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("clip timeline"),
                     description:
-                        "click: cue playback · drag: select time · drag markers: set start/end"
+                        "click to cue · drag to select time · drag markers to set start/end · right-click to set start at cursor"
                             .into(),
                 })
                 .into()

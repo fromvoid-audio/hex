@@ -24,6 +24,18 @@ pub(super) struct Context {
     pub(super) bounds: CanvasBounds,
 }
 impl Context {
+    pub(super) fn with_start(self, source_start: u64) -> Option<SourceValues> {
+        if source_start >= self.exclusive_end() {
+            return None;
+        }
+        let mut values = self.values;
+        values.source_start = source_start;
+        if self.play_start_region {
+            values.arrangement_length = values.clip_end.checked_sub(source_start)?;
+        }
+        Some(values)
+    }
+
     pub(super) fn exclusive_end(self) -> u64 {
         if self.values.looping {
             self.values.loop_end
@@ -133,12 +145,10 @@ impl Gesture {
                         .and_then(|step| midi_drag::last_grid_at_or_before(last, step, origin))
                         .filter(|&grid_last| grid_last >= first)
                         .unwrap_or(last);
-                    next.source_start = moved(original.source_start)
+                    let start = moved(original.source_start)
                         .clamp(i128::from(first), i128::from(last))
                         as u64;
-                    if self.context.play_start_region {
-                        next.arrangement_length = original.clip_end - next.source_start;
-                    }
+                    next = self.context.with_start(start).unwrap_or(original);
                 }
                 Handle::ClipEnd => {
                     let first = original.source_start + 1;

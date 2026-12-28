@@ -116,6 +116,78 @@ pub(in crate::editor) fn roundtrip(
     event.state.project.clone()
 }
 #[gpui::test]
+fn ruler_sets_start_here_from_piano_cursor_without_cueing(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let roll = visual.debug_bounds("midi-note-roll").unwrap();
+    visual.simulate_click(roll.center(), Modifiers::default());
+    visual.run_until_parked();
+    let (before, transport) = editor.read_with(&visual, |v, _| {
+        assert_eq!(v.midi_editor.marker, Some(beat(2).raw()));
+        (
+            v.state.as_ref().unwrap().project.snapshot(),
+            v.audio_pub.offline_cursor,
+        )
+    });
+    let at = marker_at(&mut visual, 0.75);
+    visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    let item = visual
+        .debug_bounds("context-menu-item")
+        .expect("clip ruler menu");
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.interaction.context_menu.as_ref().unwrap().items[0].label,
+            "set start here"
+        );
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+    visual.simulate_click(item.center(), Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let source = v.state.as_ref().unwrap().project.midi_clip(clip).unwrap();
+        assert_eq!(source.source_start(), beat(2));
+        assert_eq!(source.clip_end(), Some(beat(4)));
+        assert_eq!(source.arrangement_length(), beat(2));
+        assert_eq!(v.audio_pub.offline_cursor, transport);
+    });
+    assert_marker(&mut visual, 0.5);
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+}
+
+#[gpui::test]
+fn ruler_sets_start_here_expires_when_the_cursor_moves_to_the_clip_end(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let roll = visual.debug_bounds("midi-note-roll").unwrap();
+    visual.simulate_click(roll.center(), Modifiers::default());
+    let at = marker_at(&mut visual, 0.75);
+    let open = |visual: &mut VisualTestContext| {
+        visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+    };
+    open(&mut visual);
+    assert!(visual.debug_bounds("context-menu-item").is_some());
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.marker = Some(beat(4).raw());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("context-menu-item").is_none());
+    open(&mut visual);
+    assert!(visual.debug_bounds("context-menu-item").is_none());
+    editor.read_with(&visual, |v, _| {
+        let source = v.state.as_ref().unwrap().project.midi_clip(clip).unwrap();
+        assert_eq!(source.source_start(), BeatTime::ZERO);
+        assert!(!v.edit_pending());
+    });
+}
+
+#[gpui::test]
 fn midi_start_drag_submits_held_marker_before_mouse_up(cx: &mut TestAppContext) {
     use crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::{
         headless_status_output, status_fixture_guard,

@@ -55,6 +55,10 @@ impl EditorView {
         }
         match action {
             EditorContextAction::AudioEvent(action) => action.run(self, window, cx),
+            EditorContextAction::SetClipStart(action) => {
+                action.run(self);
+                cx.notify();
+            }
             EditorContextAction::SetSceneMetronome {
                 generation,
                 revision,
@@ -695,6 +699,7 @@ impl EditorView {
         if self.interaction.context_menu.as_ref().is_some_and(|menu| {
             menu.items.iter().any(|item| match &item.action {
                 EditorContextAction::AudioEvent(action) => !action.current(self),
+                EditorContextAction::SetClipStart(action) => !action.current(self),
                 EditorContextAction::HistoryPlayback(action) => {
                     !self.history_playback_menu_current(action)
                 }
