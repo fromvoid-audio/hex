@@ -155,15 +155,39 @@ impl EditorView {
     }
 
     pub(super) fn sample_drop_complete(&mut self, event: &Event) {
-        if let Some(drop) = &mut self.browser.pending_sample_drop
-            && drop.receipt.observe(
-                self.project_generation,
-                event.project_replaced,
-                event.request_complete,
-            ) != Disposition::Waiting
-        {
-            self.browser.pending_sample_drop = None;
+        let Some(drop) = &mut self.browser.pending_sample_drop else {
+            return;
+        };
+        let disposition = drop.receipt.observe(
+            self.project_generation,
+            event.project_replaced,
+            event.request_complete,
+        );
+        if disposition == Disposition::Waiting {
+            return;
         }
+        // A single gap drop mints one track, but file imports do not always
+        // return a Created value. Compare the receipt with the pre-install
+        // identity frontier rather than guessing from filtered row indices.
+        if disposition == Disposition::Terminal
+            && event.error.is_none()
+            && matches!(drop.destination, BrowserDropDestination::NewTrack { .. })
+            && let Some(previous) = &self.state
+            && let Some(track) = event
+                .state
+                .project
+                .tracks()
+                .iter()
+                .find(|track| track.id().value() >= previous.project.next_identity())
+        {
+            self.timeline_nav
+                .arrangement_focus
+                .reveal_created_track(track.id());
+            if self.mode == super::EditorMode::Arrangement {
+                self.tracks.layout.pending_reveal_track = Some(track.id());
+            }
+        }
+        self.browser.pending_sample_drop = None;
     }
 
     pub(super) fn sample_drop_target(&self) -> Option<BrowserDropDestination> {
