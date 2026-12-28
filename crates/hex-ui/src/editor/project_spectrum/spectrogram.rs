@@ -108,7 +108,7 @@ impl EditorView {
         cx.notify();
     }
 
-    fn leave_spectrogram(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn leave_spectrogram(&mut self, cx: &mut Context<Self>) {
         self.cancel_project_spectrum_resize(cx);
         let state = &mut self.device_panel.project_spectrum;
         state.set_panel(Panel::Spectrum);

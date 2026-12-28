@@ -168,6 +168,9 @@ impl EditorView {
             .as_ref()
             .and_then(|v| v.read(cx).floating)
         {
+            if self.device_panel.project_spectrum.panel == Panel::Spectrogram {
+                self.leave_spectrogram(cx);
+            }
             self.open_reference_player(cx);
             let _ = place
                 .editor

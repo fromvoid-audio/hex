@@ -208,6 +208,11 @@ fn terrain_pop_out_reuses_one_view_and_closes_with_its_editor(cx: &mut TestAppCo
         click(&mut detached, "terrain-freeze");
         assert_eq!(view.read_with(&detached, |v, _| v.frozen), cycle == 1);
         if cycle == 0 {
+            click(&mut main, "show-spectrogram");
+            assert!(main.debug_bounds("spectrogram-plot").is_some());
+            click(&mut detached, "terrain-editor");
+            assert!(main.debug_bounds("reference-player").is_some());
+            assert!(detached.debug_bounds("terrain-mix").is_some());
             click(&mut detached, "terrain-dock");
             assert_eq!(cx.windows().len(), 1);
             assert!(main.debug_bounds("terrain-mix").is_some());
