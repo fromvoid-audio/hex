@@ -10,6 +10,47 @@ pub enum MetronomeSound {
     KickHat,
     /// An independent scene print mixed on the audible output clock.
     Custom,
+    /// Low on each meter beat and high halfway to the next beat.
+    LowHigh,
+    Pattern(MetronomePattern),
+}
+
+/// Two independent step masks, with the first step in the least significant bit.
+/// The active steps divide the full cycle evenly. Shortening it keeps hidden notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetronomePattern {
+    bars: u8,
+    steps: u8,
+    pub low: u16,
+    pub high: u16,
+}
+
+impl MetronomePattern {
+    pub const MAX_BARS: u8 = 4;
+    pub const MAX_STEPS: u8 = 16;
+
+    pub fn new(bars: u8, steps: u8, low: u16, high: u16) -> Self {
+        Self {
+            bars: bars.clamp(1, Self::MAX_BARS),
+            steps: steps.clamp(1, Self::MAX_STEPS),
+            low,
+            high,
+        }
+    }
+
+    pub fn bars(self) -> u8 {
+        self.bars
+    }
+
+    pub fn steps(self) -> u8 {
+        self.steps
+    }
+}
+
+impl Default for MetronomePattern {
+    fn default() -> Self {
+        Self::new(1, 16, 0x1111, 0x4444)
+    }
 }
 
 /// Transient monitor choices. A volume of 100 preserves the original knock.
@@ -45,31 +86,39 @@ impl Default for MetronomeSettings {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Pulse {
-    Downbeat,
-    Beat,
-    Offbeat,
-}
-
-#[derive(Clone, Copy)]
 pub(super) enum Hit {
     Wood,
     Accent,
     Click,
     Kick,
     Hat,
+    Low,
+    High,
+    Both,
 }
 
 impl MetronomeSound {
-    pub(super) fn hit(self, pulse: Pulse) -> (Hit, f32) {
-        let accent = matches!(pulse, Pulse::Downbeat);
-        match self {
-            Self::Custom => (Hit::Wood, 0.0),
+    pub(super) fn hit(self, index: u16) -> Option<(Hit, f32)> {
+        let accent = index == 0;
+        Some(match self {
+            Self::Custom => return None,
             Self::Wood => (if accent { Hit::Accent } else { Hit::Wood }, 1.0),
             Self::Click => (Hit::Click, if accent { 0.18 } else { 0.12 }),
-            Self::KickHat if matches!(pulse, Pulse::Offbeat) => (Hit::Hat, 0.105),
+            Self::KickHat if index % 2 == 1 => (Hit::Hat, 0.105),
             Self::KickHat => (Hit::Kick, if accent { 0.18 } else { 0.14 }),
-        }
+            Self::LowHigh if index % 2 == 1 => (Hit::High, 1.0),
+            Self::LowHigh => (Hit::Low, 1.0),
+            Self::Pattern(pattern) => {
+                let bit = 1u16.checked_shl(u32::from(index))?;
+                let hit = match (pattern.low & bit != 0, pattern.high & bit != 0) {
+                    (true, true) => Hit::Both,
+                    (true, false) => Hit::Low,
+                    (false, true) => Hit::High,
+                    (false, false) => return None,
+                };
+                (hit, 1.0)
+            }
+        })
     }
 }
 
@@ -79,6 +128,9 @@ pub(super) struct Sounds {
     pub(super) click: Vec<f32>,
     pub(super) kick: Vec<f32>,
     pub(super) hat: Vec<f32>,
+    pub(super) low: Vec<f32>,
+    pub(super) high: Vec<f32>,
+    pub(super) both: Vec<f32>,
 }
 
 impl Sounds {
@@ -89,13 +141,30 @@ impl Sounds {
             Hit::Click => &self.click,
             Hit::Kick => &self.kick,
             Hit::Hat => &self.hat,
+            Hit::Low => &self.low,
+            Hit::High => &self.high,
+            Hit::Both => &self.both,
         }
     }
 
     pub(super) fn prepare(rate: u32) -> Result<Self, Invalid> {
         let mut seed = 0x37ad_84e1_u32;
         let mut previous = 0.0;
+        // A short midrange knock and a higher, faster-decaying tick. The second
+        // partial gives each attack definition without a low-frequency tail.
+        let low = |t: f64, tail: f64| {
+            0.18 * tail.powi(2)
+                * (0.72 * (TAU * 810.0 * t).cos() + 0.28 * (TAU * 1_940.0 * t).cos())
+        };
+        let high = |t: f64, tail: f64| {
+            0.15 * tail.powi(4)
+                * (0.70 * (TAU * 2_550.0 * t).cos() + 0.30 * (TAU * 3_580.0 * t).cos())
+        };
         Ok(Self {
+            low: prepare_hit(rate, 18, low)?,
+            high: prepare_hit(rate, 18, high)?,
+            // A stacked step uses the same single-voice callback as every other hit.
+            both: prepare_hit(rate, 18, |t, tail| low(t, tail) + high(t, tail))?,
             wood: prepare_hit(rate, 20, |t, tail| {
                 0.10 * tail.powi(3) * (TAU * 1_000.0 * t).cos()
             })?,

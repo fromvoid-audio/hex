@@ -385,6 +385,49 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
 
 #[cfg(feature = "allocation-probe")]
 #[test]
+fn pattern_renders_both_lanes_and_rests_without_callback_allocations() {
+    use hex_engine::playback::{MetronomePattern, MetronomeSettings, MetronomeSound};
+    let (mut control, mut callback) = channel(8_000).unwrap();
+    control.publish(metronome_graph()).unwrap();
+    callback.begin_block();
+    control
+        .action_with_ticket(PlaybackAction::SetMetronome(true))
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let pattern = MetronomePattern::new(1, 16, 0b0101, 0b0110);
+    control
+        .status
+        .set_metronome_settings(MetronomeSettings::new(
+            MetronomeSound::Pattern(pattern),
+            100,
+        ));
+    let mut output = [[0.; 2]; 4_100];
+    let allocations = allocation_counter::measure(|| {
+        callback.begin_block();
+        for block in output.chunks_mut(127) {
+            callback.render(block).unwrap();
+        }
+    });
+    assert_eq!(
+        (
+            allocations.count_total,
+            allocations.count_current,
+            allocations.bytes_current
+        ),
+        (0, 0, 0)
+    );
+    assert_ne!(output[0], [0.; 2]);
+    assert_ne!(output[1000], [0.; 2]);
+    assert!((output[2000][0] - output[0][0] - output[1000][0]).abs() < 1e-6);
+    assert_eq!(output[3000], [0.; 2]);
+    assert_eq!(output[4050], output[0]);
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
 fn metronome_commands_loops_and_handoff_allocate_and_free_nothing_in_callback() {
     use hex_engine::playback::{MetronomeSettings, MetronomeSound};
     let (mut control, mut callback) = channel(8_000).unwrap();
