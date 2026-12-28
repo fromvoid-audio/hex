@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = FULL_NOTE_SNAPSHOTS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = DRUM_PAD_CHANNELS_SCHEMA_VERSION;
+/// Schema 192 adds the dedicated DrumPad track kind and its two keys. Older
+/// racks keep their embedded instruments, with no inferred track ownership.
+pub const DRUM_PAD_CHANNELS_SCHEMA_VERSION: u32 = 192;
 /// Only Note Snapshots with more than 24 keys require schema 191. Earlier
 /// projects keep their version 1 patches and need no extra key data.
 pub const FULL_NOTE_SNAPSHOTS_SCHEMA_VERSION: u32 = 191;

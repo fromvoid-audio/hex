@@ -89,6 +89,7 @@ mod track_gain_group;
 pub use track_gain_group::RelativeTrackGains;
 mod retained_audio;
 pub use retained_audio::MAX_RETAINED_AUDIO_DEPTH;
+mod drum_pad;
 mod track_groups;
 mod track_name;
 mod track_tags;

@@ -281,6 +281,13 @@ impl Project {
             }
             TrackCommand::SetReferenceSlot { index, slot } => self.set_reference_slot(index, slot),
             TrackCommand::SetReferenceActiveSlot { slot } => self.set_reference_active_slot(slot),
+            TrackCommand::InsertDrumPad {
+                rack,
+                receive_note,
+                play_note,
+                name,
+                state,
+            } => self.insert_drum_pad(rack, receive_note, play_note, name, state),
             TrackCommand::InsertTrackWithDevice {
                 name,
                 before_track,

@@ -461,6 +461,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::sampler_crossfade::contains_newer_states,
     ),
     SchemaFeature::manifest(
+        "drum_pad_channels",
+        crate::DRUM_PAD_CHANNELS_SCHEMA_VERSION,
+        "older schema cannot save drum pad channels",
+        |project| project.tracks().iter().any(hex_project::Track::is_drum_pad),
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 192 cannot carry drum pad channels",
+        },
+    ),
+    SchemaFeature::manifest(
         "drum_pad_effects",
         crate::DRUM_PAD_EFFECTS_SCHEMA_VERSION,
         "older schema cannot save drum pad effects",

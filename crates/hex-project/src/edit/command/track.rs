@@ -85,6 +85,14 @@ pub enum TrackCommand {
         slot: TrackDeviceSlot,
         state: hex_lattice_contract::NativeDeviceState,
     },
+    /// Create a loaded pad and connect its MIDI input and audio output in one edit.
+    InsertDrumPad {
+        rack: TrackId,
+        receive_note: u8,
+        play_note: u8,
+        name: String,
+        state: hex_lattice_contract::NativeDeviceState,
+    },
     /// Like `InsertTrackWithDevice`, with an automatic name: `device_name` for an
     /// instrument slot, otherwise the model-owned default name.
     InsertDefaultTrackWithDevice {

@@ -15,6 +15,12 @@ pub enum TrackKind {
     #[default]
     Ordinary,
     Group,
+    /// An instrument channel fed by one key of its rack's MIDI stream. Its
+    /// stereo output points back to the same rack track.
+    DrumPad {
+        receive_note: u8,
+        play_note: u8,
+    },
 }
 
 /// A boundary between immediate children of one parent (None means Main).
@@ -233,31 +239,32 @@ impl Project {
             return Ok(());
         }
         let hierarchy = self.track_hierarchy()?;
-        let mut groups = [None; crate::MAX_TRACKS];
+        self.validate_drum_pad_channels()?;
+        let mut without_cells = [None; crate::MAX_TRACKS];
         let mut count = 0usize;
         for row in hierarchy
             .rows()
             .iter()
-            .filter(|row| row.kind == TrackKind::Group)
+            .filter(|row| row.kind != TrackKind::Ordinary)
         {
-            *groups
+            *without_cells
                 .get_mut(count)
-                .ok_or(Invalid("group inventory exceeds track limit"))? = Some(row.id);
+                .ok_or(Invalid("channel inventory exceeds track limit"))? = Some(row.id);
             count = count
                 .checked_add(1)
-                .ok_or(Invalid("group count overflow"))?;
+                .ok_or(Invalid("channel count overflow"))?;
         }
-        let groups = groups
+        let without_cells = without_cells
             .get_mut(..count)
-            .ok_or(Invalid("group inventory exceeds track limit"))?;
-        groups.sort_unstable();
+            .ok_or(Invalid("channel inventory exceeds track limit"))?;
+        without_cells.sort_unstable();
         if self
             .session
             .cells
             .iter()
-            .any(|cell| groups.binary_search(&Some(cell.track())).is_ok())
+            .any(|cell| without_cells.binary_search(&Some(cell.track())).is_ok())
         {
-            return Err(Invalid("group tracks cannot contain console cells"));
+            return Err(Invalid("group and pad tracks cannot contain console cells"));
         }
         Ok(())
     }
@@ -550,7 +557,7 @@ impl Project {
     /// separate retaining operation. Source files and the asset table stay owned.
     pub(crate) fn remove_track_subtrees(&mut self, ids: &[TrackId]) -> Result<Created, Invalid> {
         let selection = TrackSelectionIds::new(ids)?;
-        let expanded = self.expand_track_selection(&selection)?;
+        let expanded = self.expand_with_drum_pads(&selection)?;
         self.remove_track_rows(expanded.ids())?;
         Ok(Created::None)
     }

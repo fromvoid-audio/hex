@@ -3259,6 +3259,83 @@ fn schema150_return_tap_migrates_roundtrips_and_rejects_downgrade() {
 }
 
 #[test]
+fn pad_channel_schema_preserves_routing_and_requires_upgrade_consent() {
+    use hex_project::{RoutingCommand, TrackCommand, TrackDeviceSlot, TrackOutputDestination};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 12).unwrap();
+    let mut add = |name: &str, ty| {
+        let Created::Track(track) = editor
+            .execute(
+                TrackCommand::InsertTrackWithDevice {
+                    name: name.into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: NativeDeviceState::new(ty, 1, vec![1]).unwrap(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        track
+    };
+    let rack = add("kit", hex_lattice_contract::DRUM_RACK_TYPE_ID);
+    let pad = add("hat", DeviceTypeId::from_static("hex.test.sine"));
+    editor
+        .execute(
+            RoutingCommand::SetMidiSource {
+                destination: pad,
+                source: Some(rack),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            RoutingCommand::SetTrackOutput {
+                track: pad,
+                destination: TrackOutputDestination::Track(rack),
+            }
+            .into(),
+        )
+        .unwrap();
+    let dir = crate::test_temp::TempDir::new("pad-channel");
+    let path = dir.join("old.hex");
+    crate::save_new(&path, editor.project()).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let (old, token) = crate::load_with_token(&path).unwrap();
+    assert_eq!(&old, editor.project());
+    assert!(!token.requires_schema_upgrade_for(&old));
+    let mut wire: Value = serde_json::from_slice(&original).unwrap();
+    wire["version"] = 192.into();
+    let features = wire["capabilities"].as_array_mut().unwrap();
+    features.push("drum_pad_channels".into());
+    features.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    wire["project"]["tracks"][1]["kind"] =
+        serde_json::json!({"drum_pad":{"receive_note":42,"play_note":60}});
+    let new =
+        crate::decode(&serde_json::to_vec(&wire).unwrap()).expect("read a routed pad channel");
+    assert_ne!(new, old);
+    assert!(token.requires_schema_upgrade_for(&new));
+    let copy = dir.join("kit.hex");
+    crate::save_new(&copy, &new).unwrap();
+    assert_eq!(crate::load(&copy).unwrap(), new);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
+    assert_eq!(saved["version"], 192);
+    assert_eq!(
+        saved["project"]["tracks"][1]["kind"],
+        wire["project"]["tracks"][1]["kind"]
+    );
+    saved["version"] = 191.into();
+    saved["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "drum_pad_channels");
+    assert!(crate::decode(&serde_json::to_vec(&saved).unwrap()).is_err());
+}
+
+#[test]
 fn schema151_large_drum_rack_is_gated_and_roundtrips() {
     // Storage treats provider payloads as opaque. The lattice codec tests
     // cover the corresponding real nested states and asset bindings.

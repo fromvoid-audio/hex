@@ -390,6 +390,7 @@ impl Command {
                 | TrackCommand::UpdateMarkType { .. }
                 | TrackCommand::RemoveMarkType(..)
                 | TrackCommand::InsertTrackWithDevice { .. }
+                | TrackCommand::InsertDrumPad { .. }
                 | TrackCommand::InsertDefaultTrackWithDevice { .. }
                 | TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. }
                 | TrackCommand::FreezeTrack { .. }

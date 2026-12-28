@@ -315,6 +315,7 @@ pub(super) fn catalog_graph_edit_operation(
                 catalog_graph_edit_operation(inner, controlled)
             }
             TrackCommand::InsertTrackWithDevice { .. }
+            | TrackCommand::InsertDrumPad { .. }
             | TrackCommand::InsertDefaultTrackWithDevice { .. }
             | TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. } => {
                 Some(GraphEditOperation::InsertDevice)

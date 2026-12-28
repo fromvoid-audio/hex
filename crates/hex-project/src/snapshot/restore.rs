@@ -647,7 +647,6 @@ impl Project {
         project.validate_serial_units()?;
         validate_out_section_boundaries(&project)?;
         project.validate_source_bindings()?;
-        project.validate_track_hierarchy()?;
         if !return_feeds.is_empty() || !audio_feeds.is_empty() || !midi_routes.is_empty() {
             let routing = crate::RoutingSnapshotSlices {
                 next_id: project.next_id,
@@ -660,6 +659,7 @@ impl Project {
         } else if project.has_custom_track_io() {
             project.validate_playable_routes()?;
         }
+        project.validate_track_hierarchy()?;
         if !sidechains.is_empty() {
             project.adopt_sidechains(sidechains)?;
         }
