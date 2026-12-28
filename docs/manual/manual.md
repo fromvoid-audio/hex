@@ -698,7 +698,9 @@ a four-operator fm synthesizer. each operator is an oscillator that can be heard
 
 plays a sample from the keyboard. drop a sound on it or click **load**. new samplers start in **one-shot** with **trigger**, immediate attack and full sustain.
 
-- **main** sets gain, pitch, trim and the volume envelope. drag the waveform handles to set the start, end, loop and crossfade.
+- **main** puts gain, pitch and trim on the left and the volume envelope on the right. the middle controls follow the playback mode. set the loop in **classic**, shape the fades in **one-shot** or set the base key in **slice**.
+- in **classic** and **one-shot**, the marks above the waveform show time from the start of playback. they run right to left in reverse. the strip below shows the filename and duration. click the waveform to see the cursor position or the triangle to hear the source.
+- drag the waveform handles to trim the sound. turn on **snap zero** to find a nearby zero crossing as you drag. drag the loop band to move it, its edges to resize it and the small lower handle to set the crossfade. the loop strip shows how long the loop and fade take to play. the fields below it edit the source.
 - drag an envelope dot sideways to set time or drag **sustain** vertically to set its level. hover to identify a dot, hold `shift` for fine adjustment or double-click to reset. when stages meet, the dots spread out and the line stays on time.
 - the volume and filter curves show one pass at the root key, including pitch and fine tuning. **sync beats** uses the starting tempo. **slice** shows the selected slice or the first slice until you pick one. zoom in to see short stages.
 - in **gate**, the graph previews release at the end of the region when it fits. longer stages are cut off in the preview. lifting the key sets the actual release point. **trigger** has no release dot.

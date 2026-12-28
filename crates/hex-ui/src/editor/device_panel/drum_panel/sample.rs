@@ -181,7 +181,8 @@ impl Controls {
                 .debug_selector(move || selector.clone())
                 .w_full()
                 .text_size(px(10.))
-                .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                .when(!active, |b| b.opacity(0.5))
+                .when(!enabled, |b| b.cursor_default())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, window, cx| {
@@ -328,6 +329,7 @@ pub(super) fn render(
                 chain_render::sampler::empty_field,
                 chain_render::sampler::SamplerModeLayout::Classic,
                 chain_render::sampler::SamplerTab::Main,
+                active,
             ),
             div()
                 .flex_1()
@@ -436,13 +438,23 @@ pub(super) fn render(
         },
         mode_layout,
         tab,
+        active,
     );
-    let display_name = hex_session::service::text::verbatim(&name);
+    let direction = if authored.reverse {
+        "reverse"
+    } else {
+        "forward"
+    };
+    let voice_info = format!(
+        "pad {} · {direction} · root {}",
+        super::super::note_name(target.receive_note),
+        super::super::note_name(authored.root_note)
+    );
     body.child(chain_render::sampler::compose(
         fields,
         overview,
         Some(tabs),
-        display_name,
+        voice_info,
         mode,
     ))
 }

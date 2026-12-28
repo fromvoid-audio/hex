@@ -597,6 +597,106 @@ fn sampler_loop_escape_restores_the_original_seam(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn one_shot_main_exposes_gate_direction_and_fades_without_a_page_change(cx: &mut TestAppContext) {
+    let (handle, editor, _, _) = fixture(cx, 44_100, false);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+    let mut edge = visual.debug_bounds("sampler-end-control").unwrap().right();
+    for field in [
+        "sampler-gate-control",
+        "sampler-reverse-control",
+        "sampler-fade-in-control",
+        "sampler-fade-out-control",
+        "sampler-attack-control",
+    ] {
+        let control = visual.debug_bounds(field).unwrap();
+        assert!(
+            control.left() >= edge && control.size.width > px(0.),
+            "{field}: {control:?}"
+        );
+        edge = control.right();
+    }
+    let toggle = visual.debug_bounds("sampler-reverse-toggle").unwrap();
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    visual.run_until_parked();
+    let request = submitted_request(&editor, &mut visual);
+    assert_eq!(
+        (request.parameter, request.value),
+        (SamplerParameter::Reverse, 1.)
+    );
+}
+
+#[gpui::test]
+fn sampler_pages_keep_the_waveform_and_source_tools_in_place(cx: &mut TestAppContext) {
+    let (mut visual, _) = classic(cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+    let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+    let main = visual.debug_bounds("sampler-tab-main").unwrap();
+    assert!(main.bottom() <= wave.top() && main.size.height >= px(18.));
+    let tools = visual.debug_bounds("sampler-source-tools").unwrap();
+    let controls = visual.debug_bounds("sampler-controls").unwrap();
+    assert!(wave.bottom() <= controls.top());
+    assert_eq!(tools.bottom(), wave.bottom());
+    assert!(tools.size.height >= px(18.));
+    let lane = visual.debug_bounds("sampler-loop-lane").unwrap();
+    let info = visual.debug_bounds("sampler-loop-info").unwrap();
+    assert!(info.top() >= lane.top() && info.bottom() <= lane.bottom());
+    // At 44.1 kHz, the 10 ms tick is 441 source frames from the start.
+    let tick = visual.debug_bounds("sampler-time-us-10000").unwrap();
+    assert!((tick.left() - wave.left() - wave.size.width * (441. / 1024.)).abs() <= px(1.));
+    for page in [
+        "sampler-tab-playback",
+        "sampler-tab-grain",
+        "sampler-tab-voice",
+        "sampler-tab-filter",
+        "sampler-tab-mod",
+        "sampler-tab-main",
+    ] {
+        let tab = visual.debug_bounds(page).unwrap();
+        visual.simulate_click(tab.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("sampler-source-waveform"),
+            Some(wave),
+            "{page}"
+        );
+        assert_eq!(
+            visual.debug_bounds("sampler-source-tools"),
+            Some(tools),
+            "{page}"
+        );
+    }
+    let zoom = visual.debug_bounds("sampler-zoom-in").unwrap();
+    visual.simulate_click(zoom.center(), Modifiers::default());
+    visual.run_until_parked();
+    let mut left = tools.left();
+    for key in [
+        "sampler-audition",
+        "sampler-source-name",
+        "sampler-source-cursor-readout",
+        "sampler-zoom-out",
+        "sampler-zoom-in",
+        "sampler-pan-left",
+        "sampler-pan-right",
+        "sampler-zoom-reset",
+        "sampler-zero-snap-toggle",
+        "sampler-start-at-cursor",
+        "sampler-end-at-cursor",
+        "sampler-file-picker",
+        "sampler-clear-sample",
+    ] {
+        let bounds = visual.debug_bounds(key).unwrap();
+        assert!(
+            bounds.left() >= left && bounds.right() <= tools.right() && bounds.size.width > px(0.),
+            "{key} has bounds {bounds:?} after {left:?} in {tools:?}"
+        );
+        left = bounds.right();
+    }
+}
+
+#[gpui::test]
 fn sampler_loop_toggle_and_all_groups_fit_the_host(cx: &mut TestAppContext) {
     let (mut visual, editor) = classic(cx);
     visual.simulate_resize(gpui::size(px(1600.), px(700.)));
@@ -632,6 +732,7 @@ fn sampler_loop_toggle_and_all_groups_fit_the_host(cx: &mut TestAppContext) {
         (request.parameter, request.value),
         (SamplerParameter::LoopEnabled, 0.)
     );
+    assert!(visual.debug_bounds("sampler-loop-info").is_none());
 }
 
 #[gpui::test]
@@ -716,12 +817,15 @@ fn unrelated_pending_edit_keeps_sampler_paint_and_blocks_new_controls(cx: &mut T
             "unrelated pending edit flashes sampler controls"
         );
     }
-    let at = visual
-        .debug_bounds("sampler-start-at-cursor")
-        .unwrap()
-        .center();
-    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    for control in [
+        "sampler-start-at-cursor",
+        "sampler-reverse-toggle",
+        "sampler-gate-toggle",
+    ] {
+        let at = visual.debug_bounds(control).unwrap().center();
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    }
     editor.read_with(cx, |view, _| {
         assert_eq!(view.worker_requests_pending, 1);
         assert!(view.pending_requests.is_empty());
@@ -777,6 +881,10 @@ fn envelope_tracks_trimmed_source_time_through_zoom_reverse_and_drag(cx: &mut Te
         for zoom in [
             super::super::ViewRange::default(),
             super::super::ViewRange {
+                start: 0.,
+                span: 0.2,
+            },
+            super::super::ViewRange {
                 start: 0.35,
                 span: 0.2,
             },
@@ -789,6 +897,17 @@ fn envelope_tracks_trimmed_source_time_through_zoom_reverse_and_drag(cx: &mut Te
                 cx.notify();
             });
             visual.run_until_parked();
+            assert!(
+                visual
+                    .debug_bounds("sampler-duration-play 0.150 s")
+                    .is_some(),
+                "{zoom:?}"
+            );
+            if zoom.end() <= 0.3 {
+                // Panning past the trim hides the envelope but keeps playback time.
+                assert!(visual.debug_bounds("sampler-node-a").is_none());
+                continue;
+            }
             for (id, seconds) in [
                 ("sampler-node-a", 0.04),
                 ("sampler-node-h", 0.06),
@@ -839,6 +958,11 @@ fn envelope_uses_synced_loop_duration_and_keeps_coincident_nodes_editable(cx: &m
     visual.simulate_resize(gpui::size(px(1600.), px(700.)));
     visual.run_until_parked();
     // Two beats at 120 bpm fit the first half, independent of transpose.
+    assert!(
+        visual
+            .debug_bounds("sampler-loop 1.000 s · fade 0.00 ms")
+            .is_some()
+    );
     let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
     let [a, h, d, r] = [
         "sampler-node-a",
@@ -1486,7 +1610,7 @@ fn sampler_zoom_pan_tabs_readout_shift_fine_double_click_reset_and_zero_snap(
         );
     });
 
-    // 7. Clicking `clr` submits `SamplerEdit::Clear` for the owning track & device.
+    // 7. Clicking `clear` submits `SamplerEdit::Clear` for the owning track & device.
     let clr_btn = visual.debug_bounds("sampler-clear-sample").unwrap();
     visual.simulate_click(clr_btn.center(), Modifiers::default());
     visual.run_until_parked();

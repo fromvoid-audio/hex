@@ -86,20 +86,16 @@ pub(in crate::editor::device_panel) fn tab_bar(
     let mut row = div().flex().items_center().gap(px(2.)).flex_shrink_0();
     for tab in SamplerTab::ALL {
         let selected = tab == active;
-        let mut style = theme::action_style(&*cx);
-        if selected {
-            style.background = theme::color_in(&*cx, theme::PaletteRole::Secondary);
-            style.text = theme::readable_text(style.background, style.text);
-        }
+        let style = theme::device_segment_style(&*cx, selected);
         let selector = format!("sampler-tab-{}", tab.key());
         let id = format!("{selector}-{}", device_id.value());
         row = row.child(
             hex_widgets::toggle_action(theme::text(tab.label()), style)
                 .id(ElementId::Name(id.into()))
                 .debug_selector(move || selector.clone())
-                .px(px(5.))
-                .h(px(14.))
-                .text_size(px(9.))
+                .px(px(7.))
+                .h(px(18.))
+                .text_size(px(10.))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, window, cx| {
@@ -148,6 +144,7 @@ pub(super) fn panel(
             SamplerModeLayout::Slice { count }
         }
     };
+    let active = theme::ActiveTheme::get(cx);
     let controls = {
         let field = |parameter: SamplerParameter| {
             let base = if authored.is_none() {
@@ -175,7 +172,7 @@ pub(super) fn panel(
                 base
             }
         };
-        controls(field, mode_layout, tab)
+        controls(field, mode_layout, tab, active)
     };
     let tabs = tab_bar(device_id, tab, cx);
     let (overview, voice_info, status) = if let Some(authored) = authored {
@@ -298,88 +295,84 @@ pub(in crate::editor::device_panel) fn controls(
     mut field: impl FnMut(SamplerParameter) -> gpui::AnyElement,
     mode: SamplerModeLayout,
     tab: SamplerTab,
+    active: theme::ActiveTheme,
 ) -> Div {
     let group = || div().flex().items_center().gap(px(4.)).flex_shrink_0();
+    let section = || {
+        group()
+            .pl(px(6.))
+            .border_l_1()
+            .border_color(rgb(active.color(theme::PaletteRole::Border)))
+    };
     let row = div()
         .debug_selector(|| "sampler-controls".into())
         .w_full()
+        .h(px(38.))
+        .text_color(rgb(active.color(theme::PaletteRole::Muted)))
+        .justify_between()
         .flex()
         .items_center()
         .flex_shrink_0();
     match tab {
         SamplerTab::Main => {
             let voice = group().child(field(Gain)).child(field(Transpose));
-            let trim = group().child(field(StartFrame)).child(field(EndFrame));
-            let middle = match mode {
-                SamplerModeLayout::Classic => Some(group().children(
+            let trim = section().child(field(StartFrame)).child(field(EndFrame));
+            let playback = match mode {
+                SamplerModeLayout::Classic => section().children(
                     [LoopEnabled, LoopStartFrame, LoopEndFrame, LoopCrossfadeMs].map(&mut field),
-                )),
-                SamplerModeLayout::OneShot => None,
+                ),
+                SamplerModeLayout::OneShot => {
+                    section().children([Gate, Reverse, FadeInMs, FadeOutMs].map(&mut field))
+                }
                 SamplerModeLayout::Slice { count } => {
                     let count_text = if count == 1 {
                         "1 slice".to_owned()
                     } else {
                         format!("{count} slices")
                     };
-                    Some(
-                        group().child(field(SliceBaseNote)).child(
+                    section()
+                        .child(field(SliceBaseNote))
+                        .child(
                             div()
                                 .debug_selector(|| "sampler-slice-count".into())
                                 .w(px(SAMPLER_INLINE_VALUE_WIDTH))
-                                .h(px(32.))
                                 .text_size(px(10.))
-                                .line_height(px(16.))
-                                .child(div().child(theme::text("slices")))
-                                .child(div().child(theme::text(count_text))),
-                        ),
-                    )
+                                .child(theme::text(count_text)),
+                        )
+                        .child(field(Gate))
+                        .child(field(Reverse))
                 }
             };
-            let amp = group().children([AttackMs, DecayMs, SustainPercent, ReleaseMs].map(field));
-            row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pr(px(10.))
-                    .child(voice)
-                    .child(trim)
-                    .children(middle),
-            )
-            .child(amp)
+            let amp = section().children([AttackMs, DecayMs, SustainPercent, ReleaseMs].map(field));
+            row.child(voice).child(trim).child(playback).child(amp)
         }
         SamplerTab::Grain => row
-            .justify_between()
             .child(group().children([GrainEnabled, GrainPosition, GrainSpread].map(&mut field)))
-            .child(group().children([GrainSize, GrainDensity, SyncBeats].map(&mut field)))
-            .child(group().children([Reverse, Transpose, DetuneCents].map(field))),
+            .child(section().children([GrainSize, GrainDensity, SyncBeats].map(&mut field)))
+            .child(section().children([Reverse, Transpose, DetuneCents].map(field))),
         SamplerTab::Playback => row
-            .justify_between()
             .child(group().children([Mode, Gate, Reverse, SyncBeats].map(&mut field)))
-            .child(group().children([RootNote, DetuneCents, Pan, VelocityAmount].map(&mut field)))
-            .child(group().children([FadeInMs, FadeOutMs].map(&mut field)))
-            .child(group().children([LoopMode, CrossfadeLaw].map(field))),
-        SamplerTab::Voice => {
-            row.justify_between()
-                .child(group().children(
+            .child(section().children([RootNote, DetuneCents, Pan, VelocityAmount].map(&mut field)))
+            .child(section().children([FadeInMs, FadeOutMs].map(&mut field)))
+            .child(section().children([LoopMode, CrossfadeLaw].map(field))),
+        SamplerTab::Voice => row
+            .child(
+                group().children(
                     [Voices, VoiceMode, GlideMs, ChokeSelf, PitchBendRange].map(&mut field),
-                ))
-                .child(group().children([AmpHoldMs, AmpCurve].map(&mut field)))
-                .child(group().children([DownPitchInterp, SustainLoopReleaseTail].map(field)))
-        }
+                ),
+            )
+            .child(section().children([AmpHoldMs, AmpCurve].map(&mut field)))
+            .child(section().children([DownPitchInterp, SustainLoopReleaseTail].map(field))),
         SamplerTab::Filter => row
-            .justify_between()
             .child(group().children(
                 [FilterMode, FilterCutoffHz, FilterResonance, FilterDriveDb].map(&mut field),
             ))
             .child(
-                group()
+                section()
                     .children([FilterKeytrack, FilterVelAmount, FilterEnvAmount].map(&mut field)),
             )
             .child(
-                group().children(
+                section().children(
                     [
                         FilterAttackMs,
                         FilterDecayMs,
@@ -389,25 +382,25 @@ pub(in crate::editor::device_panel) fn controls(
                     .map(field),
                 ),
             ),
-        SamplerTab::Mod => {
-            row.justify_between()
-                .child(group().children(
+        SamplerTab::Mod => row
+            .child(
+                group().children(
                     [PitchEnvSemitones, PitchEnvAttackMs, PitchEnvDecayMs].map(&mut field),
-                ))
-                .child(group().children([LfoShape, LfoRetrigger, LfoRateHz].map(&mut field)))
-                .child(
-                    group().children(
-                        [
-                            LfoPitchSemitones,
-                            LfoFilterSemitones,
-                            LfoAmpDepth,
-                            LfoPanDepth,
-                            ModWheelDepth,
-                        ]
-                        .map(field),
-                    ),
-                )
-        }
+                ),
+            )
+            .child(section().children([LfoShape, LfoRetrigger, LfoRateHz].map(&mut field)))
+            .child(
+                section().children(
+                    [
+                        LfoPitchSemitones,
+                        LfoFilterSemitones,
+                        LfoAmpDepth,
+                        LfoPanDepth,
+                        ModWheelDepth,
+                    ]
+                    .map(field),
+                ),
+            ),
     }
 }
 
@@ -425,13 +418,12 @@ pub(in crate::editor::device_panel) fn compose(
         .p(px(4.))
         .gap(px(4.))
         .text_xs()
-        .child(overview)
-        .child(controls)
         .child(
             div()
                 .flex_shrink_0()
+                .h(px(18.))
                 .text_size(px(10.))
-                .line_height(px(14.))
+                .line_height(px(18.))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -443,8 +435,15 @@ pub(in crate::editor::device_panel) fn compose(
                         .gap(px(8.))
                         .min_w_0()
                         .children(tabs)
-                        .child(div().truncate().child(theme::text(voice_info))),
+                        .child(div().min_w_0().truncate().child(theme::text(voice_info))),
                 )
-                .child(div().flex_shrink_0().child(theme::text(status))),
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .opacity(0.78)
+                        .child(theme::text(status)),
+                ),
         )
+        .child(overview)
+        .child(controls)
 }

@@ -7,7 +7,7 @@ use modulators::live_shape;
 use std::{cell::Cell, rc::Rc};
 
 const LOOP_LANE: f32 = 16.;
-const RULER_HEIGHT: f32 = 14.0;
+const RULER_HEIGHT: f32 = 18.;
 #[path = "sampler_boundary.rs"]
 mod boundary;
 #[path = "sampler_envelope.rs"]
@@ -356,7 +356,9 @@ fn live_layers(
         subject,
         envelope::area(layout.slice.is_some()),
         move |state| {
-            let graph = envelope::Graph::read(tab, state, source, layout, |p| value(state, p))?;
+            let read = |p| value(state, p);
+            let timeline = envelope::Timeline::read(source, layout, &read);
+            let graph = envelope::Graph::read(tab, state, timeline, layout.reverse, read)?;
             Some(live_shape::Shape::curve(graph.points()))
         },
     );
@@ -457,11 +459,7 @@ fn render_source(
         return shell.child(theme::text("source region exceeds overview"));
     };
     let rate = f64::from(rate_u32);
-    let duration = format!("region {:.3} s", (vis_end - vis_start) / rate);
-    let facts = format!(
-        "{frames} frames · {rate_u32} hz · {:.3} s",
-        frames as f64 / rate
-    );
+    let facts = format!("{frames} frames · {} khz", rate / 1000.);
 
     let view_range = view.device_panel.sampler_cursor.view_range_for(target);
     let cursor = view
@@ -494,23 +492,32 @@ fn render_source(
         reverse,
         bpm: f64::from(tempo.micro_bpm()) / 1_000_000.,
     };
+    let timeline =
+        target.and_then(|source| envelope::Timeline::read(source, layout, &|p| read(view, p, cx)));
+    let tab = target
+        .and_then(|source| {
+            let id = match source.destination {
+                Destination::Direct(_, id) => id,
+                Destination::Pad(pad) => pad.device,
+            };
+            view.device_panel.sampler_tabs.get(&id).copied()
+        })
+        .unwrap_or_default();
+    let region_seconds = (vis_end - vis_start) / rate;
+    let duration = match timeline.map(|clock| clock.duration_ms() / 1000.) {
+        Some(seconds) if (seconds - region_seconds).abs() >= 0.0005 => {
+            let name = if slice.is_some() { "slice" } else { "play" };
+            format!("{name} {seconds:.3} s")
+        }
+        _ => format!("region {region_seconds:.3} s"),
+    };
     let overlay = target.and_then(|source| {
-        let id = match source.destination {
-            Destination::Direct(_, id) => id,
-            Destination::Pad(pad) => pad.device,
-        };
-        let tab = view
-            .device_panel
-            .sampler_tabs
-            .get(&id)
-            .copied()
-            .unwrap_or_default();
-        let graph = envelope::Graph::read(tab, device, source, layout, |p| read(view, p, cx))?;
+        let graph = envelope::Graph::read(tab, device, timeline, reverse, |p| read(view, p, cx))?;
         // Hold the original handle spacing throughout a preview and its pending receipt.
         let reference = if view.device_panel.sampler_cursor.boundary.is_some()
             || view.device_control_pending()
         {
-            envelope::Graph::read(tab, device, source, layout, |p| {
+            envelope::Graph::read(tab, device, timeline, reverse, |p| {
                 hex_engine::sampler_parameter_value_on_control(p, device).ok()
             })
             .unwrap_or(graph)
@@ -790,15 +797,19 @@ fn render_source(
             .when_some(vis_loop_span, |lane, lspan| {
                 lane.child(
                     hex_widgets::region_active_band("sampler-loop-band", lspan, 0., ink)
-                        .opacity(0.18),
+                        .opacity(if enabled == 1. { 0.16 } else { 0.045 }),
                 )
                 .child(
                     div()
                         .absolute()
                         .left(gpui::relative(lspan.start() as f32))
                         .w(gpui::relative(lspan.width() as f32))
-                        .h(px(2.))
-                        .bg(rgb(ink)),
+                        .h(px(1.))
+                        .bg(gpui::Hsla::from(rgb(ink)).opacity(if enabled == 1. {
+                            0.9
+                        } else {
+                            0.45
+                        })),
                 )
             });
         for (selector, position) in [
@@ -856,15 +867,40 @@ fn render_source(
                 );
             }
         }
-        let label = if enabled == 0. {
-            "loop off".to_owned()
-        } else {
-            format!(
-                "loop {:.3} s · fade {:.2} ms",
-                (loop_end - loop_start) / rate,
-                (fade.end - fade.start) * 1000. / rate
-            )
-        };
+        if enabled == 1.
+            && let Some(visible) = vis_loop_span
+        {
+            // The lane and the ruler measure playback. The controls retain source units.
+            let frame_ms = timeline.map_or(1000. / rate, |clock| {
+                clock.duration_ms() / (vis_end - vis_start)
+            });
+            let loop_seconds = (vis_loop_end - vis_loop_start) * frame_ms / 1000.;
+            let fade_ms = (fade.end - fade.start) * frame_ms;
+            let label = format!("loop {loop_seconds:.3} s · fade {fade_ms:.2} ms");
+            lane = lane.child(
+                div()
+                    .debug_selector(|| "sampler-loop-info".into())
+                    .absolute()
+                    .left(gpui::relative(visible.start() as f32))
+                    .w(gpui::relative(visible.width() as f32))
+                    .top_0()
+                    .bottom_0()
+                    .px(px(9.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .text_size(px(9.))
+                    .line_height(px(13.))
+                    .text_color(rgb(ink))
+                    .child(
+                        div()
+                            .debug_selector(|| format!("sampler-{label}"))
+                            .truncate()
+                            .child(theme::text(label)),
+                    ),
+            );
+        }
         let fade_span = hex_widgets::RegionSpan::from_frames(fade.start, fade.end, frames)
             .and_then(|s| view_range.map_span(s));
         waveform
@@ -896,20 +932,6 @@ fn render_source(
                 ))
             })
             .child(lane)
-            .child(
-                div()
-                    .absolute()
-                    .top(px(3.))
-                    .left(px(6.))
-                    .px(px(4.))
-                    .text_size(px(10.))
-                    .line_height(px(14.))
-                    .bg(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::WaveBackground,
-                    )))
-                    .child(theme::text(label)),
-            )
     } else {
         waveform
     };
@@ -1060,11 +1082,50 @@ fn render_source(
         hex_widgets::action(theme::text(label), style)
             .id(id)
             .debug_selector(move || id.into())
-            .px(px(3.0))
+            .px(px(5.))
             .h(px(RULER_HEIGHT))
-            .text_size(px(9.0))
+            .min_w(px(19.))
+            .text_size(px(10.))
+            .tooltip(move |_, cx| {
+                let description = match id {
+                    "sampler-audition" => "audition the source sample",
+                    "sampler-zoom-out" => "zoom out",
+                    "sampler-zoom-in" => "zoom in",
+                    "sampler-pan-left" => "pan left",
+                    "sampler-pan-right" => "pan right",
+                    "sampler-zoom-reset" => "fit the whole sample",
+                    "sampler-zero-snap-toggle" => "snap trim edges to zero crossings",
+                    "sampler-replace" => "preview replacements in the browser",
+                    "sampler-file-picker" => "load a sample from disk",
+                    "sampler-clear-sample" => "remove the sample from this device",
+                    _ => label,
+                };
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text(description),
+                })
+                .into()
+            })
+    };
+    let separator = || {
+        div()
+            .flex_shrink_0()
+            .w(px(1.))
+            .h(px(12.))
+            .mx(px(3.))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Border)))
     };
     let waveform = waveform
+        .when_some(
+            timeline.filter(|_| slices.is_none() && tab != chain_render::sampler::SamplerTab::Mod),
+            |waveform, clock| {
+                waveform.children(clock.ticks().map(|(x, ms)| {
+                    // Reserve the middle of the scale for the gesture's exact readout.
+                    let show_label = drag_readout.is_none() || !(0.40..0.66).contains(&x);
+                    time_mark(active_theme, x, ms, clock.duration_ms(), show_label)
+                }))
+            },
+        )
         .children(overlay)
         .children(live.into_iter().flatten().flatten())
         .when_some(target, |waveform, source| {
@@ -1131,32 +1192,17 @@ fn render_source(
                 .bottom_0()
                 .left_0()
                 .right_0()
+                .debug_selector(|| "sampler-source-tools".into())
                 .h(px(RULER_HEIGHT))
                 .flex()
                 .items_center()
-                .gap(px(4.0))
-                .px(px(3.0))
-                .text_size(px(9.0))
+                .gap(px(2.))
+                .text_size(px(10.))
                 .line_height(px(RULER_HEIGHT))
                 .bg(rgb(theme::color_in(
                     active_theme,
                     theme::PaletteRole::WaveBackground,
                 )))
-                .child(theme::text(duration))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_ellipsis()
-                        .child(theme::text(hex_session::service::text::verbatim(name))),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "sampler-source-cursor-readout".into())
-                        .child(theme::text(
-                            cursor.map_or(facts, |frame| cursor_label(frame, rate_u32)),
-                        )),
-                )
                 .when_some(sample_path, |ruler, path| {
                     ruler.child(
                         ruler_btn(
@@ -1175,6 +1221,35 @@ fn render_source(
                         ),
                     )
                 })
+                .child(
+                    div()
+                        .debug_selector(|| "sampler-source-name".into())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(theme::text(hex_session::service::text::verbatim(name))),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Secondary)))
+                        .debug_selector(|| format!("sampler-duration-{duration}"))
+                        .child(theme::text(duration)),
+                )
+                .child(separator())
+                .child(
+                    div()
+                        .debug_selector(|| "sampler-source-cursor-readout".into())
+                        .text_color(rgb(active_theme.color(if cursor.is_some() {
+                            theme::PaletteRole::Text
+                        } else {
+                            theme::PaletteRole::Muted
+                        })))
+                        .child(theme::text(
+                            cursor.map_or(facts, |frame| cursor_label(frame, rate_u32)),
+                        )),
+                )
+                .child(separator())
                 .when_some(target, |ruler, source| {
                     let action_style = theme::action_style(&*cx);
                     ruler
@@ -1250,7 +1325,7 @@ fn render_source(
                                 ),
                             )
                             .child(
-                                ruler_btn("sampler-zoom-reset", "1:1", action_style).on_mouse_down(
+                                ruler_btn("sampler-zoom-reset", "fit", action_style).on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |view, _, window, cx| {
                                         window.prevent_default();
@@ -1263,8 +1338,9 @@ fn render_source(
                             )
                         })
                 })
+                .child(separator())
                 .child(
-                    ruler_btn("sampler-zero-snap-toggle", "0x", zero_style).on_mouse_down(
+                    ruler_btn("sampler-zero-snap-toggle", "snap zero", zero_style).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _, window, cx| {
                             window.prevent_default();
@@ -1295,6 +1371,7 @@ fn render_source(
                 .when_some(direct_owner, |ruler, (owner, device_id)| {
                     let action_style = theme::action_style(&*cx);
                     ruler
+                        .child(separator())
                         .when_some(
                             view.sampler_replace_button(owner, device_id),
                             |row, active| {
@@ -1332,7 +1409,7 @@ fn render_source(
                             ),
                         )
                         .child(
-                            ruler_btn("sampler-clear-sample", "clr", action_style).on_mouse_down(
+                            ruler_btn("sampler-clear-sample", "clear", action_style).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |view, _, window, cx| {
                                     window.prevent_default();
@@ -1346,6 +1423,51 @@ fn render_source(
                 }),
         );
     shell.child(waveform)
+}
+
+fn time_mark(
+    active: theme::ActiveTheme,
+    x: f32,
+    ms: f64,
+    duration_ms: f64,
+    show_label: bool,
+) -> Div {
+    let micros = (ms * 1000.).round() as u64;
+    let label = if duration_ms < 1. {
+        format!("{micros} μs")
+    } else if duration_ms < 1000. {
+        format!("{} ms", micros as f64 / 1000.)
+    } else {
+        format!("{} s", micros as f64 / 1_000_000.)
+    };
+    let muted = rgb(active.color(theme::PaletteRole::Muted));
+    div()
+        .absolute()
+        .left(gpui::relative(x))
+        .top_0()
+        .bottom(px(RULER_HEIGHT))
+        .w(px(1.))
+        .debug_selector(move || format!("sampler-time-us-{micros}"))
+        .bg(gpui::Hsla::from(muted).opacity(0.13))
+        .child(div().w(px(1.)).h(px(4.)).bg(muted))
+        .when(show_label, |mark| {
+            mark.child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .right(px(3.))
+                    .text_size(px(9.))
+                    .line_height(px(12.))
+                    .whitespace_nowrap()
+                    .text_color(muted)
+                    .px(px(2.))
+                    .bg(
+                        gpui::Hsla::from(rgb(active.color(theme::PaletteRole::WaveBackground)))
+                            .opacity(0.82),
+                    )
+                    .child(theme::text(label)),
+            )
+        })
 }
 
 fn cursor_label(frame: u64, sample_rate: u32) -> String {
