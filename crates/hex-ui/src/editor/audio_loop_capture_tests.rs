@@ -170,6 +170,82 @@ fn audio_scope_passes_play_start_and_moves_the_marker_before_release(cx: &mut Te
 }
 
 #[gpui::test]
+fn follow_scope_pins_audio_preview_and_commit_even_inside_the_loop(cx: &mut TestAppContext) {
+    let Fixture {
+        mut visual,
+        editor,
+        width,
+        clip,
+        ..
+    } = open(cx, true);
+    for operation in [
+        AudioViewResizeOperation::ScopeRange {
+            start: 24_000,
+            end: 72_000,
+            looping: true,
+        },
+        AudioViewResizeOperation::PlayStart { position: 48_000 },
+    ] {
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation }
+            ))));
+        });
+        crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+    }
+    let marker = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            let state = v.state.as_ref().unwrap();
+            let shown = v.audio_scope_display_clip(state.project.clip(clip).unwrap(), state);
+            hex_project::AudioViewProjection::new(&shown, state.project.tempo_map())
+                .unwrap()
+                .play_start_position()
+                .unwrap()
+        })
+    };
+    assert_eq!(marker(&visual), Some(48_000));
+    super::super::click_follow_scope(&editor, &mut visual, "audio-scope-body", false);
+    crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+    assert_eq!(marker(&visual), Some(24_000));
+    assert!(visual.debug_bounds("scope-follow-play").is_some());
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    for cancel in [true, false] {
+        let down = visual.debug_bounds("audio-scope-body").unwrap().center();
+        let up = down - point(width * 0.25, px(0.));
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(marker(&visual), Some(0));
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+        });
+        if cancel {
+            visual.simulate_keystrokes("escape");
+        }
+        visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+        crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+        assert_eq!(marker(&visual), Some(if cancel { 24_000 } else { 0 }));
+    }
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let c = p.clip(clip).unwrap();
+        assert_eq!(c.audio_event_root().loop_bounds(), (0, 48_000));
+        assert_eq!((c.start(), c.duration()), (0, 96_000));
+        let p = hex_project::AudioViewProjection::new(c, p.tempo_map()).unwrap();
+        assert_eq!(p.root_position_for_frame(0).unwrap(), Some(0));
+    });
+    visual.simulate_keystrokes("cmd-z");
+    crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+    });
+    super::super::click_follow_scope(&editor, &mut visual, "audio-scope-body", true);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("scope-follow-play").is_none());
+    assert_eq!(marker(&visual), Some(24_000));
+}
+
+#[gpui::test]
 fn narrow_audio_scope_prioritizes_body_at_center_and_keeps_distinguishable_edges(
     cx: &mut TestAppContext,
 ) {

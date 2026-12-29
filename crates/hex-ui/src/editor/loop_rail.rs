@@ -847,35 +847,10 @@ fn loop_region_bar(
             raw_end,
             region.enabled(),
             hovered || selected,
+            following,
             super::timeline_strip::ScopeMarkers::Arrangement,
         )?
         .debug_selector(|| "loop-rail-range".into())
-        .when(following, |bar| {
-            let mut fill = rgb(active_theme.color(theme::PaletteRole::Secondary));
-            if hovered || selected {
-                let mut highlight = rgb(active_theme.color(theme::PaletteRole::Text));
-                highlight.a = 0.28;
-                fill = fill.blend(highlight);
-            }
-            bar.bg(fill).overflow_hidden().when(start_visible, |bar| {
-                bar.child(
-                    div()
-                        .debug_selector(|| "scope-follow-play".into())
-                        .absolute()
-                        .left(px(1.0))
-                        .top_0()
-                        .size(px(9.0))
-                        .child(
-                            gpui::svg()
-                                .path("icons/transport/play.svg")
-                                .size_full()
-                                .text_color(
-                                    rgb(active_theme.color(theme::PaletteRole::Background)),
-                                ),
-                        ),
-                )
-            })
-        })
         .children(selected.then(|| {
             div()
                 .debug_selector(|| "scope-bar-selection".into())
