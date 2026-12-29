@@ -181,6 +181,12 @@ impl PublicationControl {
             PublicationPolicy::InheritUnderStoppedNative { source, fence } => Some((source, fence)),
             _ => None,
         };
+        // Only the first, receipt-bound insert attempts a continuous handoff.
+        // Confirming an interruption would hold the transport under the take.
+        let may_carry_take = policy.may_carry_recording()
+            || (matches!(policy, PublicationPolicy::DeviceInsert { .. })
+                && insert.is_some()
+                && approved.is_none());
         let reason = if native_inheritance.is_some_and(|(source, fence)| {
             !self
                 .status
@@ -228,7 +234,7 @@ impl PublicationControl {
             .status
             .publication_pending
             .recording_blocks_publication()
-            || (self.status.publication_pending.recording_active() && !policy.may_carry_recording())
+            || (self.status.publication_pending.recording_active() && !may_carry_take)
         {
             Some("finish recording before replacing playback")
         } else if self.status.closing.load(Acquire) {
@@ -288,6 +294,11 @@ impl PublicationControl {
             self.status
                 .publication_pending
                 .reserve_native_epoch_publication()
+        } else if !may_carry_take {
+            // A take could have started since the preliminary checks.
+            self.status
+                .publication_pending
+                .reserve_exclusive_publication()
         } else {
             self.status.publication_pending.reserve_publication()
         };
