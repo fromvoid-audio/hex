@@ -803,6 +803,132 @@ mod tests {
         assert!(!input.is_cancelled());
     }
     #[test]
+    fn switching_the_saved_loop_carries_a_held_key_across_a_wrap_and_linear_tail() {
+        let (project, track, clock, input, _) = setup(false);
+        let mut editor = hex_project::Editor::new(project, 8).unwrap();
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 8,
+                    end: 40,
+                    enabled: false,
+                },
+            ))
+            .unwrap();
+        let mut runtime = playback(editor.project(), track, &input);
+        runtime.apply(PlaybackCommand::Play);
+        runtime.render(&mut [[0.0; 2]; 24]).unwrap();
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        let mut target = binding(editor.project(), track, &input, keys);
+        target.first_frame = 24;
+        target.end_frame = OPEN_ENDED_CAPTURE_END_FRAME;
+        runtime.arm_midi_capture(target, &clock).unwrap();
+        runtime.begin_midi_capture_quantum();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        runtime.render(&mut [[0.0; 2]; 8]).unwrap();
+        let onset = runtime.midi_capture_render(1).unwrap().unwrap().events[0];
+        assert_eq!(onset.performance_frame, 24);
+
+        for (region, frame, performance, pass, frames) in [
+            (Some((8, 40)), 32, 32, 0, 12),
+            (None, 12, 44, 1, 40),
+            // Enabling after the playback cursor passed the boundary does not seek.
+            (None, 52, 84, 1, 8),
+        ] {
+            editor
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::ToggleLoopRegion,
+                ))
+                .unwrap();
+            let mut next = playback(editor.project(), track, &input);
+            next.try_inherit_runtime_in_control_context(&mut runtime, Some(1), Some(1))
+                .unwrap();
+            assert!(next.midi_capture_carries(1));
+            assert!(!input.is_cancelled());
+            if performance == 84 {
+                input.set_key(0, None).unwrap();
+            }
+            next.begin_midi_capture_quantum();
+            next.render(&mut [[0.0; 2]; 40][..frames]).unwrap();
+            let block = next.midi_capture_render(1).unwrap().unwrap();
+            assert_eq!(
+                block.binding,
+                MidiCaptureBinding {
+                    loop_region: region,
+                    ..target
+                }
+            );
+            assert_eq!(
+                block.clock,
+                MidiCaptureClock {
+                    content_frame: frame,
+                    performance_frame: performance,
+                    loop_pass: pass
+                }
+            );
+            assert_eq!(block.frames, frames);
+            if performance == 84 {
+                assert_eq!(
+                    block.events,
+                    &[AcceptedMidiNote {
+                        performance_frame: performance,
+                        event: MidiCaptureEvent::Off,
+                        ..onset
+                    }]
+                );
+            } else {
+                assert!(block.events.is_empty());
+            }
+            runtime = next;
+        }
+        assert_eq!(runtime.position(), 60);
+        runtime.finish_midi_capture(1).unwrap();
+    }
+
+    #[test]
+    fn changing_the_saved_loop_bounds_leaves_the_take_on_the_running_graph() {
+        let (project, track, clock, input, _) = setup(false);
+        let mut editor = hex_project::Editor::new(project, 8).unwrap();
+        let set_loop = |start, enabled| {
+            hex_project::Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start,
+                end: 128,
+                enabled,
+            })
+        };
+        editor.execute(set_loop(8, false)).unwrap();
+        let mut running = playback(editor.project(), track, &input);
+        running.apply(PlaybackCommand::Play);
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        running
+            .arm_midi_capture(binding(editor.project(), track, &input, keys), &clock)
+            .unwrap();
+        for enabled in [false, true] {
+            editor.execute(set_loop(9, enabled)).unwrap();
+            let mut next = playback(editor.project(), track, &input);
+            assert!(
+                next.try_inherit_runtime_in_control_context(&mut running, Some(1), Some(1))
+                    .is_err()
+            );
+            assert!(running.midi_capture_carries(1));
+            assert!(!next.midi_capture_carries(1));
+        }
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        running.begin_midi_capture_quantum();
+        running.render(&mut [[0.0; 2]; 8]).unwrap();
+        assert_eq!(
+            running
+                .midi_capture_render(1)
+                .unwrap()
+                .unwrap()
+                .events
+                .len(),
+            1
+        );
+        running.finish_midi_capture(1).unwrap();
+    }
+
+    #[test]
     fn a_take_continues_on_a_replacement_graph_with_its_held_note() {
         let (project, track, clock, input, mut runtime) = setup(false);
         let keys = input.begin_ordered_keys_on_control().unwrap();

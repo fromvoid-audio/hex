@@ -114,18 +114,28 @@ impl SessionPlayback {
     /// Join the renders of one host quantum into a single delivered batch.
     /// Streamed audio can split a quantum, or hold it without rendering.
     pub(crate) fn begin_midi_capture_quantum(&mut self) {
-        if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
-            if let Some(capture) = keyboard.capture.as_mut() {
-                capture.begin_quantum();
+        let active_loop = self
+            .active_loop_region()
+            .map(|region| (region.start(), region.end()));
+        let capture = match self.live_input.computer_keyboard.as_mut() {
+            Some(keyboard) => keyboard.capture.as_deref_mut(),
+            None => self.foreign_arrangement.capture_mut(),
+        };
+        if let Some(capture) = capture {
+            capture.begin_quantum();
+            // The previous quantum may still be awaiting output confirmation at
+            // handoff. Only a new quantum can adopt the new wrap rule.
+            if let Some(binding) = capture.binding.as_mut()
+                && matches!(binding.route, MidiCaptureRoute::Arrangement)
+            {
+                binding.loop_region = active_loop;
             }
-        } else {
-            self.foreign_arrangement.begin_capture_quantum();
         }
     }
     pub(super) fn begin_midi_capture_render(&mut self, frames: usize) {
         let supported = self.capture_route_supported();
         let active_loop = self
-            .loop_region()
+            .active_loop_region()
             .map(|region| (region.start(), region.end()));
         if self.live_input.computer_keyboard.is_none() {
             if !self.foreign_arrangement.has_capture() {
@@ -366,14 +376,38 @@ impl SessionPlayback {
         self.midi_capture_active()
             || (previous.midi_capture_active() && !self.can_carry_midi_capture_from(previous))
     }
-    /// Whether a running take continues on this unused candidate: the same
-    /// physical input plays the same instrument, at the same latency and loop.
+    fn capture_loop_compatible(&self, previous: &Self) -> bool {
+        let old = previous.revision.arrangement().loop_region();
+        let new = self.revision.arrangement().loop_region();
+        if old == new {
+            return self.loop_region() == previous.loop_region();
+        }
+        let (Some(old), Some(new)) = (old, new) else {
+            return false;
+        };
+        old.start() == new.start()
+            && old.end() == new.end()
+            && old.enabled() != new.enabled()
+            && previous.handoff_policy.transient_loop.is_none()
+            && self.handoff_policy.transient_loop.is_none()
+            && self
+                .revision
+                .session()
+                .timing()
+                .same_map(previous.revision.session().timing())
+            && previous
+                .active_capture_binding()
+                .is_some_and(|binding| matches!(binding.route, MidiCaptureRoute::Arrangement))
+    }
+
+    /// Keep a running take on the same input, instrument and latency.
+    /// A same-scope loop toggle changes only the next wrap deadline.
     pub(crate) fn can_carry_midi_capture_from(&self, previous: &Self) -> bool {
         if !previous.capture_route_supported()
             || self.handoff_policy.live_restart
             || self.handoff_policy.linear_arrangement_export
             || self.handoff_policy.current_sampler_console
-            || self.loop_region() != previous.loop_region()
+            || !self.capture_loop_compatible(previous)
             || self.revision.arrangement().sample_rate()
                 != previous.revision.arrangement().sample_rate()
             || self.revision.arrangement().main_latency_frames()
@@ -425,19 +459,19 @@ impl SessionPlayback {
         // The next render still verifies the route's owner and the input.
         capture.route = route;
     }
-    pub(crate) fn midi_capture_carries(&self, take_id: u64) -> bool {
+    fn active_capture_binding(&self) -> Option<MidiCaptureBinding> {
         self.live_input
             .computer_keyboard
             .as_ref()
             .map_or(self.foreign_arrangement.capture_ref(), |keyboard| {
                 keyboard.capture.as_deref()
             })
-            .is_some_and(|capture| {
-                capture.is_active()
-                    && capture
-                        .binding
-                        .is_some_and(|binding| binding.take_id == take_id)
-            })
+            .filter(|capture| capture.is_active())
+            .and_then(|capture| capture.binding)
+    }
+    pub(crate) fn midi_capture_carries(&self, take_id: u64) -> bool {
+        self.active_capture_binding()
+            .is_some_and(|binding| binding.take_id == take_id)
     }
     pub(crate) fn midi_capture_active(&self) -> bool {
         self.live_input

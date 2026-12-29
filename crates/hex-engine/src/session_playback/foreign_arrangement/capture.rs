@@ -125,12 +125,6 @@ impl ForeignArrangement {
         Ok(())
     }
 
-    pub(in crate::session_playback) fn begin_capture_quantum(&mut self) {
-        if let Some(capture) = self.capture.as_mut() {
-            capture.begin_quantum();
-        }
-    }
-
     pub(in crate::session_playback) fn hide_capture_render(&mut self) {
         if let Some(capture) = self.capture.as_mut() {
             capture.begin_render();
