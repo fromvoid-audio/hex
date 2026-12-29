@@ -2783,6 +2783,78 @@ fn leading_musical_once_keeps_the_cropped_read_across_a_tempo_change() {
 }
 
 #[test]
+fn follow_scope_pins_first_read_and_history_to_the_scope_beginning() {
+    // The existing phase places Play Start at 18000 frames or 2.5 beats.
+    for (mut editor, clip, start, end) in [
+        {
+            let (e, id) = frame_fixture(AudioViewMode::Repeat);
+            (e, id, 12_000, 36_000)
+        },
+        {
+            let (e, id) = frame_fixture(AudioViewMode::Repeat);
+            (e, id, 14_000, 38_000)
+        },
+        {
+            let (e, id) = beat_fixture();
+            (e, id, 3 * Q, 4 * Q)
+        },
+        {
+            let (mut e, id) = beat_fixture();
+            e.execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
+                tempo: Tempo::new(60_000_000).unwrap(),
+            }))
+            .unwrap();
+            (e, id, 2 * Q, 3 * Q)
+        },
+    ] {
+        let project = editor.project();
+        let before = project.snapshot();
+        let old = project.clip(clip).unwrap();
+        let operation = AudioViewResizeOperation::FollowScope { start, end };
+        assert!(
+            preview_view_resize(
+                old,
+                project.tempo_map(),
+                AudioViewResizeOperation::FollowScope { start, end: start }
+            )
+            .is_err()
+        );
+        let preview =
+            preview_audio_view_resize(old, project.tempo_map(), 480_000, operation).unwrap();
+        assert_eq!(
+            (preview.start(), preview.duration()),
+            (old.start(), old.duration())
+        );
+        assert_eq!(preview.audio_event_root().loop_bounds(), (start, end));
+        assert_eq!(
+            preview.audio_event_root().domain,
+            old.audio_event_root().domain
+        );
+        let projection = AudioViewProjection::new(&preview, project.tempo_map()).unwrap();
+        assert_eq!(
+            projection.root_position_for_frame(old.start()).unwrap(),
+            Some(start)
+        );
+        assert_eq!(projection.play_start_position().unwrap(), Some(start));
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+            ))
+            .unwrap();
+        assert_eq!(editor.project().clip(clip), Some(&preview));
+        let after = editor.project().snapshot();
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
+    }
+}
+
+#[test]
 fn scope_changes_keep_arrangement_bounds_and_play_start_across_looping_states() {
     for mode in [AudioViewMode::Once, AudioViewMode::Repeat] {
         for looping in [true, false] {

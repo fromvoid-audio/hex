@@ -47,6 +47,12 @@ pub enum AudioViewResizeOperation {
         end: u64,
         looping: bool,
     },
+    /// Activate a forward scope and start at its beginning, even if its
+    /// boundaries did not move. Retain the outer gate as for `ScopeRange`.
+    FollowScope {
+        start: u64,
+        end: u64,
+    },
     /// Resize the outer span while preserving an existing Once/Repeat mode.
     OuterEnd {
         project_frame: u64,
@@ -439,19 +445,33 @@ pub fn preview_view_resize(
             repeat_lead_in: None,
         });
     }
-    if let AudioViewResizeOperation::ScopeRange {
-        start: first,
-        end: last,
-        looping,
-    } = operation
-    {
+    let scope = match operation {
+        AudioViewResizeOperation::ScopeRange {
+            start,
+            end,
+            looping,
+        } => Some((start, end, looping)),
+        AudioViewResizeOperation::FollowScope { start, end } => {
+            if clip
+                .audio_edit()
+                .is_some_and(|edit| edit.content_view.is_some())
+            {
+                return Err(Invalid("follow scope requires a forward audio clip"));
+            }
+            Some((start, end, true))
+        }
+        _ => None,
+    };
+    if let Some((first, last, looping)) = scope {
         if first >= last || last > clock.length() {
             return Err(Invalid(
                 "clip scope must be a positive interval inside its retained root",
             ));
         }
         let old_phase = old.map_or(0, |p| p.cycle_phase);
-        let old_play_start = if old_lead_in > 0 {
+        let play_start = if matches!(operation, AudioViewResizeOperation::FollowScope { .. }) {
+            first
+        } else if old_lead_in > 0 {
             view_start
                 .checked_sub(old_lead_in)
                 .ok_or(Invalid("audio play start precedes root"))?
@@ -463,7 +483,7 @@ pub fn preview_view_resize(
         if !looping {
             let (new_view_start, new_view_end, new_phase) = if was_looping {
                 if old_lead_in > 0 {
-                    (old_play_start, view_end, 0)
+                    (play_start, view_end, 0)
                 } else {
                     (view_start, view_end, old_phase)
                 }
@@ -504,13 +524,12 @@ pub fn preview_view_resize(
                 repeat_lead_in: None,
             });
         }
-        // Enabling or editing an active loop brace keeps Arrangement bounds fixed
-        // and keeps play_start fixed whenever it precedes the new loop end
-        // (creating a lead-in when play_start < first).
-        let (resolved_play_start, cycle_phase, repeat_lead_in) = if old_play_start < first {
-            (old_play_start, 0, Some(first - old_play_start))
-        } else if old_play_start < last {
-            (old_play_start, old_play_start - first, None)
+        // An independent Play Start before the scope creates a lead-in.
+        // Follow always starts at phase zero.
+        let (resolved_play_start, cycle_phase, repeat_lead_in) = if play_start < first {
+            (play_start, 0, Some(first - play_start))
+        } else if play_start < last {
+            (play_start, play_start - first, None)
         } else {
             (first, 0, None)
         };
@@ -576,6 +595,7 @@ pub fn preview_view_resize(
         | AudioViewResizeOperation::CycleEnd { project_frame } => project_frame,
         AudioViewResizeOperation::CycleRange { .. }
         | AudioViewResizeOperation::ScopeRange { .. }
+        | AudioViewResizeOperation::FollowScope { .. }
         | AudioViewResizeOperation::Slide { .. }
         | AudioViewResizeOperation::PlayStart { .. }
         | AudioViewResizeOperation::ClipEnd { .. } => {
@@ -601,6 +621,7 @@ pub fn preview_view_resize(
     match operation {
         AudioViewResizeOperation::CycleRange { .. }
         | AudioViewResizeOperation::ScopeRange { .. }
+        | AudioViewResizeOperation::FollowScope { .. }
         | AudioViewResizeOperation::Slide { .. }
         | AudioViewResizeOperation::PlayStart { .. }
         | AudioViewResizeOperation::ClipEnd { .. } => {
