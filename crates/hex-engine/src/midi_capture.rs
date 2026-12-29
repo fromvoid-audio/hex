@@ -424,7 +424,10 @@ impl CaptureStorage {
                 // The take already reached its end earlier in this quantum.
                 return Ok(());
             }
-            if content < binding.first_frame || content >= end {
+            // Loop-off can leave a track take on a later pass before its
+            // original punch-in. Delivery still validates the exact clock.
+            let wrapped_track = loop_pass > 0 && binding.end_frame == OPEN_ENDED_CAPTURE_END_FRAME;
+            if (content < binding.first_frame && !wrapped_track) || content >= end {
                 self.fail(MidiCaptureFault::Clock);
                 return Err(Invalid("midi capture position left its clip"));
             }
