@@ -62,12 +62,17 @@ impl SessionPlayback {
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         for route in &mut self.scratch.routes {
-            if let Some(old) = previous
+            if let Some((old_index, old)) = previous
                 .route_state
                 .routes
                 .iter()
-                .find(|old| old.id == route.id)
+                .enumerate()
+                .find(|(_, old)| old.id == route.id)
             {
+                if foreign_handoff.carries_held_session_from(old_index) {
+                    route.current_incarnation = old.current_incarnation;
+                    route.current_first_frame = old.current_first_frame;
+                }
                 route.owner = match old.owner {
                     RouteOwner::Session { clip, origin, .. }
                         if crate::session_inventory::EffectiveSessionMidi::new(
@@ -166,6 +171,12 @@ impl SessionPlayback {
             None => None,
         };
         let keep_chase_history = comp.keep_chase_history && cursor.is_none();
+        if foreign_handoff.has_held_session() {
+            if !keep_foreign_gates || !preserve_restart_clock || cursor.is_some() {
+                return Err(foreign_arrangement::INCOMPATIBLE_HANDOFF);
+            }
+            foreign_handoff.validate_held_session_sources(previous, self)?;
+        }
         if let Some(demand) = demand {
             // This stopped reset is also a publication planning boundary.
             // Enumerate its candidate routes before either runtime's capture
