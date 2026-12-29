@@ -87,6 +87,7 @@ impl Receipt {
 #[derive(Clone, Copy)]
 enum Kind {
     Set {
+        source: AppliedAudioSource,
         value: NativeTransientValue,
         release: ReleaseMode,
     },
@@ -148,12 +149,24 @@ pub(crate) struct ApplicationClock {
 struct CallbackSlot {
     // The device stage can trail transport by a different amount for each target.
     last_application: Option<ApplicationClock>,
+    // The target stays immutable for delivery and cancellation. Only this
+    // current source follows a proven switch of the saved loop.
+    source: AppliedAudioSource,
     target: Target,
     release: ReleaseMode,
     value: Option<NativeTransientOperation>,
     latched: bool,
     flushing: bool,
     staged: Option<Command>,
+}
+
+impl CallbackSlot {
+    fn live_target(&self) -> Target {
+        Target {
+            source: self.source,
+            ..self.target
+        }
+    }
 }
 
 /// Zero-allocation action emitted by [`Callback::prepare_slots`] to synchronize
@@ -383,7 +396,11 @@ impl Control {
             .push(Command {
                 target,
                 sequence: 1,
-                kind: Kind::Set { value, release },
+                kind: Kind::Set {
+                    source: target.source,
+                    value,
+                    release,
+                },
             })
             .is_err()
         {
@@ -441,6 +458,7 @@ impl Control {
                 target,
                 sequence,
                 kind: Kind::Set {
+                    source: target.source,
                     value,
                     release: slot.release,
                 },
@@ -637,8 +655,47 @@ impl Callback {
             || !self.commands.is_empty()
     }
 
+    #[cfg(test)]
     pub(crate) fn active_targets(&self) -> impl Iterator<Item = Target> + '_ {
-        self.slots.iter().flatten().map(|slot| slot.target)
+        self.active_bindings().map(|(target, _)| target)
+    }
+
+    pub(crate) fn active_bindings(
+        &self,
+    ) -> impl Iterator<Item = (Target, AppliedAudioSource)> + '_ {
+        self.slots
+            .iter()
+            .flatten()
+            .map(|slot| (slot.target, slot.source))
+    }
+
+    pub(crate) fn follow_loop_switch(
+        &mut self,
+        before: AppliedAudioSource,
+        after: AppliedAudioSource,
+    ) {
+        for slot in self.slots.iter_mut().flatten() {
+            if slot.source == before {
+                slot.source = after;
+                self.restage = true;
+            }
+        }
+        // A queued first value owns a reservation even before it owns a
+        // callback slot. Leave subsequent edits and receipt keys untouched.
+        let queued = self.commands.slots();
+        if queued != 0
+            && let Ok(mut chunk) = self.commands.read_chunk(queued)
+        {
+            let (first, second) = chunk.as_mut_slices();
+            for cmd in first.iter_mut().chain(second) {
+                if cmd.begins_gesture()
+                    && let Kind::Set { source, .. } = &mut cmd.kind
+                    && *source == before
+                {
+                    *source = after;
+                }
+            }
+        }
     }
 
     pub(crate) fn constructor_channel_storage(
@@ -720,7 +777,7 @@ impl Callback {
         // Re-validate all active/latched slots first.
         for idx in 0..MAX_CONCURRENT_TARGETS {
             if let Some(slot) = self.slots[idx]
-                && let Err(reason) = admit(slot.target)
+                && let Err(reason) = admit(slot.live_target())
             {
                 self.abort_slot(idx, reason);
             }
@@ -747,7 +804,7 @@ impl Callback {
                         {
                             continue;
                         }
-                        if let Err(reason) = admit(slot.target) {
+                        if let Err(reason) = admit(slot.live_target()) {
                             self.abort_slot(idx, reason);
                             continue;
                         }
@@ -767,9 +824,16 @@ impl Callback {
                         }
                     }
                 }
-                Kind::Set { value, release } => {
+                Kind::Set {
+                    source,
+                    value,
+                    release,
+                } => {
                     if let Some(idx) = self.find_slot(command.target) {
-                        if let Err(reason) = admit(command.target) {
+                        let Some(slot) = self.slots[idx] else {
+                            continue;
+                        };
+                        if let Err(reason) = admit(slot.live_target()) {
                             self.discard(command);
                             self.abort_slot(idx, reason);
                             continue;
@@ -796,7 +860,10 @@ impl Callback {
                             self.discard(command);
                             continue;
                         }
-                        if let Err(reason) = admit(command.target) {
+                        if let Err(reason) = admit(Target {
+                            source,
+                            ..command.target
+                        }) {
                             self.discard(command);
                             self.emit(Receipt::Aborted {
                                 target: command.target,
@@ -815,6 +882,7 @@ impl Callback {
                         self.restage |= self.slots.iter().any(Option::is_some);
                         self.slots[empty_idx] = Some(CallbackSlot {
                             last_application: None,
+                            source,
                             target: command.target,
                             release,
                             value: Some(NativeTransientOperation::Set(value)),
@@ -834,7 +902,7 @@ impl Callback {
                     if slot.flushing {
                         continue;
                     }
-                    if let Err(reason) = admit(command.target) {
+                    if let Err(reason) = admit(slot.live_target()) {
                         self.abort_slot(idx, reason);
                         continue;
                     }
@@ -919,7 +987,11 @@ impl Callback {
                     break;
                 };
                 match command.kind {
-                    Kind::Set { value, release } => {
+                    Kind::Set {
+                        source,
+                        value,
+                        release,
+                    } => {
                         if let Some(idx) = self.find_slot(command.target) {
                             if let Some(prev) =
                                 self.slots[idx].as_mut().and_then(|s| s.staged.take())
@@ -935,6 +1007,7 @@ impl Callback {
                         {
                             self.slots[empty_idx] = Some(CallbackSlot {
                                 last_application: None,
+                                source,
                                 target: command.target,
                                 release,
                                 value: Some(NativeTransientOperation::Set(value)),
@@ -993,7 +1066,7 @@ impl Callback {
                 }
                 self.emit(receipt);
             }
-            let clock = clock_for_target(target, slot.last_application);
+            let clock = clock_for_target(slot.live_target(), slot.last_application);
             if let Some(cmd) = slot.staged
                 && cmd.sequence != 0
             {

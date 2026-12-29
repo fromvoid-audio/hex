@@ -10,6 +10,9 @@ use hex_lattice_contract::{
 };
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::atomic::Ordering::Acquire};
+#[path = "device_native_parameter_input_tests/loop_switch.rs"]
+mod loop_switch;
+
 fn counted<T>(action: impl FnOnce() -> T) -> T {
     #[cfg(feature = "allocation-probe")]
     {

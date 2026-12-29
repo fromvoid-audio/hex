@@ -593,7 +593,7 @@ impl Callback {
         let mut invalidated_global = None;
         let mut revoked_targets = [None; MAX_CONCURRENT_TARGETS];
         let mut revoked_len = 0usize;
-        for target in self.plugins.native_parameter_input().active_targets() {
+        for (target, source) in self.plugins.native_parameter_input().active_bindings() {
             if closing {
                 invalidated_global = Some(AbortReason::Cancelled);
                 break;
@@ -613,7 +613,7 @@ impl Callback {
                 invalidated_global = Some(AbortReason::TransportChanged);
                 break;
             }
-            if current_source != Some(target.source) {
+            if current_source != Some(source) {
                 invalidated_global = Some(AbortReason::SourceChanged);
                 break;
             }

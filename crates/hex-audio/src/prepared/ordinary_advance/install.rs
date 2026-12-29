@@ -320,6 +320,9 @@ impl Callback {
             self.capture
                 .gain_recording_mut()
                 .follow_loop_switch(before, after);
+            self.plugins
+                .native_parameter_input_mut()
+                .follow_loop_switch(before, after);
         }
         if let Some((before, after)) = recording_transition
             && self

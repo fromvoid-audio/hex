@@ -45,10 +45,14 @@ impl PublicationAdmission {
     pub(super) fn reserve_publication(&self) -> bool {
         self.reserve_playback(false)
     }
-    pub(super) fn reserve_playback(&self, mixer_loop: bool) -> bool {
+    pub(super) fn reserve_playback(&self, recording_loop: bool) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                let exclusive = if mixer_loop { current & !GAIN } else { current };
+                let exclusive = if recording_loop {
+                    current & !(GAIN | NATIVE_INPUT)
+                } else {
+                    current
+                };
                 matches!(exclusive, 0 | RUNNING_TAKE).then_some(current | PUBLICATION)
             })
             .is_ok()
@@ -111,12 +115,12 @@ impl PublicationAdmission {
     pub(super) fn midi_running(&self) {
         self.0.fetch_or(MIDI_RUNNING, Ordering::Release);
     }
-    /// A running MIDI take can follow a compatible replacement. Mixer
-    /// automation can follow only a proven switch of the saved loop.
-    pub(super) fn recording_blocks_publication(&self, mixer_loop: bool) -> bool {
+    /// A running MIDI take can follow a compatible replacement. Mixer and
+    /// built-in device automation can follow only a proven switch of the saved loop.
+    pub(super) fn recording_blocks_publication(&self, recording_loop: bool) -> bool {
         let current = self.0.load(Ordering::Acquire);
-        (!mixer_loop && current & GAIN != 0)
-            || current & PARAMETER_INPUT != 0
+        (!recording_loop && current & (GAIN | NATIVE_INPUT) != 0)
+            || current & VST3_INPUT != 0
             || current & RUNNING_TAKE == MIDI
     }
     pub(super) fn midi_finished(&self) {
@@ -183,6 +187,7 @@ mod tests {
             assert!(gate.reserve_parameter_input(Editor));
             assert!(!gate.reserve_parameter_input(owner));
             assert!(!gate.reserve_publication());
+            assert!(!gate.reserve_playback(true));
             gate.parameter_input_finished(Editor);
             assert!(!gate.recording_active());
         }
