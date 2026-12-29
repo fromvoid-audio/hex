@@ -161,9 +161,7 @@ impl History {
                     return;
                 }
                 segment((from.frame, value), (to.frame, value));
-            } else if let Some(region) =
-                loop_region.filter(|region| region.enabled() && from.pass < to.pass)
-            {
+            } else if let Some(region) = loop_region.filter(|_| from.pass < to.pass) {
                 segment((from.frame, value), (region.end(), value));
                 if to.pass - from.pass > 1 {
                     segment((region.start(), value), (region.end(), value));
@@ -200,7 +198,7 @@ impl EditorView {
             || touch.trace.history.end.is_some()
             || touch.key().generation != self.project_generation
             || self.audio_status().is_none_or(|status| {
-                status.recording_source() != Some(touch.audio.source)
+                status.recording_source() != Some(touch.live_source())
                     || status.transport_epoch.load(Acquire) != touch.audio.transport_epoch
             })
         {
@@ -374,7 +372,7 @@ impl EditorView {
             .chain(&recorder.held)
             .filter(move |touch| {
                 touch.scope.stamp.project_generation == self.project_generation
-                    && touch.scope.stamp.editor_revision == revision
+                    && touch.editor_revision() == revision
                     && matches!(touch.phase, Phase::Delivering | Phase::Sealing)
                     && touch.end != Some(End::Cancel)
                     && touch
@@ -410,6 +408,18 @@ fn long_hold_preserves_the_previous_motion_and_resumes_after_wrap() {
         &mut |a, b| segments.push((a, b)),
     );
     assert_eq!(tip, Some((14, 0.8)));
+    // A later Loop-off gesture must not erase the wraps already drawn.
+    let mut after = Vec::new();
+    assert_eq!(
+        history.visit(
+            Some(LoopRegion::new(10, 20, false).unwrap()),
+            None,
+            false,
+            &mut |a, b| after.push((a, b))
+        ),
+        tip
+    );
+    assert_eq!(after, segments);
     assert_eq!(
         segments,
         [

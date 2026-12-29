@@ -32,7 +32,8 @@ impl EditorView {
             .ok_or("automation output unavailable")?;
         if touch.key().generation != self.project_generation
             || !status.playing.load(Acquire)
-            || status.recording_source() != Some(touch.audio.source)
+            || touch.pending_loop_revision.is_some()
+            || status.recording_source() != Some(touch.live_source())
             || status.transport_epoch.load(Acquire) != touch.audio.transport_epoch
         {
             return Err("automation source changed");
@@ -63,7 +64,7 @@ impl EditorView {
             key,
             latest: value,
             end: None,
-            stamp: touch.scope.stamp,
+            stamp: touch.live_stamp(),
         });
         Ok(key)
     }
@@ -139,12 +140,13 @@ impl Recorder {
             return self.plugins.first().map(|p| p.scope.stamp);
         };
         (t.latch
+            && t.pending_loop_revision.is_none()
             && !t.switching
             && self.next.is_none()
             && t.end != Some(End::Cancel)
             && matches!(t.phase, Phase::Starting | Phase::Delivering)
             && t.terminal.is_none())
-        .then_some(t.scope.stamp)
+        .then(|| t.live_stamp())
     }
 
     pub(in crate::editor) fn flush_latch(&mut self) {

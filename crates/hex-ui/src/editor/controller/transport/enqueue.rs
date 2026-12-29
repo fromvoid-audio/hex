@@ -374,7 +374,12 @@ impl EditorView {
                     | Request::StartPluginEditorRecording { .. }
                     | Request::StopPluginEditorRecording { .. }
             );
+        let loop_toggle = matches!(&request, Request::Edit(command)
+            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
+        let live_native_loop =
+            loop_toggle && self.pending_loop_matches(&request) && self.native_can_toggle_loop();
         if self.recording.native_automation.busy()
+            && !live_native_loop
             && !self
                 .recording
                 .native_automation
@@ -387,8 +392,6 @@ impl EditorView {
             self.error = Some("finish the automation touch before another project action".into());
             return false;
         }
-        let loop_toggle = matches!(&request, Request::Edit(command)
-            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
         let effect_insert = is_track_effect_insert(&request);
         let live_midi_control = (self.midi_editor.recorder.permits_device_controls()
             && (is_device_control(&request) || effect_insert))

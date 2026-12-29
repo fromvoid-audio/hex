@@ -423,6 +423,8 @@ impl EditorView {
             latch,
             switching: false,
             gesture,
+            loop_source: None,
+            pending_loop_revision: None,
             audio: Target {
                 source,
                 input,
@@ -664,7 +666,7 @@ impl EditorView {
                 if let Some(edit) = &mut self.recording.native_automation.edit {
                     edit.committed_revision = (event.error.is_none()
                         && !event.project_replaced
-                        && touch.scope.stamp
+                        && touch.live_stamp()
                             == DraftProvenance {
                                 gesture_serial: touch.scope.stamp.gesture_serial,
                                 ..edit.stamp
@@ -677,7 +679,7 @@ impl EditorView {
                 }
                 if let Some(arm) = self.recording.native_automation.arm.as_mut()
                     && arm.generation == touch.scope.stamp.project_generation
-                    && arm.revision == touch.scope.stamp.editor_revision
+                    && arm.revision == touch.editor_revision()
                     && arm.target
                         == (ArmTarget::Native {
                             device: touch.audio.input.device(),
@@ -825,6 +827,7 @@ impl EditorView {
         if let Some(audio) = self.audio.as_mut() {
             audio.control.retire_bypass_monitors();
         }
+        self.observe_native_loop_source();
         let mut changed = self.tick_plugin_editor_recording();
         changed |= self.tick_plugin_preview();
         changed |= self.tick_plugin_latches();
