@@ -1,8 +1,10 @@
 //! Coordinate input WAV writing and confirmed output timing off the callbacks.
 //!
 //! Both existing bounded recorder owners retain their own callback custody.
-//! These workers do not infer a shared clock, compensate latency or edit a project.
+//! A provisional display uses confirmed shared-clock spans. Only the completed
+//! take can authorize a candidate placement for the editor.
 
+mod preview;
 mod runner;
 mod types;
 

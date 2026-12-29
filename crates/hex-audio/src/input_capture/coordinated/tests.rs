@@ -5,7 +5,8 @@ use super::{
 };
 use crate::{
     input_capture::{
-        self, InputCapture, InputTake, InputTakeEnd, Shared, Writer, write_input_take,
+        self, InputCapture, InputTake, InputTakeEnd, Shared, Writer,
+        take::write_input_take_with_preview,
     },
     sample_recording::{self, End, OutputClock, OutputClockIndex, OutputClockIndexError, Reader},
 };
@@ -296,7 +297,7 @@ fn gated_input_waits_for_permit_while_output_history_continues() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(500),
-        write_input_take,
+        write_input_take_with_preview,
         false,
     )
     .unwrap();
@@ -339,7 +340,7 @@ fn early_permit_still_waits_for_output_latency_history() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(500),
-        write_input_take,
+        write_input_take_with_preview,
         false,
     )
     .unwrap();
@@ -377,7 +378,7 @@ fn gated_input_stop_output_failure_and_timeout_do_not_start_capture() {
             temp.0.clone(),
             Duration::from_millis(60),
             Duration::from_millis(100),
-            write_input_take,
+            write_input_take_with_preview,
             false,
         )
         .unwrap();
@@ -643,7 +644,7 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
     let deadline = Instant::now() + Duration::from_millis(700);
     let mut offset = 0;
     let mut input_started = false;
-    loop {
+    let display = loop {
         callback.begin(64);
         if let Some((layout, stage)) = callback.observation() {
             stage.observe(layout, ProjectSignal::Master, 0, &[[0.1, 0.1]; 64]);
@@ -662,12 +663,16 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
         if started.try_recv().is_ok() {
             input_started = true;
         }
-        if input_started && job.input_capturing_on_control() {
-            break;
+        if input_started
+            && job.input_capturing_on_control()
+            && let Some(display) = job.waveform().filter(|wave| wave.frames() == 64)
+        {
+            break display;
         }
         assert!(Instant::now() < deadline);
         thread::sleep(POLL);
-    }
+    };
+    assert_eq!(display.extrema(0..64), Some([0.5; 2]));
     // Keep the same timestamp origin while the coordinator finishes.
     assert!(
         std::fs::metadata(&temp.0).unwrap().len() >= 44,
@@ -699,6 +704,10 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
     let take = result.arrangement_take(source()).unwrap();
     assert_eq!((take.timeline_start, take.frames), (16, 64));
     assert_eq!(take.preroll_frames, 64);
+    assert_eq!(
+        (display.timeline_start(), display.frames()),
+        (Some(take.timeline_start), take.frames)
+    );
     let mut wav = hex_media::WavFrameReader::open(
         take.path,
         hex_media::WavReaderLimits::new(4_096, 64, 32, 64),
@@ -752,7 +761,7 @@ fn stop_while_writer_is_preparing_is_not_a_completed_take() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(200),
-        move |input, _| {
+        move |input, _, _| {
             entered.send(()).unwrap();
             while !input.worker.shared.stop.load(Acquire) {
                 thread::sleep(Duration::from_millis(1));
@@ -987,7 +996,7 @@ fn writer_exit_and_stalled_stop_are_explicit() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(100),
-        |_, _| panic!("simulated writer failure"),
+        |_, _, _| panic!("simulated writer failure"),
     )
     .unwrap();
     let mut offset = 0;
@@ -1009,7 +1018,7 @@ fn writer_exit_and_stalled_stop_are_explicit() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(25),
-        move |input, _| {
+        move |input, _, _| {
             input.recording_ready.as_ref().unwrap().store(1, Release);
             entered.send(()).unwrap();
             wait_release.recv().unwrap();
@@ -1049,7 +1058,7 @@ fn early_output_stop_waits_for_writer_teardown_and_respects_stop_timeout() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(500),
-        move |input, _| {
+        move |input, _, _| {
             input.recording_ready.as_ref().unwrap().store(1, Release);
             entered.send(()).unwrap();
             // Wait until coordinator asks input to stop, then simulate brief flush.
@@ -1090,7 +1099,7 @@ fn early_output_stop_waits_for_writer_teardown_and_respects_stop_timeout() {
         temp.0.clone(),
         Duration::from_millis(500),
         Duration::from_millis(25),
-        move |input, _| {
+        move |input, _, _| {
             input.recording_ready.as_ref().unwrap().store(1, Release);
             entered.send(()).unwrap();
             let _ = wait_release.recv();
@@ -1112,4 +1121,67 @@ fn early_output_stop_waits_for_writer_teardown_and_respects_stop_timeout() {
     writer_exited
         .recv_timeout(Duration::from_millis(500))
         .unwrap();
+}
+
+#[test]
+fn preview_waits_for_confirmed_coverage_and_restarts_at_each_audible_wrap() {
+    use sample_recording::{LiveWaveform, OutputClockOrigin, TimingSpan};
+    let (_control, _callback, reader, map) = output();
+    let mut index = OutputClockIndex::new(&reader);
+    let wave = LiveWaveform::default();
+    let origin = OutputClockOrigin::CoreAudioHostTime;
+    let (mut writer, mut preview) = preview::Preview::channel(origin);
+    let mut clock = OutputClock {
+        playback: StreamInstant::new(10, 0),
+        offset_frames: 0,
+        graph_latency_frames: Some(288),
+        origin,
+    };
+    let span = |take_start, take_end, timeline_start| TimingSpan {
+        take_start,
+        take_end,
+        timeline_start,
+        tempo: map.capture_tempo(0).unwrap().0,
+    };
+    let mut block = input_capture::Block {
+        stamp: clock.playback,
+        offset_frames: 304,
+        sequence: 0,
+        frames: 100,
+        pcm: [[0.; 2]; input_capture::FRAMES],
+    };
+    block.pcm[0] = [-1., 1.];
+    block.pcm[17] = [-0.5, 0.3];
+    block.pcm[99] = [-0.25, 0.6];
+    assert!(writer.push(block).is_ok());
+    preview.drain(&index, &wave);
+    assert!(wave.snapshot().is_none());
+    // The first 16 input frames are from the preceding pass. A second
+    // wrap follows exactly on the edge of the next output packet.
+    index
+        .test_push(96, &[span(0, 32, 1_032), span(32, 96, 1_000)], clock)
+        .unwrap();
+    preview.drain(&index, &wave);
+    let first = wave.snapshot().unwrap();
+    assert_eq!((first.timeline_start(), first.frames()), (Some(1_000), 64));
+    assert_eq!(first.extrema(0..1), Some([0., 0.]));
+    assert_eq!(first.extrema(1..2), Some([-0.5, 0.3]));
+    assert_eq!(first.extrema(2..64), Some([0., 0.]));
+    clock.offset_frames = 96;
+    index.test_push(64, &[span(0, 64, 1_000)], clock).unwrap();
+    preview.drain(&index, &wave);
+    let last = wave.snapshot().unwrap();
+    assert_eq!((last.timeline_start(), last.frames()), (Some(1_000), 20));
+    assert_eq!(last.extrema(0..19), Some([0., 0.]));
+    assert_eq!(last.extrema(19..20), Some([-0.25, 0.6]));
+    // Another block can occupy the rest of the same output packet.
+    block.offset_frames += block.frames as u32;
+    block.frames = 44;
+    block.sequence += 1;
+    assert!(writer.push(block).is_ok());
+    preview.drain(&index, &wave);
+    let extended = wave.snapshot().unwrap();
+    assert_eq!(extended.frames(), 64);
+    assert_eq!(extended.extrema(20..21), Some([-1., 1.]));
+    assert_eq!(last.frames(), 20);
 }

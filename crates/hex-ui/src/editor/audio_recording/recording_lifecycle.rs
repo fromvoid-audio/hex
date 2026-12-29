@@ -535,6 +535,13 @@ impl EditorView {
                 }
                 match job.try_result_on_control() {
                     Ok(None) => {
+                        let preview_changed = if invalidated {
+                            self.recording.audio.preview.take().is_some()
+                        } else {
+                            job.waveform().is_some_and(|peaks| {
+                                self.recording.audio.show_preview(binding, peaks)
+                            })
+                        };
                         self.recording.audio.stage = Stage::Capturing {
                             binding,
                             job,
@@ -545,7 +552,7 @@ impl EditorView {
                             monitor_installed,
                             monitor_error,
                         };
-                        became_started || monitor_changed
+                        became_started || monitor_changed || preview_changed
                     }
                     Ok(Some(outcome)) => {
                         if monitor_installed {

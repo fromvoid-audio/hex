@@ -63,7 +63,17 @@ pub struct InputTake {
 /// A capture started by the caller can overflow while file setup is in progress.
 /// The caller must retain its independent stop handle. `path` must not already
 /// exist. Setup or finalization errors return an error; the file is not removed.
-pub fn write_input_take(mut capture: InputCapture, path: &Path) -> io::Result<InputTake> {
+pub fn write_input_take(capture: InputCapture, path: &Path) -> io::Result<InputTake> {
+    write_input_take_with_preview(capture, path, None)
+}
+
+pub(super) type PreviewSender<T = cpal::StreamInstant> = rtrb::Producer<Block<T>>;
+
+pub(super) fn write_input_take_with_preview(
+    mut capture: InputCapture,
+    path: &Path,
+    preview: Option<PreviewSender>,
+) -> io::Result<InputTake> {
     let (device, config) = capture.source();
     let device = device.clone();
     let rate = config.sample_rate;
@@ -80,6 +90,7 @@ pub fn write_input_take(mut capture: InputCapture, path: &Path) -> io::Result<In
         MAX_TIMING,
         MAX_FRAMES,
         first.unwrap_or((0, 0)),
+        preview,
     )?;
     Ok(InputTake {
         path: path.to_owned(),
@@ -195,7 +206,7 @@ fn run<S: Source, W: Output>(
     timing_limit: usize,
     frame_limit: u64,
 ) -> io::Result<ResultTake<S::Stamp>> {
-    run_from(source, file, rate, timing_limit, frame_limit, (0, 0))
+    run_from(source, file, rate, timing_limit, frame_limit, (0, 0), None)
 }
 
 fn run_from<S: Source, W: Output>(
@@ -205,6 +216,7 @@ fn run_from<S: Source, W: Output>(
     timing_limit: usize,
     frame_limit: u64,
     first: (u64, u32),
+    mut preview: Option<PreviewSender<S::Stamp>>,
 ) -> io::Result<ResultTake<S::Stamp>> {
     if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
         source.stop();
@@ -289,6 +301,10 @@ fn run_from<S: Source, W: Output>(
             });
         } else if let Some(last) = timing.last_mut() {
             last.frames += count as u32;
+        }
+        // The committed WAV prefix is authoritative. Never wait for display space.
+        if let Some(queue) = preview.as_mut() {
+            let _ = queue.push(block);
         }
         frames += count as u64;
         sequence += 1;
@@ -389,7 +405,22 @@ mod tests {
             InputEnd::Stopped,
         );
         input.expected_header = Some(temp.0.clone());
-        let take = run(&mut input, temp.file(), 48_000, 8, MAX_FRAMES).unwrap();
+        // Saturate the display immediately. All subsequent frames must still
+        // reach the WAV and timing index in order.
+        let (sender, mut preview) = rtrb::RingBuffer::new(1);
+        let take = run_from(
+            &mut input,
+            temp.file(),
+            48_000,
+            8,
+            MAX_FRAMES,
+            (0, 0),
+            Some(sender),
+        )
+        .unwrap();
+        let displayed = preview.pop().unwrap();
+        assert_eq!(&displayed.pcm[..displayed.frames], &samples[..2]);
+        assert!(preview.is_empty());
         assert!(matches!(take.end, InputTakeEnd::Stopped));
         assert_eq!(take.frames, 4);
         assert_eq!(
@@ -434,7 +465,16 @@ mod tests {
             ],
             InputEnd::Stopped,
         );
-        let take = run_from(&mut input, temp.file(), 48_000, 8, MAX_FRAMES, (7, 64)).unwrap();
+        let take = run_from(
+            &mut input,
+            temp.file(),
+            48_000,
+            8,
+            MAX_FRAMES,
+            (7, 64),
+            None,
+        )
+        .unwrap();
         assert!(matches!(take.end, InputTakeEnd::InvalidPacket));
         assert_eq!(take.frames, 3);
         assert_eq!(
