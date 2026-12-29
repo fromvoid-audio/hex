@@ -155,7 +155,7 @@ pub(in crate::service) fn failed_lane_for_test(
             session,
             None,
             scope.context(),
-            (scope, source),
+            (scope, source, scope.context()),
             outcome,
             &Default::default()
         )
@@ -229,7 +229,7 @@ fn failed_lane_retains_original_custody_through_copy_refusal_and_retry() {
             &session,
             None,
             scope.context(),
-            (scope, source),
+            (scope, source, scope.context()),
             outcome,
             &Default::default()
         )

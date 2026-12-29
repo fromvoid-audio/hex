@@ -45,6 +45,9 @@ impl Inputs<'_> {
                 },
                 context,
             );
+            if playback.recording_loop_source().is_some() {
+                snapshot.loop_predecessor = Some(source);
+            }
         }
         let metadata = canonical_metadata(snapshot, context);
         self.publish_tagged_playback(snapshot, project, sink, metadata, policy, playback)

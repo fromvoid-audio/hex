@@ -484,14 +484,22 @@ impl WorkerLoop {
         }
         let mut extra_automation_completions = Vec::new();
         if !plugin_recording.pending() {
+            let current = hex_engine::AudioSourceContext {
+                project_generation,
+                editor_revision: revision,
+            };
+            if canonical_changed
+                && error.is_none()
+                && let Some(snapshot) = resident_snapshot.as_ref()
+                && let Some((before, after)) = snapshot.loop_predecessor.zip(snapshot.submission)
+                && Some(after) == snapshot.first_submission
+                && after.context == current
+            {
+                native_automation_take.follow_loop_switch(before, after);
+            }
             // Recorded SDK input retains its original writer until the actual
             // source observation has drained its last point and interruption.
-            let retained_deferred = native_automation_take.interrupt_if_source_changed(
-                hex_engine::AudioSourceContext {
-                    project_generation,
-                    editor_revision: revision,
-                },
-            );
+            let retained_deferred = native_automation_take.interrupt_if_source_changed(current);
             for completion in retained_deferred {
                 if device_automation_take_complete.is_none() {
                     device_automation_take_complete = Some(completion);

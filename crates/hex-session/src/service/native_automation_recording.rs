@@ -1,7 +1,7 @@
 //! Held native and VST3 lanes keep their original writers. The audio client supplies delivery
 //! receipts and retains a batch until Session acknowledges its admission.
 //! The disk worker seals the file independently of callback and UI lifetimes.
-use super::Session;
+use super::{ResidentGraphSubmission, Session};
 mod failed_copy;
 mod native_recovery;
 pub use native_recovery::{
@@ -107,9 +107,21 @@ struct Active {
     curve: LatchCurve,
     scope: DeviceAutomationTakeScope,
     source: DeviceAutomationSource,
+    // The writer and its original stamp never change. The latest submission
+    // permits continuing this take while the callback validates each value.
+    binding: ResidentGraphSubmission,
     input: DeviceDraftInput,
     worker: DraftWorker,
     preparing_native_recovery: bool,
+}
+
+impl Active {
+    fn live_source(&self) -> DeviceAutomationSource {
+        DeviceAutomationSource {
+            audio_revision: self.binding.audio_revision,
+            ..self.source
+        }
+    }
 }
 
 pub(super) enum Step {
@@ -161,8 +173,8 @@ impl Lane {
                 !lane.latch
                     || lane.preparing_native_recovery
                     || lane.scope.target == scope.target
-                    || lane.scope.context() != scope.context()
-                    || lane.source
+                    || lane.binding.context != scope.context()
+                    || lane.live_source()
                         != DeviceAutomationSource {
                             target: lane.source.target,
                             ..source
@@ -207,7 +219,18 @@ impl Lane {
         if !source.matches(scope) || source.sample_rate != session.project().sample_rate() {
             return Err("device automation source or transport changed".into());
         }
-        let clock = source.capture_clock(session.project());
+        let mut clock = source.capture_clock(session.project());
+        // A built-in draft can follow a later saved Loop switch. The writer
+        // needs the bounds only for passes actually reported by the renderer.
+        if scope.target.native().is_some()
+            && clock.loop_region.is_none()
+            && let Some(region) = session.project().loop_region()
+        {
+            clock.loop_region = Some(
+                hex_project::LoopRegion::new(region.start(), region.end(), true)
+                    .map_err(|e| e.0)?,
+            );
+        }
         let path = draft_path(directory)?;
         let (input, worker) = match scope.target {
             DeviceCaptureTarget::Native(target) => DeviceDraftInput::start_on_control(
@@ -244,6 +267,11 @@ impl Lane {
             curve: Default::default(),
             scope,
             source,
+            binding: ResidentGraphSubmission {
+                context: scope.context(),
+                audio_revision: source.audio_revision,
+                output_identity: source.output_identity,
+            },
             input,
             worker,
             preparing_native_recovery: false,
@@ -552,13 +580,14 @@ impl Lane {
                     return Ok(Step::Progress(Progress::Pending));
                 };
                 let source = active.source;
+                let bound_context = active.binding.context;
                 let curve = std::mem::take(&mut active.curve);
                 self.active = self.held.pop();
                 let step = self.resolve(
                     session,
                     document_base,
                     current,
-                    (scope, source),
+                    (scope, source, bound_context),
                     outcome,
                     &curve,
                 )?;
@@ -633,6 +662,32 @@ impl Lane {
         Ok(Step::Commit(deferred.command, deferred.path))
     }
 
+    /// Called only for a submitted saved Loop switch with the same bounds.
+    /// The callback owns actual application. A stale begin, interruption or
+    /// failed handoff must still reach the original writer under its old key.
+    pub(super) fn follow_loop_switch(
+        &mut self,
+        before: ResidentGraphSubmission,
+        after: ResidentGraphSubmission,
+    ) {
+        if before.output_identity != after.output_identity
+            || before.audio_revision >= after.audio_revision
+            || before.context.project_generation != after.context.project_generation
+            || before.context.editor_revision.checked_add(1) != Some(after.context.editor_revision)
+        {
+            return;
+        }
+        for active in self.active.iter_mut().chain(&mut self.held) {
+            if active.binding == before
+                && active.scope.target.native().is_some()
+                && active.source.section_loop.is_none()
+                && !active.preparing_native_recovery
+            {
+                active.binding = after;
+            }
+        }
+    }
+
     pub(super) fn interrupt_if_source_changed(
         &mut self,
         current: AudioSourceContext,
@@ -641,7 +696,7 @@ impl Lane {
             .active
             .iter()
             .chain(&self.held)
-            .filter(|active| active.scope.context() != current)
+            .filter(|active| active.binding.context != current)
         {
             let _ = active.worker.request_interruption_on_control();
         }
@@ -673,7 +728,11 @@ impl Lane {
         session: &Session,
         document_base: Option<&Path>,
         current: AudioSourceContext,
-        (scope, source): (DeviceAutomationTakeScope, DeviceAutomationSource),
+        (scope, source, bound_context): (
+            DeviceAutomationTakeScope,
+            DeviceAutomationSource,
+            AudioSourceContext,
+        ),
         outcome: DraftWorkerOutcome,
         curve: &LatchCurve,
     ) -> Result<Step, String> {
@@ -694,7 +753,7 @@ impl Lane {
         }
         if !matches!(outcome.requested_terminal, DraftTerminal::Finished(_))
             || outcome.admitted_events == 0
-            || current != scope.context()
+            || current != bound_context
         {
             return Ok(Step::Progress(DeviceAutomationTakeProgress::Retained(
                 outcome.path,
@@ -736,6 +795,7 @@ impl Lane {
             &mut take,
             scope.stamp,
             curve,
+            bound_context != scope.context(),
         )
         .map_err(|error| retained_error(&outcome.path, &error))?;
         Ok(Step::Commit(Box::new(command), outcome.path))
@@ -774,3 +834,6 @@ fn draft_path(directory: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 pub(super) mod tests;
+
+#[cfg(test)]
+mod loop_switch_tests;

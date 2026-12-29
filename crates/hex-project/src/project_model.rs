@@ -134,6 +134,22 @@ impl Project {
     /// Compare every canonical field except project tuning without cloning metadata.
     /// Used by prepared tuning publications; it does not authorize playback itself.
     pub fn same_except_tuning(&self, other: &Self) -> bool {
+        self.loop_region == other.loop_region && self.same_except_tuning_and_loop(other)
+    }
+
+    /// The saved loop is the same range, switched on or off. All other
+    /// authored state must match, including tuning and automation.
+    pub fn differs_only_by_loop_toggle(&self, other: &Self) -> bool {
+        self.loop_region
+            .zip(other.loop_region)
+            .is_some_and(|(a, b)| {
+                a.enabled() != b.enabled() && a.start() == b.start() && a.end() == b.end()
+            })
+            && self.tuning == other.tuning
+            && self.same_except_tuning_and_loop(other)
+    }
+
+    fn same_except_tuning_and_loop(&self, other: &Self) -> bool {
         let Self {
             aliases,
             native_sources,
@@ -158,7 +174,7 @@ impl Project {
             tracks,
             returns,
             session,
-            loop_region,
+            loop_region: _,
             master_gain,
             target_gain_db,
             automation_write_style,
@@ -198,7 +214,6 @@ impl Project {
             && tracks == &other.tracks
             && returns == &other.returns
             && session == &other.session
-            && loop_region == &other.loop_region
             && main_devices == &other.main_devices
             && main_out_device_count == &other.main_out_device_count
             && main_processing_bypassed == &other.main_processing_bypassed
@@ -685,6 +700,22 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loop_toggle_equality_keeps_other_edits_and_tuning_publications_separate() {
+        let mut a = Project::new(48000).unwrap();
+        a.loop_region = Some(LoopRegion::new(20, 40, false).unwrap());
+        let mut b = a.clone();
+        assert!(!a.differs_only_by_loop_toggle(&b));
+        b.loop_region = Some(LoopRegion::new(20, 40, true).unwrap());
+        assert!(a.differs_only_by_loop_toggle(&b));
+        assert!(!a.same_except_tuning(&b));
+        b.master_gain = 0.25;
+        assert!(!a.differs_only_by_loop_toggle(&b));
+        b.master_gain = a.master_gain;
+        b.loop_region = Some(LoopRegion::new(21, 40, true).unwrap());
+        assert!(!a.differs_only_by_loop_toggle(&b));
+    }
 
     #[test]
     fn target_gain_validates_bounds_and_normalizes_negative_zero() {

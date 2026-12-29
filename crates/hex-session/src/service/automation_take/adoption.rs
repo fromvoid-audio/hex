@@ -29,7 +29,14 @@ pub fn prepare_device_take_adoption_on_control(
     take: &mut CompletedAutomationTake,
     expected: hex_storage::automation_draft::DraftProvenance,
 ) -> Result<hex_project::Command, String> {
-    prepare_latched_take(session, document_base, take, expected, &Default::default())
+    prepare_latched_take(
+        session,
+        document_base,
+        take,
+        expected,
+        &Default::default(),
+        false,
+    )
 }
 
 pub(in crate::service) fn prepare_latched_take(
@@ -38,6 +45,7 @@ pub(in crate::service) fn prepare_latched_take(
     take: &mut CompletedAutomationTake,
     expected: hex_storage::automation_draft::DraftProvenance,
     curve: &super::super::native_automation_recording::LatchCurve,
+    followed_loop: bool,
 ) -> Result<hex_project::Command, String> {
     let DraftTarget::Device { device, target } = take.target() else {
         return Err("sealed take does not target a device".into());
@@ -46,7 +54,9 @@ pub(in crate::service) fn prepare_latched_take(
         return Err("sealed take provenance differs from the completed gesture".into());
     }
     let project = super::super::recovery::project_for_save(session, document_base)?;
-    if take.source() != project.as_ref() {
+    if take.source() != project.as_ref()
+        && !(followed_loop && take.source().differs_only_by_loop_toggle(&project))
+    {
         return Err("sealed take source differs from the current project; retain the draft".into());
     }
     let vst3_class = if matches!(target, hex_project::DeviceAutomationTarget::Vst3 { .. }) {

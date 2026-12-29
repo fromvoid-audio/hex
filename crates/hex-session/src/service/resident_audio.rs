@@ -50,6 +50,9 @@ pub(super) struct Snapshot {
     /// First submission of this owner. A seek can submit it again, and only a
     /// callback that stayed before all of them never installed it.
     pub(super) first_submission: Option<ResidentGraphSubmission>,
+    /// Applied predecessor named by a saved Loop switch. This can keep a
+    /// writer open but cannot prove delivery of the successor's audio.
+    pub(super) loop_predecessor: Option<ResidentGraphSubmission>,
     pub(super) prepared: Arc<PreparedRevision>,
     /// Graph whose foreign programs this one continues. It keeps playing if
     /// the callback refuses this one, so the next edit must continue it too.
