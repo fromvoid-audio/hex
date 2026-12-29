@@ -156,7 +156,6 @@ impl EditorView {
         }
         if self.mode != EditorMode::Arrangement
             || !self.focus.is_focused(window)
-            || self.recording.computer_keyboard.enabled
             || self.timeline_nav.sections.naming()
             || self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
@@ -194,8 +193,7 @@ impl EditorView {
         if self.persistence.merge_bounce_hold != MergeBounceHold::Idle {
             return;
         }
-        if self.recording.computer_keyboard.enabled
-            || self.tracks.name.is_editing()
+        if self.tracks.name.is_editing()
             || self.has_blocking_overlay()
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
@@ -424,7 +422,6 @@ impl EditorView {
     ) {
         if self.mode != EditorMode::Arrangement
             || !self.focus.is_focused(window)
-            || self.recording.computer_keyboard.enabled
             || self.timeline_nav.sections.naming()
             || self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
@@ -998,6 +995,15 @@ mod tests {
 
     #[gpui::test]
     fn shift_b_on_selected_headers_merges_the_tracks_with_one_undo(cx: &mut TestAppContext) {
+        check_header_merge(cx, false);
+    }
+
+    #[gpui::test]
+    fn shift_b_on_selected_headers_also_works_in_keyboard_mode(cx: &mut TestAppContext) {
+        check_header_merge(cx, true);
+    }
+
+    fn check_header_merge(cx: &mut TestAppContext, keyboard: bool) {
         let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
@@ -1017,6 +1023,9 @@ mod tests {
         };
         click(&mut visual, tracks[0], Modifiers::default());
         click(&mut visual, tracks[1], Modifiers::command());
+        editor.update(&mut visual, |view, _| {
+            view.recording.computer_keyboard.enabled = keyboard;
+        });
         visual.simulate_keystrokes("shift-b");
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -1253,6 +1262,80 @@ mod tests {
                 assert_eq!(view.state.as_ref().unwrap().revision, before);
             });
         }
+    }
+
+    #[gpui::test]
+    fn explicit_bounce_shortcuts_keep_working_with_the_midi_keyboard_on(cx: &mut TestAppContext) {
+        let (handle, editor, audio, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        click(&mut visual, audio, false);
+        visual.simulate_keystrokes("m");
+        let before = editor.read_with(&visual, |view, _| {
+            assert!(view.recording.computer_keyboard.enabled);
+            view.state.as_ref().unwrap().project.snapshot().tracks
+        });
+        for (key, mixed, source_active) in [
+            ("cmd-b", false, true),
+            ("b", false, false),
+            ("cmd-shift-b", true, true),
+            ("shift-b", true, false),
+        ] {
+            if mixed {
+                editor.update(&mut visual, |view, _| {
+                    let tracks = view.state.as_ref().unwrap().project.tracks();
+                    view.interaction.time_selection =
+                        Some(crate::editor::time_selection::TimeSelection {
+                            anchor_track: Some(tracks[0].id()),
+                            end_track: Some(tracks[1].id()),
+                            anchor_frame: 0,
+                            end_frame: 24_000,
+                        });
+                });
+            } else {
+                click(&mut visual, audio, false);
+            }
+            visual.simulate_keystrokes(key);
+            if key == "shift-b" {
+                b_up(&mut visual);
+            }
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |view, _| {
+                let project = &view.state.as_ref().unwrap().project;
+                assert_eq!(
+                    project.tracks().len(),
+                    before.len() + 1,
+                    "{key} did not bounce: {:?} · {}",
+                    view.error,
+                    view.status
+                );
+                assert_eq!(project.tracks()[0].clips()[0].active(), source_active);
+                assert!(view.recording.computer_keyboard.enabled);
+                assert!(view.persistence.bounce_control.is_none());
+            });
+            visual.simulate_keystrokes("cmd-z");
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(
+                    view.state.as_ref().unwrap().project.snapshot().tracks,
+                    before
+                );
+            });
+        }
+
+        editor.update(&mut visual, |view, _| {
+            view.midi_editor.recorder.set_test_preparing()
+        });
+        visual.simulate_keystrokes("cmd-b");
+        editor.read_with(&visual, |view, _| {
+            assert!(view.midi_editor.recorder.preparing());
+            assert!(view.persistence.bounce_control.is_none());
+            assert_eq!(view.worker_requests_pending, 0);
+            assert_eq!(
+                view.error.as_deref(),
+                Some("finish or cancel the current edit before bouncing")
+            );
+        });
     }
 
     #[gpui::test]
@@ -1514,11 +1597,11 @@ mod tests {
             assert!(v.persistence.bounce_control.is_none());
             v.recording.computer_keyboard.enabled = true;
         });
-        for key in ["b", "cmd-b"] {
-            visual.simulate_keystrokes(key);
-            pump(&editor, &mut visual);
-        }
+        visual.simulate_keystrokes("a");
+        pump(&editor, &mut visual);
         editor.update(&mut visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().revision, before);
+            assert!(v.persistence.bounce_control.is_none());
             v.recording.computer_keyboard.enabled = false;
             let track = v.state.as_ref().unwrap().project.tracks()[0].id();
             v.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
