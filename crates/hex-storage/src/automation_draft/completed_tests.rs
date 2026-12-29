@@ -330,3 +330,60 @@ fn completed_predecessor_queries_preserve_ties_and_page_boundaries_without_an_in
         assert_eq!(fs::read(&path).unwrap(), damaged);
     }
 }
+
+#[test]
+fn loop_release_keeps_the_linear_tail_after_zero_one_or_many_wraps() {
+    for passes in [0, 1, 3] {
+        let (source, target, provenance, mut capture) = capture_fixture();
+        capture.loop_region = Some(hex_project::LoopRegion::new(64, 128, true).unwrap());
+        let directory = TestDir::new();
+        let path = directory.path();
+        let mut writer =
+            DraftWriter::create_with_clock(&path, &source, target, provenance, capture).unwrap();
+        let first = AppliedEvent {
+            content_frame: 126,
+            value: AutomationValue::new(0.25).unwrap(),
+            ..event(0)
+        };
+        let last = AppliedEvent {
+            performance_frame: passes * 64 + 3,
+            content_frame: 129,
+            loop_pass: passes,
+            value: AutomationValue::new(0.75).unwrap(),
+            ..event(1)
+        };
+        writer.append(&[first, last]).unwrap();
+        writer
+            .finish(DraftTerminal::Finished(DraftClock {
+                performance_frame: passes * 64 + 6,
+                content_frame: 132,
+                loop_pass: passes,
+            }))
+            .unwrap();
+        drop(writer);
+        let mut take = CompletedAutomationTake::open_on_control(&path, limits()).unwrap();
+        let start = if passes == 0 { 126 } else { 64 };
+        assert_eq!(take.captured_coverage(), [Some(start..132), None]);
+        let mut values = [None; 133];
+        take.read_projected_values_on_control(
+            std::sync::Arc::new(source.tempo_map().clone()),
+            0,
+            &mut values,
+        )
+        .unwrap();
+        for (frame, value) in values.into_iter().enumerate() {
+            let frame = frame as u64;
+            let expected = match frame {
+                129..132 => Some(last),
+                f if (start..129).contains(&f) => Some(first),
+                _ => None,
+            };
+            assert_eq!(
+                take.value_at_on_control(frame).unwrap(),
+                expected,
+                "frame {frame}"
+            );
+            assert_eq!(value, expected.map(|e| e.value), "frame {frame}");
+        }
+    }
+}

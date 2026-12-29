@@ -154,7 +154,6 @@ struct Member {
 pub(super) struct GroupState {
     target: Vst3GroupTarget,
     capture: CaptureClock,
-    first: Option<DraftClock>,
     latest: Option<GroupDraftEvent>,
     members: [Member; MAX_GROUP_TARGETS],
 }
@@ -164,7 +163,6 @@ impl GroupState {
         Self {
             target,
             capture,
-            first: None,
             latest: None,
             members: Default::default(),
         }
@@ -189,8 +187,9 @@ impl GroupState {
         {
             return Err(invalid());
         }
-        let first = self.first.unwrap_or(event.clock);
-        super::take::ClockMapping::from_clocks(first, event.clock, self.capture.loop_region)
+        // After any member has passed the loop end, a later member cannot wrap.
+        let previous = self.latest.map_or(event.clock, |old| old.clock);
+        super::take::ClockMapping::from_clocks(previous, event.clock, self.capture.loop_region)
             .map_err(|_| invalid())?;
         if self.members.iter().enumerate().any(|(slot, member)| {
             slot != index
@@ -222,7 +221,6 @@ impl GroupState {
             _ => {}
         }
         member.last = Some(event);
-        self.first = Some(first);
         self.latest = Some(event);
         Ok(())
     }

@@ -203,3 +203,65 @@ fn grouped_torn_batch_copies_its_prefix_without_inventing_a_terminal() {
     );
     assert!(damaged.into_completed_group().is_err());
 }
+
+#[test]
+fn loop_release_group_projects_each_member_until_its_actual_restoration() {
+    let (source, group, provenance, capture) = fixture_group();
+    let directory = TestDir::new();
+    let path = directory.path();
+    let mut writer = DraftWriter::create_with_clock(
+        &path,
+        &source,
+        DraftTarget::Vst3Group(group),
+        provenance,
+        capture,
+    )
+    .unwrap();
+    let mut rows = events();
+    rows[3].clock = DraftClock {
+        performance_frame: 168,
+        content_frame: 130,
+        loop_pass: 1,
+    };
+    rows[4].clock = DraftClock {
+        performance_frame: 169,
+        content_frame: 131,
+        loop_pass: 1,
+    };
+    writer.append_group(&rows[..4]).unwrap();
+
+    // Once the last pass has continued beyond the loop end, a clock
+    // calculated as if the loop were still repeating is discontinuous.
+    let mut invalid = rows[4];
+    invalid.clock.content_frame = 67;
+    invalid.clock.loop_pass = 2;
+    assert!(writer.append_group(&[invalid]).is_err());
+    writer.append_group(&rows[4..]).unwrap();
+    writer
+        .finish(DraftTerminal::Finished(rows[4].clock))
+        .unwrap();
+    drop(writer);
+
+    let mut completed = CompletedGroupedDraft::open(&path, limits(), 5).unwrap();
+    let mut lanes = completed.projected_lanes_on_control(5).unwrap();
+    assert_eq!(lanes.len(), 2);
+    let tempo = std::sync::Arc::new(source.tempo_map().clone());
+    for lane in &mut lanes {
+        let end = if lane.parameter() == 0 { 130 } else { 131 };
+        assert_eq!(
+            lane.projected_coverage(&tempo).unwrap(),
+            [Some(64..end), None]
+        );
+        let mut cursor = lane
+            .begin_projected_spans_on_control(tempo.clone(), 128..132)
+            .unwrap();
+        let mut spans = [None; 4];
+        let progress = lane
+            .read_projected_spans_on_control(&tempo, &mut cursor, 64, &mut spans)
+            .unwrap();
+        assert_eq!(progress.state, SpanReadState::Finished);
+        assert_eq!(progress.written, 1);
+        let span = spans[0].unwrap();
+        assert_eq!((span.start, span.end), (128, end));
+    }
+}

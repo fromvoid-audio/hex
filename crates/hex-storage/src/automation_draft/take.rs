@@ -392,8 +392,12 @@ impl ClockMapping {
         if duration <= initial {
             return [Some(first), None];
         }
-        let repeated = region.start()
-            ..region.start() + (duration - initial).min(region.end() - region.start());
+        let repeated_end = if self.end.loop_pass - self.first.loop_pass > 1 {
+            region.end().max(self.end.content_frame)
+        } else {
+            self.end.content_frame
+        };
+        let repeated = region.start()..repeated_end;
         if first.start <= repeated.end && repeated.start <= first.end {
             [
                 Some(first.start.min(repeated.start)..first.end.max(repeated.end)),
@@ -420,15 +424,15 @@ impl ClockMapping {
         if region.is_some_and(|region| !region.enabled()) {
             return Err("captured loop must be enabled".into());
         }
-        let region =
-            region.filter(|region| first.loop_pass > 0 || first.content_frame < region.end());
         if let Some(region) = region
-            && (!region.enabled()
-                || first.content_frame >= region.end()
+            && ((end.loop_pass > first.loop_pass && first.content_frame >= region.end())
                 || (first.loop_pass > 0 && first.content_frame < region.start()))
         {
             return Err("captured loop origin is invalid".into());
         }
+        // The header describes possible wraps. Only the delivered clocks
+        // establish which passes actually repeated before Loop was released.
+        let region = region.filter(|_| first.loop_pass < end.loop_pass);
         let mapping = Self { first, end, region };
         if mapping.clock_at(end.performance_frame)? != end {
             return Err("release clock is discontinuous".into());
@@ -450,8 +454,9 @@ impl ClockMapping {
             if delta >= initial {
                 let remaining = delta - initial;
                 let width = region.end() - region.start();
-                content = u128::from(region.start() + remaining % width);
-                pass += 1 + u128::from(remaining / width);
+                let cycles = (remaining / width).min(self.end.loop_pass - self.first.loop_pass - 1);
+                content = u128::from(region.start()) + u128::from(remaining - cycles * width);
+                pass += 1 + u128::from(cycles);
             }
         }
         Ok(DraftClock {
@@ -464,6 +469,15 @@ impl ClockMapping {
     /// The periodic candidate is strictly before release. Earlier initial
     /// coverage remains available when the final pass does not reach a frame.
     fn latest_at(self, content: u64) -> Option<u64> {
+        // A final pass can continue linearly beyond the saved loop end.
+        if let Some(region) = self.region
+            && (region.start()..self.end.content_frame).contains(&content)
+        {
+            return self
+                .end
+                .performance_frame
+                .checked_sub(self.end.content_frame - content);
+        }
         let first_performance = u128::from(self.first.performance_frame);
         let end = u128::from(self.end.performance_frame);
         let initial = if content >= self.first.content_frame
