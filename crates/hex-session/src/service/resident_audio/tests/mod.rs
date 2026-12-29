@@ -1983,6 +1983,7 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
                 prepared_context: current.prepared_context,
                 submission: None,
                 first_submission: None,
+                loop_predecessor: None,
                 file_sources: current.file_sources.clone(),
                 prepared: Arc::clone(&current.prepared),
                 continues: None,

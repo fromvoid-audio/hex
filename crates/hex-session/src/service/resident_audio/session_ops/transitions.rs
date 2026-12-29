@@ -517,7 +517,10 @@ impl Session {
             Transition::PluginEffect { control, .. } => Some(Arc::clone(control)),
             _ => None,
         };
+        let loop_toggle = matches!(&transition, Transition::Command(command)
+            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
         let native_parameter_input = match &transition {
+            _ if loop_toggle => current.and_then(|s| s.prepared.native_parameter_input_target()),
             // A global take must not turn its last touched parameter into
             // an exclusive arm on the successor graph.
             Transition::DeviceAutomationTake { target, .. } => target.native().filter(|input| {
@@ -601,8 +604,6 @@ impl Session {
             } => Some((*track, *frame, timing.clone())),
             _ => None,
         };
-        let loop_toggle = matches!(&transition, Transition::Command(command)
-            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
         let explicit_tuning = matches!(
             &transition,
             Transition::Command(command)
@@ -1089,6 +1090,7 @@ mod tests {
                     context: previous.context,
                 })
             );
+            assert_eq!(snapshot.loop_predecessor, carries.then_some(previous));
             current = snapshot;
         }
 

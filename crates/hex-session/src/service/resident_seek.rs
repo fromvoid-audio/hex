@@ -339,6 +339,7 @@ impl Lane {
                 prepared_context: selected.prepared_context,
                 submission: None,
                 first_submission: None,
+                loop_predecessor: None,
                 file_sources: selected.file_sources.clone(),
                 prepared: Arc::clone(&selected.prepared),
                 continues: None,
