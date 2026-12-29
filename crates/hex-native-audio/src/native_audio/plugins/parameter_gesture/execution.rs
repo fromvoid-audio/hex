@@ -304,7 +304,10 @@ impl Gesture {
                 after,
             })));
         }
-        if value != self.last {
+        // An original-editor Perform may already be visible in the SDK
+        // inventory. Its first recording point still has to open the hold.
+        let first_recorded_point = self.recording && self.sequence == 0 && snapshot.sequence > 0;
+        if value != self.last || first_recorded_point {
             if self.live.is_none() && self.before.is_none() {
                 // The prepared state identifies the worker, but its editor
                 // can change values without updating the project. Capture
@@ -712,13 +715,16 @@ pub(super) fn validate_current_parameter(
 pub(super) fn observed_row_matches_origin(
     row: &hex_session::service::PluginParameterRow,
     origin: PluginParameterOrigin,
+    recording: bool,
 ) -> bool {
     origin.metadata_revision != 0
         && row.id == origin.parameter
         && row.editable
         && row.page_first == origin.page_first
         && row.metadata_revision >= origin.metadata_revision
-        && row.normalized == origin.initial.normalized()
+        // A Perform and the inventory refresh can arrive in either order.
+        && (row.normalized == origin.initial.normalized()
+            || (recording && row.editor_sequence != 0 && row.automation_class.is_some()))
 }
 
 #[cfg(test)]
@@ -783,7 +789,15 @@ mod tests {
         };
 
         // Background playback poll advanced metadata_revision -> still valid.
-        assert!(observed_row_matches_origin(&row, origin));
+        assert!(observed_row_matches_origin(&row, origin, false));
+        let performed = PluginParameterRow {
+            normalized: 1.0,
+            editor_sequence: 2,
+            automation_class: Some([7; 16]),
+            ..row.clone()
+        };
+        assert!(observed_row_matches_origin(&performed, origin, true));
+        assert!(!observed_row_matches_origin(&performed, origin, false));
         // Exact revision match -> valid.
         assert!(observed_row_matches_origin(
             &PluginParameterRow {
@@ -791,6 +805,7 @@ mod tests {
                 ..row.clone()
             },
             origin,
+            false,
         ));
         // Regressed revision, zero placeholder origin, non-editable, or moved value -> refused.
         assert!(!observed_row_matches_origin(
@@ -799,6 +814,7 @@ mod tests {
                 ..row.clone()
             },
             origin,
+            false,
         ));
         assert!(!observed_row_matches_origin(
             &row,
@@ -806,6 +822,7 @@ mod tests {
                 metadata_revision: 0,
                 ..origin
             },
+            false,
         ));
         assert!(!observed_row_matches_origin(
             &PluginParameterRow {
@@ -813,6 +830,7 @@ mod tests {
                 ..row.clone()
             },
             origin,
+            false,
         ));
         assert!(!observed_row_matches_origin(
             &PluginParameterRow {
@@ -820,6 +838,7 @@ mod tests {
                 ..row.clone()
             },
             origin,
+            false,
         ));
         assert!(!observed_row_matches_origin(
             &PluginParameterRow {
@@ -827,6 +846,7 @@ mod tests {
                 ..row
             },
             origin,
+            false,
         ));
     }
 

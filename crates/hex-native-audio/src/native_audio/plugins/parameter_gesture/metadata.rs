@@ -26,6 +26,7 @@ pub(super) fn extend(
     class: [u8; 16],
     origin: PluginParameterOrigin,
     steps: u32,
+    recording: bool,
 ) -> Result<AuthoredSelection, Error> {
     extend_target(
         ctx,
@@ -37,7 +38,11 @@ pub(super) fn extend(
             page_hint: Some(origin.page_first),
         },
         |control| {
-            let (_, revision) = validate_current_parameter(control, binding, origin, steps, false)?;
+            // The original editor can perform its first change before the
+            // hold is installed. Recheck automation capability just as at
+            // gesture admission, even when the SDK value has moved.
+            let (_, revision) =
+                validate_current_parameter(control, binding, origin, steps, recording)?;
             Ok((
                 steps,
                 ParameterPageQuery {

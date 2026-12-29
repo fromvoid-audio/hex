@@ -206,6 +206,8 @@ pub struct PluginEffectTestView {
     pub parameter_touches: Vec<(u64, u32, f64, Option<gpui::EntityId>, bool)>,
     /// Normalized plugin intent held by the existing keyed gesture owner.
     pub parameter_gesture: Option<f64>,
+    /// Parameter holds acknowledged by the native recording worker.
+    pub latched_parameters: Vec<(u64, u32, f64)>,
     /// Weak request identity only; it retains no request or native owner.
     pub operation: Option<std::sync::Weak<hex_session::service::PluginEffectControl>>,
     pub error: Option<String>,

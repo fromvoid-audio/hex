@@ -155,7 +155,7 @@ impl Lane {
             let mut snapshot = hold.snapshot;
             let operation = match *action {
                 Action::ChangePluginLatch(value) => {
-                    if snapshot.plugin_value == Some(value) {
+                    if snapshot.sequence != 0 && snapshot.plugin_value == Some(value) {
                         return Ok(Step::Progress(DeviceAutomationTakeProgress::Appended));
                     }
                     snapshot.sequence = snapshot

@@ -36,6 +36,10 @@ pub(crate) fn fixture_view(
                 parameter_controls,
                 parameter_query_pending,
                 parameter_touches,
+                latched_parameters: view
+                    .recording
+                    .native_automation
+                    .acknowledged_plugin_latches(),
                 parameter_gesture: view
                     .device_panel
                     .gesture

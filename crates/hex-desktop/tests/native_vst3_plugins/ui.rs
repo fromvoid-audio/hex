@@ -2705,6 +2705,16 @@ fn vst3_unsupported_text_parser_refuses_without_editing(cx: &mut gpui::TestAppCo
 #[gpui::test]
 #[ignore = "explicit original SDK helper/source receipts required"]
 fn native_editor_touch_updates_host_follow_knob_and_arranger(cx: &mut gpui::TestAppContext) {
+    native_editor_touch(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "explicit original SDK helper/source receipts required"]
+fn native_editor_holds_latch_through_release_until_recording_stops(cx: &mut gpui::TestAppContext) {
+    native_editor_touch(cx, true);
+}
+
+fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool) {
     const CHILD: &str = "HEX_DESKTOP_TEST_NATIVE_TOUCH";
     if std::env::var_os(CHILD).is_none() {
         let files = Files::new();
@@ -2757,10 +2767,31 @@ fn native_editor_touch_updates_host_follow_knob_and_arranger(cx: &mut gpui::Test
             .any(|&(id, parameter, _)| id == device && parameter == 7)
     });
     assert!(fixture.view(cx).parameter_touches.is_empty());
+    if latch {
+        click(&mut fixture.visual, "transport-automation-mode");
+        until("latch mode applied", || {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.state.unwrap().project.automation_write_style()
+                == hex_project::AutomationWriteStyle::Latch
+                && view.queued_requests == 0
+        });
+        click(&mut fixture.visual, "transport-record-automation-icon");
+        click(&mut fixture.visual, "transport-play-icon");
+        until("playing before recording", || {
+            fixture.step(cx);
+            fixture
+                .view(cx)
+                .transport
+                .is_some_and(|(_, playing)| playing)
+        });
+        click(&mut fixture.visual, "transport-record-icon");
+    }
     let release = std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap();
     fs::write(release, b"emit original SDK begin/perform/end callbacks").unwrap();
     until(
-        "native receipt refreshes the follow control and arranger lane while stopped",
+        "native receipt refreshes the follow control and arranger lane",
         || {
             fixture.step(cx);
             let view = fixture.view(cx);
@@ -2779,6 +2810,55 @@ fn native_editor_touch_updates_host_follow_knob_and_arranger(cx: &mut gpui::Test
     // The release file represents one GUI action, not a command for every
     // controller recreated during the subsequent canonical source publication.
     fs::remove_file(std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap()).unwrap();
+    if latch {
+        let held = [(device, 7, 0.75)];
+        until("worker confirms the editor latch", || {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+            view.latched_parameters == held
+        });
+        for _ in 0..8 {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert_eq!(
+                view.latched_parameters, held,
+                "released plug-in knob should stay held during Latch, {:?} {}",
+                view.error, view.status
+            );
+        }
+        click(&mut fixture.visual, "transport-stop-icon");
+        until("editor hold is released and its value is written", || {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+            view.transport.is_some_and(|(_, playing)| !playing)
+                && view.latched_parameters.is_empty()
+                && view.state.unwrap().project.main_devices()[0]
+                    .automation_target(hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 })
+                    .is_some_and(|lane| {
+                        lane.points.iter().any(|point| {
+                            point.value == hex_project::AutomationValue::new(0.75).unwrap()
+                        })
+                    })
+        });
+        fixture.visual.simulate_keystrokes("cmd-z");
+        until(
+            "undo removes the written lane without restoring the hold",
+            || {
+                fixture.step(cx);
+                let view = fixture.view(cx);
+                assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+                view.latched_parameters.is_empty()
+                    && view.state.unwrap().project.main_devices()[0]
+                        .automation_target(hex_project::DeviceAutomationTarget::Vst3 {
+                            parameter: 7,
+                        })
+                        .is_none()
+            },
+        );
+        return;
+    }
     let view = fixture.view(cx);
     let follow = view.parameter_touches[0].3.unwrap();
     let row = view
