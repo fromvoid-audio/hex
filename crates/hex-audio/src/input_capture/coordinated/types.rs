@@ -3,7 +3,7 @@
 
 use crate::input_capture::{
     Block, ClockOverlapError, FRAMES, InputEnd, InputTake, MAX_CALLBACK_FRAMES, SharedClock,
-    TakeAlignmentError, align_audible_take,
+    TakeAlignmentError, take_alignment::align_audible_take_in_loop,
 };
 use crate::sample_recording::{End, OutputClockIndex, OutputClockIndexError};
 use std::{
@@ -166,6 +166,8 @@ pub enum CoordinatedOutcome {
 pub struct AlignedAudioTake<'a> {
     pub path: &'a Path,
     pub timeline_start: u64,
+    /// First audible frame of the last recorded pass in the original WAV.
+    pub source_offset: u64,
     pub frames: u64,
     /// Frames captured during preparation before the recording-ready signal.
     pub preroll_frames: u64,
@@ -204,6 +206,16 @@ impl CoordinatedOutcome {
         &self,
         expected_source: crate::prepared::AppliedAudioSource,
     ) -> Result<AlignedAudioTake<'_>, ArrangementTakeError> {
+        self.arrangement_take_with_loop(expected_source, None)
+    }
+
+    /// Keep a full input take while exposing only the last pass of the
+    /// active Arrangement loop. All other clock discontinuities remain errors.
+    pub fn arrangement_take_with_loop(
+        &self,
+        expected_source: crate::prepared::AppliedAudioSource,
+        region: Option<std::ops::Range<u64>>,
+    ) -> Result<AlignedAudioTake<'_>, ArrangementTakeError> {
         let Self::Completed {
             path,
             input,
@@ -231,11 +243,12 @@ impl CoordinatedOutcome {
         }) {
             return Err(ArrangementTakeError::UnsupportedClock);
         }
-        let placement = align_audible_take(SharedClock, input, output)
+        let placement = align_audible_take_in_loop(SharedClock, input, output, region.as_ref())
             .map_err(ArrangementTakeError::Alignment)?;
         Ok(AlignedAudioTake {
             path,
             timeline_start: placement.timeline_start,
+            source_offset: placement.source_offset,
             frames: placement.frames,
             preroll_frames: input.preroll_frames,
         })
