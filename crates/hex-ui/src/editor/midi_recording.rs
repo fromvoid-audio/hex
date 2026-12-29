@@ -77,6 +77,16 @@ impl Recorder {
     pub(super) fn permits_device_controls(&self) -> bool {
         self.mode == Mode::Capturing && self.take.is_some()
     }
+    /// Only a live Arrangement take with frozen loop bounds can follow an
+    /// on/off change. Console clip recording has its own performance clock.
+    pub(super) fn permits_loop_toggle(&self) -> bool {
+        self.mode == Mode::Capturing
+            && self.take.is_some()
+            && self
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.is_open_ended() && binding.loop_bounds().is_some())
+    }
     /// True while the audio endpoint may still hold the `MIDI` recording bit in
     /// `publication_pending`, which causes `RestoreStoppedPlayback` to fail
     /// with `"native epoch output is not current or publication is pending"`.

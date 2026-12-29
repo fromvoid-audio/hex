@@ -352,10 +352,13 @@ impl EditorView {
             self.error = Some("finish the automation touch before another project action".into());
             return false;
         }
-        let device_control =
-            self.midi_editor.recorder.permits_device_controls() && is_device_control(&request);
+        let loop_toggle = matches!(&request, Request::Edit(command)
+            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
+        let live_midi_control = (self.midi_editor.recorder.permits_device_controls()
+            && is_device_control(&request))
+            || (loop_toggle && self.midi_editor.recorder.permits_loop_toggle());
         if self.midi_editor.recorder.blocks_edits()
-            && !device_control
+            && !live_midi_control
             && !own_midi_request
             && !concurrent_automation_request
             && !metronome_preference

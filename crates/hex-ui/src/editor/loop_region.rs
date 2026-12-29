@@ -41,7 +41,7 @@ impl EditorView {
         {
             return;
         }
-        let gates = self.loop_edit_gates();
+        let gates = self.loop_gates(true);
         if gates.iter().any(|(_, active)| *active) {
             self.record_loop_refusal(cx, &gates, false);
             self.error = Some("finish the current edit before changing the scope".into());
@@ -59,11 +59,24 @@ impl EditorView {
 
     /// The names are diagnostics only; the same snapshot determines admission.
     pub(super) fn loop_edit_gates(&self) -> [(&'static str, bool); 31] {
+        self.loop_gates(false)
+    }
+
+    fn loop_gates(&self, toggle: bool) -> [(&'static str, bool); 31] {
         [
-            ("edit_pending", self.edit_pending()),
+            // The individual guards below include the recording and local
+            // gesture checks. Count only outstanding worker edits here.
+            (
+                "edit_pending",
+                self.worker_requests_pending != 0 || !self.pending_requests.is_empty(),
+            ),
             ("audio_recording", self.recording.audio.blocks_edits()),
             ("gain_recording", self.recording.gain.blocks_edits()),
-            ("midi_recording", self.midi_editor.recorder.blocks_edits()),
+            (
+                "midi_recording",
+                self.midi_editor.recorder.blocks_edits()
+                    && !(toggle && self.midi_editor.recorder.permits_loop_toggle()),
+            ),
             (
                 "native_automation_recording",
                 self.recording.native_automation.has_deferred_or_busy(),
