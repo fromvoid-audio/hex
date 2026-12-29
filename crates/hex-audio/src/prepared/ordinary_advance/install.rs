@@ -53,6 +53,37 @@ pub(super) fn decide_and_commit_ordinary_promotions(
 }
 
 impl Callback {
+    // The worker proves the edit. The callback alone knows which predecessor
+    // actually survived until this block and whether the transport continued.
+    fn recording_loop_transition(
+        &self,
+        next: &Publication,
+    ) -> Option<(AppliedAudioSource, AppliedAudioSource)> {
+        let marker = next.playback.recording_loop_source()?;
+        let previous = self.recording_source()?;
+        let context = next.source_context?;
+        if !next.policy.may_carry_recording()
+            || !next.playback.playing()
+            || previous.context != marker.context
+            || previous.output_identity != marker.output_identity
+            || previous.audio_revision != marker.audio_revision
+            || context.project_generation != previous.context.project_generation
+            || context.project_generation != next.control_context_generation
+            || previous.context.editor_revision.checked_add(1) != Some(context.editor_revision)
+            || next.revision <= previous.audio_revision
+        {
+            return None;
+        }
+        Some((
+            previous,
+            AppliedAudioSource {
+                context,
+                audio_revision: next.revision,
+                ..previous
+            },
+        ))
+    }
+
     pub(super) fn commit_ordinary_installation(
         &mut self,
         mut next: Box<Publication>,
@@ -220,9 +251,20 @@ impl Callback {
             next.playback.release_device_insert_cut();
             self.release_device_insert_fade_pins();
         }
+        let recording_loop = self.recording_loop_transition(&next);
         let previous = self
             .custody
             .replace_active(ActivePublication::Ordinary(next));
+        if let Some((before, after)) = recording_loop
+            && self
+                .capture
+                .sample_recording_mut()
+                .follow_loop_toggle(before, after)
+        {
+            self.capture
+                .input_monitor_mut()
+                .follow_loop_toggle(before, after);
+        }
         self.follow_carried_midi_take();
         if reset_audible {
             self.transport.audible_clock_mut().clear();

@@ -7,6 +7,7 @@
 //! Physical input recording binds timing only. Routed input binds the same
 //! clock to post-fader PCM and sums the selected feeds on the reader thread.
 
+use crate::prepared::{AppliedAudioSource, AppliedSourceStatus};
 use hex_engine::{Frame, Invalid, ProjectSignal};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::sync::{
@@ -117,6 +118,18 @@ pub struct Control {
     rate: u32,
 }
 
+/// Read-only observation of one bound take. Can stay on control when the
+/// reader is moved to the file writer. Only an installed loop switch advances it.
+#[derive(Clone)]
+pub struct BoundSource(Arc<AppliedSourceStatus>);
+
+impl BoundSource {
+    /// A concurrent switch may briefly leave no coherent observation.
+    pub fn current(&self) -> Option<AppliedAudioSource> {
+        self.0.read()
+    }
+}
+
 pub struct Reader {
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
@@ -130,7 +143,7 @@ pub struct Reader {
     // left trim exclude the instrument's delay relative to the MIDI clock.
     input_offset: u64,
     rate: u32,
-    expected_source: Option<crate::prepared::AppliedAudioSource>,
+    binding: Option<BoundSource>,
     drain_count: u64,
 }
 
@@ -142,6 +155,7 @@ pub(crate) struct Callback {
 
 struct Capture {
     layout: Layout,
+    binding: Option<Arc<AppliedSourceStatus>>,
     state: Arc<AtomicU8>,
     free: Consumer<Packet>,
     full: Producer<Packet>,
@@ -325,9 +339,17 @@ impl Control {
         }
         let state = Arc::new(AtomicU8::new(PENDING));
         let wake = Arc::new(crate::WakeSignal::new());
+        // The writer and clock index can move to other threads before the first
+        // block. Only the callback may advance this binding after publication.
+        let binding = expected_source.map(|source| {
+            let status = Arc::new(AppliedSourceStatus::default());
+            status.publish(Some(source));
+            status
+        });
         self.incoming
             .push(Capture {
                 layout,
+                binding: binding.clone(),
                 state: state.clone(),
                 free,
                 full,
@@ -349,7 +371,7 @@ impl Control {
             input_gains: Box::default(),
             input_offset: 0,
             rate: self.rate,
-            expected_source,
+            binding: binding.map(BoundSource),
             drain_count: 0,
         })
     }
@@ -410,9 +432,12 @@ impl Reader {
         self.input_offset
     }
 
-    /// Requested source binding, enforced by the callback on every captured block.
-    pub fn source_binding(&self) -> Option<crate::prepared::AppliedAudioSource> {
-        self.expected_source
+    /// Current source enforced by the callback, including confirmed loop switches.
+    pub fn source_binding(&self) -> Option<AppliedAudioSource> {
+        self.binding.as_ref()?.current()
+    }
+    pub fn bound_source(&self) -> Option<BoundSource> {
+        self.binding.clone()
     }
     pub fn sources(&self) -> &[Source] {
         &self.sources
@@ -555,6 +580,31 @@ impl Drop for Reader {
 }
 
 impl Callback {
+    pub(crate) fn follow_loop_toggle(
+        &mut self,
+        previous: AppliedAudioSource,
+        next: AppliedAudioSource,
+    ) -> bool {
+        if self.active.is_none() {
+            self.active = self.incoming.pop().ok();
+        }
+        let Some(capture) = self.active.as_mut() else {
+            return false;
+        };
+        let Some(binding) = capture.binding.as_ref() else {
+            return false;
+        };
+        if capture.layout.expected_source != Some(previous)
+            || capture.layout.generation != next.context.project_generation
+            || capture.stage.packet.is_some()
+        {
+            return false;
+        }
+        capture.layout.expected_source = Some(next);
+        binding.publish(Some(next));
+        true
+    }
+
     /// A transport discontinuity invalidates bound recording even when a seek
     /// lands at the next expected frame. Ordinary sample capture remains unbound.
     pub(crate) fn end_bound_for_transport_change(&mut self) {

@@ -136,6 +136,7 @@ mod spectrum_stages;
 #[cfg(all(test, feature = "allocation-probe"))]
 mod tempo_tests;
 pub use applied_source::AppliedAudioSource;
+pub(crate) use applied_source::AppliedSourceStatus;
 pub use sampler_edit::{StoppedEditFence, StoppedEditFenceState};
 mod ordinary_streaming;
 #[cfg(test)]

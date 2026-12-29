@@ -405,6 +405,19 @@ impl Callback {
                 .as_ref()
                 .is_some_and(|binding| matches!(binding.mode, Mode::PausedSource { .. }))
     }
+    pub(super) fn follow_loop_toggle(
+        &mut self,
+        previous: AppliedAudioSource,
+        next: AppliedAudioSource,
+    ) {
+        if let Some(binding) = &mut self.active
+            && matches!(binding.mode, Mode::Playing { .. })
+            && binding.source == previous
+        {
+            binding.source = next;
+        }
+    }
+
     fn source_matches(&mut self, source: Option<AppliedAudioSource>) -> bool {
         if self.stop_requested() {
             return false;

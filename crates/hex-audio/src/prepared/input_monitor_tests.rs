@@ -25,10 +25,7 @@ fn paused_fixture() -> (Arc<hex_engine::PreparedRevision>, hex_project::TrackId)
     (Arc::new(revision), track)
 }
 
-fn publish_paused_fixture_graph(
-    control: &mut Control,
-    revision: Arc<hex_engine::PreparedRevision>,
-) {
+fn publish_monitor_graph(control: &mut Control, revision: Arc<hex_engine::PreparedRevision>) {
     control
         .publish_unaccounted_pcm_obligation(
             Playback::try_from_prepared_with_session(revision).unwrap(),
@@ -44,7 +41,7 @@ fn publish_paused_fixture_graph(
         .unwrap();
 }
 
-fn render_paused_fixture_block(callback: &mut Callback) -> [Frame; 64] {
+fn render_monitor_block(callback: &mut Callback) -> [Frame; 64] {
     let mut output = [[1.0; 2]; 64];
     let mut render = || {
         callback.begin_block();
@@ -445,7 +442,7 @@ fn check_accounted_paused_monitor(edit: bool) {
     let mut render_block = || {
         let mut block = [[0.0; 2]; 64];
         data.owner_mut().unwrap().run(|callback, _| {
-            block = render_paused_fixture_block(callback);
+            block = render_monitor_block(callback);
         });
         block
     };
@@ -532,7 +529,7 @@ fn paused_input_uses_the_resident_callback_and_retires_at_discontinuities() {
     ] {
         let (revision, track) = paused_fixture();
         let (mut control, mut callback) = channel(48_000).unwrap();
-        publish_paused_fixture_graph(&mut control, Arc::clone(&revision));
+        publish_monitor_graph(&mut control, Arc::clone(&revision));
         callback.begin_block();
         let source = control.status.recording_source().unwrap();
         let epoch = control.status.transport_epoch.load(Acquire);
@@ -551,10 +548,10 @@ fn paused_input_uses_the_resident_callback_and_retires_at_discontinuities() {
                 .is_ok()
         );
 
-        assert_eq!(render_paused_fixture_block(&mut callback), [[0.0; 2]; 64]);
+        assert_eq!(render_monitor_block(&mut callback), [[0.0; 2]; 64]);
         assert_eq!(control.input_monitor.status(), MonitorStatus::Priming);
         assert_eq!(input.submit(&[0.25; 512]), 2);
-        let audible = render_paused_fixture_block(&mut callback);
+        let audible = render_monitor_block(&mut callback);
         assert!(audible.iter().all(|frame| frame[0] > 0.0 && frame[1] > 0.0));
         assert_eq!(control.input_monitor.status(), MonitorStatus::Running);
         assert_eq!(control.status.position.load(Acquire), 0);
@@ -569,9 +566,9 @@ fn paused_input_uses_the_resident_callback_and_retires_at_discontinuities() {
         } else {
             // Same project context and prepared allocation, different applied
             // publication. The cursor and prepared pointer alone cannot decide.
-            publish_paused_fixture_graph(&mut control, revision);
+            publish_monitor_graph(&mut control, revision);
         }
-        assert_eq!(render_paused_fixture_block(&mut callback), [[0.0; 2]; 64]);
+        assert_eq!(render_monitor_block(&mut callback), [[0.0; 2]; 64]);
         assert_eq!(
             control.input_monitor.status(),
             terminal,
@@ -581,7 +578,7 @@ fn paused_input_uses_the_resident_callback_and_retires_at_discontinuities() {
             control.status.playing.load(Acquire),
             matches!(command, Some(PlaybackCommand::Play))
         );
-        assert_eq!(render_paused_fixture_block(&mut callback), [[0.0; 2]; 64]);
+        assert_eq!(render_monitor_block(&mut callback), [[0.0; 2]; 64]);
         assert_eq!(
             original,
             &*control.input_monitor.reclaim().unwrap() as *const _
@@ -594,7 +591,7 @@ fn paused_input_refuses_the_wrong_prepared_graph_even_with_matching_source_id() 
     let (installed, installed_track) = paused_fixture();
     let (other, track) = paused_fixture();
     let (mut control, mut callback) = channel(48_000).unwrap();
-    publish_paused_fixture_graph(&mut control, Arc::clone(&installed));
+    publish_monitor_graph(&mut control, Arc::clone(&installed));
     callback.begin_block();
     let source = control.status.recording_source().unwrap();
     let epoch = control.status.transport_epoch.load(Acquire);
@@ -626,13 +623,13 @@ fn paused_input_refuses_the_wrong_prepared_graph_even_with_matching_source_id() 
     };
     assert_eq!(original, &*refusal.stream as *const _);
 
-    assert_eq!(render_paused_fixture_block(&mut callback), [[0.0; 2]; 64]);
+    assert_eq!(render_monitor_block(&mut callback), [[0.0; 2]; 64]);
     assert_eq!(
         control.input_monitor.status(),
         input_monitor::MonitorStatus::Unsupported
     );
     assert!(!control.status.render_fault.load(Acquire));
-    assert_eq!(render_paused_fixture_block(&mut callback), [[0.0; 2]; 64]);
+    assert_eq!(render_monitor_block(&mut callback), [[0.0; 2]; 64]);
     assert!(control.input_monitor.reclaim().is_some());
     assert_eq!(replacement_input.submit(&[0.25; 512]), 2);
     assert!(
@@ -641,7 +638,7 @@ fn paused_input_refuses_the_wrong_prepared_graph_even_with_matching_source_id() 
             .publish_paused(refusal.stream, refusal.monitor, source, epoch)
             .is_ok()
     );
-    let audible = render_paused_fixture_block(&mut callback);
+    let audible = render_monitor_block(&mut callback);
     assert!(audible.iter().all(|frame| frame[0] > 0.0 && frame[1] > 0.0));
 }
 
@@ -962,8 +959,8 @@ fn paused_input_monitor_feeds_isolated_track_rolling_recorder_at_zero_callback_a
     );
 
     let (mut control, mut callback) = channel(48_000).unwrap();
-    publish_paused_fixture_graph(&mut control, Arc::clone(&revision));
-    let _ = render_paused_fixture_block(&mut callback);
+    publish_monitor_graph(&mut control, Arc::clone(&revision));
+    let _ = render_monitor_block(&mut callback);
     let source = callback.recording_source().unwrap();
     let epoch = control.status.transport_epoch.load(Acquire);
     let monitor = PausedTrackMonitor::prepare_on_control(
@@ -1042,4 +1039,136 @@ fn paused_input_monitor_feeds_isolated_track_rolling_recorder_at_zero_callback_a
     let _ = render_confirmed(&mut callback);
     control.rolling_recorder.reclaim();
     assert!(!control.rolling_recorder.is_active());
+}
+
+#[test]
+fn bound_take_and_monitor_follow_only_confirmed_loop_switches() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "input".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let mut prepare = |enabled| {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 32,
+                end: 96,
+                enabled,
+            }))
+            .unwrap();
+        Arc::new(
+            hex_engine::PreparedRevision::prepare(
+                editor.project(),
+                &BTreeMap::new(),
+                Arc::new(hex_devices::SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        )
+    };
+    let (mut control, mut callback) = channel(48_000).unwrap();
+    let mut previous = prepare(false);
+    publish_monitor_graph(&mut control, previous.clone());
+    callback.begin_block();
+    control.command(PlaybackCommand::Play).unwrap();
+    callback.begin_block();
+    let epoch = control.status.transport_epoch.load(Acquire);
+    let source = callback.recording_source().unwrap();
+    let mut reader = control.sample_recording.start_bound(source).unwrap();
+    let observer = reader.bound_source().unwrap();
+    let mut index = OutputClockIndex::new(&reader);
+    assert!(reader.ready());
+    let (mut input, stream) = test_monitor_source();
+    assert_eq!(input.submit(&[0.25; 512]), 2);
+    assert!(
+        control
+            .input_monitor
+            .publish(stream, source, hex_engine::OutputCaptureId::Track(track))
+            .is_ok()
+    );
+    let render = |callback: &mut Callback, offset_frames| {
+        let output = render_monitor_block(callback);
+        callback.set_sample_recording_output_clock(Some(OutputClock {
+            playback: cpal::StreamInstant::new(10, 0),
+            offset_frames,
+            graph_latency_frames: None,
+            origin: OutputClockOrigin::Unknown,
+        }));
+        callback.finish_sample_recording(true);
+        output
+    };
+    assert!(
+        render(&mut callback, 0)
+            .iter()
+            .any(|frame| *frame != [0.0; 2])
+    );
+    assert_eq!(index.poll(&mut reader), Ok(None));
+    for (enabled, offset, position) in [(true, 64, 64), (false, 128, 128), (true, 192, 192)] {
+        let before = callback.recording_source().unwrap();
+        let context = hex_engine::AudioSourceContext {
+            editor_revision: before.context.editor_revision + 1,
+            ..before.context
+        };
+        let revision = prepare(enabled);
+        let mut next = Playback::try_from_prepared_with_session(revision.clone()).unwrap();
+        let stale = offset == 192;
+        next.mark_recording_loop_toggle_on_control(
+            &previous,
+            hex_engine::playback::RecordingLoopSource {
+                context: before.context,
+                audio_revision: before.audio_revision,
+                output_identity: before.output_identity + u64::from(stale),
+            },
+            context,
+        );
+        let audio_revision = control
+            .publish_unaccounted_pcm_obligation(
+                next,
+                PublicationPolicy::InheritRuntime,
+                7,
+                true,
+                false,
+                Some(context),
+            )
+            .unwrap();
+        assert_eq!(reader.source_binding(), Some(before));
+        let output = render(&mut callback, offset);
+        let installed = AppliedAudioSource {
+            context,
+            audio_revision,
+            ..before
+        };
+        assert_eq!(callback.recording_source(), Some(installed));
+        assert_eq!(control.status.transport_epoch.load(Acquire), epoch);
+        assert_eq!(control.status.position.load(Acquire), position);
+        if stale {
+            assert_eq!(
+                index.poll(&mut reader),
+                Ok(Some(crate::sample_recording::End::SourceChanged))
+            );
+            assert_eq!(index.source_binding(), Some(before));
+            assert_eq!(observer.current(), Some(before));
+            assert_eq!(
+                control.input_monitor.status(),
+                input_monitor::MonitorStatus::SourceChanged
+            );
+        } else {
+            assert_eq!(index.poll(&mut reader), Ok(None));
+            assert_eq!(reader.source_binding(), Some(installed));
+            assert_eq!(observer.current(), Some(installed));
+            assert_eq!(index.source_binding(), Some(installed));
+            assert_eq!(
+                control.input_monitor.status(),
+                input_monitor::MonitorStatus::Running
+            );
+            assert!(output.iter().any(|frame| *frame != [0.0; 2]));
+        }
+        control.reclaim();
+        previous = revision;
+    }
+    assert_eq!(index.len(), 3);
 }

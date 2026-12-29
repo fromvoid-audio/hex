@@ -228,7 +228,7 @@ impl PublicationControl {
             .status
             .publication_pending
             .recording_blocks_publication()
-            || (self.status.publication_pending.recording_active() && !policy.may_carry_midi_take())
+            || (self.status.publication_pending.recording_active() && !policy.may_carry_recording())
         {
             Some("finish recording before replacing playback")
         } else if self.status.closing.load(Acquire) {
