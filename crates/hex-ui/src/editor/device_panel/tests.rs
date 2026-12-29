@@ -38,7 +38,7 @@ mod device_comparison_tests;
 
 mod device_picker_modal_ui_tests;
 
-mod device_picker_ui_tests;
+pub(super) mod device_picker_ui_tests;
 
 mod device_preset_ui_tests;
 

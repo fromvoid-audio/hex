@@ -783,7 +783,7 @@ two layers, **a** and **b**, each with its own oscillator model, filter, envelop
 
 a grid of pads, each with its own sound. keep the notes on one rack lane in the arrangement.
 
-- click an empty pad, click the circle beside the grid and choose an instrument. you can also drop a built-in instrument directly on the pad.
+- click an empty pad, click the circle beside the grid and choose an instrument. you can also drop a built-in instrument or a vst3 instrument directly on the pad. each loaded pad has its own sound and settings.
 - a new instrument gets its own channel in the console. click its pad to hear it. open the chain to see the instrument, add effects and open nested chains. the border follows the pad color. click the arrow to close the chain.
 - open the chain on an effect to add another effect inside it. switching off the parent bypasses its children without changing their individual switches.
 - drag a pad to an empty key to move its channel, or onto another channel to swap sounds. hold `option` and drag to an empty key to make an independent copy, including all nested effects. use **−** and **+** to change the note the instrument plays while keeping the pad on the same key.

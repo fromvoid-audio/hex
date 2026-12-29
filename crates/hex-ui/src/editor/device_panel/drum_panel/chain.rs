@@ -97,6 +97,24 @@ fn is_channel(view: &EditorView, id: DeviceId, pitch: u8) -> bool {
         .is_some_and(|grid| grid.channels & (1u128 << pitch) != 0)
 }
 
+impl EditorView {
+    /// Only the selected, still-vacant key can own the pending or failed slot.
+    pub(in crate::editor) fn open_pad_proposal(&self) -> Option<(DeviceId, u8)> {
+        let (rack, key) = self.proposed_plugin_pad()?;
+        let (id, selected) = self.device_panel.drum_pad?;
+        if self.selected_track != Some(rack)
+            || !expanded(self, id, false)
+            || is_channel(self, id, key)
+            || self.state.as_ref()?.project.track(rack)?.instrument()?.id() != id
+        {
+            return None;
+        }
+        let (_, pads) = self.device_panel.drum_grids.get(&id)?.cache.as_ref()?;
+        let pad = pads.get(usize::from(key))?;
+        (pad.pad_id == selected && pad.occupied_type.is_none()).then_some((id, key))
+    }
+}
+
 fn layout(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary) -> (f32, f32) {
     if is_channel(view, id, pad.receive_note) {
         return (rack_width(true), SLOT_WIDTH);
@@ -106,7 +124,12 @@ fn layout(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary) -> (f
         return (rack, SLOT_WIDTH);
     }
     if pad.occupied_type.is_none() {
-        return (rack, SLOT_WIDTH + EMPTY_WIDTH);
+        let width = if view.open_pad_proposal() == Some((id, pad.receive_note)) {
+            PROPOSED_SLOT_WIDTH + DEVICE_CHAIN_PADDING
+        } else {
+            EMPTY_WIDTH
+        };
+        return (rack, SLOT_WIDTH + width);
     }
     let width = SLOT_WIDTH
         + card_width(view, id, pad, 0)
@@ -283,6 +306,11 @@ pub(super) fn render(
                 slot = slot.child(cards::destination(end, target, v.effects.len(), cx));
             }
         }
+    } else if open
+        && !channel
+        && view.open_pad_proposal() == Some((target.device, pad.receive_note))
+    {
+        slot = slot.child(view.proposed_plugin_slot_card(cx).h_full());
     } else if open && !channel {
         slot = slot.child(add_button(target, true, color, cx));
     }
