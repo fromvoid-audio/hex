@@ -2756,19 +2756,134 @@ fn native_editor_holds_latch_during_loop_switch(cx: &mut gpui::TestAppContext) {
     native_editor_touch(cx, true, true);
 }
 
+#[gpui::test]
+#[ignore = "explicit original SDK helper/source receipts required"]
+fn native_editor_touch_spans_loop_switch_and_retouch(cx: &mut gpui::TestAppContext) {
+    native_editor_touch(cx, false, true);
+}
+
+fn check_touch_loop(fixture: &mut BrowserFixture, cx: &mut TestAppContext, device: u64) {
+    for _ in 0..17 {
+        fixture.step(cx);
+    }
+    click(&mut fixture.visual, "transport-loop-icon");
+    until("play beyond the old loop during the first Touch", || {
+        let pcm = fixture.render_step(cx);
+        assert!(
+            pcm.iter().flatten().any(|sample| sample.abs() > 0.001),
+            "silent buffer during Loop switch"
+        );
+        let view = fixture.view(cx);
+        assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+        !view.state.unwrap().project.loop_region().unwrap().enabled()
+            && view
+                .transport
+                .is_some_and(|(frame, playing)| playing && frame > 1024)
+    });
+
+    for (gate, expected) in [
+        ("HEX_ORIGINAL_EDITOR_END_RELEASE", 0.875),
+        ("HEX_ORIGINAL_EDITOR_RETOUCH", 0.625),
+    ] {
+        fs::write(std::env::var_os(gate).unwrap(), b"continue").unwrap();
+        until("the original plug-in delivers the next Touch value", || {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+            assert!(view.latched_parameters.is_empty());
+            view.parameter_touches
+                .iter()
+                .any(|&(id, parameter, value, _, _)| {
+                    id == device && parameter == 7 && (value - expected).abs() < 1e-8
+                })
+        });
+        for _ in 0..8 {
+            fixture.step(cx);
+        }
+    }
+    fs::remove_file(std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap()).unwrap();
+    // The second movement has already ended. Keep it through a switch
+    // acknowledged by the editor before the next audio callback.
+    for enabled in [true, false] {
+        let before = fixture.view(cx).applied.unwrap();
+        click(&mut fixture.visual, "transport-loop-icon");
+        until(
+            "editor receives the saved toggle before audio advances",
+            || {
+                repaint(cx, &mut fixture.visual);
+                let view = fixture.view(cx);
+                assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+                assert_eq!(view.applied, Some(before));
+                view.state.unwrap().project.loop_region().unwrap().enabled() == enabled
+            },
+        );
+        until("audio follows the saved Loop after release", || {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+            view.applied
+                .is_some_and(|s| s.context.editor_revision == before.context.editor_revision + 1)
+        });
+    }
+    click(&mut fixture.visual, "transport-stop-icon");
+    let target = hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 };
+    until("the Touch recording reaches the arranger", || {
+        fixture.step(cx);
+        let view = fixture.view(cx);
+        assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+        view.transport.is_some_and(|(_, playing)| !playing)
+            && view.state.unwrap().project.main_devices()[0]
+                .automation_target(target)
+                .is_some()
+    });
+    let state = fixture.view(cx).state.unwrap();
+    let lane = state.project.main_devices()[0]
+        .automation_target(target)
+        .unwrap();
+    let end = state.project.tempo_map().frame_to_beat(1024).unwrap();
+    for (value, after) in [(0.75, false), (0.875, true), (0.625, true)] {
+        assert!(
+            lane.points
+                .iter()
+                .any(|p| p.value.get() == value && (p.beat > end) == after),
+            "{value} missing from {:?}",
+            lane.points
+        );
+    }
+    fixture.visual.simulate_keystrokes("cmd-z");
+    until(
+        "one Undo removes both movements and leaves Loop off",
+        || {
+            fixture.step(cx);
+            let view = fixture.view(cx);
+            assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+            let state = view.state.unwrap();
+            !state.project.loop_region().unwrap().enabled()
+                && state.project.main_devices()[0]
+                    .automation_target(target)
+                    .is_none()
+        },
+    );
+}
+
 fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool, switch_loop: bool) {
     const CHILD: &str = "HEX_DESKTOP_TEST_NATIVE_TOUCH";
     if std::env::var_os(CHILD).is_none() {
         let files = Files::new();
         let name = std::thread::current().name().unwrap().to_owned();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
             .args(["--exact", &name, "--ignored", "--nocapture"])
             .env(CHILD, "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "147")
             .env("HEX_ORIGINAL_INSTANCE_RELEASE", files.0.join("release"))
-            .env("HOME", files.0.join("home"))
-            .output()
-            .unwrap();
+            .env("HOME", files.0.join("home"));
+        if switch_loop && !latch {
+            child
+                .env("HEX_ORIGINAL_EDITOR_END_RELEASE", files.0.join("end"))
+                .env("HEX_ORIGINAL_EDITOR_RETOUCH", files.0.join("retouch"));
+        }
+        let result = child.output().unwrap();
         assert!(
             result.status.success(),
             "{}\n{}",
@@ -2828,6 +2943,8 @@ fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool, switch_loop: 
                 == hex_project::AutomationWriteStyle::Latch
                 && view.queued_requests == 0
         });
+    }
+    if switch_loop || latch {
         click(&mut fixture.visual, "transport-record-automation-icon");
         click(&mut fixture.visual, "transport-play-icon");
         until("playing before recording", || {
@@ -2858,6 +2975,10 @@ fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool, switch_loop: 
                 })
         },
     );
+    if switch_loop && !latch {
+        check_touch_loop(&mut fixture, cx, device);
+        return;
+    }
     // The release file represents one GUI action, not a command for every
     // controller recreated during the subsequent canonical source publication.
     fs::remove_file(std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap()).unwrap();

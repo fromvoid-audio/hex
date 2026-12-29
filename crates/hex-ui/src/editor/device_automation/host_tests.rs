@@ -4442,6 +4442,12 @@ fn original_editors_keep_separate_touch_intervals_in_one_pass(cx: &mut TestAppCo
         perform(b, 7, 200, 0.75);
         perform(b, 11, 300, 0.625);
         perform(a, 7, 400, 0.875);
+        let mut replacement = input(a, 7, 500, 0.125);
+        replacement.binding.instance += 1;
+        assert!(!view.record_editor_input(&replacement));
+        let mut other_class = input(a, 7, 500, 0.125);
+        other_class.row.automation_class = Some([5; 16]);
+        assert!(!view.record_editor_input(&other_class));
         let target = view
             .tracks
             .automation_view
