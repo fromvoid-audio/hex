@@ -8,7 +8,7 @@ use gpui::{
 };
 use hex_audio::{
     sample_preview::{Phase, Snapshot},
-    sample_recording::Take,
+    sample_recording::{Take, TakeWaveform},
 };
 use hex_session::service::take_audio::{self, TakeSource};
 use std::{
@@ -20,10 +20,16 @@ use std::{
     },
 };
 
+#[derive(Clone)]
+enum Peaks {
+    File(Rc<[f32]>),
+    Captured(Arc<TakeWaveform>),
+}
+
 pub(super) struct Waveform {
     pub(super) take: Take,
     pub(super) name: String,
-    peaks: Option<Rc<[f32]>>,
+    peaks: Option<Peaks>,
     cancel: Arc<AtomicBool>,
     cancel_audition: Arc<AtomicBool>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -39,6 +45,32 @@ pub(super) struct Waveform {
     snapshot: Option<Snapshot>,
 }
 impl Waveform {
+    pub(super) fn captured(row: Row, peaks: Arc<TakeWaveform>) -> Self {
+        Self::new(row, Some(Peaks::Captured(peaks)))
+    }
+
+    fn new(row: Row, peaks: Option<Peaks>) -> Self {
+        let range = Range::full(row.take.frames);
+        Self {
+            take: row.take,
+            name: row.name,
+            peaks,
+            cancel: Arc::default(),
+            cancel_audition: Arc::default(),
+            bounds: Default::default(),
+            overview: Default::default(),
+            range,
+            view: range,
+            guides: OnceCell::new(),
+            gesture: None,
+            excerpt: Default::default(),
+            snap: false,
+            repeat: true,
+            preview: None,
+            snapshot: None,
+        }
+    }
+
     fn preview_snapshot(&self, audio: Option<&crate::EditorAudio>) -> Option<Snapshot> {
         let (output, generation) = self.preview?;
         let audio = audio.filter(|a| a.control.output_identity() == Some(output))?;
@@ -104,30 +136,13 @@ enum Edge {
 impl EditorView {
     pub(super) fn open_recorded_take(&mut self, row: Row, cx: &mut Context<Self>) {
         self.stop_take_preview();
-        let take = row.take;
-        if take.frames == 0 {
+        if row.take.frames == 0 {
             return;
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let range = Range::full(take.frames);
-        self.device_panel.sample_recorder.waveform = Some(Waveform {
-            take: take.clone(),
-            name: row.name,
-            peaks: None,
-            cancel: cancel.clone(),
-            cancel_audition: Arc::default(),
-            bounds: Default::default(),
-            overview: Default::default(),
-            range,
-            view: range,
-            guides: OnceCell::new(),
-            gesture: None,
-            excerpt: Default::default(),
-            snap: false,
-            repeat: true,
-            preview: None,
-            snapshot: None,
-        });
+        let take = row.take.clone();
+        let wave = Waveform::new(row, None);
+        let cancel = wave.cancel.clone();
+        self.device_panel.sample_recorder.waveform = Some(wave);
         let this = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let worker_cancel = cancel.clone();
@@ -140,7 +155,7 @@ impl EditorView {
                     && Arc::ptr_eq(&wave.cancel, &cancel)
                 {
                     match peaks {
-                        Ok(peaks) => wave.peaks = Some(peaks.into()),
+                        Ok(peaks) => wave.peaks = Some(Peaks::File(peaks.into())),
                         Err(reason) => view.device_panel.sample_recorder.error = Some(reason),
                     }
                     cx.notify();
@@ -406,7 +421,71 @@ impl EditorView {
 
     pub(super) fn take_waveform_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
-        let wave = self.device_panel.sample_recorder.waveform.as_ref()?;
+        let recorder = &self.device_panel.sample_recorder;
+        if let Some(job) = &recorder.job
+            && recorder.waveform.is_none()
+        {
+            let name = job
+                .names
+                .iter()
+                .find(|(source, _)| Some(*source) == job.worker.preview_source())
+                .map_or("sample", |(_, name)| name.as_str());
+            let rate = self
+                .audio
+                .as_ref()
+                .map_or(48_000, |audio| audio.sample_rate)
+                .max(1);
+            let frames = recorder.live.as_ref().map_or(0, |wave| wave.frames());
+            let view = Range::full(frames.max(u64::from(rate)));
+            let live = recorder.live.clone();
+            return Some(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().truncate().child(theme::text(format!(
+                        "{} · {:.2}s",
+                        name,
+                        frames as f64 / f64::from(rate)
+                    ))))
+                    .child(
+                        div()
+                            .id("take-live-waveform")
+                            .debug_selector(|| "take-live-waveform".into())
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
+                            .child(
+                                canvas(
+                                    |_, _, _| (),
+                                    move |bounds, (), window, cx| {
+                                        if let Some(wave) = live {
+                                            paint_capture(&wave, view, bounds, window, cx);
+                                            let x = x_at(view, bounds, frames)
+                                                .min(bounds.right() - px(1.0));
+                                            let color = theme::ActiveTheme::get(cx)
+                                                .color(theme::PaletteRole::Primary);
+                                            window.paint_quad(fill(
+                                                Bounds::new(
+                                                    point(x, bounds.top()),
+                                                    size(px(1.0), bounds.size.height),
+                                                ),
+                                                rgb(color),
+                                            ));
+                                        }
+                                    },
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
+                    ),
+            );
+        }
+        let wave = recorder.waveform.as_ref()?;
         let full = Range::full(wave.take.frames);
         let view = wave.view;
         let range = wave.range;
@@ -621,9 +700,38 @@ fn visible_peaks(view: Range, frames: u64, bins: u64) -> std::ops::Range<u64> {
     first..last
 }
 
+fn paint_capture(
+    wave: &TakeWaveform,
+    view: Range,
+    bounds: Bounds<Pixels>,
+    window: &mut gpui::Window,
+    cx: &gpui::App,
+) {
+    let columns = f32::from(bounds.size.width).ceil() as u64;
+    let color = rgb(theme::ActiveTheme::get(cx).color(theme::PaletteRole::Text));
+    let center = bounds.center().y;
+    let half = bounds.size.height * 0.45;
+    for x in 0..columns {
+        let start = view.start + x * view.frames() / columns;
+        let end = view.start + ((x + 1) * view.frames()).div_ceil(columns);
+        let Some([low, high]) = wave.extrema(start..end) else {
+            break;
+        };
+        let top = center - half * high.clamp(-1.0, 1.0);
+        let bottom = center - half * low.clamp(-1.0, 1.0);
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.left() + px(x as f32), top),
+                size(px(1.0), (bottom - top).max(px(1.0))),
+            ),
+            color,
+        ));
+    }
+}
+
 fn wave_canvas(
     slot: Rc<Cell<Option<Bounds<Pixels>>>>,
-    peaks: Option<Rc<[f32]>>,
+    peaks: Option<Peaks>,
     full: Range,
     view: Range,
     highlight: Range,
@@ -647,7 +755,10 @@ fn wave_canvas(
                     tint,
                 ));
             }
-            if let Some(peaks) = &peaks {
+            if let Some(Peaks::Captured(peaks)) = &peaks {
+                paint_capture(peaks, view, bounds, window, cx);
+            }
+            if let Some(Peaks::File(peaks)) = &peaks {
                 let bins = peaks.len() as u64;
                 let center = bounds.top() + bounds.size.height * 0.5;
                 let color = rgb(active_theme.color(theme::PaletteRole::Text));
@@ -740,7 +851,7 @@ mod tests {
                 timing: Default::default(),
             },
             name: "take".into(),
-            peaks: Some(vec![0.5; 8].into()),
+            peaks: Some(Peaks::File(vec![0.5; 8].into())),
             cancel: Arc::default(),
             cancel_audition: Arc::default(),
             bounds: Default::default(),

@@ -467,7 +467,8 @@ fn confirmed_pcm_writes_each_armed_source_as_a_separate_take() {
         .unwrap();
     let state = reader.state.clone();
     let worker_path = path.0.clone();
-    let worker = std::thread::spawn(move || write_takes(reader, &worker_path).unwrap());
+    let mut worker = spawn_take_writer(reader, move || Ok(worker_path), "tracks".into()).unwrap();
+    assert!(worker.waveform().is_none());
     let deadline = Instant::now() + Duration::from_millis(500);
     while state.load(Acquire) == PENDING {
         assert!(Instant::now() < deadline, "take writer did not prepare");
@@ -479,8 +480,24 @@ fn confirmed_pcm_writes_each_armed_source_as_a_separate_take() {
         crate::sample_preview::Phase::Playing
     );
     assert!(deliver(&mut callback, 2));
+    let live = loop {
+        if let Some(live) = worker.waveform().filter(|wave| wave.frames() == 128) {
+            break live;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "confirmed take is missing its waveform"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(live.extrema(0..128), Some([-0.5, 0.0]));
     assert!(!deliver(&mut callback, 0));
-    let batch = worker.join().unwrap();
+    assert!(worker.shutdown(Duration::from_millis(500)));
+    let batch = worker.try_recv().unwrap().unwrap();
+    assert_eq!(
+        worker.preview_source(),
+        batch.takes.last().map(|take| take.source)
+    );
     assert_eq!(batch.end, End::OutputFailed);
     assert!(batch.write_error.is_none());
     assert_eq!(batch.takes.len(), 2);
