@@ -282,3 +282,61 @@ fn native_recovery_refuses_wrong_custody_order_terminal_or_damaged_input() {
     assert_eq!(std::fs::read(&original_path).unwrap(), original);
     assert_eq!(outcome.retained[0].events(), &[expected(1)]);
 }
+
+#[test]
+fn copy_native_draft_with_a_saved_loop_initially_off() {
+    let (files, mut session, scope, source) = fixture();
+    session
+        .editor
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48_000,
+                enabled: false,
+            },
+        ))
+        .unwrap();
+    // Current writers retain saved bounds. Legacy writers left them out.
+    for (name, bounds) in [
+        (
+            "saved",
+            Some(hex_project::LoopRegion::new(0, 48_000, true).unwrap()),
+        ),
+        ("legacy", None),
+    ] {
+        let outcome = failed(
+            &files.0.join(name),
+            &session,
+            scope,
+            DeviceAutomationSource {
+                section_loop: bounds,
+                ..source
+            },
+            DraftTerminal::Interrupted,
+        );
+        let copy = files.0.join(format!("{name}-copy"));
+        let continuation = NativeRecoveryContinuation {
+            applications: Arc::from([]),
+            terminal: NativeRecoveryTerminal::Interrupted,
+        };
+        let receipt = copy_native_recovery_on_control(
+            &outcome,
+            &copy,
+            LIMITS,
+            1,
+            scope,
+            source,
+            &continuation,
+        )
+        .unwrap();
+        assert_eq!(receipt.events(), 1);
+        assert_eq!(
+            DraftReader::open(copy, LIMITS)
+                .unwrap()
+                .capture_clock()
+                .unwrap()
+                .loop_region,
+            bounds
+        );
+    }
+}

@@ -58,7 +58,16 @@ fn open_browser(
     location: u8,
     presentation: Option<EffectPresentation>,
 ) -> BrowserFixture {
-    open_browser_metadata(cx, location, presentation, "Fx", 0, None, false, None)
+    open_browser_metadata(
+        cx,
+        location,
+        presentation,
+        "Fx",
+        0,
+        None,
+        BrowserSeed::Audio,
+        None,
+    )
 }
 
 fn utility_anchor() -> hex_session::service::NativeDeviceState {
@@ -85,6 +94,12 @@ pub(super) fn copy_original_module(source: &Path, target: &Path) {
     }
 }
 
+enum BrowserSeed {
+    Audio,
+    Instrument,
+    Looped,
+}
+
 #[allow(clippy::too_many_arguments)] // Reuse the same rendered browser fixture with an optional backend probe.
 fn open_browser_metadata(
     cx: &mut TestAppContext,
@@ -93,7 +108,7 @@ fn open_browser_metadata(
     subcategories: &str,
     factory_flags: u32,
     anchor: Option<hex_session::service::NativeDeviceState>,
-    seed_instrument: bool,
+    seed: BrowserSeed,
     configure: Option<&mut dyn FnMut(&ResidentHarness)>,
 ) -> BrowserFixture {
     let (reached, facts) = mpsc::sync_channel(1);
@@ -169,7 +184,19 @@ fn open_browser_metadata(
         state = h.run(Request::Edit(command)).state;
         (applied, _) = h.applied(applied);
     }
-    if seed_instrument {
+    if matches!(seed, BrowserSeed::Looped) {
+        let looped = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 1024,
+                enabled: true,
+            },
+        )));
+        assert!(looped.error.is_none(), "{:?}", looped.error);
+        state = looped.state;
+        h.applied(applied);
+    }
+    if matches!(seed, BrowserSeed::Instrument) {
         let instrument = hex_engine::default_native_device_state_for_class(
             hex_engine::NativeDeviceClass::Instrument,
             hex_engine::DeviceTypeId::from_static("hex.test.sine"),
@@ -259,6 +286,10 @@ impl BrowserFixture {
             .unwrap()
     }
     fn step(&mut self, cx: &mut TestAppContext) {
+        self.render_step(cx);
+    }
+    fn render_step(&mut self, cx: &mut TestAppContext) -> [[f32; 2]; 64] {
+        let mut pcm = [[0.0; 2]; 64];
         let mut slot = self.callback.lock().unwrap();
         if slot
             .as_ref()
@@ -267,11 +298,12 @@ impl BrowserFixture {
             slot.take().unwrap().close();
         } else if let Some(backend) = slot.as_mut() {
             backend
-                .render_native_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
+                .render_native_direct(&mut pcm, &mut [0.0; 128])
                 .unwrap();
         }
         drop(slot);
         repaint(cx, &mut self.visual);
+        pcm
     }
     fn activate_to_facts(&mut self, cx: &mut TestAppContext, pointer: bool) {
         self.activate(pointer);
@@ -339,7 +371,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
         "Fx",
         0,
         Some(eq.encode().unwrap()),
-        false,
+        BrowserSeed::Audio,
         Some(&mut |h| gate = Some(h.probe_next_native_publication())),
     );
     fixture
@@ -823,7 +855,7 @@ fn rendered_vst3_effect_drop_inserts_before_the_pointed_device_on_each_owner(
             "Fx",
             0,
             Some(utility_anchor()),
-            false,
+            BrowserSeed::Audio,
             None,
         );
         let owner = fixture.expected_owner;
@@ -999,7 +1031,7 @@ fn rendered_native_effect_refuses_changed_sources_and_unsupported_inventory_befo
             categories,
             flags,
             None,
-            false,
+            BrowserSeed::Audio,
             None,
         );
         // Change the owned source only after the last-good catalog has loaded
@@ -1450,7 +1482,7 @@ fn rendered_native_effect_allows_unknown_presentation_at_its_exact_install(
         "Fx",
         0,
         None,
-        false,
+        BrowserSeed::Audio,
         Some(&mut |h| {
             submission_probe = Some(h.device_insert_probe());
         }),
@@ -1561,7 +1593,7 @@ fn assert_rendered_vst3_effect_replacement(cx: &mut TestAppContext, location: u8
         "Fx",
         0,
         None,
-        false,
+        BrowserSeed::Audio,
         Some(&mut |h| {
             h.enable_confirmed_device_inserts();
             submission_probe = Some(h.device_insert_probe());
@@ -2042,7 +2074,11 @@ fn rendered_vst3_instrument_drop_targets_the_instrument_slot_and_shows_editor_to
             "Instrument|Synth",
             0,
             Some(utility_anchor()),
-            drop == 1,
+            if drop == 1 {
+                BrowserSeed::Instrument
+            } else {
+                BrowserSeed::Audio
+            },
             None,
         );
         let track = fixture.track;
@@ -2705,16 +2741,22 @@ fn vst3_unsupported_text_parser_refuses_without_editing(cx: &mut gpui::TestAppCo
 #[gpui::test]
 #[ignore = "explicit original SDK helper/source receipts required"]
 fn native_editor_touch_updates_host_follow_knob_and_arranger(cx: &mut gpui::TestAppContext) {
-    native_editor_touch(cx, false);
+    native_editor_touch(cx, false, false);
 }
 
 #[gpui::test]
 #[ignore = "explicit original SDK helper/source receipts required"]
 fn native_editor_holds_latch_through_release_until_recording_stops(cx: &mut gpui::TestAppContext) {
-    native_editor_touch(cx, true);
+    native_editor_touch(cx, true, false);
 }
 
-fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool) {
+#[gpui::test]
+#[ignore = "explicit original SDK helper/source receipts required"]
+fn native_editor_holds_latch_during_loop_switch(cx: &mut gpui::TestAppContext) {
+    native_editor_touch(cx, true, true);
+}
+
+fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool, switch_loop: bool) {
     const CHILD: &str = "HEX_DESKTOP_TEST_NATIVE_TOUCH";
     if std::env::var_os(CHILD).is_none() {
         let files = Files::new();
@@ -2736,13 +2778,22 @@ fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool) {
         return;
     }
     let _native = native_fixture();
-    let mut fixture = open_browser(
+    let mut fixture = open_browser_metadata(
         cx,
         2,
         Some(EffectPresentation {
             input_frames: 0,
             output_frames: 512,
         }),
+        "Fx",
+        0,
+        None,
+        if switch_loop {
+            BrowserSeed::Looped
+        } else {
+            BrowserSeed::Audio
+        },
+        None,
     );
     fixture.activate_to_facts(cx, false);
     fixture.resume.send(()).unwrap();
@@ -2818,6 +2869,33 @@ fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool) {
             assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
             view.latched_parameters == held
         });
+        if switch_loop {
+            // Advance through a real wrap before changing playback.
+            for _ in 0..17 {
+                fixture.step(cx);
+                let view = fixture.view(cx);
+                assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+                assert_eq!(view.latched_parameters, held);
+            }
+            click(&mut fixture.visual, "transport-loop-icon");
+            until(
+                "Loop is disabled without releasing the original editor",
+                || {
+                    let pcm = fixture.render_step(cx);
+                    assert!(
+                        pcm.iter().flatten().any(|sample| sample.abs() > 0.001),
+                        "silent buffer during Loop switch"
+                    );
+                    let view = fixture.view(cx);
+                    assert!(view.error.is_none(), "{:?} {}", view.error, view.status);
+                    assert_eq!(view.latched_parameters, held);
+                    !view.state.unwrap().project.loop_region().unwrap().enabled()
+                        && view
+                            .transport
+                            .is_some_and(|(frame, playing)| playing && frame > 1024)
+                },
+            );
+        }
         for _ in 0..8 {
             fixture.step(cx);
             let view = fixture.view(cx);
@@ -2842,6 +2920,19 @@ fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool) {
                         })
                     })
         });
+        if switch_loop {
+            let state = fixture.view(cx).state.unwrap();
+            let lane = state.project.main_devices()[0]
+                .automation_target(hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 })
+                .unwrap();
+            assert!(
+                lane.points.iter().any(|point| point.beat
+                    > state.project.tempo_map().frame_to_beat(1024).unwrap()
+                    && point.value.get() == 0.75),
+                "{:?}",
+                lane.points
+            );
+        }
         fixture.visual.simulate_keystrokes("cmd-z");
         until(
             "undo removes the written lane without restoring the hold",
@@ -2857,6 +2948,18 @@ fn native_editor_touch(cx: &mut gpui::TestAppContext, latch: bool) {
                         .is_none()
             },
         );
+        if switch_loop {
+            assert!(
+                !fixture
+                    .view(cx)
+                    .state
+                    .unwrap()
+                    .project
+                    .loop_region()
+                    .unwrap()
+                    .enabled()
+            );
+        }
         return;
     }
     let view = fixture.view(cx);
@@ -2955,7 +3058,7 @@ fn rendered_staged_effect_saves_the_confirmed_chain_before_and_after_install(
         "Fx",
         0,
         None,
-        false,
+        BrowserSeed::Audio,
         Some(&mut |h| {
             gates = Some((
                 h.probe_next_native_publication(),

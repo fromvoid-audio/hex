@@ -210,6 +210,15 @@ fn failed_plugin_copy_preserves_terminal_already_admitted_by_writer() {
 
 #[test]
 fn failed_plugin_copy_uses_enabled_project_loop_without_section_override() {
+    check_saved_loop_copy(true);
+}
+
+#[test]
+fn failed_plugin_copy_keeps_bounds_for_a_loop_enabled_after_recording_began() {
+    check_saved_loop_copy(false);
+}
+
+fn check_saved_loop_copy(enabled: bool) {
     use crate::service::automation_draft::tests::failed_outcome;
     use hex_storage::automation_draft::{DraftTarget, DraftWriter};
 
@@ -220,13 +229,14 @@ fn failed_plugin_copy_uses_enabled_project_loop_without_section_override() {
             hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 48000,
-                enabled: true,
+                enabled,
             },
         ))
         .unwrap();
     let DeviceCaptureTarget::Vst3(target) = scope.target else {
         panic!("foreign")
     };
+    let bounds = hex_project::LoopRegion::new(0, 48000, true).unwrap();
     let path = files.0.join("loop-source");
     let mut writer = DraftWriter::create_with_clock(
         &path,
@@ -240,7 +250,7 @@ fn failed_plugin_copy_uses_enabled_project_loop_without_section_override() {
         scope.stamp,
         CaptureClock {
             sample_rate: source.sample_rate,
-            loop_region: session.project().loop_region(),
+            loop_region: Some(bounds),
         },
     )
     .unwrap();
@@ -280,10 +290,7 @@ fn failed_plugin_copy_uses_enabled_project_loop_without_section_override() {
         DraftTerminal::Finished(restored.application.origin)
     );
     let reader = DraftReader::open(output, limits).unwrap();
-    assert_eq!(
-        reader.capture_clock().unwrap().loop_region,
-        session.project().loop_region()
-    );
+    assert_eq!(reader.capture_clock().unwrap().loop_region, Some(bounds));
     let mut different = source;
     different.section_loop = Some(hex_project::LoopRegion::new(10, 100, true).unwrap());
     assert!(
@@ -1097,4 +1104,34 @@ fn ready_requires_current_exact_source_and_failed_draft_admission_owns_no_take()
     assert!(lane.begin(&session, None, scope, source, &file).is_err());
     assert!(!lane.busy());
     assert_eq!(std::fs::read(file).unwrap(), b"preserve");
+}
+
+#[test]
+fn held_plugin_observations_require_the_current_loop_binding_and_original_instance() {
+    let (files, session, scope, source) = fixture();
+    let mut lane = Lane::default();
+    lane.begin_latch(&session, None, scope, source, &files.0)
+        .unwrap();
+    let active = lane.active.as_mut().unwrap();
+    let original = point(scope, source, 128, Vst3ApplicationValue::Value(0.75));
+    active.validate_plugin_delivery(&original).unwrap();
+    active.binding.context.editor_revision += 1;
+    active.binding.audio_revision += 1;
+    assert!(active.validate_plugin_delivery(&original).is_err());
+    let mut next = original;
+    next.context = active.binding.context;
+    next.source.audio_revision = active.binding.audio_revision;
+    active.validate_plugin_delivery(&next).unwrap();
+    assert_eq!(active.scope, scope);
+    assert_eq!(active.source, source);
+    next.target.binding.instance += 1;
+    assert!(active.validate_plugin_delivery(&next).is_err());
+    next.target.binding.instance -= 1;
+    next.source.transport_epoch += 1;
+    assert!(active.validate_plugin_delivery(&next).is_err());
+    active.worker.request_interruption_on_control().unwrap();
+    assert!(matches!(
+        poll(&mut lane, &session, scope, next.context),
+        Step::Progress(DeviceAutomationTakeProgress::Retained(_))
+    ));
 }

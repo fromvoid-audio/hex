@@ -84,7 +84,7 @@ pub fn copy_failed_plugin_with_receipt_on_control(
             };
             if reader.provenance() != scope.stamp
                 || reader.target() != expected
-                || reader.capture_clock() != Some(source.capture_clock(reader.source()))
+                || !source.matches_draft_clock(reader.source(), reader.capture_clock())
                 || reader
                     .target()
                     .vst3_class_in_source(reader.source())
@@ -311,7 +311,10 @@ impl Active {
         target: Vst3CaptureTarget,
         source: DeviceAutomationSource,
     ) -> bool {
-        matches_plugin_scope(self.scope, self.source, key, context, target, source)
+        let mut live = self.scope;
+        live.stamp.editor_revision = self.binding.context.editor_revision;
+        live.stamp.audio_revision = self.binding.audio_revision;
+        matches_plugin_scope(live, self.live_source(), key, context, target, source)
     }
 
     fn validate_plugin_delivery(&self, point: &PluginParameterDelivery) -> Result<(), String> {

@@ -2,6 +2,19 @@
 //! Editor and audio acknowledgements can arrive in either order.
 use super::*;
 
+use hex_audio::prepared::AppliedAudioSource;
+
+fn installed_successor(
+    before: AppliedAudioSource,
+    pending: Option<u64>,
+    after: AppliedAudioSource,
+) -> bool {
+    pending == Some(after.context.editor_revision)
+        && before.context.project_generation == after.context.project_generation
+        && before.output_identity == after.output_identity
+        && before.audio_revision < after.audio_revision
+}
+
 impl Touch {
     pub(super) fn live_source(&self) -> hex_audio::prepared::AppliedAudioSource {
         self.loop_source.unwrap_or(self.audio.source)
@@ -25,11 +38,8 @@ impl Touch {
 
     fn observe_switch(&mut self, source: hex_audio::prepared::AppliedAudioSource, epoch: u64) {
         let before = self.live_source();
-        if self.pending_loop_revision == Some(source.context.editor_revision)
-            && self.audio.transport_epoch == epoch
-            && source.context.project_generation == before.context.project_generation
-            && source.output_identity == before.output_identity
-            && source.audio_revision > before.audio_revision
+        if self.audio.transport_epoch == epoch
+            && installed_successor(before, self.pending_loop_revision, source)
         {
             self.loop_source = Some(source);
             self.pending_loop_revision = None;
@@ -52,6 +62,13 @@ impl Recorder {
                 touch.pending_loop_revision = Some(revision);
             }
         }
+        for lane in &mut self.plugins {
+            if lane.live_source.context.project_generation == generation
+                && lane.live_source.context.editor_revision.checked_add(1) == Some(revision)
+            {
+                lane.pending_loop_revision = Some(revision);
+            }
+        }
         if let Some(arm) = self.arm.as_mut()
             && matches!(arm.target, ArmTarget::Native { .. })
             && arm.generation == generation
@@ -65,13 +82,13 @@ impl Recorder {
 impl EditorView {
     pub(in crate::editor) fn native_can_toggle_loop(&self) -> bool {
         let rec = &self.recording.native_automation;
-        if rec.touch.is_none()
+        if (rec.touch.is_none() && rec.plugins.is_empty())
             || rec.has_deferred()
             || rec.edit.is_some()
             || rec.next.is_some()
             || rec.plugin_take.is_some()
             || rec.editor_take.is_some()
-            || !rec.plugins.is_empty()
+            || rec.ending_plugins
             || self.recording.take_recovery.unresolved()
         {
             return false;
@@ -86,6 +103,10 @@ impl EditorView {
         self.project_generation == source.context.project_generation
             && state.revision == source.context.editor_revision
             && status.playing.load(Acquire)
+            && rec
+                .plugins
+                .iter()
+                .all(|lane| lane.can_switch_loop(source, epoch))
             && rec.touch.iter().chain(&rec.held).all(|t| {
                 t.phase == Phase::Delivering
                     && t.terminal.is_none()
@@ -104,6 +125,10 @@ impl EditorView {
             .iter()
             .chain(&rec.held)
             .any(|t| t.pending_loop_revision.is_some())
+            && !rec
+                .plugins
+                .iter()
+                .any(|lane| lane.pending_loop_revision.is_some())
         {
             return;
         }
@@ -117,6 +142,14 @@ impl EditorView {
         let rec = &mut self.recording.native_automation;
         for touch in rec.touch.iter_mut().chain(&mut rec.held) {
             touch.observe_switch(source, epoch);
+        }
+        for lane in &mut rec.plugins {
+            if lane.scope.stamp.transport_epoch == epoch
+                && installed_successor(lane.live_source, lane.pending_loop_revision, source)
+            {
+                lane.live_source = source;
+                lane.pending_loop_revision = None;
+            }
         }
     }
 }
