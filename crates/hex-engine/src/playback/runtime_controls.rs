@@ -723,6 +723,39 @@ impl Playback {
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
+    /// Called only for a worker-confirmed toggle of the existing saved loop.
+    /// A later install must still check this source against the live output.
+    pub fn mark_recording_loop_toggle_on_control(
+        &mut self,
+        previous: &PreparedRevision,
+        source: RecordingLoopSource,
+        next: crate::AudioSourceContext,
+    ) {
+        let Some(runtime) = self.runtime.session_mut() else {
+            return;
+        };
+        let old_loop = previous.arrangement().loop_region();
+        let new_loop = self.project.loop_region();
+        runtime.handoff_policy.recording_loop_source = old_loop
+            .zip(new_loop)
+            .filter(|(old, new)| {
+                old.start() == new.start()
+                    && old.end() == new.end()
+                    && old.enabled() != new.enabled()
+                    && runtime.handoff_policy.transient_loop.is_none()
+                    && source.context.project_generation == next.project_generation
+                    && source.context.editor_revision.checked_add(1) == Some(next.editor_revision)
+                    && source.audio_revision != 0
+                    && source.output_identity != 0
+            })
+            .map(|_| source);
+    }
+
+    /// Proposed predecessor for a saved loop toggle, not an output acknowledgment.
+    pub fn recording_loop_source(&self) -> Option<RecordingLoopSource> {
+        self.runtime.session()?.handoff_policy.recording_loop_source
+    }
+
     /// Actual graph-local audition loop; independent of the saved loop marker.
     pub fn section_loop(&self) -> Option<hex_project::LoopRegion> {
         self.runtime

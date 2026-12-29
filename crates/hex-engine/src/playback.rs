@@ -98,6 +98,15 @@ pub struct Playback {
     playing: bool,
 }
 
+/// Exact preceding output named by the worker for a saved loop toggle.
+/// The output still has to verify its own installed graph and transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecordingLoopSource {
+    pub output_identity: u64,
+    pub audio_revision: u64,
+    pub context: crate::AudioSourceContext,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
