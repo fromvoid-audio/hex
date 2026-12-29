@@ -47,11 +47,20 @@ pub(crate) fn finish_ordered_take(
 ) -> Result<Option<Command>, &'static str> {
     binding.validate(project)?;
     if author_order
-        .is_some_and(|order| order.0.len() != notes.len() || binding.loop_region().is_none())
+        .is_some_and(|order| order.0.len() != notes.len() || binding.loop_region.is_none())
     {
         return Err("midi loop author order does not match the take");
     }
-    if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < binding.first_frame {
+    // The pinned loop can be switched on after punch-in. Bound the edit
+    // to the original clip unless this is an open-ended track recording.
+    let first_frame = if binding.is_open_ended() {
+        binding.loop_region.map_or(binding.first_frame, |region| {
+            binding.first_frame.min(region.start())
+        })
+    } else {
+        binding.first_frame
+    };
+    if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < first_frame {
         return Err("midi take exceeds its note or time bound");
     }
     if !expressions.is_empty() && expressions.len() != notes.len() {
@@ -63,7 +72,7 @@ pub(crate) fn finish_ordered_take(
         if note.pitch > 127
             || note.channel > 15
             || !(1..=127).contains(&note.velocity)
-            || note.start_frame < binding.first_frame
+            || note.start_frame < first_frame
             || note.start_frame >= binding.end_frame
             || note.end_frame <= note.start_frame
             || note.end_frame > stop_frame
@@ -148,20 +157,22 @@ pub(crate) fn finish_ordered_take(
     // The recording window can start before the selected placement after
     // a loop wrap. Only widen the edit when a note actually landed there.
     let wider;
-    let target = if let MidiTakeTarget::ExistingClip {
-        start,
-        extend: true,
-        ..
-    } = &binding.target
+    let placement = match &binding.target {
+        MidiTakeTarget::ExistingClip {
+            start,
+            extend: true,
+            ..
+        } => Some((*start, true)),
+        MidiTakeTarget::AutoCreateClip { start, overdub } => Some((*start, *overdub)),
+        _ => None,
+    };
+    let target = if let Some((start, overdub)) = placement
         && binding.loop_region.is_some()
-        && notes[0].start_frame < binding.tempo.beat_to_frame(*start).map_err(|e| e.0)?
+        && notes[0].start_frame < binding.tempo.beat_to_frame(start).map_err(|e| e.0)?
     {
         wider = MidiTakeTarget::AutoCreateClip {
-            start: binding
-                .tempo
-                .frame_to_beat(binding.first_frame)
-                .map_err(|e| e.0)?,
-            overdub: true,
+            start: binding.tempo.frame_to_beat(first_frame).map_err(|e| e.0)?,
+            overdub,
         };
         &wider
     } else {
@@ -245,7 +256,7 @@ pub(crate) fn finish_ordered_take(
         }
         MidiTakeTarget::AutoCreateClip { start, .. } => {
             let target_end_frame = stop_frame.max(max_note_end);
-            if target_end_frame <= binding.first_frame {
+            if target_end_frame <= first_frame {
                 return Err("recorded midi clip has no positive frame extent");
             }
             let clip_end_beat = binding

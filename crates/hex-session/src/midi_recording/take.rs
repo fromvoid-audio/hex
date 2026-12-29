@@ -126,6 +126,7 @@ impl MidiTake {
             .timeline
             .with_loop_at(clock, region)
             .ok_or("midi loop switch is not a continuous boundary")?;
+        self.0.first = self.0.timeline.capture_start(self.0.first, self.0.end);
         Ok(())
     }
 

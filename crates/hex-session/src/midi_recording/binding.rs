@@ -134,7 +134,7 @@ impl MidiTakeBinding {
             tempo: project.tempo_map().clone(),
             first_frame,
             end_frame: hex_engine::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME,
-            loop_region,
+            loop_region: project.loop_region(),
             input_grid,
             target: MidiTakeTarget::AutoCreateClip { start, overdub },
         })
@@ -213,7 +213,7 @@ impl MidiTakeBinding {
             tempo: project.tempo_map().clone(),
             first_frame,
             end_frame,
-            loop_region,
+            loop_region: project.loop_region(),
             input_grid,
             target: MidiTakeTarget::ExistingClip {
                 clip: clip.id(),
@@ -485,6 +485,12 @@ impl MidiTakeBinding {
     }
     pub fn loop_region(&self) -> Option<(u64, u64)> {
         self.loop_region
+            .filter(|region| region.enabled())
+            .map(|region| (region.start(), region.end()))
+    }
+    /// Bounds fixed at arm time, including a loop initially switched off.
+    pub fn loop_bounds(&self) -> Option<(u64, u64)> {
+        self.loop_region
             .map(|region| (region.start(), region.end()))
     }
     pub fn is_open_ended(&self) -> bool {
@@ -504,7 +510,12 @@ impl MidiTakeBinding {
             .is_none_or(|device| device.id() != self.instrument || device.bypassed())
             || project.sample_rate() != self.sample_rate
             || project.tempo_map() != &self.tempo
-            || project.loop_region().filter(|region| region.enabled()) != self.loop_region
+            || match self.target {
+                MidiTakeTarget::ExistingSession { .. } => {
+                    project.loop_region().is_some_and(|region| region.enabled())
+                }
+                _ => project.loop_region() != self.loop_region,
+            }
         {
             return Err("midi recording source or timing changed; retain the take before retrying");
         }

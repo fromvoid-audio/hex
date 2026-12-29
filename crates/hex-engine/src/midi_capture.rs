@@ -189,6 +189,17 @@ impl MidiCaptureTimeline {
             .filter(|&(_, end)| self.enabled && self.anchor.content_frame < end)
     }
 
+    /// An open-ended track take can wrap before its original punch-in.
+    /// Explicit clip takes always keep the bounds they were armed with.
+    pub fn capture_start(self, first: u64, end: u64) -> u64 {
+        if end == OPEN_ENDED_CAPTURE_END_FRAME {
+            self.wrap_range()
+                .map_or(first, |(start, _)| first.min(start))
+        } else {
+            first
+        }
+    }
+
     pub fn clock_at(self, performance_frame: u64) -> Option<MidiCaptureClock> {
         let (content_frame, loop_pass) = advance_midi_capture_clock(
             self.anchor.content_frame,
