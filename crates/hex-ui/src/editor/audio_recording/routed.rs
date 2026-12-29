@@ -29,9 +29,8 @@ pub(super) fn inputs(project: &Project, track: TrackId) -> Vec<(OutputCaptureId,
 }
 
 pub(super) struct RoutedTake {
-    binding: Binding,
+    pub(super) binding: Binding,
     job: TakeWriteJob,
-    region: Option<LoopRegion>,
     input_offset: u64,
     started: bool,
     stopping: bool,
@@ -39,6 +38,10 @@ pub(super) struct RoutedTake {
 }
 
 impl RoutedTake {
+    pub(super) fn running(&self) -> bool {
+        self.started && !self.stopping && !self.invalidated
+    }
+
     pub(super) fn label(&self) -> &'static str {
         if self.stopping {
             "finishing track recording"
@@ -171,6 +174,12 @@ impl EditorView {
                 reader.align_live_instrument(observation, OutputCaptureId::Track(*source));
         }
         let name = format!("track-take-{}-{}", stamp.as_nanos(), std::process::id());
+        let clock = super::loop_switch::TakeClock::new(
+            &reader,
+            self.state
+                .as_ref()
+                .and_then(|state| state.project.loop_region()),
+        );
         let job = match spawn_take_writer(
             reader,
             move || hex_session::service::sample_take_root(document.as_deref()),
@@ -182,14 +191,11 @@ impl EditorView {
                 return;
             }
         };
+        self.recording.audio.clock = clock;
         self.recording.audio.stage = Stage::Routed(RoutedTake {
             binding,
             job,
             input_offset,
-            region: self
-                .state
-                .as_ref()
-                .and_then(|state| state.project.loop_region()),
             started: false,
             stopping: false,
             invalidated: false,
@@ -200,7 +206,9 @@ impl EditorView {
 
     pub(super) fn poll_routed_take(&mut self, mut take: RoutedTake) -> bool {
         let binding = take.binding;
-        if !self.record_target_is_current(binding) {
+        if !(self.record_target_is_current(binding)
+            || (take.stopping && self.stopped_before_loop(binding)))
+        {
             take.invalidated = true;
             take.stop();
         }
@@ -236,7 +244,11 @@ impl EditorView {
                 result,
                 binding.track,
                 take.invalidated,
-                take.region,
+                self.recording
+                    .audio
+                    .clock
+                    .as_ref()
+                    .and_then(|clock| clock.region),
                 take.input_offset,
             ),
         };

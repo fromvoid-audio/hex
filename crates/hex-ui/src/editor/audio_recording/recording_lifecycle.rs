@@ -182,6 +182,12 @@ impl EditorView {
             hex_project::InputMonitoring::Auto => self.recording.audio.software_monitor,
             hex_project::InputMonitoring::Off => false,
         };
+        let clock = super::loop_switch::TakeClock::new(
+            &reader,
+            self.state
+                .as_ref()
+                .and_then(|state| state.project.loop_region()),
+        );
         let setup = match spawn_selected_take_setup(
             reader,
             rate,
@@ -195,6 +201,7 @@ impl EditorView {
                 return;
             }
         };
+        self.recording.audio.clock = clock;
         self.recording.audio.stage = Stage::Opening { binding, setup };
         self.recording.audio.stop_transport_after = false;
         self.error = None;
@@ -263,7 +270,13 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_audio_recording(&mut self) -> bool {
+        if self.awaiting_take_loop() {
+            return false;
+        }
         let changed = self.advance_audio_recording();
+        if matches!(self.recording.audio.stage, Stage::Idle) {
+            self.recording.audio.clock = None;
+        }
         let recorder = &mut self.recording.audio;
         let retired = !recorder.blocks_edits()
             && recorder.pending_commit_path.is_none()
@@ -610,6 +623,14 @@ impl EditorView {
     }
 
     pub(super) fn record_target_is_current(&self, binding: Binding) -> bool {
+        self.record_target_matches(binding)
+            && self
+                .audio_status()
+                .and_then(|status| status.recording_source())
+                == Some(binding.source)
+    }
+
+    pub(super) fn record_target_matches(&self, binding: Binding) -> bool {
         self.project_generation == binding.context.project_generation
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == binding.context.revision
@@ -619,12 +640,6 @@ impl EditorView {
                         self.selected_track,
                     ) == Some(binding.track)
             })
-            && self
-                .audio
-                .as_ref()
-                .and_then(|audio| audio.control.status())
-                .and_then(|status| status.recording_source())
-                == Some(binding.source)
     }
 
     // A terminal failure must not turn the next transport poll into another
@@ -673,10 +688,11 @@ impl EditorView {
             return;
         }
         let region = self
-            .state
+            .recording
+            .audio
+            .clock
             .as_ref()
-            .filter(|state| state.revision == binding.context.revision)
-            .and_then(|state| state.project.loop_region())
+            .and_then(|clock| clock.region)
             .filter(|r| r.enabled())
             .map(|r| r.start()..r.end());
         let take = match outcome.arrangement_take_with_loop(binding.source, region) {

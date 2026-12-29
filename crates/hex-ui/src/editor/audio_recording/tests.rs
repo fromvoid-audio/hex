@@ -153,20 +153,28 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
 
 fn monitored_fixture(
     cx: &mut TestAppContext,
+    looping: bool,
 ) -> (
     super::super::worker_ui_fixture::WorkerUiFixture,
     hex_audio::worker_fixture::InputObserver,
     PathBuf,
 ) {
     use hex_project::Command;
-    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
-        cx,
-        vec![Command::from(hex_project::TrackCommand::AddTrack {
-            name: "input".into(),
-        })],
-        false,
-        true,
-    );
+    let mut commands = vec![Command::from(hex_project::TrackCommand::AddTrack {
+        name: "input".into(),
+    })];
+    if looping {
+        commands.push(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 256,
+            enabled: true,
+        }));
+    }
+    let mut fixture =
+        super::super::worker_ui_fixture::open_with_section_support(cx, commands, false, true);
+    fixture
+        .observe_recording_loop
+        .store(looping, std::sync::atomic::Ordering::Release);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| {
         let audio = view.audio.as_mut().unwrap();
@@ -195,6 +203,10 @@ fn monitored_fixture(
         );
         assert_eq!(source.context.editor_revision, context.revision);
         let reader = audio.control.start_bound_output_recording(source).unwrap();
+        view.recording.audio.clock = super::loop_switch::TakeClock::new(
+            &reader,
+            view.state.as_ref().unwrap().project.loop_region(),
+        );
         (
             Binding {
                 source,
@@ -325,7 +337,7 @@ fn assert_monitor_reusable(
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut TestAppContext) {
-    check_input_preview(cx, false);
+    check_input_preview(cx, InputAction::Stop);
 }
 
 #[cfg(target_os = "macos")]
@@ -333,12 +345,27 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
 fn replacing_a_project_retires_its_input_preview_before_the_writer_finishes(
     cx: &mut TestAppContext,
 ) {
-    check_input_preview(cx, true);
+    check_input_preview(cx, InputAction::Replace);
 }
 
 #[cfg(target_os = "macos")]
-fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
-    let (mut fixture, observer, path) = monitored_fixture(cx);
+#[gpui::test]
+fn monitored_input_preserves_wrapped_audio_when_loop_is_switched_off(cx: &mut TestAppContext) {
+    check_input_preview(cx, InputAction::SwitchOff);
+}
+
+#[cfg(target_os = "macos")]
+enum InputAction {
+    Stop,
+    Replace,
+    SwitchOff,
+}
+
+#[cfg(target_os = "macos")]
+fn check_input_preview(cx: &mut TestAppContext, action: InputAction) {
+    let invalidate = matches!(action, InputAction::Replace);
+    let switching = matches!(action, InputAction::SwitchOff);
+    let (mut fixture, observer, path) = monitored_fixture(cx, switching);
     let editor = fixture.editor.clone();
     for _ in 0..4 {
         editor.update(cx, |view, _| {
@@ -423,9 +450,14 @@ fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
             else {
                 return false;
             };
-            assert_eq!(wave.timeline_start(), Some(expected_start));
             assert_eq!(wave.extrema(0..wave.frames()), Some([0.25, 0.25]));
-            wave.frames() == 1024
+            if switching {
+                wave.timeline_start() == Some(0)
+                    && wave.frames() == (expected_start + 1024 - 1) % 256 + 1
+            } else {
+                assert_eq!(wave.timeline_start(), Some(expected_start));
+                wave.frames() == 1024
+            }
         });
         if visible {
             break;
@@ -440,7 +472,11 @@ fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
     editor.update(&mut visual, |view, cx| {
         view.mode = EditorMode::Arrangement;
         view.viewport = Some(crate::editor::Viewport {
-            start: expected_start.saturating_sub(32),
+            start: if switching {
+                0
+            } else {
+                expected_start.saturating_sub(32)
+            },
             length: 1536,
         });
         cx.notify();
@@ -450,6 +486,65 @@ fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
         .debug_bounds("live-audio-recording-waveform")
         .expect("input waveform painted during capture");
     drop(visual);
+    if switching {
+        let before = editor.read_with(cx, |view, _| {
+            view.audio_status().unwrap().recording_source().unwrap()
+        });
+        editor.update(cx, |view, _| {
+            view.toggle_loop();
+            assert!(view.pending_recording_loop_toggle(), "{:?}", view.error);
+        });
+        // The input fixture contains only 1024 frames. Keep the output
+        // quiescent until the worker has queued the switch, then let audio
+        // install it before the editor can see the worker response.
+        while fixture.backend.ordinary_publication_idle_on_control() != Some(false) {
+            assert!(
+                Instant::now() < deadline,
+                "loop publication was not submitted"
+            );
+            std::thread::yield_now();
+        }
+        loop {
+            let mut output = [[0.; 2]; 64];
+            fixture
+                .backend
+                .render_recording_fixture(&mut output, offset)
+                .unwrap();
+            offset += 64;
+            let source = editor.read_with(cx, |view, _| {
+                view.audio_status().unwrap().recording_source().unwrap()
+            });
+            if source != before {
+                assert!(output.iter().any(|frame| *frame != [0.; 2]));
+                break;
+            }
+            assert!(Instant::now() < deadline, "output did not change");
+            std::thread::yield_now();
+        }
+        loop {
+            let applied = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                view.recording.audio.permits_loop_toggle()
+                    && !view
+                        .state
+                        .as_ref()
+                        .unwrap()
+                        .project
+                        .loop_region()
+                        .unwrap()
+                        .enabled()
+            });
+            if applied {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "editor did not follow the output"
+            );
+            std::thread::yield_now();
+        }
+    }
     editor.update(cx, |view, _| {
         if invalidate {
             view.project_generation += 1;
@@ -481,6 +576,32 @@ fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
     }
     assert!(path.exists(), "completed take was not retained");
     assert_fixture_take(&path);
+    if switching {
+        loop {
+            let committed = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                let state = view.state.as_ref().unwrap();
+                !state.project.tracks()[0].clips().is_empty()
+            });
+            if committed {
+                break;
+            }
+            fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+            assert!(Instant::now() < deadline, "input commit did not complete");
+            std::thread::yield_now();
+        }
+        editor.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let clip = &state.project.tracks()[0].clips()[0];
+            let length = (expected_start + 1024 - 1) % 256 + 1;
+            assert_eq!(
+                (clip.start(), clip.duration(), clip.source_offset()),
+                (0, length, 1024 - length)
+            );
+            assert!(!state.project.loop_region().unwrap().enabled());
+        });
+    }
     assert_monitor_reusable(&mut fixture, cx);
     editor.read_with(cx, |view, _| {
         if invalidate {
@@ -501,7 +622,7 @@ fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
 
 #[gpui::test]
 fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let (mut fixture, observer, path) = monitored_fixture(cx, false);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| view.toggle_audio_recording());
     let deadline = crate::test_wait::hang_deadline();
@@ -534,7 +655,7 @@ fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestA
 
 #[gpui::test]
 fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let (mut fixture, observer, path) = monitored_fixture(cx, false);
     let editor = fixture.editor.clone();
     fixture.backend.report_device_error().unwrap();
     let deadline = crate::test_wait::hang_deadline();
@@ -568,7 +689,7 @@ fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut 
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let (mut fixture, observer, path) = monitored_fixture(cx, false);
     let editor = fixture.editor.clone();
     let deadline = crate::test_wait::hang_deadline();
     let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
@@ -1065,17 +1186,31 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn routed_instrument_writes_a_playable_take_to_the_armed_arrangement_lane(cx: &mut TestAppContext) {
-    record_routed_instrument(cx, false);
+    record_routed_instrument(cx, TakeLoop::Off);
 }
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn routed_take_keeps_previous_passes_behind_the_last_loop_trim(cx: &mut TestAppContext) {
-    record_routed_instrument(cx, true);
+    record_routed_instrument(cx, TakeLoop::On);
 }
 
 #[cfg(target_os = "macos")]
-fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
+#[gpui::test]
+fn routed_take_survives_loop_switches_and_stop(cx: &mut TestAppContext) {
+    record_routed_instrument(cx, TakeLoop::Switch);
+}
+
+#[cfg(target_os = "macos")]
+enum TakeLoop {
+    Off,
+    On,
+    Switch,
+}
+
+#[cfg(target_os = "macos")]
+fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
+    let looping = !matches!(mode, TakeLoop::Off);
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("hex-routed-take");
     std::fs::write(root.join(".hex-project"), []).unwrap();
@@ -1248,7 +1383,96 @@ fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
     let zoomed = visual.debug_bounds("live-audio-recording-clip").unwrap();
     assert!(zoomed.size.width > preview.size.width);
     assert!(zoomed.left() < preview.left());
-    editor.update(cx, |view, _| view.toggle_audio_recording());
+    let mut total = 256;
+    let mut last_pass = (u64::from(start) + 256 - 128 - 1) % 96 + 1;
+    if matches!(mode, TakeLoop::Switch) {
+        fixture
+            .observe_recording_loop
+            .store(true, std::sync::atomic::Ordering::Release);
+        editor.update(cx, |view, _| {
+            assert!(!view.enqueue(Request::Edit(TrackCommand::ClearLoopRegion.into())));
+            assert!(view.error.take().is_some());
+        });
+        let button = visual
+            .debug_bounds("transport-loop-toggle")
+            .unwrap()
+            .center();
+        visual.simulate_click(button, Modifiers::default());
+
+        // Let the worker complete before the next audio block. The old
+        // source must keep its take while the new playback is in flight.
+        loop {
+            let ready = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(
+                    view.error.is_none(),
+                    "loop switch refused: {:?}",
+                    view.error
+                );
+                assert!(view.recording.audio.capture_active_on_audio());
+                !view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .loop_region()
+                    .unwrap()
+                    .enabled()
+            });
+            if ready {
+                break;
+            }
+            assert!(Instant::now() < deadline, "loop was not disabled");
+            std::thread::yield_now();
+        }
+
+        loop {
+            offset += 64;
+            total += 64;
+            fixture
+                .backend
+                .render_recording_fixture(&mut [[0.; 2]; 64], offset)
+                .unwrap();
+            let position = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                view.audio_status().unwrap().position.load(Acquire)
+            });
+            if position > 224 {
+                last_pass = position - 128;
+                break;
+            }
+            assert!(Instant::now() < deadline, "output kept wrapping");
+        }
+
+        loop {
+            let peaks = editor.update(cx, |view, _| {
+                view.tick_audio_recording();
+                view.recording
+                    .audio
+                    .live_waveform(view.project_generation, track)
+                    .filter(|wave| wave.timeline_start() == Some(128) && wave.frames() == last_pass)
+                    .cloned()
+            });
+            if let Some(peaks) = peaks {
+                live = peaks;
+                break;
+            }
+            assert!(Instant::now() < deadline, "missing linear tail");
+            std::thread::yield_now();
+        }
+
+        // Request Stop in the same turn as a second switch, before
+        // receiving either the editor or the audio acknowledgment.
+        editor.update(cx, |view, _| {
+            view.toggle_loop();
+            assert!(view.interaction.pending_loop.is_some(), "{:?}", view.error);
+            view.stop();
+        });
+    } else {
+        editor.update(cx, |view, _| view.toggle_audio_recording());
+    }
+
     loop {
         offset += 64;
         fixture
@@ -1271,15 +1495,16 @@ fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
         );
         std::thread::yield_now();
     }
+
     editor.read_with(cx, |view, _| {
         let state = view.state.as_ref().unwrap();
         let clips = state.project.track(track).unwrap().clips();
         assert_eq!(clips.len(), 1);
         if looping {
-            let last_pass_frames = (u64::from(start) + 256 - 128 - 1) % 96 + 1;
+            assert!(state.project.loop_region().unwrap().enabled());
             assert_eq!(clips[0].start(), 128);
-            assert_eq!(clips[0].duration(), last_pass_frames);
-            assert_eq!(clips[0].source_offset(), 256 - last_pass_frames);
+            assert_eq!(clips[0].duration(), last_pass);
+            assert_eq!(clips[0].source_offset(), total - last_pass);
         } else {
             assert_eq!(clips[0].start(), u64::from(start));
             assert_eq!(clips[0].duration(), 256);
@@ -1291,7 +1516,7 @@ fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
                 .starts_with(root.path().canonicalize().unwrap())
         );
         let wav = hex_media::decode_wav_file(path, hex_media::Limits::new(8192, 512)).unwrap();
-        assert_eq!(wav.audio().frames().len(), 256);
+        assert_eq!(wav.audio().frames().len() as u64, total);
         assert!(
             view.recording
                 .audio
@@ -1311,6 +1536,24 @@ fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
                 .any(|frame| frame[0].abs() > 1e-6)
         );
     });
+    if matches!(mode, TakeLoop::Switch) {
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        while editor.update(cx, |view, cx| {
+            view.tick(cx);
+            !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .clips()
+                .is_empty()
+        }) {
+            fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+            assert!(Instant::now() < deadline, "undo failed");
+        }
+    }
     fixture.finish(cx);
 }
 
