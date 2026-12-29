@@ -291,6 +291,26 @@ impl EditorView {
                     }),
             );
         }
+        if self.plugin_latency_check_pending() {
+            bar = bar.child(
+                div()
+                    .id("plugin-latency-check")
+                    .debug_selector(|| "plugin-latency-check".into())
+                    .px_1()
+                    .flex_shrink_0()
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+                    .tooltip(|_, cx| {
+                        cx.new(|_| super::super::transport::MiniTooltip {
+                            kind: crate::tooltips::Kind::Identification,
+                            description: theme::text(
+                                "a plug-in requested a latency check · stop playback to refresh",
+                            ),
+                        })
+                        .into()
+                    })
+                    .child(theme::text("latency check")),
+            );
+        }
         let offline = self
             .state
             .as_ref()

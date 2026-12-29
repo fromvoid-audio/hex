@@ -376,7 +376,7 @@ pub(in crate::editor) struct AudioPublicationState {
     pub(in crate::editor) latency_rebuild: Option<super::audio_admission::LatencyRebuild>,
     /// Tracks `(project_generation, output_identity)` once `LATENCY_EDIT_WAITING`
     /// has been displayed for the active playback run so subsequent track clicks,
-    /// ordinary edits, or repeated native latency notices do not re-emit it.
+    /// ordinary edits, or repeated refusals do not re-emit it.
     pub(in crate::editor) latency_waiting_notified: Option<(u64, u64)>,
     pub(in crate::editor) paused_republish: Option<super::audio_admission::PausedRepublish>,
     pub(in crate::editor) deferred_record_pause: Option<super::transport_selection::RecordPause>,

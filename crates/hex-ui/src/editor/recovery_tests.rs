@@ -3105,7 +3105,8 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
         )
         .unwrap(),
     );
-    let (_, editor) = super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let (window, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
     let (mut output, mut backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
     let control = output.publication.control().unwrap();
@@ -3122,7 +3123,7 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
         .unwrap();
     let revision_on_audio = control
         .publish_with_admission_and_source_on_control(
-            Playback::try_from_prepared_with_session(prepared).unwrap(),
+            Playback::try_from_prepared_with_session(Arc::clone(&prepared)).unwrap(),
             hex_audio::prepared::PublicationPolicy::InstallFreshRuntime,
             hex_engine::AudioSourceContext {
                 project_generation: 0,
@@ -3141,7 +3142,8 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
     let applied = client.status().unwrap().native_effect_source().unwrap();
     assert_eq!(applied.audio_revision, revision_on_audio);
 
-    editor.update(cx, |view, _| {
+    let mut visual = gpui::VisualTestContext::from_window(window, cx);
+    editor.update(&mut visual, |view, cx| {
         let output_id = client.output_identity().unwrap();
         let revision = view.state.as_ref().unwrap().revision;
         let project = ProjectRevision {
@@ -3163,15 +3165,55 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
             runtime_audio: Some(applied.audio_revision),
         });
 
-        // While playing, a MIDI project waits and displays the notice once.
-        assert!(view.tick_latency_rebuild());
-        assert_eq!(view.error.as_deref(), Some(LATENCY_EDIT_WAITING));
-        assert!(!view.tick_latency_rebuild());
+        // A graph replacement can retire this source between polling the
+        // notification and processing the waiting state, even in one project.
+        let current = view.audio_pub.latency_rebuild;
+        view.audio_status()
+            .unwrap()
+            .set_ordinary_native_revision_for_test(0);
+        view.tick_latency_rebuild();
+        assert!(
+            view.audio_pub.latency_rebuild.is_none(),
+            "retired native source is still waiting"
+        );
+        assert!(view.error.is_none());
+        assert!(view.audio_pub.pending_audio_commands.is_empty());
 
-        // Subsequent UI actions that clear view.error (e.g. selecting a track)
-        // must not re-emit LATENCY_EDIT_WAITING during the same playback run.
-        view.error = None;
+        view.audio_status()
+            .unwrap()
+            .set_ordinary_native_revision_for_test(revision_on_audio);
+        view.audio_pub.latency_rebuild = current;
+        view.status = "vst3 editor opened".into();
+        view.tick_latency_rebuild();
+        assert!(
+            view.error.is_none(),
+            "a latency request isn't a refused edit"
+        );
+        assert_eq!(view.status, "vst3 editor opened");
+        assert!(view.audio_pub.pending_audio_commands.is_empty());
+        assert!(view.audio_pub.latency_rebuild.is_some());
         assert!(!view.tick_latency_rebuild());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("plugin-latency-check").is_some());
+    editor.update(&mut visual, |view, cx| {
+        let revision = view.state.as_ref().unwrap().revision;
+        let output_id = view
+            .audio
+            .as_ref()
+            .unwrap()
+            .control
+            .output_identity()
+            .unwrap();
+        let project = ProjectRevision {
+            generation: 0,
+            revision,
+        };
+        // Repeated notices must leave subsequent UI actions alone.
+        view.status = "track selected".into();
+        assert!(!view.tick_latency_rebuild());
+        assert_eq!(view.status, "track selected");
         assert!(view.error.is_none());
 
         // An ordinary edit advancing state.revision followed by another native
@@ -3199,6 +3241,39 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
         assert!(!view.tick_latency_rebuild());
         assert_eq!(view.error.as_deref(), Some("bounce failed"));
 
+        // A pending publication still can be refused. Hide its predecessor's
+        // notice without losing it until the callback decides which graph won.
+        let replacement = output
+            .publication
+            .control()
+            .unwrap()
+            .publish_with_admission_and_source_on_control(
+                Playback::try_from_prepared_with_session(prepared).unwrap(),
+                hex_audio::prepared::PublicationPolicy::InstallFreshRuntime,
+                applied.context,
+                |_| Ok::<(), &'static str>(()),
+            )
+            .unwrap();
+        assert!(view.audio_status().unwrap().publication_in_flight());
+        assert!(!view.plugin_latency_check_pending());
+        assert!(!view.tick_latency_rebuild());
+        assert!(view.audio_pub.latency_rebuild.is_some());
+        backend.render(&mut pcm).unwrap();
+        let status = view.audio_status().unwrap();
+        status.set_ordinary_native_revision_for_test(replacement);
+        assert_eq!(
+            status.native_effect_source().unwrap().audio_revision,
+            replacement
+        );
+        assert!(view.tick_latency_rebuild());
+        assert!(view.audio_pub.latency_rebuild.is_none());
+        assert_eq!(view.error.as_deref(), Some("bounce failed"));
+        view.audio_pub.latency_rebuild = Some(LatencyRebuild::Waiting {
+            project,
+            output: output_id,
+            runtime_audio: Some(replacement),
+        });
+
         // Once stopped or paused, native latency restart restores immediately
         // instead of remaining stuck in LATENCY_EDIT_WAITING, and resets the
         // once-per-run waiting guard for future playback runs.
@@ -3223,10 +3298,13 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
                 resume: false,
                 runtime_audio: Some(rev),
                 ..
-            }) if rev == applied.audio_revision
+            }) if rev == replacement
         ));
         view.audio.take().unwrap().control.close();
+        cx.notify();
     });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("plugin-latency-check").is_none());
     backend.close();
 }
 

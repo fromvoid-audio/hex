@@ -2,6 +2,39 @@
 use super::*;
 
 impl EditorView {
+    /// A native restart is a request to measure latency after reactivation.
+    /// The poller checked authoring provenance on receipt. Only show it while
+    /// that editor revision and the exact installed source still own it.
+    pub(in crate::editor) fn plugin_latency_check_pending(&self) -> bool {
+        self.audio_status()
+            .is_some_and(|status| !status.publication_in_flight())
+            && self.current_plugin_latency_request()
+    }
+
+    fn current_plugin_latency_request(&self) -> bool {
+        let Some(crate::editor::audio_admission::LatencyRebuild::Waiting {
+            project,
+            output,
+            runtime_audio: Some(revision),
+        }) = self.audio_pub.latency_rebuild
+        else {
+            return false;
+        };
+        let Some(status) = self.audio_status() else {
+            return false;
+        };
+        self.project_generation == project.generation
+            && status.native_effect_source().is_some_and(|source| {
+                source.audio_revision == revision
+                    && source.output_identity == output
+                    && source.context.project_generation == project.generation
+                    && self
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| state.revision == project.revision)
+            })
+    }
+
     pub(in crate::editor) fn tick_latency_rebuild(&mut self) -> bool {
         use crate::editor::audio_admission::LatencyRebuild;
         let Some(rebuild) = self.audio_pub.latency_rebuild else {
@@ -97,12 +130,19 @@ impl EditorView {
         match rebuild {
             LatencyRebuild::Unresolved { .. } => false,
             LatencyRebuild::Waiting { runtime_audio, .. } => {
-                let Some(playing) = self
-                    .audio_status()
-                    .map(|status| status.playing.load(Acquire))
-                else {
+                let Some(status) = self.audio_status() else {
                     return false;
                 };
+                let playing = status.playing.load(Acquire);
+                if runtime_audio.is_some() {
+                    if status.publication_in_flight() {
+                        return false;
+                    }
+                    if !self.current_plugin_latency_request() {
+                        self.audio_pub.latency_rebuild = None;
+                        return true;
+                    }
+                }
                 let has_midi =
                     self.state.as_ref().is_some_and(|state| {
                         state.project.tracks().iter().any(|track| {
@@ -177,6 +217,9 @@ impl EditorView {
                 // the current revision) instead of dropping notes. Say so once
                 // without hiding a newer action error (Pulse #3793).
                 if playing && has_midi {
+                    if runtime_audio.is_some() {
+                        return false;
+                    }
                     let key = (project.generation, output);
                     if self.audio_pub.latency_waiting_notified == Some(key) {
                         return false;
@@ -217,7 +260,11 @@ impl EditorView {
                             || route.pending.is_some()
                     })
                 {
-                    self.audio_pub.latency_rebuild = None;
+                    // Keep a live request for Stop. On Pause, hand it off to
+                    // the usual stopped plug-in refresh without losing launches.
+                    if !playing || runtime_audio.is_none() {
+                        self.audio_pub.latency_rebuild = None;
+                    }
                     return false;
                 }
                 let frame = status.position.load(Acquire);
