@@ -121,17 +121,15 @@ impl Callback {
         &self,
         next: &Publication,
     ) -> Option<(AppliedAudioSource, AppliedAudioSource)> {
-        let marker = next.playback.recording_loop_source()?;
         let previous = self.recording_source()?;
         let context = next.source_context?;
-        if !next.policy.may_carry_recording()
-            || !next.playback.playing()
-            || previous.context != marker.context
-            || previous.output_identity != marker.output_identity
-            || previous.audio_revision != marker.audio_revision
-            || context.project_generation != previous.context.project_generation
-            || context.project_generation != next.control_context_generation
-            || previous.context.editor_revision.checked_add(1) != Some(context.editor_revision)
+        if !next.playback.playing()
+            || !previous.permits_loop_successor(
+                &next.playback,
+                next.policy,
+                next.control_context_generation,
+                Some(context),
+            )
             || next.revision <= previous.audio_revision
         {
             return None;
@@ -313,12 +311,16 @@ impl Callback {
             next.playback.release_device_insert_cut();
             self.release_device_insert_fade_pins();
         }
-        let recording_transition = ctx
-            .recording_insert
-            .or_else(|| self.recording_loop_transition(&next));
+        let loop_transition = self.recording_loop_transition(&next);
+        let recording_transition = ctx.recording_insert.or(loop_transition);
         let previous = self
             .custody
             .replace_active(ActivePublication::Ordinary(next));
+        if let Some((before, after)) = loop_transition {
+            self.capture
+                .gain_recording_mut()
+                .follow_loop_switch(before, after);
+        }
         if let Some((before, after)) = recording_transition
             && self
                 .capture

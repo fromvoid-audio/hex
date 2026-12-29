@@ -187,6 +187,16 @@ impl PublicationControl {
             || (matches!(policy, PublicationPolicy::DeviceInsert { .. })
                 && insert.is_some()
                 && approved.is_none());
+        let mixer_loop = playback.recording_loop_source().is_some()
+            && self.status.playing.load(Acquire)
+            && self.status.recording_source().is_some_and(|source| {
+                source.permits_loop_successor(
+                    &playback,
+                    policy,
+                    control_context_generation,
+                    source_context,
+                )
+            });
         let reason = if native_inheritance.is_some_and(|(source, fence)| {
             !self
                 .status
@@ -233,7 +243,7 @@ impl PublicationControl {
         } else if self
             .status
             .publication_pending
-            .recording_blocks_publication()
+            .recording_blocks_publication(mixer_loop)
             || (self.status.publication_pending.recording_active() && !may_carry_take)
         {
             Some("finish recording before replacing playback")
@@ -300,7 +310,7 @@ impl PublicationControl {
                 .publication_pending
                 .reserve_exclusive_publication()
         } else {
-            self.status.publication_pending.reserve_publication()
+            self.status.publication_pending.reserve_playback(mixer_loop)
         };
         if !reserved {
             return Err(PublishError {

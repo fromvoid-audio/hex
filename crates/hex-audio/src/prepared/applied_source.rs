@@ -8,6 +8,31 @@ pub struct AppliedAudioSource {
     pub audio_revision: u64,
     pub output_identity: u64,
 }
+
+impl AppliedAudioSource {
+    /// Control checks its observation before enqueueing. The callback repeats
+    /// the proof against the actual predecessor at installation.
+    pub(super) fn permits_loop_successor(
+        self,
+        playback: &Playback,
+        policy: PublicationPolicy,
+        generation: u64,
+        context: Option<hex_engine::AudioSourceContext>,
+    ) -> bool {
+        policy.may_carry_recording()
+            && playback.recording_loop_source().is_some_and(|marker| {
+                self.context == marker.context
+                    && self.output_identity == marker.output_identity
+                    && self.audio_revision == marker.audio_revision
+            })
+            && context.is_some_and(|next| {
+                next.project_generation == self.context.project_generation
+                    && next.project_generation == generation
+                    && self.context.editor_revision.checked_add(1) == Some(next.editor_revision)
+            })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AppliedSourceStatus {
     sequence: AtomicU64,

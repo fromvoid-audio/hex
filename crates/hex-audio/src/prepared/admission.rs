@@ -43,9 +43,13 @@ impl PublicationAdmission {
             .is_ok()
     }
     pub(super) fn reserve_publication(&self) -> bool {
+        self.reserve_playback(false)
+    }
+    pub(super) fn reserve_playback(&self, mixer_loop: bool) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                matches!(current, 0 | RUNNING_TAKE).then_some(current | PUBLICATION)
+                let exclusive = if mixer_loop { current & !GAIN } else { current };
+                matches!(exclusive, 0 | RUNNING_TAKE).then_some(current | PUBLICATION)
             })
             .is_ok()
     }
@@ -107,11 +111,13 @@ impl PublicationAdmission {
     pub(super) fn midi_running(&self) {
         self.0.fetch_or(MIDI_RUNNING, Ordering::Release);
     }
-    /// A recording that a replacement graph would interrupt. A running MIDI
-    /// take is not one: the callback carries it or refuses the graph.
-    pub(super) fn recording_blocks_publication(&self) -> bool {
+    /// A running MIDI take can follow a compatible replacement. Mixer
+    /// automation can follow only a proven switch of the saved loop.
+    pub(super) fn recording_blocks_publication(&self, mixer_loop: bool) -> bool {
         let current = self.0.load(Ordering::Acquire);
-        current & (GAIN | PARAMETER_INPUT) != 0 || current & RUNNING_TAKE == MIDI
+        (!mixer_loop && current & GAIN != 0)
+            || current & PARAMETER_INPUT != 0
+            || current & RUNNING_TAKE == MIDI
     }
     pub(super) fn midi_finished(&self) {
         self.0.fetch_and(!RUNNING_TAKE, Ordering::Release);
@@ -131,12 +137,13 @@ mod midi_tests {
     fn a_running_take_admits_publications_and_a_pending_one_does_not() {
         let gate = PublicationAdmission::default();
         assert!(gate.reserve_midi());
-        assert!(gate.recording_blocks_publication());
+        assert!(gate.recording_blocks_publication(false));
         assert!(!gate.reserve_publication());
+        assert!(!gate.reserve_playback(true));
         gate.midi_running();
         assert!(gate.recording_active());
         assert!(!gate.reserve_exclusive_publication());
-        assert!(!gate.recording_blocks_publication());
+        assert!(!gate.recording_blocks_publication(false));
         assert!(gate.reserve_publication());
         assert!(!gate.reserve_publication());
         gate.midi_finished();
@@ -145,8 +152,17 @@ mod midi_tests {
         assert!(gate.reserve_gain());
         assert!(gate.reserve_midi());
         gate.midi_running();
-        assert!(gate.recording_blocks_publication());
+        assert!(gate.recording_blocks_publication(false));
         assert!(!gate.reserve_publication());
+        assert!(!gate.recording_blocks_publication(true));
+        assert!(gate.reserve_playback(true));
+        assert!(!gate.reserve_playback(true));
+        gate.store(false, Ordering::Release);
+        assert!(gate.recording_active());
+        gate.midi_finished();
+        assert!(!gate.reserve_publication());
+        gate.gain_finished();
+        assert!(!gate.recording_active());
     }
 }
 

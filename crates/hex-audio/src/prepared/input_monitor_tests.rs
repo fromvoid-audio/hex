@@ -5,6 +5,7 @@ use hex_engine::{MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES, PausedTrackMonitor};
 use hex_project::{Command, Created, Editor, Project};
 use std::collections::BTreeMap;
 
+mod mixer_switch;
 mod recording_insert;
 
 fn paused_fixture() -> (Arc<hex_engine::PreparedRevision>, hex_project::TrackId) {
