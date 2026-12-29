@@ -26,7 +26,7 @@ impl EditorView {
                 && target.control == hex_engine::MixerRecordingControl::Gain
                 && target.track_id == track.value()
                 && target.project_generation == self.project_generation
-                && target.canonical_revision == revision
+                && recorder.revision == revision
                 && matches!(recorder.mode, Mode::Touching | Mode::Finishing)
         }) && let Some(last) = recorder.events.last()
         {
@@ -35,7 +35,12 @@ impl EditorView {
                 let content_frame = status.position.load(Acquire);
                 // Extend the current hold only when both clocks agree on the
                 // same pass. Receipts delimit wraps and transport changes.
-                (status.applied_revision.load(Acquire) == target.audio_revision
+                ((status.applied_revision.load(Acquire) == target.audio_revision
+                    || status.recording_source().is_some_and(|source| {
+                        Some(source.output_identity) == recorder.output_identity
+                            && source.context.project_generation == target.project_generation
+                            && source.context.editor_revision == revision
+                    }))
                     && status.transport_epoch.load(Acquire) == target.transport_epoch
                     && content_frame >= last.content_frame
                     && performance_frame.checked_sub(last.performance_frame)
@@ -66,7 +71,7 @@ fn trace(
     mut segment: impl FnMut((u64, f32), (u64, f32)),
 ) -> Option<(u64, f32)> {
     let last = events.last()?;
-    let loop_region = loop_region.filter(|region| region.enabled());
+    // Delivered passes describe earlier wraps even after Loop is switched off.
     let mut hold = |previous: &AppliedGain, frame: u64, pass: u64, next_gain: f32| {
         let start = previous.content_frame;
         let gain = previous.gain;
@@ -105,6 +110,30 @@ fn trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loop_release_keeps_the_wrap_and_the_tail_visible() {
+        let start = AppliedGain {
+            sequence: 1,
+            performance_frame: 0,
+            content_frame: 18,
+            loop_pass: 0,
+            gain: 0.6,
+        };
+        let end = GainTakeEnd {
+            performance_frame: 15,
+            content_frame: 23,
+            loop_pass: 1,
+        };
+        let mut segments = Vec::new();
+        trace(
+            &[start],
+            Some(end),
+            Some(LoopRegion::new(10, 20, false).unwrap()),
+            |from, to| segments.push((from.0, to.0)),
+        );
+        assert_eq!(segments, [(18, 20), (10, 23)]);
+    }
 
     #[test]
     fn wraps_hold_the_delivered_value_without_joining_loop_edges() {

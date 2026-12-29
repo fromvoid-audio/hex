@@ -1,5 +1,8 @@
 //! Delivered takes remain owned after the real canonical worker refuses a stale commit.
 use super::*;
+
+#[path = "tests/loop_switch.rs"]
+mod loop_switch;
 use gpui::{TestAppContext, VisualTestContext};
 use hex_session::service::{Event, Service};
 use std::{

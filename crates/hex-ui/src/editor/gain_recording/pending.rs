@@ -267,15 +267,71 @@ impl EditorView {
             self.status = "mixer automation captured · commits when recording ends".into();
             return;
         }
-        self.recording.gain.mode = Mode::Retained;
+        let wait_for_loop = !defer
+            && (self.pending_recording_loop_toggle()
+                || self.recording.gain.revision > target.canonical_revision);
+        self.recording.gain.mode = if wait_for_loop {
+            Mode::AwaitingLoop
+        } else {
+            Mode::Retained
+        };
         self.recording.gain.sealed = Some(sealed);
-        if defer {
+        if wait_for_loop {
+            self.finish_gain_loop_switch();
+        } else if defer {
             self.status = "mixer automation captured · commits when recording ends".into();
         } else {
             self.retry_gain_take();
         }
     }
+    // The release may arrive before the worker's loop edit, or before the
+    // output installs it. Preserve all delivered events across both windows.
+    pub(super) fn finish_gain_loop_switch(&mut self) -> bool {
+        if self.pending_recording_loop_toggle() {
+            return false;
+        }
+        let status = self.audio_status().filter(|status| {
+            !status.output_closing()
+                && !status.render_fault.load(Acquire)
+                && !status.device_fault.load(Acquire)
+        });
+        if status.is_some_and(|status| status.publication_in_flight()) {
+            return false;
+        }
+        let source = status.and_then(|status| status.recording_source());
+        let Some(take) = self.recording.gain.sealed.as_mut() else {
+            return false;
+        };
+        let revision = self.recording.gain.revision;
+        if revision != take.target.canonical_revision
+            && self.project_generation == take.target.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == revision)
+        {
+            let Some(source) = source.filter(|source| {
+                Some(source.output_identity) == self.recording.gain.output_identity
+                    && source.context.project_generation == take.target.project_generation
+                    && source.context.editor_revision == revision
+                    && source.audio_revision > take.target.audio_revision
+            }) else {
+                self.recording.gain.mode = Mode::Retained;
+                self.error = Some("gain take retained · loop switch could not be confirmed on the recording output".into());
+                return true;
+            };
+            take.target.canonical_revision = revision;
+            take.target.audio_revision = source.audio_revision;
+        }
+        self.recording.gain.mode = Mode::Retained;
+        self.retry_gain_take();
+        true
+    }
+
     pub(super) fn gain_take_retry_available(&self) -> bool {
+        if self.recording.gain.mode == Mode::AwaitingLoop {
+            return false;
+        }
         self.recording.gain.sealed.as_ref().is_some_and(|take| {
             take.complete()
                 && !take.awaiting_commit()
@@ -301,6 +357,9 @@ impl EditorView {
         })
     }
     pub(super) fn retry_gain_take(&mut self) {
+        if self.recording.gain.mode == Mode::AwaitingLoop {
+            return;
+        }
         let Some(take) = self.recording.gain.sealed.as_ref() else {
             return;
         };

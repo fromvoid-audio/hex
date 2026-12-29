@@ -75,7 +75,10 @@ impl EditorView {
                 self.recording.audio.blocks_edits()
                     && !(toggle && self.recording.audio.permits_loop_toggle()),
             ),
-            ("gain_recording", self.recording.gain.blocks_edits()),
+            (
+                "gain_recording",
+                self.recording.gain.blocks_edits() && !(toggle && self.mixer_can_toggle_loop()),
+            ),
             (
                 "midi_recording",
                 self.midi_editor.recorder.blocks_edits()
