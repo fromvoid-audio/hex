@@ -145,6 +145,7 @@ impl DeviceInsertConsent {
             && status.recording_source() == Some(self.predecessor)
             && status.playing.load(Acquire)
             && !status.closing.load(Acquire)
+            && !status.publication_pending.recording_active()
             && !status.publication_in_flight()
             && capture_runtime_fence(status) == Some(self.fence)
             && status.transport_epoch.load(Acquire) == self.transport_epoch
@@ -1039,6 +1040,22 @@ mod tests {
             assert!(!control.status.playing.load(Acquire));
             assert!(pcm.iter().all(|frame| *frame == [0.0; 2]));
         }
+    }
+
+    #[test]
+    fn recording_disables_a_previously_offered_interrupt() {
+        let ([old, next], _) = revisions();
+        let (control, mut callback, _, receipt) =
+            begin_insert_with_pending_track(old, next, None, 512);
+        callback.begin_block();
+        let offer = control.offer_device_insert_consent(&receipt).unwrap();
+        let gate = &control.status.publication_pending;
+        assert!(gate.reserve_midi());
+        assert!(!control.device_insert_consent_is_current(&offer));
+        gate.midi_running();
+        assert!(control.offer_device_insert_consent(&receipt).is_none());
+        assert!(!control.device_insert_consent_is_current(&offer));
+        gate.midi_finished();
     }
 
     #[test]

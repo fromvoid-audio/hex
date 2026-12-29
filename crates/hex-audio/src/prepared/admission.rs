@@ -37,6 +37,11 @@ impl PublicationAdmission {
             self.0.fetch_and(!PUBLICATION, order);
         }
     }
+    pub(super) fn reserve_exclusive_publication(&self) -> bool {
+        self.0
+            .compare_exchange(0, PUBLICATION, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
     pub(super) fn reserve_publication(&self) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
@@ -130,6 +135,7 @@ mod midi_tests {
         assert!(!gate.reserve_publication());
         gate.midi_running();
         assert!(gate.recording_active());
+        assert!(!gate.reserve_exclusive_publication());
         assert!(!gate.recording_blocks_publication());
         assert!(gate.reserve_publication());
         assert!(!gate.reserve_publication());

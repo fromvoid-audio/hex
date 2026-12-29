@@ -7,6 +7,8 @@ use hex_live_input::ComputerKeyboardInput;
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::atomic::Ordering::Acquire};
 
+#[path = "device_midi_insert_tests.rs"]
+mod device_insert;
 #[path = "device_midi_seven_frame_fixture.rs"]
 mod seven_frame;
 
@@ -76,14 +78,15 @@ fn fixture_with_latency(
     Target,
     u64,
 ) {
-    fixture_with_mode(
+    let (control, callback, input, target, latency, _) = fixture_with_mode(
         end,
         if latency {
             TestLatency::Limiter
         } else {
             TestLatency::None
         },
-    )
+    );
+    (control, callback, input, target, latency)
 }
 
 fn fixture_with_mode(
@@ -95,6 +98,7 @@ fn fixture_with_mode(
     Arc<ComputerKeyboardInput>,
     Target,
     u64,
+    Editor,
 ) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
@@ -243,13 +247,13 @@ fn fixture_with_mode(
         output_identity: actual.output_identity,
         transport_epoch: control.status.transport_epoch.load(Acquire),
     };
-    (control, callback, input, target, output_latency)
+    (control, callback, input, target, output_latency, editor)
 }
 
 #[test]
 fn seven_frame_reference_and_recorded_note_align_across_blocks() {
     for partition in [1_usize, 7, 64] {
-        let (mut control, mut callback, input, target, latency) =
+        let (mut control, mut callback, input, target, latency, _) =
             fixture_with_mode(48_000, TestLatency::SevenFrames);
         assert_eq!(latency, 7);
         while control.status.position.load(Acquire) < 107 {
