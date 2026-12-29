@@ -12,6 +12,7 @@ mod held_track_move;
 mod section_edit;
 mod section_recovery;
 mod track_duplicate;
+mod tuning;
 
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]

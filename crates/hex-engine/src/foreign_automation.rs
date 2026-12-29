@@ -146,7 +146,7 @@ impl QuantumProfile {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Program {
     lanes: Vec<Lane>,
     profile: QuantumProfile,
@@ -154,7 +154,7 @@ pub struct Program {
     shared_peak: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Lane {
     id: u32,
     knots: Vec<Knot>,

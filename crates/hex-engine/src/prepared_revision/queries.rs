@@ -558,7 +558,9 @@ pub(super) fn keyboard_source_facts_match(
                                 && a.bypassed == b.bypassed
                                 && a.sample_rate == b.sample_rate
                                 && a.matrix == b.matrix
-                                && a.automation == b.automation
+                                // Hosted effects receive fresh program revisions even
+                                // when every authored curve is unchanged.
+                                && a.automation.same_curves_on_control(&b.automation)
                                 && match (&a.configuration, &b.configuration) {
                                     (Some(a), Some(b)) => a.processing_eq(b),
                                     (None, None) => true,

@@ -390,6 +390,10 @@ impl Program {
 }
 
 impl hex_lattice::foreign::ForeignAutomationProgram for Program {
+    fn same_curves_on_control(&self, other: &dyn std::any::Any) -> bool {
+        other.downcast_ref::<Self>() == Some(self)
+    }
+
     fn prepare_curve(&self, parameter: u32, knots: &[Knot]) -> Option<ForeignCurve> {
         let lane = self
             .lanes
