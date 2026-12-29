@@ -191,19 +191,18 @@ impl Gesture {
                 }
                 Handle::LoopBody => {
                     let length = original.loop_end - original.loop_start;
-                    let first = if original.looping {
-                        original.source_start.saturating_sub(length - 1)
-                    } else {
-                        0
-                    };
                     let last = if self.context.arrangement_scope {
                         u64::MAX - length
                     } else {
                         original.source_length - length
                     };
                     next.loop_start =
-                        clamp_loop_grid(moved(original.loop_start), first, last, grid, origin);
+                        clamp_loop_grid(moved(original.loop_start), 0, last, grid, origin);
                     next.loop_end = next.loop_start + length;
+                    // Match the source edit when the active loop passes Play Start.
+                    if original.looping && original.source_start >= next.loop_end {
+                        next.source_start = next.loop_start;
+                    }
                     if self.context.arrangement_scope {
                         next.source_length = original.source_length.max(next.loop_end);
                     }
@@ -438,8 +437,9 @@ mod geometry_tests {
         for (handle, x, first, last) in [
             (Handle::LoopEnd, -f32::MAX, beat + 1, beat + 4),
             (Handle::LoopEnd, f32::MAX, beat + 1, beat + 5),
-            (Handle::LoopBody, -f32::MAX, beat + 1, beat + 4),
-            (Handle::LoopBody, f32::MAX, beat + 2, beat + 5),
+            (Handle::LoopBody, -f32::MAX, 0, 3),
+            // The full source now admits the grid point just before Play Start.
+            (Handle::LoopBody, f32::MAX, beat, beat + 3),
         ] {
             let mut g = Gesture {
                 context: short,
@@ -522,9 +522,10 @@ mod geometry_tests {
             };
             body.update(-f32::MAX, false);
             assert_eq!(body.preview.loop_end - body.preview.loop_start, 2 * beat);
+            assert_eq!(body.preview.loop_start, 0);
             assert_eq!(
-                body.preview.loop_start,
-                if looping { beat * 3 / 4 } else { 0 }
+                body.preview.source_start,
+                if looping { 0 } else { beat * 5 / 2 }
             );
         }
         let c = Context {
