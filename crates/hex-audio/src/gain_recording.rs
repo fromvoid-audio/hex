@@ -338,9 +338,20 @@ impl Control {
             .flatten()
             .find(|slot| slot.monitor && slot.target.same_control(target))
         {
-            if slot.target.audio_revision != target.audio_revision
-                || slot.target.project_generation != target.project_generation
-                || slot.target.transport_epoch != target.transport_epoch
+            let original = slot.target;
+            let mut expected = original;
+            if let Some(current) = self.status.as_ref().and_then(|status| {
+                status.monitor_loop_source(original.audio_revision, original.transport_epoch)
+            }) && current.context.project_generation == original.project_generation
+            {
+                expected.audio_revision = current.audio_revision;
+                expected.canonical_revision = current.context.editor_revision;
+            }
+            if expected.audio_revision != target.audio_revision
+                || expected.canonical_revision != target.canonical_revision
+                || expected.project_generation != target.project_generation
+                || expected.transport_epoch != target.transport_epoch
+                || expected.sample_rate != target.sample_rate
             {
                 return Err("mute monitoring source changed");
             }

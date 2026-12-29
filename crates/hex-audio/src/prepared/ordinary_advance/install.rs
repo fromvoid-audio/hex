@@ -317,6 +317,9 @@ impl Callback {
             .custody
             .replace_active(ActivePublication::Ordinary(next));
         if let Some((before, after)) = loop_transition {
+            self.transport
+                .status()
+                .note_monitor_loop(before.audio_revision, after.audio_revision);
             self.capture
                 .gain_recording_mut()
                 .follow_loop_switch(before, after);

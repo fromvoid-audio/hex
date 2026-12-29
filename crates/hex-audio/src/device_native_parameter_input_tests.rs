@@ -1257,6 +1257,12 @@ fn bypass_monitor_preserves_concurrent_parameter_receipts() {
     let (mut control, mut callback, bypass, gain) = utility_pair();
     let input = &mut control.native_parameter_input;
     input.monitor_bypass(bypass, true).unwrap();
+    let mut unrelated = bypass;
+    unrelated.source.audio_revision += 1;
+    assert_eq!(
+        input.monitor_bypass(unrelated, false),
+        Err("bypass monitoring source changed")
+    );
     assert!(input.target().is_none());
     input.begin(gain, value(0.5)).unwrap();
     assert_eq!(input.target(), Some(gain));

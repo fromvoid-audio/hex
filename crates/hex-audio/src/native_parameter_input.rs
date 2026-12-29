@@ -325,9 +325,23 @@ impl Control {
             .flatten()
             .find(|s| s.monitor && s.target.input == target.input)
         {
-            if slot.target.source != target.source
-                || slot.target.transport_epoch != target.transport_epoch
-            {
+            let original = slot.target;
+            let expected = self
+                .status
+                .as_ref()
+                .and_then(|status| {
+                    status.monitor_loop_source(
+                        original.source.audio_revision,
+                        original.transport_epoch,
+                    )
+                })
+                .filter(|current| {
+                    current.output_identity == original.source.output_identity
+                        && current.context.project_generation
+                            == original.source.context.project_generation
+                })
+                .unwrap_or(original.source);
+            if expected != target.source || original.transport_epoch != target.transport_epoch {
                 return Err("bypass monitoring source changed");
             }
             return self.change_for(slot.target, value);
