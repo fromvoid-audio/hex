@@ -1337,6 +1337,16 @@ fn verify_saved_instrument_automation(
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts and optional installed catalog"]
 fn second_vst3_instrument_sounds_during_the_same_playback() {
+    second_live_instrument(false);
+}
+
+#[test]
+#[ignore = "requires explicit source-bound SDK receipts and optional installed catalog"]
+fn live_input_assignment_and_instrument_insert_share_playback() {
+    second_live_instrument(true);
+}
+
+fn second_live_instrument(routed: bool) {
     const CHILD: &str = "HEX_DESKTOP_TEST_SECOND_LIVE_INSTRUMENT";
     let installed = std::env::var("HEX_TEST_VST3_INSTRUMENT_BUNDLE").ok();
     if std::env::var_os(CHILD).is_none() {
@@ -1414,7 +1424,41 @@ fn second_vst3_instrument_sounds_during_the_same_playback() {
             },
         )));
         (applied, _) = harness.applied(applied);
-        let mut insertion = request(&note.state, PluginEffectDestination::Instrument(track));
+        let ready = if routed && name == "right" {
+            let added = harness.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "print".into(),
+                },
+            )));
+            let Some(Created::Track(destination)) = added.created else {
+                panic!("recording track")
+            };
+            (applied, _) = harness.applied(applied);
+            let route = harness.run(Request::Edit(Command::from(
+                hex_project::RoutingCommand::AssignTrackAudioInput {
+                    destination,
+                    source: Some(hex_project::RoutingOwner::Track(track)),
+                },
+            )));
+            assert!(route.error.is_none(), "{:?}", route.error);
+            let (next, meta) = harness.applied(applied);
+            assert_eq!(meta.context.editor_revision, route.state.revision);
+            applied = next;
+            assert!(
+                harness
+                    .audio
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .unwrap()
+                    .playing
+                    .load(Acquire)
+            );
+            route
+        } else {
+            note
+        };
+        let mut insertion = request(&ready.state, PluginEffectDestination::Instrument(track));
         if let Some(bundle) = installed.as_ref() {
             let catalog =
                 PathBuf::from(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_CATALOG").unwrap());
@@ -1488,6 +1532,14 @@ fn second_vst3_instrument_sounds_during_the_same_playback() {
                 peak[1] > 0.001,
                 "second instrument must sound on the same playback: {peak:?}"
             );
+            if routed && installed.is_none() {
+                // Both controlled instruments play the same note. Only the
+                // right one also reaches Main through the print monitor.
+                assert!(
+                    (peak[1] - 2.0 * peak[0]).abs() < 1e-5,
+                    "missing print monitor: {peak:?}"
+                );
+            }
         }
     }
 

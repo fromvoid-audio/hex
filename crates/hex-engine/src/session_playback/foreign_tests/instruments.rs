@@ -380,6 +380,16 @@ fn staged_native_to_hosted_replacement_refuses_a_shared_predecessor() {
 
 #[test]
 fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
+    install_second_instrument(false);
+}
+
+#[test]
+fn routed_instrument_insert_preserves_held_notes_and_refuses_pending_print_audio() {
+    install_second_instrument(true);
+}
+
+fn install_second_instrument(with_print: bool) {
+    use crate::signal_graph::FreshHistory;
     let (mut editor, first) = fixture();
     let mut playing = SessionPlayback::new(prepare(&editor, first, true).unwrap()).unwrap();
     let mut endpoint = NoteEndpoint::default();
@@ -401,6 +411,37 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
     assert_eq!(empty.performance_frame(), 32);
     endpoint.render(&mut empty, &mut [[0.0; 2]; 32]).unwrap();
     assert!(endpoint.notes.is_empty());
+    let (fresh, probe_track) = if with_print {
+        let Created::Track(destination) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "print".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("print track")
+        };
+        let mut added = SessionPlayback::new(prepare(&editor, first, true).unwrap()).unwrap();
+        added.inherit_state(&mut empty).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::RoutingCommand::AssignTrackAudioInput {
+                    destination,
+                    source: Some(hex_project::RoutingOwner::Track(track)),
+                },
+            ))
+            .unwrap();
+        empty = SessionPlayback::new(prepare(&editor, first, true).unwrap()).unwrap();
+        empty.inherit_state(&mut added).unwrap();
+        (
+            FreshHistory::RoutedInstrument {
+                source: track,
+                destination,
+            },
+            destination,
+        )
+    } else {
+        (FreshHistory::Track(track), track)
+    };
     let Created::Clip(clip) = editor
         .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
@@ -441,16 +482,16 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
     {
         let target = candidate.compensation.as_ref().unwrap();
         let donor = empty.compensation.as_mut().unwrap();
-        let crate::signal_graph::TrackOutput::Main { edge } = donor.graph.tracks[1].output else {
+        let index = donor.graph.track_index(probe_track).unwrap();
+        let crate::signal_graph::TrackOutput::Main { edge } = donor.graph.tracks[index].output
+        else {
             panic!("direct main route");
         };
-        assert!(target.can_copy_from(donor, Some(crate::signal_graph::FreshHistory::Track(track))));
+        assert!(target.can_copy_from(donor, Some(fresh)));
         donor.delays.begin_transaction().unwrap();
         donor.edge(edge, [1.0, 0.0]).unwrap();
         donor.delays.commit_transaction().unwrap();
-        assert!(
-            !target.can_copy_from(donor, Some(crate::signal_graph::FreshHistory::Track(track)))
-        );
+        assert!(!target.can_copy_from(donor, Some(fresh)));
         donor.delays.begin_transaction().unwrap();
         let mut pending = [[0.0; 2]; 19];
         donor.edge_block(edge, &mut pending).unwrap();
@@ -6897,6 +6938,78 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
             &mut ep,
         )
         .unwrap();
+}
+
+#[test]
+fn live_track_input_assignment_preserves_a_playing_vst3_instrument() {
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[]], 8192, 44_100);
+    let audio = f.tracks[0];
+    let asset = f.editor.project().track(audio).unwrap().clips()[0].asset();
+    f.media.insert(
+        asset,
+        crate::Audio::new(44_100, vec![[0.125, 0.0]; 8192]).unwrap(),
+    );
+    let editor = &mut f.editor;
+    let (_, identity) = add_second_synth(editor);
+    let mut empty_track = |name: &str| {
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("empty track")
+        };
+        track
+    };
+    let source = empty_track("keys");
+    let destination = empty_track("print");
+    let prepare = |editor: &Editor| {
+        let revision =
+            prepare_instruments_with_media(editor, identity, None, true, 1, &f.media).unwrap();
+        SessionPlayback::new(revision).unwrap()
+    };
+    let mut playing = prepare(editor);
+    playing
+        .play_from_with_note_chase(128, crate::NoteChase::On)
+        .unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    let mut frames = [[0.0; 2]; 128];
+    endpoint.render(&mut playing, &mut frames).unwrap();
+    assert!(endpoint.notes.iter().any(|(_, _, n)| n.kind == On));
+    endpoint.notes.clear();
+    // The test instrument delays the audio paths by 19 frames. Existing
+    // alignment history must still arrive once after each input change.
+    let mut previous = [0.375, 0.25];
+    for (input, expected) in [
+        (Some(source), [0.375, 0.25]),
+        (Some(audio), [0.5, 0.25]),
+        (None, [0.375, 0.25]),
+    ] {
+        editor
+            .execute(Command::from(
+                hex_project::RoutingCommand::AssignTrackAudioInput {
+                    destination,
+                    source: input.map(hex_project::RoutingOwner::Track),
+                },
+            ))
+            .unwrap();
+        let mut next = prepare(editor);
+        let cursor = playing.performance_frame();
+        next.preview_stream_handoff_with_scope(&mut playing, 128, None, &mut |_| Ok(()), true)
+            .unwrap();
+        next.try_inherit_state_live_from(&mut playing).unwrap();
+        assert_eq!(next.performance_frame(), cursor);
+        endpoint.render(&mut next, &mut frames).unwrap();
+        assert_eq!(frames[..19], [previous; 19]);
+        assert_eq!(frames[19..], [expected; 109]);
+        previous = expected;
+        assert!(
+            endpoint.notes.is_empty(),
+            "a route must not retrigger a held note"
+        );
+        playing = next;
+    }
 }
 
 #[test]

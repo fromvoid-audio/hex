@@ -1538,6 +1538,32 @@ fn disabling_input_monitoring_removes_only_the_monitored_copy_of_a_routed_track(
 }
 
 #[test]
+fn changing_an_input_with_delayed_audio_cannot_reuse_the_old_delay_bank() {
+    let mut f = fixture(&[&[7], &[], &[]], 256);
+    let [slow, fast, destination] = [f.tracks[0], f.tracks[1], f.tracks[2]];
+    let mut route = |source| {
+        f.editor
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
+                source: hex_project::RoutingOwner::Track(source),
+                destination,
+                gain: 1.0,
+            }))
+            .unwrap();
+        let revision = prepare(&f).unwrap();
+        SignalRuntime::new(Arc::clone(
+            revision.arrangement().signal_graph.as_ref().unwrap(),
+        ))
+        .unwrap()
+    };
+    let single = route(slow);
+    let mixed = route(fast);
+    // The second feed waits seven samples to align with the first. Even
+    // though all node arrivals are unchanged, that ring cannot be dropped.
+    assert!(!single.can_copy_from(&mixed, None));
+    assert!(!mixed.can_copy_from(&single, None));
+}
+
+#[test]
 fn audio_feed_gain_only_handoff_preserves_pending_samples_and_updates_new_source_gain() {
     let mut f = fixture(&[&[3], &[7]], 17);
     f.editor

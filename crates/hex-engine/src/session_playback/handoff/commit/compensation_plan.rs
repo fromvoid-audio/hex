@@ -1,9 +1,37 @@
 //! Pre-Main delay-history transfer mode planning, relocation gating, and loop/tempo anchor resolution.
 use super::super::*;
 use super::preflight::PreflightPlan;
+use crate::Track;
 
 mod main_delay;
 use main_delay::MainPassDelayPlanInput;
+
+/// Only an empty destination whose input already existed can start with
+/// the new instrument. The graph checks both routings and the delay banks.
+fn empty_recording_destination(
+    graph: &crate::signal_graph::SignalGraph,
+    source: TrackId,
+    old: &[Track],
+    new: &[Track],
+) -> Option<TrackId> {
+    if old.len() != new.len() {
+        return None;
+    }
+    let index = graph.track_index(source)?;
+    let [feed] = graph.tracks[index].audio_feeds.as_slice() else {
+        return None;
+    };
+    let destination = graph.tracks[feed.target].id?;
+    [old.get(feed.target)?, new.get(feed.target)?]
+        .into_iter()
+        .all(|track| {
+            track.canonical_track_id() == Some(destination)
+                && track.source_id().is_none()
+                && track.instrument_id.is_none()
+                && track.clips.is_empty()
+        })
+        .then_some(destination)
+}
 
 pub(super) struct CompensationInput<'a, 'd> {
     pub(super) has_groups: bool,
@@ -247,7 +275,20 @@ impl SessionPlayback {
             cold_added_track(new, old)
                 .or_else(|| cold_added_track(old, new))
                 .map(FreshHistory::ColdTrack)
-                .or(fresh.map(FreshHistory::Track))
+                .or_else(|| {
+                    fresh.map(|source| {
+                        let destination = compensation_pair.and_then(|(candidate, _)| {
+                            empty_recording_destination(&candidate.graph, source, old, new)
+                        });
+                        match destination {
+                            Some(destination) => FreshHistory::RoutedInstrument {
+                                source,
+                                destination,
+                            },
+                            None => FreshHistory::Track(source),
+                        }
+                    })
+                })
                 .or_else(|| {
                     (old.len() < new.len()
                         && same_base_timing

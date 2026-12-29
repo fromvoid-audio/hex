@@ -398,6 +398,7 @@ impl SessionPlayback {
                 fresh_history,
                 None | Some(
                     FreshHistory::Track(_)
+                        | FreshHistory::RoutedInstrument { .. }
                         | FreshHistory::AudioBatch { .. }
                         | FreshHistory::ColdTrack(_)
                         | FreshHistory::RemovedTrack { .. }
