@@ -32,7 +32,7 @@ fn render_isolated_mutable_window<T: crate::prepared_tempo::MidiTempoBreaks>(
                 .loop_region
                 .is_some_and(|region| start == region.start()));
     track
-        .for_each_mutable_midi_span(start, end, |span| {
+        .visit_mutable_playback_spans(start, end, None, None, |span| {
             if (start..end).contains(&span.start) {
                 note_boundaries[(span.start - start) as usize] = true;
             }

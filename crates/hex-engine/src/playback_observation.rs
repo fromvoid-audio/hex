@@ -643,7 +643,7 @@ impl PreparedMidiActivity {
                     source.root,
                     cursors.0,
                     end,
-                    None,
+                    crate::midi_compile::SpanQuery::Gates,
                     |span| {
                         if span.start <= cursors.0 && cursors.0 < span.gate_end {
                             mark(span.pitch, span.velocity);

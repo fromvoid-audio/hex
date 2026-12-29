@@ -346,6 +346,16 @@ pub(crate) struct CompiledExpressionEvent {
     pub(crate) kind: CompiledExpressionKind,
 }
 
+/// Mutable instruments already own their release tails. Their event queries
+/// need gates, while reconstruction and admission also need sounding tails.
+#[derive(Clone, Copy)]
+pub(crate) enum SpanQuery {
+    Gates,
+    Sounding {
+        minimum_start_exclusive: Option<u64>,
+    },
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CompiledNoteSpan {
     pub(crate) repeat: Option<runs::Run>,
@@ -371,6 +381,7 @@ pub(crate) struct SpanNode {
     pub(crate) span_index: usize,
     pub(crate) span_start: u64,
     pub(crate) max_end: u64,
+    pub(crate) max_gate_end: u64,
     pub(crate) left: Option<usize>,
     pub(crate) right: Option<usize>,
 }

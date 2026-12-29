@@ -450,3 +450,248 @@ fn zero(info: allocation_counter::AllocationInfo) {
         (0, 0, 0, 0)
     );
 }
+
+#[test]
+fn sampler_replacement_during_playback() {
+    // The last swap happens inside a held gate, then exactly at the attack
+    // of beat two. Both runs have already wrapped the transport once.
+    for cut in [30_720, 37_007] {
+        replace_after_loop(cut);
+    }
+}
+
+fn replace_after_loop(cut: u64) {
+    use hex_project::{DeviceCommand, MidiCommand, Tempo, TrackCommand};
+    use std::sync::atomic::Ordering::Acquire;
+    const RATE: u32 = 44_100;
+    let budget = hex_engine::AudioStorageLedgerReservation {
+        data_rows: 512,
+        handle_rows: 256,
+        root_rows: 128,
+        max_retained_bytes: 20_000_000,
+        max_construction_peak_bytes: 20_000_000,
+    };
+    let mut store = ResidentDeviceAssets::default();
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
+    editor
+        .execute(Command::from(TrackCommand::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: Tempo::new(143_000_000).unwrap(),
+        }))
+        .unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    // A centred tone on the other track isolates the sampler as L - R.
+    let Created::Track(other) = editor
+        .execute(Command::from(MidiCommand::AddMidiTrack {
+            name: "reference".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("other track")
+    };
+    editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track: other,
+            state: hex_project::test_instrument_state().unwrap(),
+        }))
+        .unwrap();
+    let Created::Clip(other_clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track: other,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("other clip")
+    };
+    editor
+        .execute(Command::from(MidiCommand::AddMidiNote {
+            clip: other_clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(4).unwrap(),
+            pitch: 67,
+            channel: 0,
+            velocity: 48,
+        }))
+        .unwrap();
+    let mut samples = Vec::new();
+    for i in 0..7 {
+        let frames = if i == 6 { 65536 } else { 320 + i * 8 };
+        let Created::Asset(asset) = editor
+            .execute(Command::from(DeviceCommand::ImportDeviceAsset {
+                path: format!("memory/replace-{i}.wav").into(),
+                sample_rate: RATE,
+                frames: frames as u64,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let value = if i == 6 { -0.25 } else { 0.125 };
+        store
+            .insert_on_control(
+                (
+                    asset,
+                    hex_engine::OwnedAudioSource::try_resident(RATE, vec![[value, 0.0]; frames])
+                        .ok()
+                        .unwrap(),
+                ),
+                0,
+                budget,
+                frames as u64,
+                &AtomicBool::new(false),
+                || Ok::<_, ResourcePreparationError>(()),
+            )
+            .unwrap();
+        samples.push((asset, frames));
+    }
+    let state = |i: usize, voices| {
+        let (asset, frames) = samples[i];
+        let mut sampler =
+            hex_devices::sampler::state::SamplerState::for_first_load(frames).unwrap();
+        sampler.voices = voices;
+        sampler
+            .to_native()
+            .unwrap()
+            .with_asset_references(vec![DeviceAssetReference {
+                slot: DeviceAssetSlot::new(1).unwrap(),
+                asset: DeviceAssetKey::new(asset.value()).unwrap(),
+            }])
+            .unwrap()
+    };
+    editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track,
+            state: state(0, 16),
+        }))
+        .unwrap();
+    let device = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_ratio(1, 32).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    // Compress the four-note pattern so over 192 possible release tails
+    // overlap by the swap. Only one authored gate is ever held.
+    for i in 0..4 {
+        editor
+            .execute(Command::from(MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_ratio(i, 128).unwrap(),
+                duration: BeatTime::from_ratio(1, 128).unwrap(),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+    }
+    editor
+        .execute(Command::from(MidiCommand::ResizeMidiClipView {
+            clip,
+            operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd {
+                beat: BeatTime::from_quarters(4).unwrap(),
+            },
+        }))
+        .unwrap();
+    let input = Arc::new(ComputerKeyboardInput::default());
+    editor
+        .execute(Command::from(TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 7 * 88 * 128 - cut,
+            enabled: true,
+        }))
+        .unwrap();
+    let (mut client, mut callback) = prepared::channel(RATE).unwrap();
+    client
+        .configure_device_resource_publication_on_control(budget)
+        .unwrap();
+    let mut block = [[0.0; 2]; 128];
+    for (n, (sample, voices)) in [
+        (0, 16),
+        (1, 16),
+        (2, 16),
+        (3, 16),
+        (4, 16),
+        (5, 16),
+        (5, 1),
+        (6, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if n > 0 {
+            editor
+                .execute(Command::from(DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: state(sample, voices),
+                }))
+                .unwrap();
+        }
+        let (revision, resources) = prepare(editor.project(), &store);
+        let mut playback =
+            Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap();
+        playback
+            .prepare_computer_keyboard(editor.project(), track, Arc::clone(&input))
+            .unwrap();
+        let publication = client
+            .publish_with_policy_and_context_generation(
+                playback,
+                prepared::PublicationPolicy::InheritRuntime,
+                19,
+            )
+            .unwrap();
+        if n == 0 {
+            client.command(PlaybackCommand::Play).unwrap();
+        }
+        for j in 0..if n == 7 { 32 } else { 88 } {
+            zero(measure(|| {
+                callback.begin_block();
+                callback
+                    .render(&mut block)
+                    .unwrap_or_else(|e| panic!("swap {n} block {j}: {e:?}"));
+            }));
+            if n == 7 {
+                let elapsed = (j + 1) * 128;
+                assert_eq!(client.status.position.load(Acquire), cut + elapsed);
+                assert_eq!(
+                    client.status.performance_frame.load(Acquire),
+                    7 * 88 * 128 + elapsed
+                );
+                assert!(client.status.playing.load(Acquire));
+                assert!(
+                    block.iter().any(|f| f[1].abs() > 0.001),
+                    "unrelated track, block {j}"
+                );
+                assert!(
+                    block.iter().any(|f| f[0] - f[1] < -0.01),
+                    "replacement sample, cut {cut}, block {j}"
+                );
+            }
+        }
+        assert_eq!(client.status.applied_revision.load(Acquire), publication);
+        assert_eq!(client.status.rejected_revision(), None, "swap {n}");
+        client.reclaim();
+    }
+    client.request_shutdown();
+    callback.begin_block();
+    client.reclaim();
+}

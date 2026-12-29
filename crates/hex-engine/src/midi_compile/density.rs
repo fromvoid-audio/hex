@@ -191,24 +191,18 @@ pub(super) fn build_interval_tree(
         span_index: middle,
         span_start: spans[middle].start,
         max_end: spans[middle].last_end(),
+        max_gate_end: spans[middle].last_gate_end(),
         left: None,
         right: None,
     });
     let left = build_interval_tree(spans, start, middle, nodes);
     let right = build_interval_tree(spans, middle + 1, end, nodes);
-    let max_end = [
-        Some(spans[middle].last_end()),
-        left.map(|child| nodes[child].max_end),
-        right.map(|child| nodes[child].max_end),
-    ]
-    .into_iter()
-    .flatten()
-    .max()
-    .unwrap_or(spans[middle].last_end());
-    nodes[index].has_repeats |=
-        left.is_some_and(|i| nodes[i].has_repeats) || right.is_some_and(|i| nodes[i].has_repeats);
+    for child in [left, right].into_iter().flatten() {
+        nodes[index].max_end = nodes[index].max_end.max(nodes[child].max_end);
+        nodes[index].max_gate_end = nodes[index].max_gate_end.max(nodes[child].max_gate_end);
+        nodes[index].has_repeats |= nodes[child].has_repeats;
+    }
     nodes[index].left = left;
     nodes[index].right = right;
-    nodes[index].max_end = max_end;
     Some(index)
 }
