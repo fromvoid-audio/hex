@@ -386,6 +386,9 @@ impl EditorView {
                 self.reconcile_arrangement_focus();
             }
         } else if let Some(hex_project::Created::Track(track)) = event.created
+            // Pad channels have no lane. Keep the rack (or a later user
+            // selection) in focus when its channel finishes loading.
+            && !event.state.project.track(track).is_some_and(hex_project::Track::is_drum_pad)
             && !self.tracks.name.is_editing()
             && clip_drop.as_ref().is_none_or(|(cursor, moved)| {
                 moved.is_none()

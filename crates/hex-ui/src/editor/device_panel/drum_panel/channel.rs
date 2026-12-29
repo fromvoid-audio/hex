@@ -1,6 +1,7 @@
 //! A channel's device controls belong to the channel. The grid belongs to the
 //! selected rack and survives switches between that rack and its channels.
 use super::*;
+use hex_project::TrackCommand;
 
 pub(super) fn project_pads(
     pads: &mut std::rc::Rc<Vec<rack::DrumRackPadSummary>>,
@@ -113,7 +114,8 @@ impl Target {
         cx: &mut Context<EditorView>,
     ) {
         let Some((track, instrument)) = self.channel(view) else {
-            self.drop_device(view, payload, usize::MAX, cx);
+            let edit = Self::dropped_edit(view, payload, usize::MAX);
+            self.assign(view, edit, cx);
             return;
         };
         let replace = matches!(
@@ -132,5 +134,87 @@ impl Target {
         if view.drop_native_device(payload, target, window, cx) {
             self.open(view);
         }
+    }
+}
+
+pub(super) fn edit_command(track: TrackId, edit: Edit) -> Result<Command, &'static str> {
+    let command = match edit {
+        Edit::Clear => TrackCommand::RemoveTrack(track),
+        Edit::Rename(name) => TrackCommand::RenameTrack { track, name },
+        Edit::Group(_, rack::PadGroupEdit::Mute(muted)) => TrackCommand::Mute { track, muted },
+        Edit::Group(_, rack::PadGroupEdit::Solo(_)) => TrackCommand::ToggleSolo {
+            track,
+            exclusive: false,
+        },
+        Edit::Group(_, rack::PadGroupEdit::Color(index)) => {
+            let color = match index {
+                0 => hex_project::ElementColor::Gray,
+                _ => *hex_project::ElementColor::TRACK_CHOICES
+                    .get(usize::from(index - 1))
+                    .ok_or("invalid pad color")?,
+            };
+            TrackCommand::SetTrackColor { track, color }
+        }
+        _ => return Err("pad changed · use the selected chain"),
+    };
+    Ok(command.into())
+}
+
+impl Target {
+    /// The picker and tile drops create a channel only for a vacant key.
+    /// Existing kit instruments retain their embedded effects and settings.
+    pub(super) fn assign(
+        self,
+        view: &mut EditorView,
+        edit: Result<Edit, &'static str>,
+        cx: &mut Context<EditorView>,
+    ) {
+        let edit = edit.and_then(|edit| {
+            if !matches!(edit, Edit::Load(_) | Edit::Copy(_)) {
+                return Ok(edit);
+            }
+            let state = view
+                .state
+                .as_deref()
+                .filter(|s| self.valid(view.project_generation, s))
+                .ok_or("drum rack changed · try again")?;
+            let rack = view
+                .selected_track
+                .and_then(|id| state.project.track(id))
+                .filter(|t| t.instrument().is_some_and(|d| d.id() == self.device))
+                .ok_or("select the drum rack to load its pads")?;
+            let pad = view
+                .device_panel
+                .drum_grids
+                .get(&self.device)
+                .and_then(|grid| grid.cache.as_ref())
+                .and_then(|(_, pads)| pads.get(usize::from(self.receive_note)))
+                .filter(|pad| pad.pad_id == self.pad)
+                .ok_or("pad changed · try again")?;
+            if pad.occupied_type.is_some() {
+                return Ok(edit);
+            }
+            let instrument = match edit {
+                Edit::Load(id) => hex_devices::native_leaf_instrument_registry()
+                    .and_then(|reg| reg.default_state(id))
+                    .map_err(|_| "cannot load this pad instrument")?,
+                Edit::Copy(source) => state
+                    .project
+                    .device(source)
+                    .ok_or("instrument no longer exists")?
+                    .state()
+                    .clone(),
+                _ => return Ok(edit),
+            };
+            if !rack::is_supported_pad_instrument(instrument.type_id()) {
+                return Err("unsupported pad instrument");
+            }
+            Ok(Edit::NewChannel {
+                rack: rack.id(),
+                play_note: pad.play_note,
+                instrument,
+            })
+        });
+        self.apply(view, edit, cx);
     }
 }
