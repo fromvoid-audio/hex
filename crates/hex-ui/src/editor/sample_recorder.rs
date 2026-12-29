@@ -90,6 +90,7 @@ pub(super) struct Recorder {
     keep_job: Option<KeepJob>,
     recent: Vec<Row>,
     waveform: Option<waveform::Waveform>,
+    live: Option<std::sync::Arc<hex_audio::sample_recording::TakeWaveform>>,
     audition_job: bool,
     error: Option<String>,
 }
@@ -119,6 +120,7 @@ impl Recorder {
             ok &= job.worker.shutdown(remaining());
         }
         self.phase = None;
+        self.live = None;
         ok
     }
 }
@@ -374,6 +376,9 @@ impl EditorView {
         self.device_panel.sample_recorder.error = None;
         match self.start_sample_take() {
             Ok(job) => {
+                self.stop_take_preview();
+                self.device_panel.sample_recorder.waveform = None;
+                self.device_panel.sample_recorder.live = None;
                 self.device_panel.sample_recorder.job = Some(job);
                 self.device_panel.sample_recorder.phase = Some(Phase::Preparing);
             }
@@ -654,6 +659,18 @@ impl EditorView {
             }
             Err(TryRecvError::Disconnected) => Err("sample take writer exited".into()),
             Err(TryRecvError::Empty) => {
+                let recorder = &mut self.device_panel.sample_recorder;
+                if recorder.visible
+                    && recorder.waveform.is_none()
+                    && let Some(live) = recorder.job.as_ref().and_then(|job| job.worker.waveform())
+                    && recorder
+                        .live
+                        .as_ref()
+                        .is_none_or(|old| old.frames() != live.frames())
+                {
+                    recorder.live = Some(live);
+                    return true;
+                }
                 return arms_changed
                     || rolling_changed
                     || keep_changed
@@ -668,18 +685,30 @@ impl EditorView {
             return true;
         };
         self.device_panel.sample_recorder.phase = None;
+        self.device_panel.sample_recorder.live = None;
         match result {
             Ok(batch) => {
+                let preview = job.worker.waveform();
                 for take in batch.takes {
                     let name = job
                         .names
                         .iter()
                         .find(|(source, _)| *source == take.source)
                         .map_or_else(|| "sample".into(), |(_, name)| name.clone());
-                    self.device_panel
-                        .sample_recorder
-                        .recent
-                        .insert(0, Row { name, take });
+                    let row = Row { name, take };
+                    let recorder = &mut self.device_panel.sample_recorder;
+                    if batch.end == End::Stopped
+                        && batch.write_error.is_none()
+                        && recorder.waveform.is_none()
+                        && Some(row.take.source) == job.worker.preview_source()
+                        && let Some(peaks) = preview
+                            .as_ref()
+                            .filter(|wave| wave.frames() == row.take.frames)
+                    {
+                        recorder.waveform =
+                            Some(waveform::Waveform::captured(row.clone(), peaks.clone()));
+                    }
+                    recorder.recent.insert(0, row);
                 }
                 self.device_panel
                     .sample_recorder
@@ -751,6 +780,121 @@ mod tests {
         },
         time::Duration,
     };
+
+    #[gpui::test]
+    fn armed_take_is_visible_before_stop_and_opens_in_place(cx: &mut TestAppContext) {
+        let root = crate::test_temp::TestTempDir::new("live-sample");
+        let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let editor = fixture.editor.clone();
+        let directory = root.path().to_path_buf();
+        editor.update(&mut visual, |view, cx| {
+            let audio = view.audio.as_mut().unwrap();
+            let output = audio.control.output_identity().unwrap();
+            audio
+                .control
+                .bind_resident_transport(view.project_generation);
+            audio
+                .control
+                .command(hex_engine::PlaybackCommand::Play)
+                .unwrap();
+            let reader = audio
+                .control
+                .start_sample_recording(view.project_generation, &[], true)
+                .unwrap();
+            let worker = spawn_take_writer(reader, move || Ok(directory), "take".into()).unwrap();
+            let recorder = &mut view.device_panel.sample_recorder;
+            recorder.visible = true;
+            recorder.job = Some(Job {
+                worker,
+                names: vec![(Source::Main, "main".into())],
+                output,
+            });
+            recorder.phase = Some(Phase::Preparing);
+            cx.notify();
+        });
+        let deadline = crate::test_wait::hang_deadline();
+        let mut offset = 0;
+        loop {
+            fixture
+                .backend
+                .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+                .unwrap();
+            offset += 64;
+            let phase = editor.update(&mut visual, |view, cx| {
+                view.tick_sample_recorder();
+                cx.notify();
+                view.device_panel.sample_recorder.phase
+            });
+            if phase == Some(Phase::Capturing) {
+                break;
+            }
+            assert_eq!(phase, Some(Phase::Preparing));
+            assert!(Instant::now() < deadline, "sample capture did not start");
+            std::thread::yield_now();
+        }
+        for expected in [64, 128] {
+            if expected == 128 {
+                fixture
+                    .backend
+                    .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+                    .unwrap();
+                offset += 64;
+            }
+            loop {
+                let ready = editor.update(&mut visual, |view, cx| {
+                    if view.tick_sample_recorder() {
+                        cx.notify();
+                    }
+                    let state = &view.device_panel.sample_recorder;
+                    assert!(state.recent.is_empty());
+                    state
+                        .live
+                        .as_ref()
+                        .is_some_and(|wave| wave.frames() == expected)
+                });
+                if ready {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "waveform did not follow the writer"
+                );
+                std::thread::yield_now();
+            }
+        }
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("take-live-waveform").is_some(),
+            "missing waveform during capture"
+        );
+        editor.update(&mut visual, |view, _| view.sample_record_or_stop());
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        loop {
+            let finished = editor.update(&mut visual, |view, cx| {
+                view.tick_sample_recorder();
+                cx.notify();
+                view.device_panel.sample_recorder.job.is_none()
+            });
+            if finished {
+                break;
+            }
+            assert!(Instant::now() < deadline, "sample writer did not finish");
+            std::thread::yield_now();
+        }
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("take-live-waveform").is_none());
+        assert!(visual.debug_bounds("take-waveform").is_some());
+        editor.read_with(&visual, |view, _| {
+            let recorder = &view.device_panel.sample_recorder;
+            assert!(recorder.live.is_none());
+            assert_eq!(recorder.waveform.as_ref().unwrap().take.frames, 128);
+            assert_eq!(recorder.recent.len(), 1);
+        });
+    }
 
     #[gpui::test]
     fn failed_take_reports_the_case_sensitive_recovery_location(cx: &mut TestAppContext) {

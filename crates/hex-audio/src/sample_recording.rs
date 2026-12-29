@@ -23,11 +23,14 @@ use hex_engine::OutputCaptureId::{Return, Track};
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
+mod waveform;
 pub use output_clock_index::{OutputClockIndex, OutputClockIndexError, OutputClockPacket};
 pub use takes::{
     Take, TakeWriteError, TakeWriteJob, Takes, spawn_take_writer, write_take_in_root, write_takes,
 };
 pub use timing::TimingSpan;
+pub(crate) use waveform::LiveWaveform;
+pub use waveform::TakeWaveform;
 
 pub(crate) const FRAMES: usize = 256;
 const PACKETS: usize = 32;

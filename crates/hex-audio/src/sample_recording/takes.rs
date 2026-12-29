@@ -2,7 +2,7 @@
 //! successful write advances all files together. A write failure preserves the
 //! last common prefix, which is finalized as a readable interrupted take.
 
-use super::{End, FRAMES, Reader, Source, TimingSpan, timing};
+use super::{End, FRAMES, LiveWaveform, Reader, Source, TakeWaveform, TimingSpan, timing};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
@@ -65,12 +65,23 @@ pub fn write_take_in_root(
 
 /// Owned background worker handle writing sample takes to WAV files.
 pub struct TakeWriteJob {
+    preview: LiveWaveform,
+    preview_source: Option<Source>,
     result: Receiver<Result<Takes, TakeWriteError>>,
     handle: Option<JoinHandle<()>>,
     stop: Option<(Arc<std::sync::atomic::AtomicU8>, Arc<crate::WakeSignal>)>,
 }
 
 impl TakeWriteJob {
+    /// The last file written is also the first row in the recorder's take list.
+    pub fn preview_source(&self) -> Option<Source> {
+        self.preview_source
+    }
+
+    pub fn waveform(&self) -> Option<Arc<TakeWaveform>> {
+        self.preview.snapshot()
+    }
+
     /// Signal this take only, even if the output has since been replaced.
     pub fn request_stop(&self) {
         if let Some((state, wake)) = &self.stop {
@@ -97,6 +108,8 @@ impl TakeWriteJob {
     #[cfg(any(test, feature = "worker-test-support"))]
     pub fn from_test_receiver(result: Receiver<Result<Takes, TakeWriteError>>) -> Self {
         Self {
+            preview: LiveWaveform::default(),
+            preview_source: None,
             result,
             handle: None,
             stop: None,
@@ -118,16 +131,21 @@ pub fn spawn_take_writer(
     dir_name: String,
 ) -> io::Result<TakeWriteJob> {
     let (complete, result) = mpsc::sync_channel(1);
+    let preview = LiveWaveform::default();
+    let preview_source = reader.sources().last().copied();
+    let publishing = preview.clone();
     let stop = Some((Arc::clone(&reader.state), Arc::clone(&reader.wake)));
     let handle = thread::Builder::new()
         .name("hex-sample-takes".into())
         .spawn(move || {
             let outcome = write_take_in_root(resolve_root(), &dir_name, |directory| {
-                write_takes(reader, directory)
+                write_takes_with_preview(reader, directory, Some(&publishing))
             });
             let _ = complete.send(outcome);
         })?;
     Ok(TakeWriteJob {
+        preview,
+        preview_source,
         result,
         handle: Some(handle),
         stop,
@@ -138,7 +156,15 @@ pub fn spawn_take_writer(
 /// The caller can Stop through the paired control endpoint. If preparation or
 /// finalization fails, the newly created directory remains available for
 /// recovery and no earlier take is modified.
-pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
+pub fn write_takes(reader: Reader, directory: &Path) -> io::Result<Takes> {
+    write_takes_with_preview(reader, directory, None)
+}
+
+fn write_takes_with_preview(
+    mut reader: Reader,
+    directory: &Path,
+    preview: Option<&LiveWaveform>,
+) -> io::Result<Takes> {
     std::fs::create_dir(directory)?;
     let rate = reader.sample_rate();
     let mut files = Vec::with_capacity(reader.sources().len());
@@ -193,6 +219,13 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
                     write_error = Some(error);
                     return;
                 }
+            }
+            // Only publish after every file accepted this packet.
+            if let Some(preview) = preview
+                && let Some(layer) = files.len().checked_sub(1)
+                && let Some(samples) = Reader::source_frames(pcm, frames, layer)
+            {
+                preview.append(samples);
             }
             for span in clock {
                 timing::append(
