@@ -474,6 +474,10 @@ pub(super) fn visible_source_span(
     )
     .ok()??;
     let read = clock.resolve(&preview)?;
+    read_source_span(&read, visible)
+}
+
+pub(super) fn read_source_span(read: &Read<'_, '_>, visible: Range<u64>) -> Option<(u64, u64)> {
     let mut remaining = 1_024;
     let mut bounds: Option<(u64, u64)> = None;
     read.visit_ranges(visible, &mut remaining, |part| {

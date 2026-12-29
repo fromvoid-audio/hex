@@ -288,11 +288,18 @@ pub(super) fn add_event_elements(
             .filter(|p| p.owner == owner)
             .and_then(|p| p.waveform.as_ref())
             .filter(|p| event.start >= p.start && event.end <= p.end)
-            .or_else(|| frame.placement?.transformed_waveform(*event))
+            .cloned()
+            .or_else(|| {
+                frame.placement?.visible_waveform(
+                    *event,
+                    visible_start..visible_end,
+                    Some(&view.timeline_caches.waveform_detail_cache.borrow()),
+                )
+            })
         {
             element = element.child(wave(
                 waveform::waveform_source_segment_gain_view_cached(
-                    Arc::clone(&pasted.waveform),
+                    pasted.waveform,
                     0,
                     visible_start.saturating_sub(pasted.frame_start)
                         ..visible_end.saturating_sub(pasted.frame_start),

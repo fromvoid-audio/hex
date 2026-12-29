@@ -190,6 +190,7 @@ fn try_build_sample_trace_geometry(
     waveform: &CachedWaveform,
     request: &WaveformGeometryRequest<'_>,
     layout: WaveformLayout,
+    columns: &[[CachedPeak; 2]],
     overrange: &WaveformOverrange,
     overrange_input: &WaveformOverrange,
     style: SampleTraceStyle,
@@ -224,6 +225,34 @@ fn try_build_sample_trace_geometry(
     let mut effective_gain = gain;
     let mut effective_fade = clip_fade;
     match request.mapping {
+        WaveformMapping::Loop(_) | WaveformMapping::GainedSource { detail: true, .. }
+            if matches!(request.mapping, WaveformMapping::Loop(_))
+                || waveform.bins().len() == waveform.source_frames() =>
+        {
+            // The projected columns already include the shifted read, wraps,
+            // gain and silence. At this zoom several columns share one frame.
+            // Only join exact single values. A peak range still needs its envelope.
+            effective_gain = 1.;
+            for (index, pair) in columns.iter().enumerate() {
+                let t = grid.start.saturating_add(fraction_u64(
+                    frames,
+                    layout.first + index,
+                    grid.columns,
+                ));
+                if t < sample_start
+                    || t >= sample_end
+                    || frames_pcm
+                        .last()
+                        .is_some_and(|(previous, _)| *previous == t)
+                {
+                    continue;
+                }
+                if pair.iter().any(|peak| peak.min != peak.max) {
+                    return None;
+                }
+                frames_pcm.push((t, pair.map(|peak| peak.min)));
+            }
+        }
         WaveformMapping::Source { timeline_origin }
         | WaveformMapping::GainedSource {
             timeline_origin, ..

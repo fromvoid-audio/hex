@@ -623,8 +623,13 @@ impl EditorView {
                         detail_pane_request = Some((first, end, file));
                     }
                 }
-            } else if let Some((src_start, src_end, viewport_frames)) =
-                self.audio_event_visible_source_span(state, clip, waveform)
+            } else if let Some((src_start, src_end, viewport_frames)) = self
+                .audio_event_visible_source_span(
+                    state,
+                    clip,
+                    waveform,
+                    file.waveform_detail_identity(),
+                )
             {
                 let width = self
                     .audio_detail
@@ -1328,7 +1333,7 @@ mod tests {
 
         let temp = crate::test_temp::TestTempDir::new(name);
         let path = temp.join("kick.wav");
-        // One impulse in the first overview bin and another beyond a single read.
+        // Include close opposite peaks in one bin and an impulse beyond a single read.
         let frames = 524_288u32;
         {
             let data_bytes = frames * 2;
@@ -1346,10 +1351,10 @@ mod tests {
             wav.extend_from_slice(b"data");
             wav.extend_from_slice(&data_bytes.to_le_bytes());
             for i in 0..frames {
-                let sample: i16 = if matches!(i, 1_000 | 400_000) {
-                    32_000
-                } else {
-                    0
+                let sample: i16 = match i {
+                    1_000 | 5_000 | 400_000 => 32_000,
+                    5_012 => -32_000,
+                    _ => 0,
                 };
                 wav.extend_from_slice(&sample.to_le_bytes());
             }
@@ -1404,6 +1409,10 @@ mod tests {
             max: 0.98,
         }; 2];
         bins[400_000 / 2048] = bins[0];
+        bins[5_000 / 2048] = [hex_media::waveform::Peak {
+            min: -0.98,
+            max: 0.98,
+        }; 2];
         let coarse_overview = Arc::new(Waveform::from_peaks(frames as usize, bins).unwrap());
         imported.state = replace_view_content(
             &imported.state,
@@ -1717,6 +1726,117 @@ mod tests {
 
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
+    fn zoomed_slide_resolves_close_peaks_in_the_event_editor(cx: &mut gpui::TestAppContext) {
+        check_zoomed_slide(cx, true);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn zoomed_slide_resolves_close_peaks_in_the_arrangement(cx: &mut gpui::TestAppContext) {
+        check_zoomed_slide(cx, false);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    fn check_zoomed_slide(cx: &mut gpui::TestAppContext, event: bool) {
+        use crate::editor::viewport::Viewport;
+        use gpui::{Modifiers, MouseButton, point, px};
+
+        let VerifiedStreamingCoarseFixture {
+            _temp,
+            service,
+            replacement,
+            imported,
+            clip,
+            ..
+        } = verified_streaming_coarse_fixture("sliding-peaks", cx);
+        let zoom = Viewport {
+            start: 4_750,
+            length: 512,
+        };
+        let window = cx.add_window(|window, cx| {
+            let mut view = EditorView::new(window, cx, service, Err("headless test".into()));
+            view.receive(replacement);
+            view.receive(imported);
+            view.mode = EditorMode::Arrangement;
+            if event {
+                view.viewport = Some(Viewport::fit(20_000_000));
+                view.selected_clip = Some(clip);
+                view.audio_detail.clip_view_open = true;
+                view.sync_audio_navigation();
+                view.store_event_camera(zoom.into());
+            } else {
+                view.viewport = Some(zoom);
+            }
+            view
+        });
+        let editor = window.root(cx).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(gpui::size(px(1_280.), px(800.)));
+        visual.run_until_parked();
+        let bounds = if event {
+            visual.debug_bounds("audio-event-waveform-1")
+        } else {
+            visual.debug_bounds(Box::leak(
+                format!("clip-visual-{}", clip.value()).into_boxed_str(),
+            ))
+        }
+        .expect("visible waveform");
+        let cache = editor.read_with(&visual, |v, _| {
+            if event {
+                std::rc::Rc::clone(&v.audio_detail.waveform_geometry_cache)
+            } else {
+                std::rc::Rc::clone(&v.timeline_caches.waveform_geometry_cache)
+            }
+        });
+        let peaks = || {
+            let cache = cache.borrow();
+            let paint = cache
+                .painted_waveforms()
+                .iter()
+                .rev()
+                .find(|p| bounds.contains(&p.bounds.center()))
+                .expect("waveform paint");
+            let (left, right) = paint.audible.expect("opposite peaks");
+            let pitch = f32::from(paint.bounds.size.width) / 512.;
+            let span = (right - left) / pitch;
+            assert!(
+                (10.0..=15.0).contains(&span),
+                "peaks twelve frames apart span {span} frames"
+            );
+            (left, pitch, paint.lane_count)
+        };
+        let (origin, pitch, lanes) = peaks();
+        let down = bounds.center();
+        let mods = Modifiers {
+            platform: true,
+            alt: true,
+            ..Default::default()
+        };
+        visual.simulate_mouse_down(down, MouseButton::Left, mods);
+        for (dx, release) in [(48., false), (-48., false), (-48., true)] {
+            cache.borrow_mut().clear_paint_samples();
+            let to = point(down.x + px(dx), down.y);
+            if release {
+                visual.simulate_mouse_up(to, MouseButton::Left, mods);
+            } else {
+                visual.simulate_mouse_move(to, MouseButton::Left, mods);
+            }
+            visual.run_until_parked();
+            let (left, _, shifted_lanes) = peaks();
+            assert_eq!(
+                shifted_lanes, lanes,
+                "sliding must preserve the channel layout"
+            );
+            assert!(
+                (left - origin - dx).abs() <= 2. * pitch,
+                "peaks moved {} px for {dx} px of drag, released={release}",
+                left - origin
+            );
+        }
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
     fn audio_event_editor_schedules_and_repaints_detail_pcm_while_arrangement_stays_zoomed_out(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -1737,8 +1857,7 @@ mod tests {
             view.receive(replacement);
             view.receive(imported);
             view.mode = EditorMode::Arrangement;
-            // Keep Arrangement zoomed way out so Arrangement does NOT request detail PCM;
-            // only the open Audio Event Editor is zoomed into the silent 0..512 region.
+            // Keep the Arrangement overview open while zooming into the silent 0..512.
             view.viewport = Some(Viewport {
                 start: 0,
                 length: 20_000_000,
@@ -1785,6 +1904,55 @@ mod tests {
                 span < 1.0,
                 "Audio Event Editor must repaint exact silent PCM in 0..512 instead of coarse bin 0 spike (span={span})"
             );
+        });
+
+        // The overview can prefetch the far end of this short file. Start with
+        // a cold cache and keep the lane at the beginning, so only the event
+        // can request the distant impulse.
+        editor.update(&mut visual, |view, cx| {
+            view.viewport = Some(Viewport::fit(512));
+            *view.timeline_caches.waveform_detail_cache.borrow_mut() =
+                WaveformDetailCache::default();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, cx| {
+            assert!(
+                view.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(identity, 399_744, 400_256)
+                    .is_none()
+            );
+            view.audio_detail
+                .waveform_geometry_cache
+                .borrow_mut()
+                .clear_paint_samples();
+            view.event_commit(hex_project::AudioEventEdit::Transform(
+                hex_project::AudioEventTransform::Slide {
+                    events: vec![1],
+                    ticks: 399_744,
+                },
+            ));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(identity, 399_744, 400_256)
+                    .is_some()
+            );
+            let cache = view.audio_detail.waveform_geometry_cache.borrow();
+            let paint = cache
+                .painted_waveforms()
+                .iter()
+                .rev()
+                .find(|p| event_bounds.contains(&p.bounds.center()))
+                .expect("shifted event");
+            assert!(paint.ordinates[0].1 - paint.ordinates[0].0 > 1.);
         });
     }
 }

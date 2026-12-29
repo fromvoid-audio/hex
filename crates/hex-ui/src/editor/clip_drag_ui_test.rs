@@ -2852,6 +2852,74 @@ fn content_slide_keeps_event_clip_waveform(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn zoomed_slide_resolves_individual_samples_on_processed_audio(cx: &mut TestAppContext) {
+    let (_files, handle, editor) = tone_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.), px(800.)));
+    visual.run_until_parked();
+    let id = editor.update(&mut visual, |v, _| {
+        let clip = v.state.as_ref().unwrap().project.tracks()[0].clips()[0].id();
+        assert!(v.enqueue(hex_session::service::Request::Edit(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }.into()
+        )));
+        clip
+    });
+    pump_move(&editor, &mut visual);
+    let cache = editor.update(&mut visual, |v, cx| {
+        assert!(v.error.is_none());
+        v.viewport = Some(super::viewport::Viewport {
+            start: 32_000,
+            length: 128,
+        });
+        cx.notify();
+        std::rc::Rc::clone(&v.timeline_caches.waveform_geometry_cache)
+    });
+    visual.run_until_parked();
+    let bounds = visual
+        .debug_bounds(selector(format!("clip-visual-{}", id.value())))
+        .unwrap();
+    let down = bounds.center();
+    let to = point(down.x - px(64.), down.y);
+    let mods = Modifiers {
+        platform: true,
+        alt: true,
+        ..Default::default()
+    };
+    let trace = || {
+        let cache = cache.borrow();
+        let sample = cache
+            .painted_waveforms()
+            .iter()
+            .rev()
+            .find(|p| bounds.contains(&p.bounds.center()))
+            .expect("processed clip");
+        assert!(sample.ordinates[0].1 - sample.ordinates[0].0 > 1.);
+        (sample.envelope_points, sample.outline_fingerprint)
+    };
+    let (points, original) = trace();
+    assert!(
+        (128..=260).contains(&points),
+        "expected a sample trace, got {points} points"
+    );
+    visual.simulate_mouse_down(down, MouseButton::Left, mods);
+    for release in [false, true] {
+        cache.borrow_mut().clear_paint_samples();
+        if release {
+            visual.simulate_mouse_up(to, MouseButton::Left, mods);
+        } else {
+            visual.simulate_mouse_move(to, MouseButton::Left, mods);
+        }
+        visual.run_until_parked();
+        let (shifted, shape) = trace();
+        assert_eq!(
+            shifted, points,
+            "lost sample trace during slide, released={release}"
+        );
+        assert_ne!(shape, original, "sample trace must move with the audio");
+    }
+}
+
+#[gpui::test]
 fn content_slide_keeps_pitched_clip_waveform(cx: &mut TestAppContext) {
     check_slide_waveform(cx, SlideSource::Pitched);
 }

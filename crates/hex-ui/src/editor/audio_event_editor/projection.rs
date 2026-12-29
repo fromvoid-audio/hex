@@ -251,13 +251,26 @@ impl EditorView {
         state: &crate::editor::ViewState,
         clip: &hex_project::Clip,
         waveform: &hex_session::CachedWaveform,
+        identity: hex_session::WaveformDetailIdentity,
     ) -> Option<(u64, u64, u64)> {
+        let root = clip.audio_event_root();
+        let root_window = self.event_root_window(&root)?;
+        let editor = &self.audio_detail.event;
+        if let Some(placement) = editor
+            .pending
+            .as_ref()
+            .filter(|p| p.owner == (clip.id(), self.project_generation))
+            .and_then(|p| p.placement.as_deref())
+            .or_else(|| editor.gesture.as_ref()?.placement.as_deref())
+            && let Some((a, b)) = placement.slide_detail_span(identity, root_window)
+        {
+            return Some((a, b, root_window.length));
+        }
         if state.audio_clip_waveforms.contains_key(&clip.id())
             || waveform.bounded_samples(0..1, 1).is_some()
         {
             return None;
         }
-        let root = clip.audio_event_root();
         if !matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_)) {
             return None;
         }
@@ -267,7 +280,6 @@ impl EditorView {
         }
         let tempo = state.project.tempo_map();
         let local = self.event_frame_window(&root);
-        let root_window = self.event_root_window(&root)?;
         let first = root.root_frame_at(editor_bounds(&root).0, tempo).ok()?;
         let bounds_content = content_bounds(&root);
         let (src_start, src_end) = visible_event_source_span(
