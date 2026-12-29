@@ -272,3 +272,164 @@ fn explicit_loop_seams_use_exactly_their_own_step_budget() {
             .is_empty()
     );
 }
+
+#[test]
+fn recorded_gain_continues_after_loop_is_disabled() {
+    use hex_project::{MixerAutomationLane, MixerLaneTarget};
+    use hex_session::gain_recording::finish_mixer_take;
+    let (project, track) = source(true);
+    let mut snapshot = project.snapshot();
+    snapshot.loop_region = Some(LoopRegion::new(4000, 8000, false).unwrap());
+    let project = Project::from_snapshot(snapshot).unwrap();
+    // Two actual wraps. The last pass keeps going past the previous end.
+    let event = |sequence, content_frame, loop_pass, gain| AppliedGain {
+        sequence,
+        performance_frame: content_frame + (loop_pass - 3) * 4000,
+        content_frame,
+        loop_pass,
+        gain,
+    };
+    let events = [
+        event(1, 2000, 3, 0.25),
+        event(2, 4100, 4, 0.5),
+        event(3, 4500, 5, 0.75),
+        event(4, 8500, 5, 1.0),
+    ];
+    let end = GainTakeEnd {
+        performance_frame: 17000,
+        content_frame: 9000,
+        loop_pass: 5,
+    };
+    let spans = finish_take(&project, track, 0, context(), &events, end).unwrap();
+    assert_eq!(
+        spans
+            .iter()
+            .map(|s| s.context.loop_pass)
+            .collect::<Vec<_>>(),
+        [3, 4, 5]
+    );
+    let target = MixerLaneTarget::Balance;
+    let mixer = MixerAutomationLane::new(
+        target,
+        finish_mixer_take(&project, track, target, 8000, &events, end).unwrap(),
+    )
+    .unwrap();
+    let mut editor = Editor::new(project.clone(), 8).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouchBatch {
+                track,
+                expected_epoch: 0,
+                spans,
+            },
+        ))
+        .unwrap();
+    let gain = editor.project().track(track).unwrap().gain_lane();
+    for (frame, value) in [
+        (2000, 0.25),
+        (4000, 0.5),
+        (4500, 0.75),
+        (8000, 0.75),
+        (8500, 1.0),
+        (8999, 1.0),
+    ] {
+        let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+        assert_eq!(gain.touch_gain_at(beat), Some(value), "gain frame {frame}");
+        let balance = mixer.value_at(beat).unwrap();
+        // Gain is held. Balance follows the recorder’s fitted curve with a
+        // maximum 0.005 error at receipts and interpolates across the old end.
+        match frame {
+            4500 => assert!((balance - value).abs() <= 0.005),
+            8000 => assert!((0.75..1.0).contains(&balance)),
+            _ => assert_eq!(balance, value, "balance frame {frame}"),
+        }
+    }
+    // Undo restores the lane but must never recycle receipt epochs.
+    let epoch = gain.recording_epoch();
+    assert!(editor.undo());
+    let restored = editor.project().track(track).unwrap().gain_lane();
+    assert!(restored.spans().is_empty());
+    assert_eq!(restored.recording_epoch(), epoch);
+    assert_eq!(editor.project().loop_region(), project.loop_region());
+    let mut wrong = events;
+    wrong[2].loop_pass -= 1;
+    assert!(finish_take(&project, track, 0, context(), &wrong, end).is_err());
+    assert!(finish_mixer_take(&project, track, target, 8000, &wrong, end).is_err());
+    assert!(
+        finish_take(
+            &project,
+            track,
+            0,
+            context(),
+            &events,
+            GainTakeEnd {
+                content_frame: 9001,
+                ..end
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn enabling_loop_after_its_end_does_not_invent_passes() {
+    let (project, track) = source(true);
+    let start = AppliedGain {
+        sequence: 1,
+        performance_frame: 120,
+        content_frame: 7000,
+        loop_pass: 4,
+        gain: 0.2,
+    };
+    let end = GainTakeEnd {
+        performance_frame: 2120,
+        content_frame: 9000,
+        loop_pass: 4,
+    };
+    let spans = finish_take(&project, track, 0, context(), &[start], end).unwrap();
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].context.loop_pass, 4);
+    assert!(
+        finish_take(
+            &project,
+            track,
+            0,
+            context(),
+            &[start],
+            GainTakeEnd {
+                loop_pass: 3,
+                ..end
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        finish_take(
+            &project,
+            track,
+            0,
+            context(),
+            &[start],
+            GainTakeEnd {
+                loop_pass: 5,
+                ..end
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        finish_take(
+            &project,
+            track,
+            0,
+            context(),
+            &[start],
+            GainTakeEnd {
+                performance_frame: 1120,
+                content_frame: 4000,
+                loop_pass: 5
+            }
+        )
+        .is_ok()
+    );
+}

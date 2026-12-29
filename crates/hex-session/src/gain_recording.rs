@@ -45,12 +45,12 @@ pub fn finish_take(
         return Err("gain take exceeds its event bound");
     }
     let first = events[0];
-    let loop_region = project
-        .loop_region()
-        .filter(|region| region.enabled() && first.content_frame < region.end());
-    let position = |delta: u64| -> Result<(u64, u64), &'static str> {
-        advance(first.content_frame, first.loop_pass, delta, loop_region)
-    };
+    let passes = crate::recorded_passes::RecordedPasses::new(
+        first.content_frame,
+        first.loop_pass,
+        end.loop_pass,
+        project.loop_region(),
+    )?;
     let mut previous = None;
     let mut explicit_seams = 0;
     for event in events {
@@ -65,42 +65,27 @@ pub fn finish_take(
         {
             return Err("gain take events are invalid or unordered");
         }
-        if position(event.performance_frame - first.performance_frame)?
+        if passes.position(event.performance_frame - first.performance_frame)?
             != (event.content_frame, event.loop_pass)
         {
             return Err("gain take transport history is discontinuous");
         }
         if event.loop_pass > first.loop_pass
-            && loop_region.is_some_and(|region| event.content_frame == region.start())
+            && passes
+                .wrapped_region()
+                .is_some_and(|region| event.content_frame == region.start())
         {
             explicit_seams += 1;
         }
         previous = Some(*event);
     }
-    if position(end.performance_frame - first.performance_frame)?
+    if passes.position(end.performance_frame - first.performance_frame)?
         != (end.content_frame, end.loop_pass)
     {
         return Err("gain take release history is discontinuous");
     }
     // Count loop pieces and weighted storage before constructing any span/step vectors.
-    let duration = end.performance_frame - first.performance_frame;
-    let pieces = if let Some(region) = loop_region {
-        if first.content_frame >= region.end() {
-            return Err("gain take loop origin is invalid");
-        }
-        let initial = region.end() - first.content_frame;
-        if duration <= initial {
-            1
-        } else {
-            let width = region.end() - region.start();
-            1_u64
-                .checked_add((duration - initial - 1) / width + 1)
-                .ok_or("gain take loop count overflow")?
-        }
-    } else {
-        1
-    };
-    let pieces = usize::try_from(pieces).map_err(|_| "gain take loop count overflow")?;
+    let pieces = passes.pieces(end.content_frame)?;
     if pieces > hex_project::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
         return Err("gain take exceeds its bounded loop capacity");
     }
@@ -138,10 +123,8 @@ pub fn finish_take(
     let mut event_index = 0;
     let mut held = first.gain;
     for index in 0..pieces {
-        let (start_frame, pass) = position(cursor - first.performance_frame)?;
-        let until = loop_region.map_or(end.performance_frame - cursor, |region| {
-            (region.end() - start_frame).min(end.performance_frame - cursor)
-        });
+        let (start_frame, pass) = passes.position(cursor - first.performance_frame)?;
+        let until = passes.span_length(start_frame, pass, end.performance_frame - cursor);
         let finish = cursor
             .checked_add(until)
             .ok_or("gain take frame overflow")?;
@@ -267,12 +250,12 @@ pub fn finish_mixer_take(
         return Err("mixer take exceeds its event bound");
     }
     let first = events[0];
-    let loop_region = project
-        .loop_region()
-        .filter(|region| region.enabled() && first.content_frame < region.end());
-    let position = |delta: u64| -> Result<(u64, u64), &'static str> {
-        advance(first.content_frame, first.loop_pass, delta, loop_region)
-    };
+    let passes = crate::recorded_passes::RecordedPasses::new(
+        first.content_frame,
+        first.loop_pass,
+        end.loop_pass,
+        project.loop_region(),
+    )?;
     let mut previous = None;
     for event in events {
         if event.sequence == 0
@@ -286,36 +269,19 @@ pub fn finish_mixer_take(
         {
             return Err("mixer take events are invalid or unordered");
         }
-        if position(event.performance_frame - first.performance_frame)?
+        if passes.position(event.performance_frame - first.performance_frame)?
             != (event.content_frame, event.loop_pass)
         {
             return Err("mixer take transport history is discontinuous");
         }
         previous = Some(*event);
     }
-    if position(end.performance_frame - first.performance_frame)?
+    if passes.position(end.performance_frame - first.performance_frame)?
         != (end.content_frame, end.loop_pass)
     {
         return Err("mixer take release history is discontinuous");
     }
-    let duration = end.performance_frame - first.performance_frame;
-    let pieces = if let Some(region) = loop_region {
-        if first.content_frame >= region.end() {
-            return Err("mixer take loop origin is invalid");
-        }
-        let initial = region.end() - first.content_frame;
-        if duration <= initial {
-            1
-        } else {
-            let width = region.end() - region.start();
-            1_u64
-                .checked_add((duration - initial - 1) / width + 1)
-                .ok_or("mixer take loop count overflow")?
-        }
-    } else {
-        1
-    };
-    let pieces = usize::try_from(pieces).map_err(|_| "mixer take loop count overflow")?;
+    let pieces = passes.pieces(end.content_frame)?;
     if pieces > hex_project::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
         return Err("mixer take exceeds its bounded loop capacity");
     }
@@ -346,10 +312,8 @@ pub fn finish_mixer_take(
     let mut event_index = 0;
     let mut held = first.gain;
     for _ in 0..pieces {
-        let (start_frame, _) = position(cursor - first.performance_frame)?;
-        let until = loop_region.map_or(end.performance_frame - cursor, |region| {
-            (region.end() - start_frame).min(end.performance_frame - cursor)
-        });
+        let (start_frame, pass) = passes.position(cursor - first.performance_frame)?;
+        let until = passes.span_length(start_frame, pass, end.performance_frame - cursor);
         let finish = cursor
             .checked_add(until)
             .ok_or("mixer take frame overflow")?;
@@ -480,34 +444,6 @@ fn split_mixer_shape(
         return Ok((Step, Step));
     };
     crate::capture_automation::curves::split_shape(*left, *right, beat)
-}
-
-fn advance(
-    frame: u64,
-    pass: u64,
-    delta: u64,
-    region: Option<hex_project::LoopRegion>,
-) -> Result<(u64, u64), &'static str> {
-    let Some(region) = region else {
-        return Ok((
-            frame.checked_add(delta).ok_or("gain take frame overflow")?,
-            pass,
-        ));
-    };
-    if frame >= region.end() {
-        return Err("gain take loop origin is invalid");
-    }
-    let initial = region.end() - frame;
-    if delta < initial {
-        return Ok((frame + delta, pass));
-    }
-    let remaining = delta - initial;
-    let width = region.end() - region.start();
-    let pass = pass
-        .checked_add(1)
-        .and_then(|n| n.checked_add(remaining / width))
-        .ok_or("gain take loop pass exhausted")?;
-    Ok((region.start() + remaining % width, pass))
 }
 
 #[cfg(test)]

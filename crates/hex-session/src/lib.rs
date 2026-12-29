@@ -18,6 +18,7 @@ pub mod capture_midi;
 pub mod gain_recording;
 mod midi_overdub;
 pub mod midi_recording;
+mod recorded_passes;
 pub mod session_performance;
 pub mod showcase;
 
