@@ -5,6 +5,8 @@
 //! Control owns take construction/history. The callback owns only fixed-size values.
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::prepared::AppliedAudioSource;
+
 #[cfg(test)]
 use crate::live_delivery::IN_FLIGHT;
 use crate::live_delivery::{
@@ -102,9 +104,44 @@ impl Receipt {
     }
 }
 
+// A gesture's target is also its immutable receipt key. Only the source
+// used to read the current mixer clock follows confirmed loop switches.
+#[derive(Clone, Copy)]
+struct MixerSource {
+    editor: u64,
+    audio: u64,
+}
+
+impl MixerSource {
+    fn clock_target(self, target: Target) -> Target {
+        Target {
+            canonical_revision: self.editor,
+            audio_revision: self.audio,
+            ..target
+        }
+    }
+
+    fn follow(&mut self, target: Target, before: AppliedAudioSource, after: AppliedAudioSource) {
+        if target.project_generation == before.context.project_generation
+            && self.editor == before.context.editor_revision
+            && self.audio == before.audio_revision
+        {
+            self.editor = after.context.editor_revision;
+            self.audio = after.audio_revision;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Begin {
+    gain: f32,
+    release: ReleaseMode,
+    source: MixerSource,
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
-    Begin { gain: f32, release: ReleaseMode },
+    Begin(Begin),
     Change(f32),
     Release,
     Cancel,
@@ -144,6 +181,7 @@ pub struct Control {
 #[derive(Clone, Copy)]
 struct CallbackSlot {
     target: Target,
+    source: MixerSource,
     release: ReleaseMode,
     value: Option<f32>,
     latched: bool,
@@ -362,7 +400,14 @@ impl Control {
             .push(Command {
                 target,
                 sequence: 1,
-                kind: Kind::Begin { gain, release },
+                kind: Kind::Begin(Begin {
+                    gain,
+                    release,
+                    source: MixerSource {
+                        editor: target.canonical_revision,
+                        audio: target.audio_revision,
+                    },
+                }),
             })
             .is_err()
         {
@@ -616,6 +661,29 @@ fn validate_control_value(
 }
 
 impl Callback {
+    pub(crate) fn follow_loop_switch(
+        &mut self,
+        before: AppliedAudioSource,
+        after: AppliedAudioSource,
+    ) {
+        for slot in self.slots.iter_mut().flatten() {
+            slot.source.follow(slot.target, before, after);
+        }
+        // Begin can already own admission before it has a slot. Update just
+        // this bounded prefix in place, leaving consumption to prepare/Stop.
+        let queued = self.commands.slots();
+        if queued != 0
+            && let Ok(mut chunk) = self.commands.read_chunk(queued)
+        {
+            let (first, second) = chunk.as_mut_slices();
+            for cmd in first.iter_mut().chain(second) {
+                if let Kind::Begin(begin) = &mut cmd.kind {
+                    begin.source.follow(cmd.target, before, after);
+                }
+            }
+        }
+    }
+
     pub(crate) fn has_take(&self) -> bool {
         self.slots.iter().any(Option::is_some) || !self.pending.is_empty()
     }
@@ -659,13 +727,17 @@ impl Callback {
     fn begin_slot(
         &mut self,
         command: Command,
-        gain: f32,
-        release: ReleaseMode,
-        clock: Result<Clock, AbortReason>,
+        begin: Begin,
+        admit: &mut impl FnMut(Target) -> Result<Clock, AbortReason>,
         flushing: bool,
     ) {
         let target = command.target;
-        let admitted = clock.and_then(|clock| {
+        let Begin {
+            gain,
+            release,
+            source,
+        } = begin;
+        let admitted = admit(source.clock_target(target)).and_then(|clock| {
             self.slots
                 .iter_mut()
                 .find(|slot| slot.is_none())
@@ -676,6 +748,7 @@ impl Callback {
             Ok((slot, clock)) => {
                 *slot = Some(CallbackSlot {
                     target,
+                    source,
                     release,
                     value: Some(gain),
                     latched: false,
@@ -749,7 +822,7 @@ impl Callback {
         // Re-validate every existing active/latched slot against current playback state.
         for idx in 0..MAX_CONCURRENT_TARGETS {
             if let Some(slot) = self.slots[idx]
-                && let Err(reason) = admit(slot.target)
+                && let Err(reason) = admit(slot.source.clock_target(slot.target))
             {
                 let _ = self.abort_slot(idx, reason);
                 overrides.push(PreparedAction::Flush {
@@ -782,7 +855,7 @@ impl Callback {
                         if slot.target.track_id != track_id || slot.flushing {
                             continue;
                         }
-                        match admit(slot.target) {
+                        match admit(slot.source.clock_target(slot.target)) {
                             Ok(clock) => {
                                 if let Some(slot_mut) = &mut self.slots[idx] {
                                     slot_mut.value = None;
@@ -813,7 +886,7 @@ impl Callback {
                         if slot.flushing {
                             continue;
                         }
-                        match admit(slot.target) {
+                        match admit(slot.source.clock_target(slot.target)) {
                             Ok(clock) => {
                                 if let Some(slot_mut) = &mut self.slots[idx] {
                                     slot_mut.value = None;
@@ -836,7 +909,7 @@ impl Callback {
                         }
                     }
                 }
-                Kind::Begin { gain, release } => {
+                Kind::Begin(begin) => {
                     let existing = self.slots.iter().flatten().any(|s| {
                         s.target == command.target || s.target.same_control(command.target)
                     });
@@ -844,7 +917,7 @@ impl Callback {
                         self.discard(command);
                         continue;
                     }
-                    self.begin_slot(command, gain, release, admit(command.target), false);
+                    self.begin_slot(command, begin, &mut admit, false);
                 }
                 Kind::Change(gain) => {
                     let Some(idx) = self.find_slot(command.target) else {
@@ -859,7 +932,7 @@ impl Callback {
                         self.discard(command);
                         continue;
                     }
-                    let clock = match admit(command.target) {
+                    let clock = match admit(slot.source.clock_target(slot.target)) {
                         Ok(clock) => clock,
                         Err(reason) => {
                             self.discard(command);
@@ -892,7 +965,7 @@ impl Callback {
                     if slot.flushing {
                         continue;
                     }
-                    let clock = match admit(command.target) {
+                    let clock = match admit(slot.source.clock_target(slot.target)) {
                         Ok(clock) => clock,
                         Err(reason) => {
                             let _ = self.abort_slot(idx, reason);
@@ -974,12 +1047,13 @@ impl Callback {
                     break;
                 };
                 match command.kind {
-                    Kind::Begin { gain, release } => {
-                        self.begin_slot(command, gain, release, admit(command.target), true);
+                    Kind::Begin(begin) => {
+                        self.begin_slot(command, begin, &mut admit, true);
                     }
                     Kind::Change(gain) => {
                         if let Some(idx) = self.find_slot(command.target)
-                            && let Ok(clock) = admit(command.target)
+                            && let Some(slot) = self.slots[idx]
+                            && let Ok(clock) = admit(slot.source.clock_target(command.target))
                         {
                             if let Some((prev, _)) =
                                 self.slots[idx].as_mut().and_then(|s| s.staged.take())
@@ -1042,7 +1116,7 @@ impl Callback {
                 self.emit(receipt);
             }
             if let Some((cmd, cmd_clock)) = slot.staged
-                && let Kind::Begin { gain, .. } | Kind::Change(gain) = cmd.kind
+                && let Kind::Begin(Begin { gain, .. }) | Kind::Change(gain) = cmd.kind
             {
                 self.emit(Receipt::Applied {
                     target: cmd.target,
@@ -1057,7 +1131,7 @@ impl Callback {
                 let finish_clock = slot
                     .terminal
                     .map(|(clock, _)| Ok(clock))
-                    .unwrap_or_else(|| admit(target));
+                    .unwrap_or_else(|| admit(slot.source.clock_target(target)));
                 match finish_clock {
                     Ok(clock) => {
                         self.emit(Receipt::Finished {
@@ -1111,7 +1185,7 @@ impl Callback {
         for idx in 0..MAX_CONCURRENT_TARGETS {
             let staged = self.slots[idx].as_mut().and_then(|slot| slot.staged.take());
             if let Some((command, clock)) = staged
-                && let Kind::Begin { gain, .. } | Kind::Change(gain) = command.kind
+                && let Kind::Begin(Begin { gain, .. }) | Kind::Change(gain) = command.kind
                 && !self.queue_marker(
                     idx,
                     clock,
@@ -1189,9 +1263,7 @@ impl Callback {
             if let Ok(command) = self.commands.pop() {
                 // Only a queued Begin still owes a terminal. Later commands
                 // belong to a slot above or raced an earlier abort.
-                if matches!(command.kind, Kind::Begin { .. })
-                    && aborted_len < MAX_CONCURRENT_TARGETS
-                {
+                if matches!(command.kind, Kind::Begin(_)) && aborted_len < MAX_CONCURRENT_TARGETS {
                     aborted_targets[aborted_len] = Some(command.target);
                     aborted_len += 1;
                 }
