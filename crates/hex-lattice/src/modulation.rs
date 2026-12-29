@@ -4,7 +4,7 @@
 //! eligibility ownership. The host must admit only targets whose actual runtime
 //! supports the requested rate. Base values and routes are prepared on control;
 //! rendering borrows all storage and never changes authored values. Upstream
-//! manual/automation selection wins over base; bipolar sources are summed in
+//! manual/automation selection wins over base. Source contributions are summed in
 //! normalized units, then clamped and converted to canonical units once.
 //! Linear-amplitude gains use dB dial travel for depth. Their upstream
 //! automation and provider values retain linear amplitude units.
@@ -93,15 +93,20 @@ struct Route {
     contribution: RangeContribution,
 }
 
-/// A validated affine mapping from bipolar samples to normalized offsets.
+/// Shared signed excursion for device, source, mixer, host and display routes.
+///
+/// Outputs already have their own polarity in the dimensionless -1..=1 domain.
+/// A new identity range preserves zero and applies the signed depth once.
+/// Explicit endpoint offsets in older projects are part of their authored sound.
+/// Sum in f64 before the destination applies its taper, bounds and quantization.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RangeContribution {
+pub struct RangeContribution {
     scale: f64,
     offset: f64,
 }
 
 impl RangeContribution {
-    pub(crate) fn prepare(amount: f32, range: [f32; 2]) -> Result<Self, Error> {
+    pub fn prepare(amount: f32, range: [f32; 2]) -> Result<Self, Error> {
         if !(-1.0..=1.0).contains(&amount) || range.iter().any(|v| !(-1.0..=1.0).contains(v)) {
             return Err(Error::InvalidParameterValue);
         }
@@ -113,8 +118,21 @@ impl RangeContribution {
         })
     }
 
-    pub(crate) fn sample(self, bipolar: f32) -> f64 {
-        f64::from(bipolar) * self.scale + self.offset
+    /// Invalid observations cannot introduce a DC offset into other mappings.
+    #[inline]
+    pub fn sample(self, signal: f32) -> f64 {
+        if !signal.is_finite() {
+            return 0.;
+        }
+        self.sample_validated(signal.clamp(-1., 1.))
+    }
+
+    /// The bank produces bounded samples. Public block construction validates
+    /// borrowed inputs once, before fan-out to many destinations.
+    #[inline]
+    pub(crate) fn sample_validated(self, signal: f32) -> f64 {
+        debug_assert!((-1.0..=1.0).contains(&signal));
+        f64::from(signal) * self.scale + self.offset
     }
 }
 

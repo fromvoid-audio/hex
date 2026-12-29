@@ -437,7 +437,7 @@ impl ModulationSourceBank {
                 } else {
                     &after[route.source - index - 1]
                 };
-                route.contribution.sample(source.samples[frame])
+                route.contribution.sample_validated(source.samples[frame])
             };
             let sum_at = |frame| -> f64 {
                 incoming

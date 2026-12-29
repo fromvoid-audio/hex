@@ -84,7 +84,7 @@ impl ModulationBlock<'_> {
                 .get(route.source)
                 .and_then(|source| source.get(offset))
                 .ok_or(Error::InvalidParameterValue)?;
-            sum += route.contribution.sample(*sample);
+            sum += route.contribution.sample_validated(*sample);
         }
         Ok(sum)
     }
@@ -205,7 +205,7 @@ impl ModulationBlock<'_> {
                 .get(..valid_len)
                 .ok_or(Error::InvalidParameterValue)?;
             for (acc, &sample) in sums[..valid_len].iter_mut().zip(slice) {
-                *acc += route.contribution.sample(sample);
+                *acc += route.contribution.sample_validated(sample);
             }
         }
 
