@@ -63,26 +63,34 @@ impl CompiledNoteSpan {
             ..*self
         }
     }
-    pub(crate) fn last_end(&self) -> u64 {
-        self.repeat.map_or(self.end, |run| {
+    pub(crate) fn last_gate_end(&self) -> u64 {
+        self.repeat.map_or(self.gate_end, |run| {
             run.frame(self.gate_end_beat.raw() + (run.count - 1) * run.period)
-                + (self.end - self.gate_end)
         })
+    }
+    pub(crate) fn last_end(&self) -> u64 {
+        self.last_gate_end() + (self.end - self.gate_end)
     }
     pub(crate) fn visit_window(
         &self,
         start: u64,
         end: u64,
-        floor: Option<u64>,
+        query: SpanQuery,
         mut visit: impl FnMut(&Self),
     ) {
+        let (extent, floor) = match query {
+            SpanQuery::Gates => (self.gate_end, None),
+            SpanQuery::Sounding {
+                minimum_start_exclusive,
+            } => (self.end, minimum_start_exclusive),
+        };
         let Some(run) = self.repeat else {
-            if self.start < end && self.end > start && floor.is_none_or(|f| self.start > f) {
+            if self.start < end && extent > start && floor.is_none_or(|f| self.start > f) {
                 visit(self);
             }
             return;
         };
-        let tail = self.end - self.gate_end;
+        let tail = extent - self.gate_end;
         let from = if start < tail {
             0
         } else {

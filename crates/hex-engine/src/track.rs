@@ -115,13 +115,30 @@ impl InstrumentTrack {
         minimum_start_exclusive: Option<u64>,
         visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) {
+        self.visit_spans(
+            start,
+            end,
+            midi_compile::SpanQuery::Sounding {
+                minimum_start_exclusive,
+            },
+            visit,
+        );
+    }
+
+    fn visit_spans(
+        &self,
+        start: u64,
+        end: u64,
+        query: midi_compile::SpanQuery,
+        visit: impl FnMut(&midi_compile::CompiledNoteSpan),
+    ) {
         midi_activity::visit_arrangement_spans(
             &self.spans,
             &self.nodes,
             self.root,
             start,
             end,
-            minimum_start_exclusive,
+            query,
             visit,
         );
     }

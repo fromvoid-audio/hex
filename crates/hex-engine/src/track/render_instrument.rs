@@ -28,12 +28,12 @@ impl crate::InstrumentTrack {
         &self,
         start: u64,
         end: u64,
-        floor: Option<u64>,
+        query: midi_compile::SpanQuery,
         paste: Option<MidiPaste>,
         interactive_floor: Option<midi_compile::InteractiveOnsetFloor>,
         mut visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) {
-        self.for_each_intersecting(start, end, floor, |span| {
+        self.visit_spans(start, end, query, |span| {
             if paste.is_none_or(|p| p.clip != span.clip)
                 && span.admitted_at_interactive_start(interactive_floor)
             {
@@ -44,10 +44,10 @@ impl crate::InstrumentTrack {
         // A live edit can restart the instrument after the authored gate ended.
         // Only the new clip's translated attacks are fresh at that boundary.
         // Query the same interval index twice, without scanning or copying the clip.
-        self.for_each_intersecting(
+        self.visit_spans(
             start.saturating_sub(paste.delay),
             end.saturating_sub(paste.delay),
-            floor,
+            query,
             |span| {
                 if span.clip == paste.clip {
                     visit(&midi_compile::CompiledNoteSpan {
@@ -141,7 +141,10 @@ impl Track {
         end: u64,
         visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) -> Result<(), Invalid> {
-        self.visit_mutable_playback_spans(start, end, None, None, visit)
+        if let Some(instrument) = self.mutable_instrument_in_range(start, end)? {
+            instrument.for_each_intersecting(start, end, None, visit);
+        }
+        Ok(())
     }
 
     pub(crate) fn visit_mutable_playback_spans(
@@ -152,17 +155,31 @@ impl Track {
         interactive_floor: Option<midi_compile::InteractiveOnsetFloor>,
         visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) -> Result<(), Invalid> {
+        if let Some(instrument) = self.mutable_instrument_in_range(start, end)? {
+            instrument.visit_playing_spans(
+                start,
+                end,
+                midi_compile::SpanQuery::Gates,
+                paste,
+                interactive_floor,
+                visit,
+            );
+        }
+        Ok(())
+    }
+
+    fn mutable_instrument_in_range(
+        &self,
+        start: u64,
+        end: u64,
+    ) -> Result<Option<&crate::InstrumentTrack>, Invalid> {
         if start > end {
             return Err(Invalid("midi span frame range is invalid"));
         }
-        if let Some(instrument) = self
+        Ok(self
             .instrument
             .as_ref()
-            .filter(|instrument| instrument.mutable)
-        {
-            instrument.visit_playing_spans(start, end, None, paste, interactive_floor, visit);
-        }
-        Ok(())
+            .filter(|instrument| instrument.mutable))
     }
 
     pub(crate) fn expression_events_in_range(
@@ -266,7 +283,9 @@ impl Track {
                 instrument.visit_playing_spans(
                     chunk_start,
                     chunk_end,
-                    midi_onset_floor_exclusive,
+                    midi_compile::SpanQuery::Sounding {
+                        minimum_start_exclusive: midi_onset_floor_exclusive,
+                    },
                     paste.filter(|p| p.applies(chunk_start, chunk_performance_frame)),
                     interactive_onset_floor,
                     |span| {

@@ -1,4 +1,5 @@
 //! Read-only control-side MIDI gate observations from an applied prepared graph.
+use crate::midi_compile::SpanQuery;
 use crate::{
     Invalid, MidiSpanBuffer, PreparedRevision, SessionClockAnchor, SessionMidiOrigin,
     SessionPlaybackOwner,
@@ -155,12 +156,16 @@ pub(crate) fn visit_arrangement_spans(
     root: Option<usize>,
     start: u64,
     end: u64,
-    minimum_start_exclusive: Option<u64>,
+    query: SpanQuery,
     mut visit: impl FnMut(&crate::midi_compile::CompiledNoteSpan),
 ) {
     let Some(root) = root else { return };
-    // A block intersects at most the carried release ledger plus the
-    // admitted onsets. Sort compact references, never whole note payloads.
+    let intersects = |node: &crate::midi_compile::SpanNode| match query {
+        SpanQuery::Gates => node.max_gate_end > start,
+        SpanQuery::Sounding { .. } => node.max_end > start,
+    };
+    // Keep active gates and admitted onsets ordered without sorting the
+    // full release history of an instrument that can steal voices.
     // Wide control-only density queries collect their own sorted edges.
     const CAPACITY: usize =
         crate::mutable_instrument::MAX_AUTHORED_PROOFS + crate::midi_compile::MAX_ONSETS_PER_WINDOW;
@@ -177,7 +182,7 @@ pub(crate) fn visit_arrangement_spans(
         let node = &nodes[index];
         if emit {
             let span = &spans[node.span_index];
-            span.visit_window(start, end, minimum_start_exclusive, |hit| {
+            span.visit_window(start, end, query, |hit| {
                 if ordered && let Some(slot) = hits.get_mut(len) {
                     *slot = (hit.start, node.span_index, hit.iteration);
                     len += 1;
@@ -189,20 +194,25 @@ pub(crate) fn visit_arrangement_spans(
         }
         // A median onset beyond the query end only rules out this node and
         // its right subtree. Earlier left-subtree spans may still be active.
-        if node.max_end > start {
+        if intersects(node) {
             if let Some(right) = node.right
                 && node.span_start < end
-                && nodes[right].max_end > start
+                && intersects(&nodes[right])
             {
                 stack[size] = (right, false);
                 size += 1;
             }
-            if node.span_start < end && spans[node.span_index].last_end() > start {
+            if node.span_start < end
+                && match query {
+                    SpanQuery::Gates => spans[node.span_index].last_gate_end() > start,
+                    SpanQuery::Sounding { .. } => spans[node.span_index].last_end() > start,
+                }
+            {
                 stack[size] = (index, true);
                 size += 1;
             }
             if let Some(left) = node.left
-                && nodes[left].max_end > start
+                && intersects(&nodes[left])
             {
                 stack[size] = (left, false);
                 size += 1;

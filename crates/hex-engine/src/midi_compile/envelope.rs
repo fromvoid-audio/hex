@@ -54,8 +54,11 @@ fn bound(spans: &[&CompiledNoteSpan], measure: Measure) -> Result<usize, Invalid
         edges
             .try_reserve_exact(count as usize * 2)
             .map_err(|_| Invalid("midi density allocation failed"))?;
+        let all_notes = SpanQuery::Sounding {
+            minimum_start_exclusive: None,
+        };
         for span in spans {
-            span.visit_window(0, u64::MAX, None, |hit| {
+            span.visit_window(0, u64::MAX, all_notes, |hit| {
                 let end = if matches!(measure, Measure::Held) {
                     hit.gate_end
                 } else {
