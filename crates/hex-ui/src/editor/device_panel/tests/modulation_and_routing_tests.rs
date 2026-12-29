@@ -194,6 +194,7 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
     use hex_devices::utility::parameter;
     use hex_project::{DeviceModulation, ModulationDestination, ModulationOutputId};
 
+    cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, state, track, device, _, _) = actor_utility_fixture();
     let base = state.project.device(device).unwrap().state().clone();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -243,6 +244,25 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
         pump_until(&editor, cx, |view| bank(view).routes().len() == index + 1);
         visual.run_until_parked();
     }
+    let unscaled = editor.read_with(cx, |view, _| bank(view));
+    type_modulator_field(
+        &mut visual,
+        format!("macro-4-{}-scale", source.value()),
+        "0.5",
+    );
+    pump_until(&editor, cx, |view| {
+        bank(view).sources()[0].scale.get() == 0.5
+    });
+    visual.run_until_parked();
+    let scaled = editor.read_with(cx, |view, _| bank(view));
+    assert_eq!(scaled.routes(), unscaled.routes());
+    for r in scaled.routes() {
+        assert_eq!(scaled.scaled_amount(r), 0.5 * r.amount.get());
+    }
+    assert_eq!(scaled.sources()[1], unscaled.sources()[1]);
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| bank(v) == unscaled);
+    visual.run_until_parked();
     let second = editor.read_with(cx, |view, _| bank(view).routes()[1]);
     for expected in [0.05_f32, 0.0, -0.05] {
         drag_modulator_field(

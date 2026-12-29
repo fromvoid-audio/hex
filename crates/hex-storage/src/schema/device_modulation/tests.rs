@@ -38,6 +38,7 @@ fn bank(device_type: DeviceTypeId, first: u64) -> DeviceModulation {
     let module_type = DeviceTypeId::from_static("test.original.modulator");
     let sources = (first..first + 2)
         .map(|id| Modulator {
+            scale: Default::default(),
             color: Default::default(),
             id: ModulationSourceId::new(id).unwrap(),
             enabled: id == first,
@@ -349,6 +350,7 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
     payload.extend(0.0_f64.to_le_bytes());
     let lfo = DeviceTypeId::from_static("hex.modulator.lfo");
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
         enabled: true,
         color: ElementColor::Cyan,
@@ -440,6 +442,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(2);
     slots.push(Modulator {
+        scale: Default::default(),
         id: lfo,
         color: ElementColor::Cyan,
         enabled: true,
@@ -573,6 +576,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let mut slots = bank.sources().to_vec();
     let mut routes = bank.routes().to_vec();
     slots.push(Modulator {
+        scale: Default::default(),
         id: audio_rate,
         color: ElementColor::Cyan,
         enabled: false,
@@ -634,6 +638,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
         .clone();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: ElementColor::Cyan,
             enabled: true,
@@ -762,6 +767,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let previous_bank = extended.device(instrument_id).unwrap().modulation();
     let mut slots = previous_bank.sources().to_vec();
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(extended.next_identity()).unwrap(),
         enabled: true,
         color: ElementColor::Cyan,
@@ -798,6 +804,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let bank = expression.device(instrument_id).unwrap().modulation();
     let mut slots = bank.sources().to_vec();
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(expression.next_identity()).unwrap(),
         enabled: true,
         color: ElementColor::Cyan,
@@ -840,6 +847,7 @@ fn button_schema_preserves_effect_only_banks_and_reader_consent() {
     let prior_version = crate::schema_version_for(editor.project());
     let next = editor.project().next_identity();
     let button = Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(next).unwrap(),
         enabled: true,
         color: ElementColor::Cyan,
@@ -891,6 +899,7 @@ fn macro_four_schema_preserves_values_outputs_and_prior_reader_consent() {
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let module = Modulator {
+        scale: Default::default(),
         id: source,
         enabled: true,
         color: ElementColor::Cyan,
@@ -963,6 +972,7 @@ fn loaded_sampler_bank_migrates_opaque_inventory_and_saves_with_its_new_reader_f
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             enabled: true,
             color: ElementColor::Cyan,
@@ -1099,6 +1109,7 @@ fn math_schema_preserves_two_named_inputs_and_requires_reader_upgrade() {
     payload.extend_from_slice(&(-0.25_f32).to_le_bytes());
     payload.extend_from_slice(&0.625_f32.to_le_bytes());
     let slot = |id, state| Modulator {
+        scale: Default::default(),
         id,
         state,
         color: ElementColor::Cyan,
@@ -1169,6 +1180,7 @@ fn buttons_reader_floor_round_trips_two_switches_and_distinct_outputs() {
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        scale: Default::default(),
         id: source,
         color: ElementColor::Cyan,
         enabled: true,
@@ -1222,6 +1234,7 @@ fn mix_reader_floor_keeps_previous_buttons_and_three_input_assignments() {
     let device = editor.project().main_devices()[0].id();
     let next = editor.project().next_identity();
     let slot = |offset, type_name, payload| Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(next + offset).unwrap(),
         color: ElementColor::Cyan,
         enabled: true,
@@ -1385,6 +1398,7 @@ fn note_event_reader_floors_preserve_settings_and_instrument_routes() {
         let bank = project.device(device).unwrap().modulation();
         let mut sources = bank.sources().to_vec();
         sources.push(Modulator {
+            scale: Default::default(),
             id: source,
             color: ElementColor::Cyan,
             enabled: true,
@@ -1486,4 +1500,29 @@ fn vst3_raw_zero_modulation_route_survives_save_and_reopen() {
     let reopened = crate::load(&path).unwrap();
     assert_eq!(reopened.snapshot(), editor.project().snapshot());
     assert_eq!(reopened.device(device).unwrap().modulation(), &expected);
+}
+
+#[test]
+fn source_scale_defaults_to_unity_and_survives_without_rewriting_route_depths() {
+    let original = bank(DeviceTypeId::from_static("test.effect"), 1);
+    let serialize =
+        |b: &DeviceModulation| serde_json::to_value(BankDto::from_model(b, true).unwrap()).unwrap();
+    let mut json = serialize(&original);
+    assert!(json["sources"][0].get("scale").is_none());
+    json["sources"][0]["scale"] = serde_json::json!(0.5);
+    let bank = serde_json::from_value::<BankDto>(json.clone())
+        .expect("source scale")
+        .into_model(true)
+        .unwrap();
+    assert_eq!(bank.routes(), original.routes());
+    assert_eq!(serialize(&bank), json);
+    for value in [-0.1, 1.1] {
+        json["sources"][0]["scale"] = serde_json::json!(value);
+        assert!(
+            serde_json::from_value::<BankDto>(json.clone())
+                .unwrap()
+                .into_model(true)
+                .is_err()
+        );
+    }
 }

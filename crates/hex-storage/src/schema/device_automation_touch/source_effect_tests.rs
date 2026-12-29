@@ -123,6 +123,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
 
     use hex_project::{DeviceModulation, ElementColor, ModulationSourceId, Modulator};
     let counter = Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
         color: ElementColor::Cyan,
         enabled: true,
@@ -161,6 +162,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     let mut payload = 500_000_u32.to_le_bytes().to_vec();
     payload.extend_from_slice(&[0, 0, 1]);
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
         color: ElementColor::Cyan,
         enabled: true,
@@ -207,6 +209,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .collect();
     ahd_payload.extend_from_slice(&[1, 2, 1]);
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(combined.next_identity()).unwrap(),
         color: ElementColor::Cyan,
         enabled: true,
@@ -252,6 +255,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     payload.extend_from_slice(&0.375_f32.to_le_bytes());
     payload.push(1);
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(with_ahd.next_identity()).unwrap(),
         color: ElementColor::Cyan,
         enabled: true,
@@ -288,6 +292,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .sources()
         .to_vec();
     slots.push(Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(with_adsr.next_identity()).unwrap(),
         color: ElementColor::Cyan,
         enabled: true,
@@ -322,6 +327,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     assert!(crate::decode(&serde_json::to_vec(&document).unwrap()).is_err());
 
     let transport = Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(with_steps.next_identity()).unwrap(),
         color: ElementColor::default(),
         enabled: true,
@@ -388,6 +394,7 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
         .unwrap()
         .id();
     let slot = Modulator {
+        scale: Default::default(),
         id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
         color: ElementColor::default(),
         enabled: true,

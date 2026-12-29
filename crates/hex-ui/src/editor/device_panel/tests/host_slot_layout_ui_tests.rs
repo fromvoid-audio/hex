@@ -342,6 +342,7 @@ fn unsupported_modulator_family_renders_explicitly_without_decorative_controls(
     .unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: unknown_id,
             color: ElementColor::Cyan,
             enabled: true,

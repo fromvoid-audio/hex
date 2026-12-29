@@ -3,6 +3,7 @@ use crate::{Command, Editor};
 
 fn source(id: u64) -> Modulator {
     Modulator {
+        scale: Default::default(),
         color: Default::default(),
         id: ModulationSourceId::new(id).unwrap(),
         enabled: true,

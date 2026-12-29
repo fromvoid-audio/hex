@@ -60,6 +60,7 @@ pub(in crate::editor) fn apply(
             let color = hex_project::ElementColor::TRACK_CHOICES
                 [sources.len() % hex_project::ElementColor::TRACK_CHOICES.len()];
             sources.push(Modulator {
+                scale: Default::default(),
                 color,
                 id: ModulationSourceId::new(project.next_identity()).map_err(unsupported)?,
                 enabled: true,
@@ -70,6 +71,9 @@ pub(in crate::editor) fn apply(
                         .map_err(unsupported)?,
                 },
             });
+        }
+        Edit::Scale(id, value) => {
+            find_source(&mut sources, id)?.scale = hex_project::ModulationScale::new(value)?;
         }
         Edit::ToggleSource(id) => {
             let source = find_source(&mut sources, id)?;

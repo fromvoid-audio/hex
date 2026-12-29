@@ -249,6 +249,7 @@ fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_relea
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        scale: Default::default(),
                         id: source,
                         color: Default::default(),
                         enabled: true,

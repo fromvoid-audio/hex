@@ -104,6 +104,7 @@ fn probe_source_gain_handoff(handoff: Handoff) {
     let modulator = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: modulator,
             enabled: true,
             color: ElementColor::default(),

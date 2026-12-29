@@ -293,6 +293,7 @@ fn probe_saved_instrument_bank(
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        scale: Default::default(),
         id: source,
         color: Default::default(),
         enabled: true,
@@ -504,6 +505,7 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        scale: Default::default(),
                         id: source,
                         enabled: true,
                         color: Default::default(),

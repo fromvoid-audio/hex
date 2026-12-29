@@ -27,6 +27,7 @@ pub(in crate::preset) fn fixture() -> PortableDeviceUnit {
     let source = ModulationSourceId::new(1).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: ElementColor::Cyan,
             enabled: true,

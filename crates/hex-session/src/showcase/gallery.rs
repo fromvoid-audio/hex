@@ -252,6 +252,7 @@ pub fn build_gallery_project(sample: &GallerySample) -> Result<(Project, Vec<Str
         let type_id = definition.type_id();
         let name = name_of(type_id)?;
         let source = Modulator {
+            scale: Default::default(),
             id: contract(ModulationSourceId::new(ids.next()), "modulator id")?,
             color: ElementColor::Violet,
             enabled: true,

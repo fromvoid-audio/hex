@@ -800,6 +800,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save mix modulation",
         crate::schema::device_modulation::contains_mix,
     ),
+    SchemaFeature::manifest(
+        "modulation_scale",
+        crate::MODULATION_SCALE_SCHEMA_VERSION,
+        "older schema cannot save modulator scale",
+        crate::schema::device_modulation::contains_scale,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 193 cannot carry modulator scale",
+        },
+    ),
     SchemaFeature::legacy(
         "modulation_slot_color",
         crate::MODULATION_SLOT_COLOR_SCHEMA_VERSION,

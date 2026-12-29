@@ -959,6 +959,7 @@ fn gain_modulation(first_id: u64) -> hex_project::DeviceModulation {
     let source = ModulationSourceId::new(first_id).unwrap();
     DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: Default::default(),
             enabled: true,

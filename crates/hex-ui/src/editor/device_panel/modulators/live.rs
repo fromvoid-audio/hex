@@ -20,12 +20,19 @@ impl Signal {
         preview: Option<(ModulationRouteId, ModulationAmount)>,
         read: impl Fn(ModulationSourceId, ModulationOutputId) -> Option<f32>,
     ) -> Option<f32> {
+        let source = |id| bank.sources().iter().find(|s| s.id == id && s.enabled);
         let contribution = |route: &DeviceModulationRoute| {
             let sample = read(route.source, route.output)?;
-            Some(route_contribution(sample, &display_route(*route, preview)))
+            Some(route_contribution(
+                sample,
+                &display_route(*route, preview),
+                source(route.source)?,
+            ))
         };
         let position = match self {
-            Self::Source(id) => 0.5 + 0.5 * read(id, ModulationOutputId::MAIN)?,
+            Self::Source(id) => {
+                0.5 + 0.5 * read(id, ModulationOutputId::MAIN)? * source(id)?.scale.get()
+            }
             Self::Route(route) => 0.5 + 0.5 * contribution(&route)?,
             Self::Target(target, base, added) => {
                 let mut sum = f64::from(base);
@@ -128,7 +135,11 @@ fn external_contribution(
         }
         let sample = meter.sample(route.source, route.output)?;
         let route = display_route(*route, target_drag::preview(view, *owner));
-        sum += f64::from(route_contribution(sample, &route));
+        let source = heard
+            .sources()
+            .iter()
+            .find(|s| s.id == route.source && s.enabled)?;
+        sum += f64::from(route_contribution(sample, &route, source));
     }
     Some(sum)
 }

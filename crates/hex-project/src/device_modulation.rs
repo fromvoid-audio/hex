@@ -64,9 +64,31 @@ impl Default for ModulationRange {
     }
 }
 
+/// Independent output level for every route from one source. Older slots use unity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModulationScale(u32);
+impl ModulationScale {
+    pub fn new(scale: f32) -> Result<Self, Invalid> {
+        if !(0.0..=1.0).contains(&scale) {
+            return Err(Invalid("modulator scale must be finite and within 0..1"));
+        }
+        Ok(Self(scale.max(0.).to_bits()))
+    }
+
+    pub fn get(self) -> f32 {
+        f32::from_bits(self.0)
+    }
+}
+impl Default for ModulationScale {
+    fn default() -> Self {
+        Self(1.0_f32.to_bits())
+    }
+}
+
 /// A slot in its owning device’s authored bank. Routes follow the stable ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Modulator {
+    pub scale: ModulationScale,
     pub id: ModulationSourceId,
     pub color: ElementColor,
     pub enabled: bool,
@@ -389,6 +411,15 @@ impl DeviceModulation {
     pub fn sources(&self) -> &[Modulator] {
         &self.sources
     }
+    /// Apply source scale to the whole signed excursion, including legacy
+    /// range offsets. The authored depth and the modulation signal stay intact.
+    pub fn scaled_amount(&self, route: &DeviceModulationRoute) -> f32 {
+        self.sources
+            .iter()
+            .find(|source| source.id == route.source)
+            .map_or(0., |source| route.amount.get() * source.scale.get())
+    }
+
     pub fn routes(&self) -> &[DeviceModulationRoute] {
         &self.routes
     }

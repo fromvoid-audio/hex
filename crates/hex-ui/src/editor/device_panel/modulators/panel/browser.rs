@@ -218,6 +218,8 @@ impl EditorView {
                                 cx,
                                 format!("browser-depth-{}", rid.value()),
                                 route,
+                                self,
+                                data,
                             ))
                             .child(
                                 BrowserRemap {

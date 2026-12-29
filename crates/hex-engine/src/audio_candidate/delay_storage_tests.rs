@@ -239,6 +239,7 @@ fn delay_with_square_modulation(
         .collect();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             enabled: true,
             color: Default::default(),
