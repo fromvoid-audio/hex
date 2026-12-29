@@ -169,6 +169,7 @@ impl ChainCustody {
             let redux = device.state().type_id() == hex_devices::redux::REDUX_TYPE_ID;
             let erosion = device.state().type_id() == hex_devices::erosion::EROSION_TYPE_ID;
             let alloy = device.state().type_id() == hex_devices::alloy::TYPE_ID;
+            let bond = device.state().type_id() == hex_devices::bond::TYPE_ID;
             let kiln = device.state().type_id() == hex_devices::kiln::KILN_TYPE_ID;
             let external_audio_effect = device.state().type_id()
                 == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID;
@@ -218,6 +219,11 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if alloy {
                 hex_devices::alloy::DEFINITION
+                    .migrate_state(device.state())
+                    .and_then(|state| state.with_host_metadata_from(device.state()))
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if bond {
+                hex_devices::bond::DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -439,6 +445,7 @@ impl ChainCustody {
                 || redux
                 || erosion
                 || alloy
+                || bond
                 || kiln
                 || external_audio_effect
                 || multiband_dynamics
@@ -508,6 +515,16 @@ impl ChainCustody {
                 Some(
                     OwnedShared::new_owned(
                         hex_devices::alloy::AlloyDefinition::prepare_owned(
+                            &migrated, rate, parameters,
+                        )
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                    )
+                    .into_owned_processor_parts_on_control(),
+                )
+            } else if bond {
+                Some(
+                    OwnedShared::new_owned(
+                        hex_devices::bond::BondDefinition::prepare_owned(
                             &migrated, rate, parameters,
                         )
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?,

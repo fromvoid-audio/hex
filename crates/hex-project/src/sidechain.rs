@@ -42,6 +42,7 @@ impl Project {
             .ok_or(Invalid("device no longer exists"))?;
         let device_type = effect.state().type_id();
         if device_type != DeviceTypeId::from_static("hex.compressor")
+            && device_type != DeviceTypeId::from_static("hex.bond")
             && device_type != DeviceTypeId::from_static("hex.gate")
             && device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
             && !is_package_state(effect.state())
@@ -216,6 +217,15 @@ mod tests {
 
     #[test]
     fn replacing_sidechained_compressor_with_other_effect_prunes_sidechain_and_undoes() {
+        check_sidechain_replacement(DeviceTypeId::from_static("hex.compressor"));
+    }
+
+    #[test]
+    fn bond_routes_and_undoes_sidechains() {
+        check_sidechain_replacement(DeviceTypeId::from_static("hex.bond"));
+    }
+
+    fn check_sidechain_replacement(kind: DeviceTypeId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(source) = editor
             .execute(Command::from(crate::TrackCommand::AddTrack {
@@ -233,12 +243,7 @@ mod tests {
         else {
             panic!("dest track")
         };
-        let comp_state = hex_lattice_contract::NativeDeviceState::new(
-            DeviceTypeId::from_static("hex.compressor"),
-            1,
-            vec![1],
-        )
-        .unwrap();
+        let comp_state = hex_lattice_contract::NativeDeviceState::new(kind, 1, vec![1]).unwrap();
         let Created::Device(device) = editor
             .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: dest,
@@ -274,7 +279,7 @@ mod tests {
             .unwrap();
         assert!(
             editor.project().sidechains().is_empty(),
-            "obsolete sidechain route must be pruned when compressor is replaced by another effect"
+            "obsolete sidechain route must be pruned on replacement"
         );
         assert_eq!(
             editor.project().device(device).unwrap().state(),
@@ -289,7 +294,7 @@ mod tests {
         assert_eq!(
             editor.project().sidechains(),
             &[SidechainRoute { device, source }],
-            "undo must restore both the compressor and its sidechain route"
+            "undo must restore both the effect and its sidechain route"
         );
 
         assert!(editor.redo());

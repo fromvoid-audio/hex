@@ -137,6 +137,7 @@ pub(crate) fn pair_bytes(
         hex_devices::redux::ReduxRuntime,
         hex_devices::erosion::ErosionRuntime,
         hex_devices::alloy::AlloyRuntime,
+        hex_devices::bond::BondRuntime,
         hex_devices::kiln::KilnRuntime,
         hex_devices::external_audio_effect::ExternalAudioEffectRuntime,
         hex_devices::multiband_dynamics::MultibandDynamicsRuntime,
@@ -157,6 +158,7 @@ pub(crate) fn pair_bytes(
                 || entry.runtime_types_are::<hex_devices::redux::ReduxRuntime>()
                 || entry.runtime_types_are::<hex_devices::erosion::ErosionRuntime>()
                 || entry.runtime_types_are::<hex_devices::alloy::AlloyRuntime>()
+                || entry.runtime_types_are::<hex_devices::bond::BondRuntime>()
                 || entry.runtime_types_are::<hex_devices::kiln::KilnRuntime>()
                 || entry.runtime_types_are::<hex_devices::external_audio_effect::ExternalAudioEffectRuntime>()
                 || entry
@@ -188,6 +190,7 @@ pub(crate) fn is_closed_type(id: hex_lattice_contract::DeviceTypeId) -> bool {
         || id == hex_devices::redux::REDUX_TYPE_ID
         || id == hex_devices::erosion::EROSION_TYPE_ID
         || id == hex_devices::alloy::TYPE_ID
+        || id == hex_devices::bond::TYPE_ID
         || id == hex_devices::kiln::KILN_TYPE_ID
         || id == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID
         || id == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID

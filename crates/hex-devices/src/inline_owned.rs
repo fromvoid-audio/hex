@@ -120,6 +120,7 @@ macro_rules! impl_default_inline_runtime_state {
 }
 
 impl_default_inline_runtime_state!(
+    crate::bond::BondRuntime,
     crate::declick::DeclickRuntime,
     crate::clipper::ClipperRuntime,
     crate::drum_bus::DrumBusRuntime,
@@ -216,6 +217,7 @@ macro_rules! impl_inline_owned_factory {
 
 impl_inline_owned_factory!(
     crate::alloy::PreparedAlloy,
+    crate::bond::PreparedBond,
     crate::auto_pan::PreparedAutoPan,
     crate::compressor::PreparedCompressor,
     crate::declick::PreparedDeclick,
