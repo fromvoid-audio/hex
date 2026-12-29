@@ -214,6 +214,85 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
     }
 }
 #[gpui::test]
+fn midi_scope_passes_play_start_and_moves_the_marker_before_release(cx: &mut TestAppContext) {
+    check_midi_scope_pass(cx, false);
+}
+
+#[gpui::test]
+fn console_midi_scope_passes_play_start_and_moves_the_marker_before_release(
+    cx: &mut TestAppContext,
+) {
+    check_midi_scope_pass(cx, true);
+}
+
+fn check_midi_scope_pass(cx: &mut TestAppContext, console: bool) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: beat(4),
+                source_start: beat(3),
+                loop_start: beat(2),
+                loop_end: beat(4),
+                looping: true,
+                length: beat(12),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let clip = if console {
+        open_console_copy(&editor, &mut visual, clip)
+    } else {
+        clip
+    };
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    let down = at(&mut visual, 0.875);
+    // The Console opens zoomed to the two-beat loop. Drag a full viewport
+    // left there, and half of the four-beat Arrangement viewport.
+    let up = at(&mut visual, if console { -0.125 } else { 0.375 });
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    for destination in [up, down, up] {
+        visual.simulate_mouse_move(destination, Some(MouseButton::Left), Modifiers::default());
+        editor.read_with(&visual, |v, _| {
+            let preview = v.midi_editor.ruler.gesture.unwrap().preview;
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+            let (start, end, play) = if destination == down {
+                (2, 4, 3)
+            } else {
+                (0, 2, 0)
+            };
+            assert_eq!(
+                (preview.loop_start, preview.loop_end),
+                (beat(start).raw(), beat(end).raw())
+            );
+            assert_eq!(v.midi_display_play_start(), Some(beat(play).raw()));
+        });
+    }
+    visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let item = project.midi_source(clip).unwrap();
+        assert_eq!(
+            (item.loop_start(), item.loop_end(), item.source_start()),
+            (beat(0), beat(2), beat(0))
+        );
+        if !console {
+            assert_eq!(
+                project.midi_clip(clip).unwrap().arrangement_length(),
+                beat(12)
+            );
+        }
+    });
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+    });
+}
+
+#[gpui::test]
 fn unlooped_midi_clip_end_resizes_arranger_clip_while_scope_bar_stays_independent(
     cx: &mut TestAppContext,
 ) {
@@ -484,23 +563,23 @@ fn loop_capture_cancel_and_stale_frame_preserve_source_and_transport(cx: &mut Te
     });
 }
 
-#[gpui::test]
-fn console_loop_resize_enable_and_roundtrip_leave_arrangement_source_unchanged(
-    cx: &mut TestAppContext,
-) {
-    let (mut visual, editor, environment, arrangement) = fixture(cx);
-    editor.update(&mut visual, |v, _| {
+fn open_console_copy(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    arrangement: ClipId,
+) -> ClipId {
+    editor.update(visual, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(
             hex_project::ClipCommand::AddScene {
                 name: "loop scene".into()
             }
         ))))
     });
-    pump(&editor, &mut visual);
-    let scene = editor.read_with(&visual, |v, _| {
+    pump(editor, visual);
+    let scene = editor.read_with(visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
-    editor.update(&mut visual, |v, _| {
+    editor.update(visual, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(
             hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
@@ -508,8 +587,8 @@ fn console_loop_resize_enable_and_roundtrip_leave_arrangement_source_unchanged(
             }
         ))))
     });
-    pump(&editor, &mut visual);
-    let clip = editor.update(&mut visual, |v, cx| {
+    pump(editor, visual);
+    let clip = editor.update(visual, |v, cx| {
         let track = v.selected_track.unwrap();
         let hex_project::SessionCellContent::Midi(cell) = v
             .state
@@ -531,6 +610,15 @@ fn console_loop_resize_enable_and_roundtrip_leave_arrangement_source_unchanged(
         clip
     });
     visual.run_until_parked();
+    clip
+}
+
+#[gpui::test]
+fn console_loop_resize_enable_and_roundtrip_leave_arrangement_source_unchanged(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, environment, arrangement) = fixture(cx);
+    let clip = open_console_copy(&editor, &mut visual, arrangement);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     let down = at(&mut visual, 1.0);
     let up = at(&mut visual, 0.5);

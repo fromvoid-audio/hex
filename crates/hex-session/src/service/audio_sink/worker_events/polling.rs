@@ -2,6 +2,19 @@
 use super::*;
 
 impl WorkerEvents {
+    fn edit_readiness(&mut self, request: &Request) -> (ResidentPublicationReadiness, bool) {
+        use crate::device_gesture::GesturePhase;
+        let Some(audio) = self.audio.as_mut() else {
+            return (ResidentPublicationReadiness::NoOutput, false);
+        };
+        // A switch and its rebased preview may both have reached the callback
+        // before the editor releases its previous view. Park the terminal edit
+        // before preparing it, using the same FIFO and deadline as the switch.
+        let terminal = matches!(request, Request::DeviceGesture(gesture)
+            if matches!(gesture.phase(), GesturePhase::Commit | GesturePhase::Cancel));
+        let observation_busy = terminal && !audio.resident_observation_available();
+        (audio.resident_publication_readiness(), observation_busy)
+    }
     /// Park one edit ahead of the FIFO while the current publication settles.
     pub(in crate::service) fn defer_publication(
         &mut self,
@@ -11,13 +24,8 @@ impl WorkerEvents {
         if queued.publication_wait_failure.is_some() {
             return Some(queued);
         }
-        let readiness = self
-            .audio
-            .as_mut()
-            .map_or(ResidentPublicationReadiness::NoOutput, |audio| {
-                audio.resident_publication_readiness()
-            });
-        match super::super::publication_wait::Wait::begin(queued, readiness) {
+        let (readiness, observation_busy) = self.edit_readiness(&queued.request);
+        match super::super::publication_wait::Wait::begin(queued, readiness, observation_busy) {
             super::super::publication_wait::Step::Waiting(wait) => {
                 self.publication_wait = Some(wait);
                 None
@@ -289,13 +297,12 @@ impl WorkerEvents {
                     .map(|a| a.as_mut() as &mut dyn WorkerAudioSink),
                 false,
             );
-            let readiness = self
-                .audio
-                .as_mut()
-                .map_or(ResidentPublicationReadiness::NoOutput, |audio| {
-                    audio.resident_publication_readiness()
-                });
-            match wait.poll(readiness, document_intent.load(Ordering::Acquire)) {
+            let (readiness, observation_busy) = self.edit_readiness(wait.request());
+            match wait.poll(
+                readiness,
+                document_intent.load(Ordering::Acquire),
+                observation_busy,
+            ) {
                 super::super::publication_wait::Step::Ready(request) => return Some(request),
                 super::super::publication_wait::Step::Waiting(wait) => {
                     self.publication_wait = Some(wait)

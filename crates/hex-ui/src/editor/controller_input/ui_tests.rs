@@ -1611,6 +1611,127 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
 }
 
 #[gpui::test]
+fn failed_keyboard_preparation_waits_for_a_new_audio_source(cx: &mut gpui::TestAppContext) {
+    failed_keyboard_preparation(cx, false);
+}
+
+#[gpui::test]
+fn keyboard_cancellation_before_the_receipt_does_not_restart_the_request(
+    cx: &mut gpui::TestAppContext,
+) {
+    failed_keyboard_preparation(cx, true);
+}
+
+fn failed_keyboard_preparation(cx: &mut gpui::TestAppContext, cancellation_first: bool) {
+    use hex_project::{TrackCommand, TrackDeviceSlot};
+    use hex_session::service::Request;
+
+    let mut fixture = crate::editor::worker_ui_fixture::open(
+        cx,
+        vec![
+            TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::test_instrument_state().unwrap(),
+            }
+            .into(),
+        ],
+    );
+    let receipt = |view: &crate::editor::EditorView| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            if let Ok(event) = view.service.try_event() {
+                break event;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    let failed = fixture.editor.update(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.selected_track = Some(track);
+        // A restoration can be enqueued first but still be preparing when
+        // the controller connects. The project and instrument do not change.
+        let gate = fixture.publication_gate.lock().unwrap();
+        assert!(view.enqueue(Request::RepublishPausedPlayback));
+        view.set_test_audition_port();
+        assert!(!view.audio_publication_pending());
+        assert!(view.tick_computer_keyboard());
+        let request = view.recording.computer_keyboard.request_id;
+        drop(gate);
+        let change = receipt(view);
+        assert!(change.error.is_none(), "{:?}", change.error);
+        view.receive(change);
+        assert!(view.audio_publication_pending());
+        let failure = receipt(view);
+        assert_eq!(failure.computer_keyboard_complete, Some(request));
+        assert!(
+            failure.error.is_some(),
+            "unapplied switch must refuse preparation"
+        );
+        if cancellation_first {
+            assert!(
+                view.recording
+                    .computer_keyboard
+                    .input
+                    .as_ref()
+                    .unwrap()
+                    .is_cancelled()
+            );
+            view.tick_computer_keyboard();
+        }
+        view.receive(failure);
+        for _ in 0..8 {
+            view.tick_computer_keyboard();
+        }
+        assert_eq!(
+            view.recording.computer_keyboard.request_id, request,
+            "the failed request must not repeat on every editor tick"
+        );
+        assert!(view.recording.computer_keyboard.input.is_none());
+        assert_eq!(view.worker_requests_pending, 0);
+        assert!(view.recording.controller_input.has_selected_ports());
+        assert!(view.recording.computer_keyboard.hardware_retry_blocked);
+        if cancellation_first {
+            // Stop explicitly allows another attempt, but cannot make the
+            // pending graph available until the callback has consumed it.
+            view.stop_computer_keyboard();
+            assert!(!view.recording.computer_keyboard.hardware_retry_blocked);
+            assert!(
+                !view.tick_computer_keyboard(),
+                "wait for the pending publication"
+            );
+        }
+        request
+    });
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    let input = fixture.editor.update(cx, |view, _| {
+        assert!(!view.audio_publication_pending());
+        assert!(view.tick_computer_keyboard());
+        assert_eq!(view.recording.computer_keyboard.request_id, failed + 1);
+        let recovered = receipt(view);
+        assert_eq!(recovered.computer_keyboard_complete, Some(failed + 1));
+        assert!(recovered.error.is_none(), "{:?}", recovered.error);
+        view.receive(recovered);
+        assert!(view.recording.computer_keyboard.prepared);
+        assert!(!view.tick_computer_keyboard());
+        assert_eq!(view.recording.computer_keyboard.request_id, failed + 1);
+        view.recording.computer_keyboard.input.clone().unwrap()
+    });
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    input.set_key(0, Some((60, 100, 1))).unwrap();
+    let mut pcm = [[0.0; 2]; 128];
+    fixture.backend.render(&mut pcm).unwrap();
+    input.set_key(0, None).unwrap();
+    assert!(
+        pcm.iter().flatten().any(|sample| sample.abs() > 0.001),
+        "reconnected instrument should sound"
+    );
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn faulted_audio_stops_live_input_requests_until_recovery(cx: &mut gpui::TestAppContext) {
     use crate::editor::midi_canvas::creation_tests::{fixture, pump};
     use std::sync::atomic::Ordering::Release;

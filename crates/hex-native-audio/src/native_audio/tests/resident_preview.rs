@@ -3320,6 +3320,7 @@ struct ResidentSink {
     file_publication_waiting: Arc<AtomicBool>,
     cancel_reused_files: Arc<AtomicBool>,
     pending_observation_generation: Arc<AtomicU64>,
+    observation_blocked: Arc<AtomicBool>,
     publication_probe: Arc<Mutex<Option<PublicationProbe>>>,
     confirmation_probe: Arc<Mutex<Option<ConfirmationProbe>>>,
     device_insert_probe: Arc<DeviceInsertProbe>,
@@ -4311,6 +4312,14 @@ impl WorkerAudioSink for ResidentSink {
     ) -> hex_session::service::ResidentPublicationReadiness {
         self.inner.resident_publication_readiness()
     }
+    fn resident_observation_available(&mut self) -> bool {
+        let available = self.inner.resident_observation_available();
+        if !available {
+            self.observation_blocked
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        available
+    }
     fn resident_admission(&self) -> [DeviceResourceAdmission<'_>; 3] {
         self.inner.resident_admission()
     }
@@ -4537,6 +4546,7 @@ pub(crate) struct ResidentHarness {
     file_publication_waiting: Arc<AtomicBool>,
     pub(super) cancel_reused_files: Arc<AtomicBool>,
     pub(crate) pending_observation_generation: Arc<AtomicU64>,
+    pub(super) observation_blocked: Arc<AtomicBool>,
     publication_probe: Arc<Mutex<Option<PublicationProbe>>>,
     confirmation_probe: Arc<Mutex<Option<ConfirmationProbe>>>,
     device_insert_probe: Arc<DeviceInsertProbe>,
@@ -4837,6 +4847,7 @@ impl ResidentHarness {
         let cancel_reused_files = Arc::new(AtomicBool::new(false));
         let file_publication_waiting = Arc::new(AtomicBool::new(false));
         let pending_observation_generation = Arc::new(AtomicU64::new(0));
+        let observation_blocked = Arc::new(AtomicBool::new(false));
         let publication_probe = Arc::new(Mutex::new(None));
         let confirmation_probe = Arc::new(Mutex::new(None));
         let device_insert_probe = Arc::new(DeviceInsertProbe::default());
@@ -4862,6 +4873,7 @@ impl ResidentHarness {
                 cancel_reused_files: Arc::clone(&cancel_reused_files),
                 file_publication_waiting: Arc::clone(&file_publication_waiting),
                 pending_observation_generation: Arc::clone(&pending_observation_generation),
+                observation_blocked: Arc::clone(&observation_blocked),
                 publication_probe: Arc::clone(&publication_probe),
                 confirmation_probe: Arc::clone(&confirmation_probe),
                 device_insert_probe: Arc::clone(&device_insert_probe),
@@ -4889,6 +4901,7 @@ impl ResidentHarness {
             cancel_reused_files,
             file_publication_waiting,
             pending_observation_generation,
+            observation_blocked,
             publication_probe,
             confirmation_probe,
             device_insert_probe,

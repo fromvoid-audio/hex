@@ -29,6 +29,12 @@ impl super::EditorView {
         self.release_physical_keys();
     }
 
+    pub(super) fn block_failed_keyboard_retry(&mut self) {
+        self.cancel_computer_keyboard();
+        self.recording.computer_keyboard.suspended = true;
+        self.recording.computer_keyboard.hardware_retry_blocked = true;
+    }
+
     /// Releases physical computer-keyboard keys when Hex loses window activation
     /// (for example when focusing a VST3 plugin window or another app) without
     /// cancelling an active hardware MIDI `live_notes` route.
@@ -215,15 +221,34 @@ impl super::EditorView {
             && !self.recording.computer_keyboard.suspended
     }
 
+    fn keyboard_attempt(&self, target: (u64, u64, hex_project::TrackId)) -> state::KeyboardAttempt {
+        state::KeyboardAttempt {
+            target,
+            output: self
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.control.output_identity()),
+            audio_revision: self.audio_status().map(|status| {
+                status
+                    .applied_revision
+                    .load(std::sync::atomic::Ordering::Acquire)
+            }),
+        }
+    }
+
     fn tick_computer_keyboard_with_policy(&mut self, worker_owned: bool) -> bool {
         let target = self.state.as_ref().and_then(|state| {
             self.live_midi_target_track(&state.project)
                 .map(|track| (self.project_generation, state.revision, track))
         });
-        if target != self.recording.computer_keyboard.target {
+        let want_computer = self.needs_computer_keyboard_input();
+        if self.recording.computer_keyboard.hardware_retry_blocked
+            && (want_computer
+                || self.recording.computer_keyboard.last_attempt
+                    != target.map(|target| self.keyboard_attempt(target)))
+        {
             self.recording.computer_keyboard.hardware_retry_blocked = false;
         }
-        let want_computer = self.needs_computer_keyboard_input();
         let want_controller = self.controller_wants_live_notes()
             && !self.recording.computer_keyboard.hardware_retry_blocked;
         if !want_computer && !want_controller {
@@ -239,9 +264,9 @@ impl super::EditorView {
             // Voice-pressure refusal terminally cancels the runtime input. Preserve its actual
             // callback rejection before releasing that root; cancellation alone is silent.
             self.error = Some("computer keyboard note refused · unsupported pitch or voice capacity · release keys and toggle keyboard to retry".into());
-            self.cancel_computer_keyboard();
-            self.recording.computer_keyboard.suspended = true;
-            self.recording.computer_keyboard.hardware_retry_blocked = true;
+            self.recording.computer_keyboard.last_attempt =
+                target.map(|target| self.keyboard_attempt(target));
+            self.block_failed_keyboard_retry();
             return true;
         }
         if self.controller_wants_live_notes()
@@ -294,6 +319,15 @@ impl super::EditorView {
             .as_ref()
             .is_some_and(|input| input.is_cancelled());
         if cancelled {
+            // The worker can cancel the input before its failure receipt arrives.
+            // A previously installed input may instead need normal reactivation.
+            if want_controller
+                && !self.recording.computer_keyboard.prepared
+                && !self.midi_editor.recorder.preparing()
+                && self.recording.computer_keyboard.target == target
+            {
+                self.recording.computer_keyboard.hardware_retry_blocked = true;
+            }
             self.cancel_computer_keyboard();
             self.recording.computer_keyboard.suspended = true;
             return true;
@@ -323,6 +357,15 @@ impl super::EditorView {
             || self.recording.audio.blocks_edits()
             || self.recording.audio.pending_commit_path.is_some()
             || self.recording.native_automation.has_deferred()
+        {
+            return false;
+        }
+        // Automatic reconnection can wait for the pending graph. A new
+        // physical press or recorder preparation still gets its ordered input.
+        if worker_owned
+            && !want_computer
+            && self.audio_publication_pending()
+            && self.recording.computer_keyboard.input.is_none()
         {
             return false;
         }
@@ -360,6 +403,8 @@ impl super::EditorView {
             return true;
         };
         self.recording.computer_keyboard.request_id = request_id;
+        self.recording.computer_keyboard.last_attempt =
+            Some(self.keyboard_attempt((generation, revision, track)));
         let input = if worker_owned {
             match self
                 .audio
@@ -370,9 +415,7 @@ impl super::EditorView {
                 Ok(input) => input,
                 Err(error) => {
                     self.error = Some(error.to_string().into());
-                    self.cancel_computer_keyboard();
-                    self.recording.computer_keyboard.suspended = true;
-                    self.recording.computer_keyboard.hardware_retry_blocked = true;
+                    self.block_failed_keyboard_retry();
                     return true;
                 }
             }
@@ -384,7 +427,7 @@ impl super::EditorView {
                 Ok(input) => input,
                 Err(error) => {
                     self.error = Some(error.to_string().into());
-                    self.recording.computer_keyboard.hardware_retry_blocked = true;
+                    self.block_failed_keyboard_retry();
                     return true;
                 }
             }
@@ -410,8 +453,7 @@ impl super::EditorView {
                 Ok(input) => input,
                 Err(reason) => {
                     self.error = Some(reason.to_string().into());
-                    self.recording.computer_keyboard.suspended = true;
-                    self.recording.computer_keyboard.hardware_retry_blocked = true;
+                    self.block_failed_keyboard_retry();
                     return true;
                 }
             }
@@ -428,9 +470,7 @@ impl super::EditorView {
             track,
             input,
         }) {
-            self.cancel_computer_keyboard();
-            self.recording.computer_keyboard.suspended = true;
-            self.recording.computer_keyboard.hardware_retry_blocked = true;
+            self.block_failed_keyboard_retry();
         }
         true
     }

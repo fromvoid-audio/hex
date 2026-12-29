@@ -356,7 +356,8 @@ impl EditorView {
                         .computer_keyboard
                         .input
                         .as_ref()
-                        .is_some_and(|input| !input.is_cancelled())
+                        // A failed worker preparation cancels its own input before replying.
+                        .is_some_and(|input| !input.is_cancelled() || event.error.is_some())
                     && self
                         .state
                         .as_ref()
@@ -390,9 +391,7 @@ impl EditorView {
                         self.cancel_computer_keyboard();
                         self.recording.computer_keyboard.suspended = false;
                     } else {
-                        self.cancel_computer_keyboard();
-                        self.recording.computer_keyboard.suspended = true;
-                        self.recording.computer_keyboard.hardware_retry_blocked = true;
+                        self.block_failed_keyboard_retry();
                     }
                 }
                 if audition_ok {

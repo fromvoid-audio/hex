@@ -869,3 +869,135 @@ fn refused_eq_creation_releases_the_editor_and_restart_discards_only_the_preview
     assert_eq!(metadata.context.editor_revision, undone.state.revision);
     assert!(metadata.device_preview.is_none());
 }
+
+#[test]
+fn eq_release_overlapping_solo_waits_for_the_editor_and_reaches_the_callback() {
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(131_072);
+    assert!(h.next().error.is_none());
+    let (mut applied, _) = h.applied(0);
+    let imported = h.run(Request::Import(periodic_source(&files, 65_536)));
+    (applied, _) = h.applied(applied);
+    let track = imported.state.project.tracks()[0].id();
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: EqState::default().encode().unwrap(),
+        },
+    )));
+    let Some(Created::Device(device)) = added.created else {
+        panic!("EQ missing")
+    };
+    (applied, _) = h.applied(applied);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let dry = level(&h);
+    assert!(dry > 0.01);
+    let entry = added.state.project.device(device).unwrap();
+    let next = added.state.project.next_identity();
+    let snapshot = |gain| {
+        let node = Node::new(NodeId::new(next).unwrap(), 750.0, gain, 0).unwrap();
+        EqNodeCreationSnapshot::new(node, entry.active_variant(), next).unwrap()
+    };
+    let key = GestureKey {
+        generation: 0,
+        token: 20,
+    };
+    let begin = h.run(Request::device_gesture(GestureRequest::BeginEqCreation {
+        key,
+        device,
+        snapshot: snapshot(6.0),
+    }));
+    assert!(begin.gesture_ack.unwrap().accepted);
+    let drag = h.run(Request::device_gesture(GestureRequest::ChangeEqCreation {
+        key,
+        sequence: 1,
+        snapshot: snapshot(6.0),
+    }));
+    assert!(drag.gesture_ack.unwrap().accepted);
+    (applied, _) = h.applied(applied);
+    assert!(level(&h) > dry * 1.5);
+
+    // Advance the actual callback for both submissions while the editor is
+    // between ticks. Keep its audible view and the two unread audio events.
+    h.service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: true,
+            },
+        )))
+        .unwrap();
+    let status = h.audio.as_ref().unwrap().status().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let solo = loop {
+        if let Ok(event) = h.service.try_event() {
+            break event;
+        }
+        if status.publication_in_flight() {
+            h.render();
+        }
+        assert!(Instant::now() < deadline, "Solo switch did not settle");
+        std::thread::yield_now();
+    };
+    assert!(solo.error.is_none(), "{:?}", solo.error);
+    assert!(solo.state.project.track(track).unwrap().soloed());
+    assert!(solo.device_preview.is_some());
+    while status.publication_in_flight() {
+        h.render();
+        assert!(Instant::now() < deadline, "preview did not settle");
+    }
+    let rebased = status.applied_revision.load(Acquire);
+    assert!(rebased >= applied + 2);
+    h.service
+        .submit(Request::device_gesture(GestureRequest::CommitEqCreation {
+            key,
+            sequence: 2,
+            snapshot: snapshot(-12.0),
+        }))
+        .unwrap();
+    while !h.observation_blocked.load(Acquire) {
+        if let Ok(event) = h.service.try_event() {
+            panic!(
+                "terminal arrived before the editor released its view: {:?}",
+                event.gesture_ack
+            );
+        }
+        assert!(Instant::now() < deadline, "missing observation pressure");
+        std::thread::yield_now();
+    }
+    assert!(level(&h) > dry * 1.5);
+    h.pump();
+    let committed = h.next();
+    assert!(committed.error.is_none(), "{:?}", committed.error);
+    let ack = committed.gesture_ack.unwrap();
+    assert!(ack.accepted, "{:?}", ack.reason);
+    assert!(committed.device_preview.is_none());
+    assert_eq!(committed.state.revision, solo.state.revision + 1);
+    let (applied, metadata) = h.applied(rebased);
+    assert_eq!(metadata.context.editor_revision, committed.state.revision);
+    assert!(metadata.device_preview.is_none());
+    assert!(level(&h) < dry * 0.5);
+
+    let undo = h.run(Request::Undo);
+    assert!(undo.state.project.track(track).unwrap().soloed());
+    assert_eq!(
+        undo.state.project.device(device).unwrap().state(),
+        entry.state()
+    );
+    let (applied, _) = h.applied(applied);
+    assert!((level(&h) - dry).abs() < dry * 0.05);
+    let redo = h.run(Request::Redo);
+    assert_eq!(
+        redo.state.project.device(device).unwrap().state(),
+        committed.state.project.device(device).unwrap().state()
+    );
+    h.applied(applied);
+    assert!(level(&h) < dry * 0.5);
+}

@@ -124,6 +124,75 @@ fn stop_before_first_vst3_graph_cancels_play_without_revoking_sources(
 }
 
 #[gpui::test]
+fn stop_waits_for_the_last_audio_edit_before_renewing_vst3(cx: &mut gpui::TestAppContext) {
+    use super::super::audio_admission::StoppedPlaybackRestore;
+    use hex_audio::audio_diagnostics::{AudioDiagnosticKind, AudioDiagnosticsFlags};
+
+    let (mut guard, audio) = FixtureOutputGuard::open();
+    let output = audio.control.output_identity().unwrap();
+    audio
+        .control
+        .set_audio_diagnostics(AudioDiagnosticsFlags::TRANSPORT);
+    let (_, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        project_with_main_vst3(),
+        Arc::default(),
+    );
+    // The edit receipt can reach the editor before the callback installs
+    // its preview. A new restore cannot claim the outgoing plug-in source.
+    let pending = guard
+        .output
+        .as_mut()
+        .unwrap()
+        .publication
+        .control()
+        .unwrap()
+        .publish(Playback::new(
+            hex_engine::Project::new(48_000, Vec::new()).unwrap(),
+        ))
+        .unwrap();
+    editor.update(cx, |view, cx| {
+        // Drain the fixture's initial empty document before ticking the plug-in view.
+        next_service_event(&view.service);
+        view.audio = Some(audio);
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        view.audio_pub.applied_project_revision = Some(view.state().unwrap().revision);
+        assert!(view.audio_publication_pending());
+        assert!(!view.edit_pending());
+        view.stop_from_escape();
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::WaitingForEdits {
+                generation: view.project_generation,
+                output,
+            }),
+        );
+        view.tick(cx);
+        assert!(view.edit_pending_for_stopped_restore());
+        assert_eq!(view.worker_requests_pending, 0);
+        guard.render_block();
+        let control = &mut view.audio.as_mut().unwrap().control;
+        assert!(
+            std::iter::from_fn(|| control.take_audio_diagnostic())
+                .any(|event| matches!(event.kind, AudioDiagnosticKind::PriorityStop { .. }))
+        );
+        assert_eq!(
+            control.status().unwrap().applied_revision.load(Acquire),
+            pending
+        );
+        assert!(!view.audio_publication_pending());
+        view.tick(cx);
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        assert_eq!(view.worker_requests_pending, 1);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        view.audio = None;
+    });
+}
+
+#[gpui::test]
 fn stop_renews_current_resident_vst3_playback_before_an_edit(cx: &mut gpui::TestAppContext) {
     use super::super::audio_admission::StoppedPlaybackRestore;
     use hex_audio::audio_diagnostics::{AudioDiagnosticKind, AudioDiagnosticsFlags};

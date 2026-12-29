@@ -190,7 +190,7 @@ impl EditorView {
         if (x - g.down_x).abs() >= 3.0 {
             let tempo = state.project.tempo_map();
             let clip = state.project.clip(g.clip);
-            let play_start = if g.looping {
+            let play_start = if g.looping && g.handle == Handle::End {
                 clip.and_then(|clip| hex_project::AudioViewProjection::new(clip, tempo).ok())
                     .and_then(|projection| projection.play_start_position().ok().flatten())
             } else {
@@ -247,13 +247,8 @@ impl EditorView {
                         }
                         Handle::Body => {
                             let length = loop_end - loop_start;
-                            let min_start = if g.looping {
-                                play_start.map_or(0, |pos| pos.saturating_sub(length - 1))
-                            } else {
-                                0
-                            };
                             let max_start = g.root.domain.clock.length().saturating_sub(length);
-                            let start = position.clamp(min_start.min(max_start), max_start);
+                            let start = position.min(max_start);
                             g.preview = (start, start + length);
                         }
                     }
