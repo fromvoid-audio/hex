@@ -41,6 +41,20 @@ struct CaptureAttemptKey {
     monitor_retiring: bool,
 }
 
+struct TrackArm {
+    target: (u64, TrackId),
+    locked: bool,
+}
+
+impl TrackArm {
+    fn new(generation: u64, track: TrackId) -> Self {
+        Self {
+            target: (generation, track),
+            locked: false,
+        }
+    }
+}
+
 pub(super) struct RecordMode {
     /// Persistent normal record toggle: can be enabled even when zero tracks are
     /// armed; capture starts automatically once playback is running and a track
@@ -56,7 +70,7 @@ pub(super) struct RecordMode {
     /// covered time range with a new clip.
     midi_overdub: bool,
     /// Unified armed arrangement tracks (scoped by `project_generation`).
-    armed_tracks: Vec<(u64, TrackId)>,
+    armed_tracks: Vec<TrackArm>,
     /// The weak reference pins the snapshot identity without retaining its contents.
     armed_project: Weak<Project>,
     first_midi: Option<(u64, TrackId)>,
@@ -139,20 +153,28 @@ impl RecordMode {
     }
 
     pub(super) fn is_armed(&self, generation: u64, track: TrackId) -> bool {
-        self.armed_tracks.contains(&(generation, track))
+        self.armed_tracks
+            .iter()
+            .any(|arm| arm.target == (generation, track))
+    }
+
+    pub(super) fn arm_locked(&self, generation: u64, track: TrackId) -> bool {
+        self.armed_tracks
+            .iter()
+            .any(|arm| arm.target == (generation, track) && arm.locked)
     }
 
     pub(super) fn armed_tracks_for(&self, generation: u64) -> impl Iterator<Item = TrackId> + '_ {
         self.armed_tracks
             .iter()
-            .filter(move |(owner, _)| *owner == generation)
-            .map(|(_, track)| *track)
+            .filter(move |arm| arm.target.0 == generation)
+            .map(|arm| arm.target.1)
     }
 
     pub(super) fn has_armed_tracks(&self, generation: u64) -> bool {
         self.armed_tracks
             .iter()
-            .any(|(owner, _)| *owner == generation)
+            .any(|arm| arm.target.0 == generation)
     }
 
     fn reconcile(
@@ -169,7 +191,8 @@ impl RecordMode {
         self.blocked_capture_attempt = None;
         self.first_midi = None;
         let mut first_audio = None;
-        self.armed_tracks.retain(|&(owner, id)| {
+        self.armed_tracks.retain(|arm| {
+            let (owner, id) = arm.target;
             if owner != generation {
                 return false;
             }
@@ -400,6 +423,46 @@ impl EditorView {
         self.recording.audio.set_armed_track(audio);
     }
 
+    pub(super) fn release_unlocked_arms(&mut self) {
+        let mode = &mut self.recording.mode;
+        let before = mode.armed_tracks.len();
+        mode.armed_tracks.retain(|arm| arm.locked);
+        if before != mode.armed_tracks.len() {
+            let audio = self
+                .state
+                .as_ref()
+                .and_then(|state| mode.reconcile(self.project_generation, &state.project, false));
+            self.recording.audio.set_armed_track(audio);
+            self.recording.audio.mark_paused_input_target_changed();
+        }
+    }
+
+    pub(super) fn toggle_track_arm_lock(&mut self, track: TrackId, generation: u64) {
+        if generation != self.project_generation {
+            return;
+        }
+        // Locking an already armed track changes only what happens at Stop.
+        // A new arm goes through the same admission checks as a normal click.
+        if !self.recording.mode.is_armed(generation, track) {
+            self.toggle_track_arm(track, generation, true);
+        }
+        if let Some(arm) = self
+            .recording
+            .mode
+            .armed_tracks
+            .iter_mut()
+            .find(|arm| arm.target == (generation, track))
+        {
+            arm.locked = !arm.locked;
+            self.status = if arm.locked {
+                "record arm locked · stays armed after stop"
+            } else {
+                "record arm unlocked · disarms on stop"
+            }
+            .into();
+        }
+    }
+
     pub(super) fn toggle_track_arm(&mut self, track: TrackId, generation: u64, additive: bool) {
         if generation != self.project_generation {
             return;
@@ -427,27 +490,22 @@ impl EditorView {
             self.error = Some("recording requires an ordinary resident arrangement track".into());
             return;
         }
-        let key = (generation, track);
-        let was_armed = self.recording.mode.armed_tracks.contains(&key);
-        if additive {
-            if was_armed {
-                self.recording
-                    .mode
-                    .armed_tracks
-                    .retain(|entry| *entry != key);
-            } else {
-                self.recording.mode.armed_tracks.push(key);
-            }
-        } else if self.recording.mode.armed_tracks.as_slice() == [key] {
-            self.recording.mode.armed_tracks.clear();
+        let mode = &mut self.recording.mode;
+        let armed = mode.is_armed(generation, track);
+        if armed && (additive || mode.armed_tracks.len() == 1 || mode.arm_locked(generation, track))
+        {
+            mode.armed_tracks
+                .retain(|arm| arm.target != (generation, track));
         } else {
-            self.recording.mode.armed_tracks.clear();
-            self.recording.mode.armed_tracks.push(key);
+            if !additive {
+                mode.armed_tracks.clear();
+            }
+            mode.armed_tracks.push(TrackArm::new(generation, track));
         }
-        let audio = self.recording.mode.reconcile(generation, &project, false);
+        let audio = mode.reconcile(generation, &project, false);
         self.recording.audio.set_armed_track(audio);
         self.recording.audio.mark_paused_input_target_changed();
-        let now_armed = self.recording.mode.armed_tracks.contains(&key);
+        let now_armed = mode.is_armed(generation, track);
         self.status = if now_armed {
             match classify_track(track_ref) {
                 TrackRecordKind::Midi => "track armed for midi recording",
@@ -879,7 +937,7 @@ mod tests {
         let (project, audio, midi, _) = hybrid_project();
         let project = Arc::new(project);
         let mut arms = super::RecordMode {
-            armed_tracks: vec![(1, audio), (1, midi)],
+            armed_tracks: vec![TrackArm::new(1, audio), TrackArm::new(1, midi)],
             ..Default::default()
         };
         assert_eq!(arms.reconcile(1, &project, false), Some((1, audio)));
@@ -892,6 +950,7 @@ mod tests {
         arms.armed_tracks.pop();
         arms.reconcile(1, &project, false);
         assert_eq!(arms.first_armed_instrument(1, &project), None);
+        arms.armed_tracks[0].locked = true;
         assert_eq!(arms.reconcile(1, &project, true), None);
         assert!(!arms.has_armed_tracks(1));
     }
@@ -965,7 +1024,7 @@ mod tests {
             let attempt =
                 |view: &EditorView| view.capture_attempt(&state.project, state.revision, 7);
             view.mode = EditorMode::Arrangement;
-            view.recording.mode.armed_tracks = vec![(view.project_generation, midi)];
+            view.recording.mode.armed_tracks = vec![TrackArm::new(view.project_generation, midi)];
             view.midi_editor.step.enabled = true;
             let blocked = attempt(view).unwrap();
             assert_eq!(blocked.arm, CaptureArm::Single(midi, TrackRecordKind::Midi));
@@ -975,7 +1034,7 @@ mod tests {
             view.recording
                 .mode
                 .armed_tracks
-                .push((view.project_generation, audio));
+                .push(TrackArm::new(view.project_generation, audio));
             assert_eq!(
                 attempt(view).unwrap().arm,
                 CaptureArm::Paired { midi, audio }
@@ -994,7 +1053,7 @@ mod tests {
             view.recording
                 .mode
                 .armed_tracks
-                .push((view.project_generation, other));
+                .push(TrackArm::new(view.project_generation, other));
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
             view.recording.mode.armed_tracks.remove(1);
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
@@ -1231,6 +1290,13 @@ mod tests {
                 assert!(view.error.is_none());
             });
         }
+        editor.update(cx, |view, _| {
+            let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+            view.toggle_track_arm(track, view.project_generation, false);
+            assert!(view.is_track_armed(track));
+            view.stop_from_transport();
+            assert!(!view.is_track_armed(track));
+        });
         fixture.finish(cx);
     }
 
@@ -1372,7 +1438,7 @@ mod tests {
                 view.automation_record_enabled(),
                 "automation record flag must stay enabled when recording stops"
             );
-            assert!(view.is_track_armed(midi_track));
+            assert!(!view.is_track_armed(midi_track));
         });
         let mut wait_for_capture = |cx: &mut TestAppContext, running: bool| {
             let deadline = crate::test_wait::hang_deadline();
@@ -1400,11 +1466,15 @@ mod tests {
             }
         };
         wait_for_capture(cx, false);
-        editor.update(cx, |view, _| view.toggle_play());
+        editor.update(cx, |view, _| {
+            view.toggle_track_arm_lock(midi_track, view.project_generation);
+            view.toggle_play();
+        });
         wait_for_capture(cx, true);
         editor.update(cx, |view, _| view.stop());
         wait_for_capture(cx, false);
         editor.update(cx, |view, _| {
+            assert!(view.is_track_armed(midi_track));
             view.toggle_normal_record();
             assert!(!view.normal_record_active());
         });

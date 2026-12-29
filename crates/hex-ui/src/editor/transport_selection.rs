@@ -358,6 +358,7 @@ impl EditorView {
         // This graph's live VST3 history is intentional. Leave it on the
         // callback until another Play supplies input or priority Stop resets it.
         if !self.desired_playing(true) {
+            self.release_unlocked_arms();
             self.audio_pub.vst3_dsp_dirty = false;
         }
     }

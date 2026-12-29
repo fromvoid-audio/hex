@@ -312,6 +312,10 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     }
     editor.read_with(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
+        // A punch-out leaves playback and its arms intact. An actual Stop
+        // finishes both takes before clearing the recording targets.
+        assert_eq!(view.is_track_armed(destination), looping);
+        assert_eq!(view.is_track_armed(source), both && looping);
         let midi = project.track(source).unwrap().midi_clips();
         assert_eq!(midi.len(), usize::from(both), "{}", view.status);
         if both {
