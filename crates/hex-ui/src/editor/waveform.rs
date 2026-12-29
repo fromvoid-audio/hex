@@ -673,6 +673,10 @@ mod tests {
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
+#[path = "waveform_relocated_ui_test.rs"]
+mod relocated_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
 #[path = "waveform_resize_ui_test.rs"]
 mod resize_tests;
 
