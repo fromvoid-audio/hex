@@ -62,14 +62,20 @@ impl EditorView {
         self.loop_gates(false)
     }
 
+    pub(in crate::editor) fn loop_worker_busy(&self, toggle: bool) -> bool {
+        // Appending delivered knob points never changes the project. Its
+        // ordered acknowledgment can safely precede a saved Loop switch.
+        !self.pending_requests.is_empty()
+            || match self.worker_requests_pending {
+                0 => false,
+                1 if toggle => !self.recording.native_automation.appending_points(),
+                _ => true,
+            }
+    }
+
     fn loop_gates(&self, toggle: bool) -> [(&'static str, bool); 31] {
         [
-            // The individual guards below include the recording and local
-            // gesture checks. Count only outstanding worker edits here.
-            (
-                "edit_pending",
-                self.worker_requests_pending != 0 || !self.pending_requests.is_empty(),
-            ),
+            ("edit_pending", self.loop_worker_busy(toggle)),
             (
                 "audio_recording",
                 self.recording.audio.blocks_edits()
@@ -86,7 +92,8 @@ impl EditorView {
             ),
             (
                 "native_automation_recording",
-                self.recording.native_automation.has_deferred_or_busy(),
+                self.recording.native_automation.has_deferred_or_busy()
+                    && !(toggle && self.native_can_toggle_loop()),
             ),
             (
                 "sampler_parameter_pending",

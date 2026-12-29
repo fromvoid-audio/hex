@@ -33,6 +33,7 @@ mod preview;
 pub(in crate::editor) use preview::History;
 use preview::{DeferredTake, Trace};
 mod latch;
+mod loop_switch;
 mod view;
 
 // A refused writer batch can coexist with an entire endpoint window. Reserve
@@ -144,7 +145,10 @@ struct Touch {
     latch: bool,
     switching: bool,
     gesture: GestureTarget,
+    // The target and draft remain keyed to Begin for every delivery.
     audio: Target,
+    loop_source: Option<hex_audio::prepared::AppliedAudioSource>,
+    pending_loop_revision: Option<u64>,
     scope: DeviceAutomationTakeScope,
     phase: Phase,
     latest: ParameterValue,
@@ -580,6 +584,8 @@ fn touch() -> Touch {
             parameter: hex_engine::DEVICE_OUTPUT_GAIN.id,
         },
         audio,
+        loop_source: None,
+        pending_loop_revision: None,
         scope: DeviceAutomationTakeScope {
             target: input.into(),
             stamp: DraftProvenance {
@@ -1077,3 +1083,6 @@ mod tests {
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod latch_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod loop_switch_tests;

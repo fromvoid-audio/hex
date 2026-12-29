@@ -118,10 +118,10 @@ impl EditorView {
         // Predict the toggle only when no earlier edit can change its input.
         // Keep the command relative to the worker's actual loop in either case.
         let live_take = (self.recording.audio.permits_loop_toggle()
-            || self.mixer_can_toggle_loop())
+            || self.mixer_can_toggle_loop()
+            || self.native_can_toggle_loop())
             && self.interaction.pending_loop.is_none()
-            && self.worker_requests_pending == 0
-            && self.pending_requests.is_empty();
+            && !self.loop_worker_busy(true);
         if (!self.edit_pending() || live_take)
             && let Some(region) = self.state().and_then(|state| state.project.loop_region())
             && let Ok(preview) = LoopRegion::new(region.start(), region.end(), !region.enabled())
@@ -263,6 +263,10 @@ impl EditorView {
             self.recording
                 .gain
                 .loop_installed(pending.generation, state.revision);
+            self.recording
+                .native_automation
+                .loop_installed(pending.generation, state.revision);
+            self.observe_native_loop_source();
         }
         if pending.keyboard_target.is_some()
             && self.interaction.scope_selected
