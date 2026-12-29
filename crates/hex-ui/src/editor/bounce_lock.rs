@@ -478,6 +478,9 @@ impl BounceLock {
                     track, ..
                 }
                 | hex_session::service::PluginEffectDestination::Instrument(track)
+                | hex_session::service::PluginEffectDestination::NewDrumPad {
+                    rack: track, ..
+                }
                 | hex_session::service::PluginEffectDestination::ReplaceInstrument {
                     track, ..
                 } if self.whole_tracks.contains(&track) => Some(BOUNCE_LOCKED_TRACK_ERROR),

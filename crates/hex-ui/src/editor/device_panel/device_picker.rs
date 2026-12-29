@@ -246,12 +246,14 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
             Err(error) => errors.push(format!("device catalog error · {error}")),
         }
     }
-    if nested_parent.is_none() && pad_class.is_none() {
-        let has_instrument = track_ref.is_some_and(|track| {
-            view.state
-                .as_ref()
-                .is_some_and(|state| state.project.own_instrument(track.id()).is_some())
-        });
+    let empty_pad = pad_class == Some(NativeDeviceClass::Instrument);
+    if nested_parent.is_none() && (pad_class.is_none() || empty_pad) {
+        let has_instrument = !empty_pad
+            && track_ref.is_some_and(|track| {
+                view.state
+                    .as_ref()
+                    .is_some_and(|state| state.project.own_instrument(track.id()).is_some())
+            });
         let can_host_vst3_instrument = !out_section
             && matches!(owner, DevicePanelOwner::Track(_))
             && (!has_instrument
@@ -265,8 +267,9 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
             let Some(selection) = row.selection else {
                 continue;
             };
-            if selection.role == hex_plugin_catalog::PluginRole::Instrument
-                && !can_host_vst3_instrument
+            if (selection.role == hex_plugin_catalog::PluginRole::Instrument
+                && !can_host_vst3_instrument)
+                || (empty_pad && selection.role != hex_plugin_catalog::PluginRole::Instrument)
             {
                 continue;
             }
@@ -408,11 +411,16 @@ fn activate(
         class: requested,
     }) = view.device_panel.add_menu_target
     {
-        if let EntryKind::Native { class, type_id } = kind
-            && class == requested
-            && finalize_controls(view, cx)
-        {
-            target.add_device(view, class, type_id, cx);
+        if finalize_controls(view, cx) {
+            match kind {
+                EntryKind::Native { class, type_id } if class == requested => {
+                    target.add_device(view, class, type_id, cx);
+                }
+                EntryKind::Vst3(selection) if requested == NativeDeviceClass::Instrument => {
+                    target.pick_plugin(view, &selection, cx);
+                }
+                _ => {}
+            }
         }
         close(view, window, cx);
         return;

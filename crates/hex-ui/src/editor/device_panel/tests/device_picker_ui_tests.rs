@@ -387,30 +387,9 @@ fn device_picker_offers_instruments_and_effects_on_a_group(cx: &mut TestAppConte
     });
 }
 
-#[gpui::test]
-fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
-    cx: &mut TestAppContext,
-) {
-    cx.update(crate::editor::bind_editor_keys);
-    cx.update(hex_widgets::bind_text_input_keys);
-    let (service, _, track, first_effect, _, _) = actor_utility_fixture();
-    service
-        .submit(Request::Edit(Command::from(
-            hex_project::TrackCommand::AddReturnTrack {
-                name: "return".into(),
-            },
-        )))
-        .unwrap();
-    let state = receive_service_event(&service).state;
-    let return_id = state.project.return_tracks()[0].id();
-    let (handle, editor) = actor_editor_window(cx, service, state, track);
-    let mut visual = VisualTestContext::from_window(handle, cx);
-    visual.simulate_resize(size(px(1440.0), px(800.0)));
-
+pub(in super::super) fn picker_test_catalog() -> hex_plugin_catalog::Catalog {
     let fx_cid = [0x11_u8; 16];
     let inst_cid = [0x22_u8; 16];
-    let fx_hex = "11".repeat(16);
-    let inst_hex = "22".repeat(16);
     let path = std::path::PathBuf::from("/Library/Audio/Plug-Ins/VST3/FixturePack.vst3");
     let report = serde_json::from_value(serde_json::json!({
         "profile": "explicit-user-trusted-macos-factory-only",
@@ -486,6 +465,32 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
     catalog
         .record(path, Ok((report, "e".repeat(40))))
         .expect("record fixture catalog");
+    catalog
+}
+
+#[gpui::test]
+fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    cx.update(hex_widgets::bind_text_input_keys);
+    let (service, _, track, first_effect, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let return_id = state.project.return_tracks()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.0), px(800.0)));
+
+    let fx_hex = "11".repeat(16);
+    let inst_hex = "22".repeat(16);
+    let catalog = picker_test_catalog();
     editor.update(&mut visual, |view, cx| {
         view.apply_plugin_catalog(catalog, cx);
         cx.notify();

@@ -221,18 +221,24 @@ impl Target {
         self.assign(view, Self::catalog_edit(class, type_id, usize::MAX), cx);
     }
 
+    fn active_drag(view: &EditorView, payload: &drag::NativeDeviceDrag) -> bool {
+        view.native_device_drag_is_current(payload)
+            && view
+                .device_panel
+                .active_native_drag
+                .as_ref()
+                .is_some_and(|active| {
+                    active.source == payload.source
+                        && std::rc::Rc::ptr_eq(&active.destination, &payload.destination)
+                })
+    }
+
     fn dropped_edit(
         view: &mut EditorView,
         payload: &drag::NativeDeviceDrag,
         index: usize,
     ) -> Result<Edit, &'static str> {
-        let edit = if view.native_device_drag_is_current(payload)
-            && view
-                .device_panel
-                .active_native_drag
-                .as_ref()
-                .is_some_and(|d| std::rc::Rc::ptr_eq(&d.destination, &payload.destination))
-        {
+        let edit = if Self::active_drag(view, payload) {
             match payload.source {
                 drag::NativeDeviceDragSource::Browser { class, type_id } => {
                     Self::catalog_edit(class, type_id, index)
@@ -1322,6 +1328,147 @@ mod tests {
         visual.run_until_parked();
         owner(&visual, channel);
         assert!(visual.debug_bounds(marker).is_some());
+    }
+
+    fn hosted_pad_request(cx: &mut TestAppContext, picker: bool) {
+        use hex_session::service::PluginEffectDestination;
+        let (handle, editor, track, device) = empty_rack(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(2100.), px(800.)));
+        visual.update(|window, _| window.activate_window());
+        let (slot, play_note, next) = editor.update(&mut visual, |view, cx| {
+            view.select_lane_track(track);
+            view.apply_plugin_catalog(
+                super::super::tests::device_picker_ui_tests::picker_test_catalog(),
+                cx,
+            );
+            cx.notify();
+            let state = view.state.as_ref().unwrap();
+            let pads = rack::full_grid(state.project.device(device).unwrap().state()).unwrap();
+            let key = &pads[37];
+            (
+                Target {
+                    device,
+                    generation: view.project_generation,
+                    revision: state.revision,
+                    receive_note: key.receive_note,
+                    pad: key.pad_id,
+                },
+                key.play_note,
+                state.project.next_identity(),
+            )
+        });
+        visual.run_until_parked();
+        if picker {
+            let id = device.value();
+            for selector in [
+                format!("drum-pad-{id}-37"),
+                format!("drum-chain-toggle-{id}"),
+                format!("drum-chain-add-{id}"),
+            ] {
+                let point = visual
+                    .debug_bounds(selector.leak())
+                    .expect("pad chain control")
+                    .center();
+                visual.simulate_click(point, Modifiers::default());
+                visual.run_until_parked();
+            }
+            visual.simulate_input("vst3");
+            visual.run_until_parked();
+            let inst = format!("add-vst3-track-instrument-{}", "22".repeat(16)).leak();
+            let effect = format!("add-vst3-track-effect-{}", "11".repeat(16)).leak();
+            assert!(
+                visual.debug_bounds(inst).is_some(),
+                "missing hosted instrument"
+            );
+            assert!(visual.debug_bounds(effect).is_none());
+            visual.simulate_keystrokes("enter");
+            visual.run_until_parked();
+        } else {
+            visual.update(|window, cx| {
+                editor.update(cx, |v, cx| {
+                    let selection = v
+                        .vst3_catalog_rows()
+                        .into_iter()
+                        .filter_map(|row| row.selection)
+                        .find(|s| s.role == hex_plugin_catalog::PluginRole::Instrument)
+                        .unwrap();
+                    let payload = drag::NativeDeviceDrag {
+                        project_generation: slot.generation,
+                        revision: slot.revision,
+                        source: drag::NativeDeviceDragSource::PluginEffect(drag::PluginDrag::Vst3(
+                            selection,
+                        )),
+                        destination: Default::default(),
+                        return_destination: Default::default(),
+                    };
+                    let mut stale = payload.clone();
+                    stale.revision += 1;
+                    v.begin_native_device_drag(&stale);
+                    slot.drop_on_tile(v, &stale, window, cx);
+                    assert!(v.device_panel.pending_plugin_effect.is_none());
+                    assert!(v.device_panel.active_native_drag.is_none());
+                    v.begin_native_device_drag(&payload);
+                    slot.drop_on_tile(v, &payload, window, cx);
+                    assert!(v.device_panel.active_native_drag.is_none());
+                })
+            });
+        }
+        editor.read_with(&visual, |v, _| {
+            let panel = &v.device_panel;
+            assert_eq!(v.selected_track, Some(track));
+            let pending = panel
+                .pending_plugin_effect
+                .as_ref()
+                .expect("pad load was not submitted");
+            assert_eq!(
+                pending.proposal.destination,
+                PluginEffectDestination::NewDrumPad {
+                    rack: track,
+                    receive_note: 37,
+                    play_note,
+                    track_identity: next,
+                }
+            );
+            assert_eq!(pending.proposal.before, None);
+            assert!(v.proposed_plugin_track().is_none());
+            assert_eq!(panel.drum_pad, Some((device, slot.pad)));
+            assert!(chain::expanded(v, device, false));
+            assert_eq!(v.state.as_ref().unwrap().project.tracks().len(), 1);
+        });
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds("device-chain-loading-slot").is_some(),
+            "missing pad load status"
+        );
+        assert!(
+            visual.debug_bounds("device-chain-loading-cancel").is_some()
+                || visual
+                    .debug_bounds("device-chain-loading-dismiss")
+                    .is_some()
+        );
+        let other = visual
+            .debug_bounds(format!("drum-pad-{}-38", device.value()).leak())
+            .unwrap()
+            .center();
+        visual.simulate_click(other, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("device-chain-loading-slot").is_none());
+        assert!(
+            visual
+                .debug_bounds(format!("drum-empty-{}", device.value()).leak())
+                .is_some()
+        );
+    }
+
+    #[gpui::test]
+    fn hosted_pad_from_picker_uses_the_captured_key(cx: &mut TestAppContext) {
+        hosted_pad_request(cx, true);
+    }
+
+    #[gpui::test]
+    fn hosted_pad_from_tile_uses_the_captured_key(cx: &mut TestAppContext) {
+        hosted_pad_request(cx, false);
     }
 
     #[gpui::test]

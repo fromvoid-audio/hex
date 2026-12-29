@@ -582,6 +582,7 @@ impl EditorView {
             (
                 hex_plugin_catalog::PluginRole::Instrument,
                 PluginEffectDestination::ReplaceInstrument { .. }
+                | PluginEffectDestination::NewDrumPad { .. }
                 | PluginEffectDestination::NewTrack {
                     slot: hex_project::TrackDeviceSlot::Instrument,
                     ..
@@ -662,8 +663,7 @@ impl EditorView {
             selection,
             destination,
             before,
-            track_device_name: matches!(destination, PluginEffectDestination::NewTrack { .. })
-                .then(|| name.to_owned()),
+            track_device_name: destination.creates_track().then(|| name.to_owned()),
             control: Arc::clone(&control),
         };
         let trace = crate::diagnostics::PluginLoad::new(

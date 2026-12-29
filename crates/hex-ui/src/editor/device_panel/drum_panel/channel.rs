@@ -2,6 +2,7 @@
 //! selected rack and survives switches between that rack and its channels.
 use super::*;
 use hex_project::TrackCommand;
+use hex_session::service::PluginEffectDestination;
 
 pub(super) fn project_pads(
     pads: &mut std::rc::Rc<Vec<rack::DrumRackPadSummary>>,
@@ -106,6 +107,80 @@ impl Target {
         chain::set_expanded(view, self.device, true);
     }
 
+    fn load_slot(
+        self,
+        view: &EditorView,
+    ) -> Result<(TrackId, &rack::DrumRackPadSummary), &'static str> {
+        let state = view
+            .state
+            .as_deref()
+            .filter(|s| self.valid(view.project_generation, s))
+            .ok_or("drum rack changed · try again")?;
+        let rack = view
+            .selected_track
+            .and_then(|id| state.project.track(id))
+            .filter(|t| t.instrument().is_some_and(|d| d.id() == self.device))
+            .ok_or("select the drum rack to load its pads")?;
+        let pad = view
+            .device_panel
+            .drum_grids
+            .get(&self.device)
+            .and_then(|grid| grid.cache.as_ref())
+            .and_then(|(_, pads)| pads.get(usize::from(self.receive_note)))
+            .filter(|pad| pad.pad_id == self.pad)
+            .ok_or("pad changed · try again")?;
+        Ok((rack.id(), pad))
+    }
+
+    pub(in crate::editor::device_panel) fn pick_plugin(
+        self,
+        view: &mut EditorView,
+        selection: &hex_plugin_catalog::PluginSelection,
+        cx: &mut Context<EditorView>,
+    ) {
+        if self.current_rack(view) != Some(self.device)
+            || !chain::expanded(view, self.device, false)
+        {
+            view.device_panel.message = Some("device insertion cancelled · pad changed".into());
+            return;
+        }
+        self.load_plugin(view, selection, cx);
+    }
+
+    fn load_plugin(
+        self,
+        view: &mut EditorView,
+        selection: &hex_plugin_catalog::PluginSelection,
+        cx: &mut Context<EditorView>,
+    ) {
+        let destination = self.load_slot(view).and_then(|(rack, pad)| {
+            if selection.role != hex_plugin_catalog::PluginRole::Instrument
+                || pad.occupied_type.is_some()
+            {
+                return Err("choose an empty pad for the plug-in instrument");
+            }
+            let project = &view.state.as_ref().ok_or("project changed")?.project;
+            Ok(PluginEffectDestination::NewDrumPad {
+                rack,
+                receive_note: self.receive_note,
+                play_note: pad.play_note,
+                track_identity: project.next_identity(),
+            })
+        });
+        let destination = match destination {
+            Ok(target) => target,
+            Err(message) => {
+                view.device_panel.message = Some(message.into());
+                return;
+            }
+        };
+        view.insert_plugin_effect(selection, destination, None, cx);
+        if view.error.is_none() && view.device_panel.pending_plugin_effect.is_some() {
+            view.device_panel.message = None;
+            self.open(view);
+        }
+    }
+
     pub(super) fn drop_on_tile(
         self,
         view: &mut EditorView,
@@ -114,6 +189,20 @@ impl Target {
         cx: &mut Context<EditorView>,
     ) {
         let Some((track, instrument)) = self.channel(view) else {
+            if let drag::NativeDeviceDragSource::PluginEffect(drag::PluginDrag::Vst3(selection)) =
+                &payload.source
+            {
+                let active = Self::active_drag(view, payload);
+                view.clear_native_device_drag(payload);
+                if active && finalize_controls(view, cx) {
+                    self.load_plugin(view, selection, cx);
+                } else if !active {
+                    view.device_panel.message =
+                        Some("device drop canceled · project changed".into());
+                }
+                cx.notify();
+                return;
+            }
             let edit = Self::dropped_edit(view, payload, usize::MAX);
             self.assign(view, edit, cx);
             return;
@@ -174,24 +263,7 @@ impl Target {
             if !matches!(edit, Edit::Load(_) | Edit::Copy(_)) {
                 return Ok(edit);
             }
-            let state = view
-                .state
-                .as_deref()
-                .filter(|s| self.valid(view.project_generation, s))
-                .ok_or("drum rack changed · try again")?;
-            let rack = view
-                .selected_track
-                .and_then(|id| state.project.track(id))
-                .filter(|t| t.instrument().is_some_and(|d| d.id() == self.device))
-                .ok_or("select the drum rack to load its pads")?;
-            let pad = view
-                .device_panel
-                .drum_grids
-                .get(&self.device)
-                .and_then(|grid| grid.cache.as_ref())
-                .and_then(|(_, pads)| pads.get(usize::from(self.receive_note)))
-                .filter(|pad| pad.pad_id == self.pad)
-                .ok_or("pad changed · try again")?;
+            let (rack, pad) = self.load_slot(view)?;
             if pad.occupied_type.is_some() {
                 return Ok(edit);
             }
@@ -199,9 +271,10 @@ impl Target {
                 Edit::Load(id) => hex_devices::native_leaf_instrument_registry()
                     .and_then(|reg| reg.default_state(id))
                     .map_err(|_| "cannot load this pad instrument")?,
-                Edit::Copy(source) => state
-                    .project
-                    .device(source)
+                Edit::Copy(source) => view
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.project.device(source))
                     .ok_or("instrument no longer exists")?
                     .state()
                     .clone(),
@@ -211,7 +284,7 @@ impl Target {
                 return Err("unsupported pad instrument");
             }
             Ok(Edit::NewChannel {
-                rack: rack.id(),
+                rack,
                 play_note: pad.play_note,
                 instrument,
             })

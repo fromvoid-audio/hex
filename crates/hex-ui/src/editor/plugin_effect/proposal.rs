@@ -95,6 +95,15 @@ impl EditorView {
             })
     }
 
+    pub(in super::super) fn proposed_plugin_pad(&self) -> Option<(hex_project::TrackId, u8)> {
+        match self.plugin_proposal()?.0.destination {
+            PluginEffectDestination::NewDrumPad {
+                rack, receive_note, ..
+            } => Some((rack, receive_note)),
+            _ => None,
+        }
+    }
+
     pub(in super::super) fn proposed_plugin_track(&self) -> Option<Anchor> {
         let proposal = self.plugin_proposal()?.0;
         match proposal.destination {
@@ -165,6 +174,11 @@ impl EditorView {
             return false;
         };
         match proposal.destination {
+            PluginEffectDestination::NewDrumPad { .. } => {
+                self.audio_detail.clip_view_open
+                    && self.device_panel.active
+                    && self.open_pad_proposal().is_some()
+            }
             PluginEffectDestination::NewTrack { .. } => match self.mode {
                 EditorMode::Arrangement => true,
                 EditorMode::Session => self.state.as_ref().is_some_and(|state| {
