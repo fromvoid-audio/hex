@@ -1330,7 +1330,7 @@ modulators move controls for you. every device has a strip of slots for them.
 1. click the wave button on a device for modulators, or the dial button for macros.
 2. click an empty **+** slot and choose one.
 3. click **map**, then drag up or down on the control you want to move. this sets the depth.
-4. click **done**.
+4. click **done**, press **escape**, or close the modulator strip. your assignments stay in place.
 
 selecting a modulator marks everything it moves in one color. while it plays, the knobs, curves and envelopes follow it, while your own setting stays visible.
 

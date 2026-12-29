@@ -1,6 +1,74 @@
 use super::*;
 
 #[gpui::test]
+fn closing_the_modulator_panel_ends_mapping_without_removing_routes(cx: &mut TestAppContext) {
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(650.)));
+    visual.run_until_parked();
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+    let toggle = |visual: &mut VisualTestContext| {
+        click_modulator_control(visual, "device-modulator-toggle".into(), false);
+    };
+    toggle(&mut visual);
+    add_modulator_from_menu(&mut visual, device, "lfo");
+    pump_until(&editor, cx, |view| bank(view).sources().len() == 1);
+    visual.run_until_parked();
+    let source = editor.read_with(cx, |view, _| bank(view).sources()[0].id);
+    let arm = |visual: &mut VisualTestContext| {
+        click_modulator_control(visual, format!("lfo-{}-map", source.value()), true);
+    };
+    let target: &'static str = Box::leak(
+        format!(
+            "map-target-{}-{}",
+            device.value(),
+            hex_devices::utility::parameter::GAIN.value()
+        )
+        .into_boxed_str(),
+    );
+    arm(&mut visual);
+    click_modulator_control(&mut visual, target.to_owned(), false);
+    pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
+    visual.run_until_parked();
+    let mapped = editor.read_with(cx, |view, _| bank(view));
+    assert!(visual.debug_bounds(target).is_some());
+    toggle(&mut visual);
+    assert!(visual.debug_bounds("device-modulator-panel").is_none());
+    assert!(
+        visual.debug_bounds(target).is_none(),
+        "hidden mapping intercepted the gain control"
+    );
+    toggle(&mut visual);
+    assert!(editor.read_with(cx, |view, _| view.device_panel.mapping_source.is_none()));
+    arm(&mut visual);
+    // Focus the adjacent disclosure to close the modulator strip from the keyboard.
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
+    assert!(visual.debug_bounds(target).is_some());
+    visual.simulate_keystrokes("down enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-modulator-panel").is_none());
+    assert!(visual.debug_bounds(target).is_none());
+    // The editor reserves Space for transport. Enter toggles the focused panel.
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-modulator-panel").is_some());
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.mapping_source.is_none());
+        assert_eq!(bank(view), mapped);
+    });
+}
+
+#[gpui::test]
 fn modulation_panel_maps_vector_adsr_and_edits_all_controls(cx: &mut TestAppContext) {
     exercise_vector_source(cx, VectorSourceFixture::Adsr);
 }
@@ -1480,6 +1548,14 @@ fn note_snapshots_escape_and_folding_the_keyboard_end_mapping(cx: &mut TestAppCo
     assert!(active(cx));
     click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
     visual.run_until_parked();
+    assert!(!active(cx));
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    select(&mut visual);
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
+    assert!(active(cx));
+    visual.simulate_keystrokes("down enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-modulator-panel").is_none());
     assert!(!active(cx));
 }
 

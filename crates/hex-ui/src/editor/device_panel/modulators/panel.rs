@@ -17,6 +17,74 @@ use slots::{
 };
 use source_controls::{MultipleSourceFlags, PanelRowCtx, source_row};
 
+enum MappingScope {
+    Panel(DeviceId),
+    SnapshotKeys(DeviceId, ModulationSourceId),
+}
+
+// The housing owns disclosure. Tie each latch to its mounted controls so
+// folding the strip or leaving the chain also ends the assignment gesture.
+#[derive(gpui::IntoElement)]
+struct MappingControls {
+    content: Div,
+    editor: gpui::WeakEntity<EditorView>,
+    scope: MappingScope,
+    generation: u64,
+}
+
+impl MappingScope {
+    fn end_if_active(self, view: &mut EditorView) -> bool {
+        let panel = &mut view.device_panel;
+        match self {
+            Self::Panel(device)
+                if panel
+                    .mapping_source
+                    .is_some_and(|(owner, _)| owner == device) =>
+            {
+                panel.mapping_source = None;
+                view.cancel_modulation_target_drag();
+            }
+            Self::SnapshotKeys(device, source)
+                if panel.note_snapshot_mapping == Some((device, source)) =>
+            {
+                panel.note_snapshot_mapping = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+impl gpui::RenderOnce for MappingControls {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            content,
+            editor,
+            scope,
+            generation,
+        } = self;
+        let key = match scope {
+            MappingScope::Panel(device) => ("modulator-strip", device.value()),
+            MappingScope::SnapshotKeys(_, source) => ("snapshot-board", source.value()),
+        };
+        let on_release = move |_: &mut (), cx: &mut App| {
+            cx.defer(move |cx| {
+                let _ = editor.update(cx, |view, cx| {
+                    if view.project_generation == generation && scope.end_if_active(view) {
+                        cx.notify();
+                    }
+                });
+            });
+        };
+        window.with_id(("mapping-project", generation), |window| {
+            window.use_keyed_state(key, cx, |_, cx| {
+                cx.on_release(on_release).detach();
+            });
+        });
+        content
+    }
+}
+
 pub(in crate::editor) fn macro_panel(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -278,7 +346,15 @@ pub(in crate::editor) fn panel_with_targets(
                 .into_any_element(),
         );
     }
-    Some(hex_widgets::host_slot_panel(slot_cfg).into_any_element())
+    Some(
+        MappingControls {
+            content: hex_widgets::host_slot_panel(slot_cfg),
+            editor: cx.entity().downgrade(),
+            scope: MappingScope::Panel(id),
+            generation,
+        }
+        .into_any_element(),
+    )
 }
 
 fn add_slot(
