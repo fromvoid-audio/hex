@@ -490,6 +490,32 @@ impl EditorView {
         true
     }
 
+    pub(super) fn schedule_paused_republish(
+        &mut self,
+        project: crate::editor::audio_admission::ProjectRevision,
+        output: u64,
+        audio_revision: u64,
+        reason: hex_engine::PlaybackHandoffRejection,
+    ) -> bool {
+        record_paused_republish_rejection(
+            PausedRepublishTargets {
+                paused_republish: &mut self.audio_pub.paused_republish,
+                deferred_play: &mut self.audio_pub.deferred_play,
+                status: &mut self.status,
+                error: &mut self.error,
+            },
+            PausedRepublishContext {
+                project_generation: self.project_generation,
+                state: self.state.as_deref(),
+                audio_admission: &self.audio_pub.audio_admission,
+                project,
+                output: Some(output),
+                audio_revision,
+                reason,
+            },
+        )
+    }
+
     pub(in crate::editor) fn tick_paused_republish(&mut self) -> bool {
         use crate::editor::audio_admission::{AdmissionState, PausedRepublish};
         let Some(republish) = self.audio_pub.paused_republish else {
@@ -540,23 +566,7 @@ impl EditorView {
             self.audio_pub
                 .audio_admission
                 .rejected(project, audio_revision, reason.message());
-            return record_paused_republish_rejection(
-                PausedRepublishTargets {
-                    paused_republish: &mut self.audio_pub.paused_republish,
-                    deferred_play: &mut self.audio_pub.deferred_play,
-                    status: &mut self.status,
-                    error: &mut self.error,
-                },
-                PausedRepublishContext {
-                    project_generation: self.project_generation,
-                    state: self.state.as_deref(),
-                    audio_admission: &self.audio_pub.audio_admission,
-                    project,
-                    output: Some(output),
-                    audio_revision,
-                    reason,
-                },
-            );
+            return self.schedule_paused_republish(project, output, audio_revision, reason);
         }
         let (project, output) = match republish {
             PausedRepublish::WaitingForPause {

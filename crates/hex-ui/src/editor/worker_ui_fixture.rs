@@ -1088,6 +1088,149 @@ mod tests {
     }
 
     #[gpui::test]
+    fn midi_move_latency_refusal_recovers_before_insertion_with_an_idle_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::editor::audio_admission::{LatencyRebuild, PausedRepublish};
+        let mut fixture = open_feedback(cx, true, false);
+        let editor = fixture.editor.clone();
+        let deadline = crate::test_wait::hang_deadline();
+        let mut drive_until = |cx: &mut TestAppContext, ready: &dyn Fn(&EditorView) -> bool| {
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                if editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    ready(view)
+                }) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{}",
+                    editor.read_with(cx, |v, _| format!(
+                        "{} · {:?} · {:?} · {:?}",
+                        v.status,
+                        v.error,
+                        v.audio_pub.audio_admission.current(),
+                        v.audio_pub.paused_republish
+                    ))
+                );
+                std::thread::yield_now();
+            }
+        };
+        drive_until(cx, &|view| {
+            !view.settings.playback.loading && view.applied_project_revision().is_some()
+        });
+        editor.update(cx, |view, _| view.toggle_play());
+        drive_until(cx, &|view| {
+            view.audio_status().unwrap().playing.load(Acquire)
+        });
+
+        fixture
+            .consume_next_inherited_candidate
+            .store(true, Release);
+        let track = editor.update(cx, |view, _| {
+            let track = &view.state.as_ref().unwrap().project.tracks()[0];
+            let clip = track.midi_clips()[0].id();
+            let track = track.id();
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::MoveMidiClipWithOverwrite {
+                    clip,
+                    track,
+                    start: BeatTime::ONE
+                },
+            ))));
+            track
+        });
+        drive_until(cx, &|view| {
+            assert!(view.error.is_none(), "{} · {:?}", view.status, view.error);
+            view.paused_republish_waiting_for_current()
+        });
+        let eq = hex_lattice_contract::DeviceTypeId::from_static("hex.eq");
+        let revision = editor.update(cx, |view, cx| {
+            // The fixture forces a real inheritance refusal. Exercise the latency
+            // recovery path with that exact rejected project, output and clock.
+            let Some(PausedRepublish::WaitingForPause {
+                project, output, ..
+            }) = view.audio_pub.paused_republish.take()
+            else {
+                unreachable!()
+            };
+            view.audio_pub.latency_rebuild = Some(LatencyRebuild::Waiting {
+                project,
+                output,
+                runtime_audio: None,
+            });
+            let keyboard = Arc::new(
+                hex_live_input::ComputerKeyboardInput::default()
+                    .with_live_notes()
+                    .unwrap(),
+            );
+            view.recording.computer_keyboard.input = Some(Arc::clone(&keyboard));
+            view.error = Some(
+                hex_engine::PlaybackHandoffRejection::LatencyLayoutChanged
+                    .message()
+                    .into(),
+            );
+            view.tick_latency_rebuild();
+            assert!(
+                view.paused_republish_waiting_for_current(),
+                "the idle keyboard stranded the refused MIDI edit"
+            );
+            assert!(
+                view.enqueue_catalog_device(Request::LoadTrackCatalogDevice {
+                    project_generation: project.generation,
+                    revision: project.revision,
+                    track,
+                    class: hex_engine::NativeDeviceClass::Effect,
+                    type_id: eq,
+                    placement: hex_session::service::TrackCatalogPlacement::Insert { before: None },
+                    control: Arc::default(),
+                })
+            );
+            keyboard.set_key(0, Some((60, 100, 1))).unwrap();
+            view.tick_paused_republish();
+            assert!(view.desired_playing(true), "never interrupt a held key");
+            keyboard.set_key(0, None).unwrap();
+            view.tick(cx);
+            assert!(
+                !view.desired_playing(true),
+                "wait for the refreshed sound before inserting"
+            );
+            project.revision + 1
+        });
+        drive_until(cx, &|view| {
+            assert!(
+                view.device_panel.failed_plugin_proposal.is_none(),
+                "{} · {:?}",
+                view.status,
+                view.error
+            );
+            view.device_panel.pending_plugin_effect.is_none()
+                && view.applied_project_revision() == Some(revision)
+                && view.audio_status().unwrap().playing.load(Acquire)
+                && !view.play_start_in_flight()
+        });
+        editor.update(cx, |view, _| {
+            let track = view.state.as_ref().unwrap().project.track(track).unwrap();
+            assert_eq!(track.devices().len(), 1);
+            assert_eq!(track.devices()[0].state().type_id(), eq);
+            assert_eq!(track.midi_clips()[0].start(), BeatTime::ONE);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.request_seek(24_000);
+            assert!(view.seek_pending(), "seek refused: {:?}", view.error);
+        });
+        drive_until(cx, &|view| {
+            view.audio_status().unwrap().position.load(Acquire) >= 24_000 && !view.seek_pending()
+        });
+        editor.read_with(cx, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert!(view.audio_status().unwrap().playing.load(Acquire));
+        });
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
     fn limiter_on_refused_group_refreshes_at_the_playhead(cx: &mut TestAppContext) {
         exercise_group_insert(cx, DuringRefresh::Continue);
     }
