@@ -29,6 +29,7 @@ pub use response::{NativeResponseError, native_effect_frequency_response};
 
 pub mod alloy;
 pub mod auto_pan;
+pub mod bond;
 pub mod chorus;
 pub mod clipper;
 pub mod compressor;
