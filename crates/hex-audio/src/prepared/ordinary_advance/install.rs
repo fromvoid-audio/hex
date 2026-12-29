@@ -3,6 +3,7 @@ use super::super::*;
 
 pub(super) struct OrdinaryInstallContext {
     pub(super) confirmed_insert: bool,
+    pub(super) recording_insert: Option<(AppliedAudioSource, AppliedAudioSource)>,
     pub(super) frames: Option<usize>,
     pub(super) monitor_handoff: Option<(AppliedAudioSource, AppliedAudioSource, u64)>,
 }
@@ -53,6 +54,67 @@ pub(super) fn decide_and_commit_ordinary_promotions(
 }
 
 impl Callback {
+    // Check before any fade or transfer. A running take must never discover
+    // an incompatible graph only after losing its original source.
+    pub(super) fn recording_insert_transition(
+        &mut self,
+        next: &Publication,
+    ) -> Result<Option<(AppliedAudioSource, AppliedAudioSource)>, PlaybackHandoffRejection> {
+        let PublicationPolicy::DeviceInsert { predecessor, .. } = next.policy else {
+            return Ok(None);
+        };
+        let Some((layout, partial_block)) = self.capture.sample_recording_mut().bound_layout()
+        else {
+            return Ok(None);
+        };
+        let stale = PlaybackHandoffRejection::RuntimeFenceChanged;
+        let old = &self
+            .custody
+            .active()
+            .and_then(ActivePublication::ordinary)
+            .ok_or(stale)?
+            .playback;
+        let context = next.source_context.ok_or(stale)?;
+        if partial_block
+            || next.approved_device_insert().is_some()
+            || !next.playback.recording_effect_insert()
+            || !old.playing()
+            || layout.expected_source != Some(predecessor)
+            || layout.generation != context.project_generation
+            || predecessor.context.editor_revision.checked_add(1) != Some(context.editor_revision)
+            || next.playback.section_loop() != old.section_loop()
+            || !next
+                .playback
+                .project_sample_sources_supported(&layout.tracks, &layout.returns)
+        {
+            return Err(stale);
+        }
+        if old.main_output_latency_frames() != next.playback.main_output_latency_frames()
+            || layout.tracks.iter().any(|&track| {
+                old.capture_to_pre_main_frames(track)
+                    != next.playback.capture_to_pre_main_frames(track)
+            })
+        {
+            return Err(PlaybackHandoffRejection::LatencyLayoutChanged);
+        }
+        if let Some(hex_engine::OutputCaptureId::Track(track)) =
+            self.capture.input_monitor_mut().target()
+            && (!next.playback.project_output_supported(&[track.value()])
+                || old.capture_to_pre_main_frames(track.value())
+                    != next.playback.capture_to_pre_main_frames(track.value()))
+        {
+            return Err(stale);
+        }
+        Ok(Some((
+            predecessor,
+            AppliedAudioSource {
+                context,
+                audio_revision: next.revision,
+                ..predecessor
+            },
+        )))
+    }
+
     // The worker proves the edit. The callback alone knows which predecessor
     // actually survived until this block and whether the transport continued.
     fn recording_loop_transition(
@@ -251,19 +313,21 @@ impl Callback {
             next.playback.release_device_insert_cut();
             self.release_device_insert_fade_pins();
         }
-        let recording_loop = self.recording_loop_transition(&next);
+        let recording_transition = ctx
+            .recording_insert
+            .or_else(|| self.recording_loop_transition(&next));
         let previous = self
             .custody
             .replace_active(ActivePublication::Ordinary(next));
-        if let Some((before, after)) = recording_loop
+        if let Some((before, after)) = recording_transition
             && self
                 .capture
                 .sample_recording_mut()
-                .follow_loop_toggle(before, after)
+                .follow_recording_source(before, after)
         {
             self.capture
                 .input_monitor_mut()
-                .follow_loop_toggle(before, after);
+                .follow_recording_source(before, after);
         }
         self.follow_carried_midi_take();
         if reset_audible {

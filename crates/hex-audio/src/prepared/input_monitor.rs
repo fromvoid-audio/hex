@@ -405,7 +405,7 @@ impl Callback {
                 .as_ref()
                 .is_some_and(|binding| matches!(binding.mode, Mode::PausedSource { .. }))
     }
-    pub(super) fn follow_loop_toggle(
+    pub(super) fn follow_recording_source(
         &mut self,
         previous: AppliedAudioSource,
         next: AppliedAudioSource,

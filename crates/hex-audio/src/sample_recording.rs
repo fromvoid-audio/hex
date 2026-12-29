@@ -580,7 +580,18 @@ impl Drop for Reader {
 }
 
 impl Callback {
-    pub(crate) fn follow_loop_toggle(
+    /// Include a take queued immediately before the graph. The old source
+    /// stays authoritative until installation actually succeeds.
+    pub(crate) fn bound_layout(&mut self) -> Option<(&Layout, bool)> {
+        if self.active.is_none() {
+            self.active = self.incoming.pop().ok();
+        }
+        let capture = self.active.as_ref()?;
+        capture.binding.as_ref()?;
+        Some((&capture.layout, capture.stage.packet.is_some()))
+    }
+
+    pub(crate) fn follow_recording_source(
         &mut self,
         previous: AppliedAudioSource,
         next: AppliedAudioSource,

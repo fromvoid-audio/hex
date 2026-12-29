@@ -17,6 +17,7 @@ const LATENCY_CHANGED: u8 = 7;
 
 #[derive(Debug)]
 struct FixtureReceipt {
+    recording_effect_insert: bool,
     submission: ResidentGraphSubmission,
     state: AtomicU8,
     deadline: Instant,
@@ -295,6 +296,7 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
         if let ResidentPublicationPolicy::DeviceInsert { predecessor, .. } = policy {
             assert_eq!(Some(predecessor), fixture.active);
             let receipt = Arc::new(FixtureReceipt {
+                recording_effect_insert: playback.recording_effect_insert(),
                 submission: ResidentGraphSubmission {
                     output_identity: observation.output_identity,
                     audio_revision: observation.audio_revision,
@@ -782,6 +784,7 @@ fn browser_device_insertions_wait_for_the_exact_install_receipt() {
         let fixture = fixture.lock().unwrap();
         (fixture.candidate.clone().unwrap(), fixture.active)
     };
+    assert!(candidate.recording_effect_insert);
     candidate.state.store(REFUSED, Ordering::Release);
     let refused = service
         .events
@@ -1578,6 +1581,7 @@ fn confirmed_device_insert_commits_only_the_second_exact_receipt() {
         let mut fixture = fixture.lock().unwrap();
         let candidate = fixture.candidate.as_ref().unwrap();
         if candidate.submission != offer.submission() {
+            assert!(!candidate.recording_effect_insert);
             let submission = candidate.submission;
             assert_eq!(submission.context, offer.submission().context);
             assert_eq!(
