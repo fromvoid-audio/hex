@@ -209,7 +209,13 @@ impl ForeignCurve {
 /// An immutable, control-prepared program that fills bounded storage for a
 /// complete physical foreign processing quantum. This call borrows the program
 /// and must perform no allocation, waiting or I/O.
-pub trait ForeignAutomationProgram: Sync {
+pub trait ForeignAutomationProgram: Sync + std::any::Any {
+    /// Control only. An independently compiled program must prove exact curve
+    /// equality before it can stand in for the original during a tuning edit.
+    fn same_curves_on_control(&self, _other: &dyn std::any::Any) -> bool {
+        false
+    }
+
     /// Bound for any admitted region of the quantum. Used by the graph
     /// owner before a clock splice combines independently compiled programs.
     fn quantum_point_budget(&self) -> Option<usize> {
@@ -583,6 +589,15 @@ impl PreparedForeignAutomation {
                 })
         }
         self.binding == other.binding && (contains(self, other) || contains(other, self))
+    }
+
+    /// Compare current content only. Clock epochs and retained programs belong
+    /// to the separate worker history check, which runs after compilation.
+    pub(crate) fn same_curves_on_control(&self, other: &Self) -> bool {
+        self.binding == other.binding
+            && self.preview == other.preview
+            && (self.revision == other.revision
+                || self.program.same_curves_on_control(other.program.as_ref()))
     }
 
     /// Exact handle correspondence between prepared and runtime copies.

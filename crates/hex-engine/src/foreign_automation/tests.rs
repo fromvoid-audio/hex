@@ -630,6 +630,62 @@ fn bound_program_requires_the_source_rate_and_preserves_the_worker_revision() {
 }
 
 #[test]
+fn tuning_compares_recompiled_effect_curves_without_granting_program_identity() {
+    use hex_lattice::{PreparedParameterAutomation, foreign::PreparedForeignAutomation};
+    use hex_project::{DeviceAutomationTouchSpan, DeviceAutomationTouchStep};
+
+    let compile = |instance, revision, level, touch| {
+        let mut lane = lane(
+            0,
+            vec![point(BeatTime::ZERO, level, AutomationInterpolation::Step)],
+        );
+        lane.touch.push(DeviceAutomationTouchSpan {
+            start: BeatTime::ONE,
+            end: BeatTime::from_quarters(2).unwrap(),
+            steps: vec![DeviceAutomationTouchStep {
+                beat: BeatTime::ONE,
+                value: AutomationValue::new(touch).unwrap(),
+            }],
+        });
+        let program = Program::prepare(
+            &[lane],
+            CLASS,
+            &[ParameterCapability {
+                id: 0,
+                steps: 0,
+                normalized_base_bits: 0,
+            }],
+            &tempo(),
+            QuantumProfile::arbitrary(8, 1),
+        )
+        .unwrap()
+        .unwrap();
+        let bytes = program.backing_bytes().unwrap();
+        let effect = PreparedForeignAutomation::new(
+            ForeignProcessorBinding {
+                root: 1,
+                instance,
+                graph: 3,
+                epoch: 4,
+            },
+            std::num::NonZeroU64::new(revision).unwrap(),
+            program,
+            bytes,
+        )
+        .unwrap();
+        PreparedParameterAutomation::for_foreign(effect)
+    };
+    let original = compile(2, 1, 0.25, 0.75);
+    let next = compile(2, 2, 0.25, 0.75);
+    assert_ne!(original, next);
+    assert!(original.same_curves_on_control(&next));
+    assert!(!original.same_curves_on_control(&compile(2, 3, 0.26, 0.75)));
+    assert!(!original.same_curves_on_control(&compile(2, 4, 0.25, 0.76)));
+    assert!(!original.same_curves_on_control(&compile(3, 5, 0.25, 0.75)));
+    assert!(!original.same_curves_on_control(&PreparedParameterAutomation::default()));
+}
+
+#[test]
 fn revision_program_storage_accounts_for_the_table_and_each_lane_backing() {
     let program = Program::prepare(
         &[lane(

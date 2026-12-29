@@ -53,11 +53,30 @@ impl PreparedParameterAutomation {
         }
     }
 
+    /// Compare the actual automation for a control-side tuning edit. This does
+    /// not grant permission to transfer runtime state or reuse a worker.
+    pub fn same_curves_on_control(&self, other: &Self) -> bool {
+        self.same_native_lanes(other)
+            && match (&self.foreign, &other.foreign) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.same_curves_on_control(b),
+                _ => false,
+            }
+    }
+
     pub(crate) fn shares_foreign_program_history_with(
         &self,
         other: &Self,
         binding: hex_lattice_contract::ForeignProcessorBinding,
     ) -> bool {
+        self.same_native_lanes(other)
+            && matches!((&self.foreign, &other.foreign), (Some(a), Some(b))
+                if a.borrow().binding == binding
+                    && b.borrow().binding == binding
+                    && a.shares_current_program_history_with(b))
+    }
+
+    fn same_native_lanes(&self, other: &Self) -> bool {
         let Self {
             ids,
             lanes,
@@ -67,7 +86,7 @@ impl PreparedParameterAutomation {
             host_bypass,
             input_target,
             allow_prepared_inputs,
-            foreign,
+            foreign: _,
             touch,
         } = self;
         ids == &other.ids
@@ -79,14 +98,6 @@ impl PreparedParameterAutomation {
             && input_target == &other.input_target
             && allow_prepared_inputs == &other.allow_prepared_inputs
             && touch == &other.touch
-            && match (foreign, &other.foreign) {
-                (Some(a), Some(b)) => {
-                    a.borrow().binding == binding
-                        && b.borrow().binding == binding
-                        && a.shares_current_program_history_with(b)
-                }
-                _ => false,
-            }
     }
 
     /// Carry the exact predecessor's immutable foreign quantum programs while

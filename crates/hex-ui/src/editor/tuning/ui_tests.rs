@@ -43,17 +43,22 @@ fn review_first_imported_degree_can_drag_without_changing_reference_or_count(
         pressed_button: Some(MouseButton::Left),
         modifiers: gpui::Modifiers::default(),
     });
-    editor.read_with(&visual, |view, _| {
+    let edited = editor.read_with(&visual, |view, _| {
         let changed = view.settings.tuning.value.scale();
         assert!(changed.cents()[0] > scale.cents()[0]);
         assert_eq!(changed.root_key(), scale.root_key());
         assert_eq!(changed.root_hz(), scale.root_hz());
         assert_eq!(changed.count(), scale.count());
         assert!(!view.settings.tuning.value.enabled());
+        view.settings.tuning.value
     });
     visual.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::default());
+    crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
-        assert!(view.settings.tuning.drag.is_none())
+        assert!(view.settings.tuning.drag.is_none());
+        assert!(view.settings.tuning.client.snapshot().is_none());
+        assert_eq!(view.settings.tuning.value, edited);
+        assert_eq!(view.state.as_ref().unwrap().project.tuning(), edited);
     });
 }
 

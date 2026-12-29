@@ -5,13 +5,13 @@ use super::{Invalid, Knot, Lane, QuantumProfile, touch_point_bounds};
 use hex_lattice_contract::ForeignParameterPoint;
 use hex_project::{DeviceAutomationTouchSpan, TempoMap};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Overlay {
     spans: Vec<Span>,
     cuts: Vec<u64>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Span {
     start: u64,
     end: u64,
