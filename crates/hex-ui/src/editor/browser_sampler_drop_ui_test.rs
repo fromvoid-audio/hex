@@ -370,20 +370,25 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
                     "hex.instrument.sampler"
                 })
             );
-            assert_eq!(sampler.state().asset_references().len(), 1);
             if route == "drum-card" {
-                let pads = hex_devices::drum_rack_drop::full_grid(sampler.state()).unwrap();
                 assert_eq!(
-                    pads.iter()
-                        .filter(|pad| pad.occupied_type.is_some())
-                        .count(),
-                    1
+                    Some(sampler),
+                    before.project.track(track).unwrap().instrument()
                 );
+                let channel = state
+                    .project
+                    .drum_pad_track(track, 37)
+                    .expect("pad sampler channel");
                 assert_eq!(
-                    pads[37].occupied_type.unwrap().as_str(),
-                    Ok("hex.instrument.sampler")
+                    state.project.tracks().len(),
+                    before.project.tracks().len() + 1
                 );
-                assert!(pads[37].has_sample_asset);
+                let pad = channel.instrument().unwrap();
+                assert_eq!(pad.state().type_id().as_str(), Ok("hex.instrument.sampler"));
+                assert_eq!(pad.state().asset_references().len(), 1);
+                assert_eq!(channel.drum_rack(), Some(track));
+            } else {
+                assert_eq!(sampler.state().asset_references().len(), 1);
             }
             assert_eq!(state.project.assets().count(), 1);
             if let Some(id) = old_sampler {
@@ -468,7 +473,10 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
                 assert!(visual.debug_bounds("sampler-source-waveform").is_some());
             }
         }
-        if matches!(route, "panel" | "package-card" | "wavetable-card") {
+        if matches!(
+            route,
+            "panel" | "package-card" | "wavetable-card" | "drum-card"
+        ) {
             let loaded = editor.read_with(&visual, |view, _| {
                 Arc::clone(&view.state.as_ref().unwrap().project)
             });

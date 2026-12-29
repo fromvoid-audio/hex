@@ -34,6 +34,13 @@ pub enum InstrumentLoadPlacement {
 /// Destination for a new instrument loaded with an original asset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstrumentLoadDestination {
+    /// Create a loaded pad and its bound instrument in the asset transaction.
+    DrumPad {
+        rack: TrackId,
+        receive_note: u8,
+        play_note: u8,
+        name: String,
+    },
     /// Append the instrument with a one-shot MIDI clip. At most 128 triggers. Source and notes share the import transaction.
     PatternTrack {
         start: crate::BeatTime,

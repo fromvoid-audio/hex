@@ -786,7 +786,7 @@ a grid of pads, each with its own sound. keep the notes on one rack lane in the 
 - click an empty pad, click the circle beside the grid and choose an instrument. you can also drop a built-in instrument directly on the pad.
 - a new instrument gets its own channel in the console. click its pad to hear it. open the chain to see the instrument, add effects and open nested chains. the border follows the pad color. click the arrow to close the chain.
 - **clear** removes the pad and its channel. undo restores the chain.
-- drop a sample on a pad to play it with sampler.
+- drop a sample on an empty pad to create a sampler and its console channel. the pad plays the sample as a one-shot. drop another sound on the same pad to replace it and keep the channel’s effects.
 - **4×4** and **8×8** change the grid. **follow** selects the pad that is playing.
 - **gain**: level of the whole rack.
 

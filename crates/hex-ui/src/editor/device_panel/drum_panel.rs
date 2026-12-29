@@ -42,7 +42,10 @@ enum Edit {
     Insert(NativeDeviceState, usize),
     Update(u8, NativeDeviceState),
     Copy(DeviceId),
-    Sample(hex_project::AssetId),
+    Sample {
+        rack: TrackId,
+        asset: hex_project::AssetId,
+    },
     Playback(u8, bool),
     Voice(rack::PadEdit),
     Clear,
@@ -99,8 +102,50 @@ fn command(
                 Some(name(child.type_id())),
             )
         }
-        Edit::Sample(id) => {
+        Edit::Sample { rack, asset: id } => {
+            if project
+                .track(rack)
+                .and_then(hex_project::Track::instrument)
+                .map(hex_project::Device::id)
+                != Some(target.device)
+            {
+                return Err("sample drop canceled · rack changed");
+            }
             let asset = project.asset(id).ok_or("sample no longer exists")?;
+            let slot = rack::full_grid(old)
+                .map_err(|e| e.message())?
+                .into_iter()
+                .find(|slot| slot.pad_id == target.pad && slot.receive_note == target.receive_note)
+                .ok_or("sample drop canceled · pad changed")?;
+            let sampler =
+                || rack::pad_sampler(id.value(), asset.source_frames()).map_err(|e| e.message());
+            if let Some(channel) = project.drum_pad_track(rack, slot.receive_note) {
+                return Ok(hex_project::DeviceCommand::ReplaceTrackInstrument {
+                    track: channel.id(),
+                    replacing: channel
+                        .instrument()
+                        .ok_or("pad instrument no longer exists")?
+                        .id(),
+                    state: sampler()?,
+                }
+                .into());
+            }
+            if slot.occupied_type.is_none() {
+                return Ok(hex_project::TrackCommand::InsertDrumPad {
+                    rack,
+                    receive_note: slot.receive_note,
+                    play_note: slot.play_note,
+                    name: asset
+                        .path()
+                        .file_stem()
+                        .and_then(|n| n.to_str())
+                        .filter(|n| !n.trim().is_empty() && !n.chars().any(char::is_control))
+                        .unwrap_or("sampler")
+                        .to_owned(),
+                    state: sampler()?,
+                }
+                .into());
+            }
             rack::build_pad_sampler_state(
                 old,
                 target.pad,
@@ -298,7 +343,7 @@ impl Target {
                 | Edit::Load(_)
                 | Edit::Insert(..)
                 | Edit::Copy(_)
-                | Edit::Sample(_))
+                | Edit::Sample { .. })
         );
         let result = edit.and_then(|edit| {
             let state = view
@@ -311,7 +356,9 @@ impl Target {
                         && !view.persistence.close_prompt_open
                 })
                 .ok_or("drum rack changed · try again")?;
-            if let Some((track, _)) = self.channel(view) {
+            if !matches!(edit, Edit::Sample { .. })
+                && let Some((track, _)) = self.channel(view)
+            {
                 channel::edit_command(track, edit)
             } else {
                 command(&state.project, self, edit)
@@ -686,16 +733,6 @@ fn drop_target(
     .on_drop(
         cx.listener(move |view, payload: &drag::BrowserAudioDrag, _, cx| {
             cx.stop_propagation();
-            if let Some((channel, _)) = slot.channel(view) {
-                view.drop_browser_sample_on_track(
-                    payload,
-                    Some(channel),
-                    hex_project::InstrumentLoadPlacement::Append,
-                    cx,
-                );
-                slot.open(view);
-                return;
-            }
             if let Some(track) = track
                 && payload.project_asset.is_none()
             {
@@ -707,7 +744,8 @@ fn drop_target(
             let edit = if view.browser_audio_drag_is_current(payload) {
                 payload
                     .project_asset
-                    .map(Edit::Sample)
+                    .zip(track)
+                    .map(|(asset, rack)| Edit::Sample { rack, asset })
                     .ok_or("assign this rack to a track before importing samples")
             } else {
                 Err("sample drop canceled · project changed")
@@ -723,6 +761,79 @@ mod tests {
     use super::super::tests::{actor_editor_window, pump_until, receive_service_event};
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+
+    #[test]
+    fn project_sample_uses_its_existing_asset_for_the_pad_channel() {
+        use hex_project::{ClipCommand, Created, Editor, Project, TrackCommand, TrackDeviceSlot};
+        let mut model = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+        let Created::Asset(asset) = model
+            .execute(
+                ClipCommand::AddAsset {
+                    path: "hit.wav".into(),
+                    sample_rate: 48000,
+                    frames: 4800,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let state = rack::default_drum_rack_with_empty_pads(NonZeroU64::MIN, 36, 16).unwrap();
+        let Created::Track(track) = model
+            .execute(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "rack".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: state.clone(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("rack")
+        };
+        let device = model
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let target = Target {
+            device,
+            pad: rack::full_grid(&state).unwrap()[37].pad_id,
+            receive_note: 37,
+            generation: 0,
+            revision: 0,
+        };
+        let mut previous = None;
+        for _ in 0..2 {
+            let edit =
+                command(model.project(), target, Edit::Sample { rack: track, asset }).unwrap();
+            model.execute(edit).unwrap();
+            let pad = model
+                .project()
+                .drum_pad_track(track, 37)
+                .expect("existing sample on its channel");
+            let sampler = pad.instrument().unwrap();
+            assert_eq!(
+                sampler.state().type_id().as_str(),
+                Ok("hex.instrument.sampler")
+            );
+            assert_eq!(
+                sampler.state().asset_references()[0].asset.value(),
+                asset.value()
+            );
+            assert_eq!(model.project().assets().count(), 1);
+            assert_eq!(model.project().device(device).unwrap().state(), &state);
+            if let Some(id) = previous {
+                assert_eq!(pad.id(), id);
+            }
+            previous = Some(pad.id());
+        }
+    }
 
     #[gpui::test]
     fn loaded_sampler_follows_selected_pad_and_keeps_its_own_controls(cx: &mut TestAppContext) {
