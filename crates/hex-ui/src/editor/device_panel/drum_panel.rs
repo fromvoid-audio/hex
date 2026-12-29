@@ -419,7 +419,8 @@ pub(super) fn render_body(
             };
             let pitch = pad.receive_note;
             let occupied = pad.occupied_type.is_some();
-            let audible = occupied && !pad.muted && (!solo || pad.soloed) && !device.bypassed();
+            let rack_enabled = !device.bypassed();
+            let audible = occupied && !pad.muted && (!solo || pad.soloed) && rack_enabled;
             let selector = format!("drum-pad-{}-{pitch}", id.value());
             let velocity = velocities[usize::from(pitch)];
             let style = theme::device_segment_style(active, velocity != 0);
@@ -511,10 +512,10 @@ pub(super) fn render_body(
                         .selection = if multi { mask | (1u128 << pitch) } else { 0 };
                     view.device_panel.drum_pad = Some((id, slot.pad));
                     if !multi
-                        && audible
+                        && rack_enabled
                         && let Some(track) = track
                     {
-                        view.audition_drum_pad(track, id, pitch);
+                        view.audition_drum_pad(track, id, pitch, audible);
                     }
                     cx.notify();
                 }));
@@ -877,6 +878,89 @@ mod tests {
             .id();
         let (handle, editor) = actor_editor_window(cx, service, state, track);
         (handle, editor, track, device)
+    }
+
+    #[gpui::test]
+    fn pad_preview_uses_its_channel_and_play_note_without_selecting_the_mixer_strip(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, editor, rack, device) = empty_rack(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(2100.), px(800.)));
+        visual.update(|window, _| window.activate_window());
+        let registry = hex_devices::native_instrument_registry().unwrap();
+        let pads = [(36, 60), (38, 67)].map(|(receive_note, play_note)| {
+            editor.update(&mut visual, |view, _| {
+                assert!(
+                    view.enqueue(Request::Edit(
+                        hex_project::TrackCommand::InsertDrumPad {
+                            rack,
+                            receive_note,
+                            play_note,
+                            name: format!("pad {receive_note}"),
+                            state: registry
+                                .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
+                                .unwrap(),
+                        }
+                        .into()
+                    ))
+                );
+            });
+            pump_until(&editor, &mut visual, |view| !view.edit_pending());
+            editor.read_with(&visual, |view, _| {
+                assert!(view.error.is_none(), "{:?}", view.error);
+                let track = view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .drum_pad_track(rack, receive_note)
+                    .unwrap()
+                    .id();
+                (receive_note, play_note, track)
+            })
+        });
+        editor.update(&mut visual, |view, cx| {
+            view.select_lane_track(rack);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for (pitch, play, track) in pads {
+            let selector = format!("drum-pad-{}-{pitch}", device.value()).leak();
+            let point = visual.debug_bounds(selector).expect("pad tile").center();
+            visual.simulate_click(point, Modifiers::default());
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(view.drum_audition_track(), Some(track));
+            });
+            pump_until(&editor, &mut visual, |view| {
+                view.error.is_some()
+                    || (view
+                        .recording
+                        .computer_keyboard
+                        .target
+                        .is_some_and(|(_, _, id)| id == track)
+                        && view
+                            .recording
+                            .computer_keyboard
+                            .input
+                            .as_ref()
+                            .is_some_and(|input| input.live_audition_id() != 0))
+            });
+            editor.read_with(&visual, |view, _| {
+                assert!(view.error.is_none(), "{:?}", view.error);
+                assert_eq!(view.selected_track, Some(rack));
+                let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+                assert_eq!(
+                    input.live_audition_word(0).unwrap() & 255,
+                    u64::from(play) + 1
+                );
+            });
+        }
+        editor.update(&mut visual, |view, _| {
+            view.select_lane_track(pads[0].2);
+            view.tick_midi_audition();
+            assert!(view.drum_audition_track().is_none());
+        });
     }
 
     #[gpui::test]
