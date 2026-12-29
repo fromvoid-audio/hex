@@ -910,6 +910,83 @@ mod tests {
     }
 
     #[gpui::test]
+    fn b_prints_a_time_selection_with_its_track_input_and_undo_restores_both(
+        cx: &mut TestAppContext,
+    ) {
+        use hex_project::{Command, RoutingCommand, RoutingOwner, TrackCommand};
+        use hex_session::service::Request;
+
+        let (handle, editor, _, _, files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Import(files.root().join("samples/loop.wav"))));
+        });
+        pump(&editor, &mut visual);
+        let (source, destination) = editor.update(&mut visual, |view, _| {
+            let tracks = view.state.as_ref().unwrap().project.tracks();
+            let source = tracks[0].id();
+            let destination = tracks[2].id();
+            assert!(
+                view.enqueue(Request::Edit(Command::from(TrackCommand::Gain {
+                    track: source,
+                    gain: 0.5
+                })))
+            );
+            assert!(view.enqueue(Request::Edit(Command::from(
+                RoutingCommand::AssignTrackAudioInput {
+                    source: Some(RoutingOwner::Track(source)),
+                    destination
+                }
+            ))));
+            (source, destination)
+        });
+        pump(&editor, &mut visual);
+        let before = editor.update(&mut visual, |view, _| {
+            view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+                anchor_track: Some(destination),
+                end_track: Some(destination),
+                anchor_frame: 12013,
+                end_frame: 36007,
+            });
+            view.state.as_ref().unwrap().project.clone()
+        });
+        visual.simulate_keystrokes("b");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.tracks().len(), 4);
+            assert_eq!(project.track(source), before.track(source));
+            assert_eq!(project.audio_feeds(), before.audio_feeds());
+            let [left, middle, right] = project.track(destination).unwrap().clips() else {
+                panic!("selected part and two neighbors")
+            };
+            assert!(left.active() && !middle.active() && right.active());
+            let clip = &project.tracks()[3].clips()[0];
+            assert_eq!((clip.start(), clip.duration()), (12013, 36007 - 12013));
+            let printed = hex_media::decode_wav_file(
+                project.asset(clip.asset()).unwrap().path(),
+                hex_media::Limits::new(2_000_000, 96_000),
+            )
+            .unwrap();
+            for frame in printed.audio().frames() {
+                assert!(
+                    frame.iter().all(|sample| (sample - 0.375).abs() < 1e-6),
+                    "expected one clip and one post-fader input, got {frame:?}"
+                );
+            }
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.tracks(), before.tracks());
+            assert_eq!(project.audio_feeds(), before.audio_feeds());
+        });
+    }
+
+    #[gpui::test]
     fn rendered_shift_b_bounces_a_multitrack_range_to_one_track(cx: &mut TestAppContext) {
         let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
         let mut visual = VisualTestContext::from_window(handle, cx);

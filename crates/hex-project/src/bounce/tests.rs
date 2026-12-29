@@ -2800,8 +2800,7 @@ fn bounce_routing_checks_scope_to_target_tracks() {
     );
     assert!(editor.undo());
 
-    // Incoming audio feed (track or return), exclusive track output, or incoming MIDI
-    // into `target` must still be refused for all bounce targets.
+    // Only track inputs can follow a selection into an isolated bounce.
     let incoming_cases = [
         Command::from(crate::RoutingCommand::SetAudioFeed {
             source: crate::RoutingOwner::Track(unrelated_a),
@@ -2823,6 +2822,13 @@ fn bounce_routing_checks_scope_to_target_tracks() {
         }),
     ];
     for command in incoming_cases {
+        let track_input = matches!(
+            command.as_routing(),
+            Some(crate::RoutingCommand::SetAudioFeed {
+                source: crate::RoutingOwner::Track(_),
+                ..
+            })
+        );
         editor.execute(command).unwrap();
         for (bounce_target, in_place) in [
             (BounceTarget::Track(target), true),
@@ -2836,12 +2842,22 @@ fn bounce_routing_checks_scope_to_target_tracks() {
                 false,
             ),
         ] {
+            let plan = editor
+                .project()
+                .plan_arrangement_bounce(&bounce_target, in_place);
+            if track_input
+                && matches!(
+                    bounce_target,
+                    BounceTarget::Clips(_) | BounceTarget::Range(_)
+                )
+            {
+                let plan = plan.unwrap();
+                assert_eq!(plan.len(), 1);
+                assert_eq!(plan[0].track, target);
+                continue;
+            }
             assert_eq!(
-                editor
-                    .project()
-                    .plan_arrangement_bounce(&bounce_target, in_place)
-                    .unwrap_err()
-                    .to_string(),
+                plan.unwrap_err().to_string(),
                 "bounce does not support external audio or midi routing"
             );
         }
