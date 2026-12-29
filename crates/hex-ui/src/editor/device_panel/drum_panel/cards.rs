@@ -237,7 +237,7 @@ impl Card {
                 cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
                     cx.stop_propagation();
                     cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
-                    target.drop_device(
+                    target.drop_embedded_device(
                         view,
                         payload,
                         if slot == 0 { usize::MAX } else { index },

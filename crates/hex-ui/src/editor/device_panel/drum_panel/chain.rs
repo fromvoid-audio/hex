@@ -4,8 +4,8 @@ use super::*;
 const SLOT_WIDTH: f32 = 34.;
 const EMPTY_WIDTH: f32 = 136.;
 
-pub(super) fn rack_width(loaded: Option<DeviceTypeId>) -> f32 {
-    if loaded.is_some() { 566. } else { 446. }
+pub(super) fn rack_width(loaded: bool) -> f32 {
+    if loaded { 566. } else { 446. }
 }
 
 pub(super) fn expanded(view: &EditorView, id: DeviceId, occupied: bool) -> bool {
@@ -77,7 +77,7 @@ pub(super) fn reveal(view: &EditorView, target: Target, slot: u8) {
     let Some(pad) = pads.iter().find(|p| p.pad_id == target.pad) else {
         return;
     };
-    let mut left = rack_width(pad.occupied_type) + SLOT_WIDTH;
+    let mut left = rack_width(pad.occupied_type.is_some()) + SLOT_WIDTH;
     for id in std::iter::once(0).chain(pad.effect_ids.iter().copied()) {
         let width = card_width(view, target.device, pad, id);
         if id == slot {
@@ -99,9 +99,9 @@ fn is_channel(view: &EditorView, id: DeviceId, pitch: u8) -> bool {
 
 fn layout(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary) -> (f32, f32) {
     if is_channel(view, id, pad.receive_note) {
-        return (rack_width(None), SLOT_WIDTH);
+        return (rack_width(true), SLOT_WIDTH);
     }
-    let rack = rack_width(pad.occupied_type);
+    let rack = rack_width(pad.occupied_type.is_some());
     if !expanded(view, id, pad.occupied_type.is_some()) {
         return (rack, SLOT_WIDTH);
     }
@@ -131,7 +131,7 @@ fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
             .iter()
             .find(|p| Some(p.pad_id) == selected)
             .or_else(|| pads.iter().find(|p| p.receive_note == 36));
-        pad.map_or((rack_width(None), SLOT_WIDTH), |pad| layout(view, id, pad))
+        pad.map_or((rack_width(false), SLOT_WIDTH), |pad| layout(view, id, pad))
     };
     if let Some((_, pads)) = view
         .device_panel
@@ -142,7 +142,7 @@ fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
     {
         return resolve(pads);
     }
-    rack::full_grid(device.state()).map_or((rack_width(None), SLOT_WIDTH), |pads| resolve(&pads))
+    rack::full_grid(device.state()).map_or((rack_width(false), SLOT_WIDTH), |pads| resolve(&pads))
 }
 
 pub(in crate::editor::device_panel) fn width(
@@ -206,6 +206,7 @@ pub(super) fn render(
     track: Option<TrackId>,
     pad: &rack::DrumRackPadSummary,
     voice: Option<voice::Voice>,
+    color: u32,
 ) -> Div {
     let active = theme::ActiveTheme::get(cx);
     let channel = is_channel(view, target.device, pad.receive_note);
@@ -213,7 +214,6 @@ pub(super) fn render(
     let open = expanded(view, target.device, occupied);
     let (_, width) = layout(view, target.device, pad);
     let id = target.device.value();
-    let color = organize::accent(active, pad.color);
     let toggle = nested::chain_toggle(active, format!("drum-chain-toggle-{id}"), open)
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();

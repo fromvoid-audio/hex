@@ -781,14 +781,16 @@ two layers, **a** and **b**, each with its own oscillator model, filter, envelop
 
 ![the drum rack device.](devices/hex.rack.drum.png){.device}
 
-a grid of pads, each with its own instrument and up to eight effects.
+a grid of pads, each with its own sound. keep the notes on one rack lane in the arrangement.
 
-- drop a sample or an instrument on a pad. drag pads to move or swap them, and hold `option` to copy.
-- click a pad to hear it and to show its devices.
+- click an empty pad, click the circle beside the grid and choose an instrument. you can also drop a built-in instrument directly on the pad.
+- a new instrument gets its own channel in the console. click its pad to hear it. open the chain to see the instrument, add effects and open nested chains. the border follows the pad color. click the arrow to close the chain.
+- **clear** removes the pad and its channel. undo restores the chain.
+- drop a sample on a pad to play it with sampler.
 - **4×4** and **8×8** change the grid. **follow** selects the pad that is playing.
-- **choke**: pads with the same number cut each other off, as with open and closed hats.
-- **aux** sends a pad to a separate output of the rack.
 - **gain**: level of the whole rack.
+
+kits with instruments stored inside the rack keep their original pad controls and up to eight effects per pad. drag these pads to move or swap them, or hold `option` to copy. **choke** makes pads with the same number cut each other off. **aux** sends a pad to a separate rack output.
 
 ## external instrument
 
