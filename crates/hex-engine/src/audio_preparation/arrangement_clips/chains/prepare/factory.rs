@@ -205,6 +205,8 @@ pub(super) fn native_effect_metadata(
         Ok(&hex_devices::eq_three::EQ_THREE_DEFINITION)
     } else if migrated_type == hex_devices::redux::REDUX_TYPE_ID {
         Ok(&hex_devices::redux::REDUX_DEFINITION)
+    } else if migrated_type == hex_devices::alloy::TYPE_ID {
+        Ok(&hex_devices::alloy::DEFINITION)
     } else if migrated_type == hex_devices::erosion::EROSION_TYPE_ID {
         Ok(&hex_devices::erosion::EROSION_DEFINITION)
     } else if migrated_type == hex_devices::kiln::KILN_TYPE_ID {

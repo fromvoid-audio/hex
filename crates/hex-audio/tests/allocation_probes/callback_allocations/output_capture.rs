@@ -780,8 +780,21 @@ fn automated_shifter_callback_publication_and_late_failure_retry_are_allocation_
         .map_err(|_| "shifter allocation probe panicked")?
         .map_err(Into::into)
 }
+#[test]
+fn automated_alloy_callback_publication_and_late_failure_retry_are_allocation_free()
+-> Result<(), Box<dyn Error>> {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            run_automated_native_allocation_probe(AutomatedFamily::Alloy).map_err(|e| e.to_string())
+        })?
+        .join()
+        .map_err(|_| "alloy allocation probe panicked")?
+        .map_err(Into::into)
+}
 #[derive(Clone, Copy)]
 enum AutomatedFamily {
+    Alloy,
     Utility,
     Saturator,
     AutoPan,
@@ -848,6 +861,15 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
                     (2, 0.2, 0.8),
                     (4, 0.3, 0.7),
                     (8, 0.25, 0.75),
+                ],
+            ),
+            AutomatedFamily::Alloy => (
+                Some(hex_devices::alloy::DEFINITION.default_state()?),
+                &[
+                    (3, 0.2, 0.45),
+                    (13, 0.15, 0.65),
+                    (15, 0., 0.2),
+                    (28, 0.25, 0.9),
                 ],
             ),
             AutomatedFamily::Shifter => (

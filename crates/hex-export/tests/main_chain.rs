@@ -350,6 +350,89 @@ fn actual_linear_prepared_wav_and_stems_preserve_main_boundary() {
     }
 }
 #[test]
+fn alloy_reopens_with_automation_and_renders_the_same_wav_as_the_live_chain() {
+    use hex_devices::alloy::{TYPE_ID, parameter};
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+        DeviceCommand,
+    };
+    let mut f = fixture(false);
+    let dry = prepared(&f);
+    let initial = hex_engine::default_native_device_state(TYPE_ID).unwrap();
+    let state = hex_engine::patch_native_device_parameter(
+        &initial,
+        parameter::FREQUENCY,
+        ParameterValue::Float(370.),
+    )
+    .unwrap();
+    let state = hex_engine::patch_native_device_parameter(
+        &state,
+        parameter::COUPLING,
+        ParameterValue::Float(0.65),
+    )
+    .unwrap();
+    f.editor
+        .execute(Command::from(DeviceCommand::InsertDevice {
+            track: f.track,
+            before: None,
+            state,
+        }))
+        .unwrap();
+    let device = f
+        .editor
+        .project()
+        .track(f.track)
+        .unwrap()
+        .devices()
+        .last()
+        .unwrap()
+        .id();
+    let unautomated = f.editor.project().snapshot();
+    f.editor
+        .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: parameter::MIX,
+            points: vec![
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.1).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_raw(1 << 24),
+                    value: AutomationValue::new(0.9).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        }))
+        .unwrap();
+    let automated = f.editor.project().snapshot();
+    assert!(f.editor.try_undo().unwrap());
+    assert_eq!(f.editor.project().snapshot(), unautomated);
+    assert!(f.editor.try_redo().unwrap());
+    assert_eq!(f.editor.project().snapshot(), automated);
+    let read = |revision: Arc<PreparedRevision>| {
+        let mut session = SessionPlayback::new(revision).unwrap();
+        session.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut pcm = vec![[0.; 2]; 320 + MAIN_SATURATOR_LATENCY];
+        for chunk in pcm.chunks_mut(63) {
+            session.render(chunk).unwrap();
+        }
+        pcm.split_off(MAIN_SATURATOR_LATENCY)
+    };
+    let audible = read(prepared(&f));
+    assert_ne!(audible, read(dry));
+    let bytes = hex_storage::encode(f.editor.project()).unwrap();
+    let reopened = hex_storage::decode(&bytes).unwrap();
+    assert_eq!(reopened.snapshot(), automated);
+    f.editor = Editor::new(reopened, 8).unwrap();
+    let output = Directory::new();
+    let path = output.0.join("resonance.wav");
+    hex_export::render_prepared_new(&path, prepared(&f), 0, 320).unwrap();
+    assert_pcm(&path, &audible);
+}
+
+#[test]
 fn main_bypass_and_remove_restore_raw_sum_with_exact_undo_redo() {
     let mut f = fixture(false);
     let main = f.editor.project().main_devices()[0].id();
