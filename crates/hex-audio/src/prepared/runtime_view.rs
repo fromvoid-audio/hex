@@ -529,26 +529,45 @@ impl RuntimeMut<'_> {
         origin: Option<crate::native_parameter_input::ApplicationClock>,
     ) -> Option<(u64, u64, u64)> {
         let performance = self.performance_frame();
+        let pass = match self {
+            Self::Ordinary(p) => p.arrangement_loop_pass(),
+            Self::Eligible(p) => p.arrangement_loop_pass(),
+        };
         let Some(origin) = origin else {
-            let pass = match self {
-                Self::Ordinary(p) => p.arrangement_loop_pass(),
-                Self::Eligible(p) => p.arrangement_loop_pass(),
-            };
             return Some((self.position(), pass, performance));
         };
-        // A seek beyond the loop on the first pass advances linearly.
-        let region = self
-            .read()
-            .audible_timing()
-            .1
-            .filter(|&(_, end)| origin.loop_pass > 0 || origin.arrangement_frame < end);
-        let (frame, pass) = hex_engine::midi_capture::advance_midi_capture_clock(
+        let elapsed = performance.checked_sub(origin.performance_frame)?;
+        let wraps = pass.checked_sub(origin.loop_pass)?;
+        if wraps == 0 {
+            return Some((
+                origin.arrangement_frame.checked_add(elapsed)?,
+                pass,
+                performance,
+            ));
+        }
+        // A delayed device may not yet have reached the last transport wrap.
+        // Conversely, with Loop now off its final pass can run past the end.
+        let (start, end) = self.read().audible_timing().1.or_else(|| match self {
+            Self::Ordinary(p) => p
+                .prepared_revision()?
+                .arrangement()
+                .loop_region()
+                .map(|r| (r.start(), r.end())),
+            Self::Eligible(_) => None,
+        })?;
+        let width = end.checked_sub(start)?;
+        let first = end.checked_sub(origin.arrangement_frame)?;
+        let last = first.checked_add((wraps - 1).checked_mul(width)?)?;
+        if let Some(tail) = elapsed.checked_sub(last) {
+            return Some((start.checked_add(tail)?, pass, performance));
+        }
+        let (frame, device_pass) = hex_engine::midi_capture::advance_midi_capture_clock(
             origin.arrangement_frame,
             origin.loop_pass,
-            performance.checked_sub(origin.performance_frame)?,
-            region,
+            elapsed,
+            Some((start, end)),
         )?;
-        Some((frame, pass, performance))
+        Some((frame, device_pass, performance))
     }
 
     pub(super) fn midi_capture_clock(
