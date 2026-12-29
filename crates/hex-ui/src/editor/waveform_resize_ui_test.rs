@@ -814,6 +814,15 @@ fn plain_lower_fade_prefix_uses_the_same_raw_source_mapping(_cx: &mut TestAppCon
 
 #[gpui::test]
 fn long_musical_loop_keeps_peaks_through_last_cycle(cx: &mut TestAppContext) {
+    check_musical_loop_peaks(cx, false);
+}
+
+#[gpui::test]
+fn relocated_musical_loop_keeps_peaks_in_each_visible_cycle(cx: &mut TestAppContext) {
+    check_musical_loop_peaks(cx, true);
+}
+
+fn check_musical_loop_peaks(cx: &mut TestAppContext, relocate: bool) {
     use hex_project::{AudioViewResizeOperation, ClipCommand};
     let (project, _, _, clip) = crate::editor::clip_drag_ui_test::audio_project();
     let mut canonical = Editor::new(project, 8).unwrap();
@@ -837,23 +846,37 @@ fn long_musical_loop_keeps_peaks_through_last_cycle(cx: &mut TestAppContext) {
             operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
         }))
         .unwrap();
-    let (_, editor) = editor_window(cx, canonical.project().clone(), Arc::default());
+    let mut project = canonical.project().clone();
+    if relocate {
+        // Moving a section preserves its original processing clock.
+        let mut snapshot = project.snapshot();
+        let rows = snapshot.tracks[0].audio_clips_mut().unwrap();
+        let row = &mut rows[0];
+        let edit = row.edit.as_mut().unwrap();
+        edit.processing_projection = Some(Arc::new(hex_project::AudioProcessingProjection {
+            tempo: project.shared_tempo_map(),
+            origin_beat_raw: edit.projection_origin().unwrap(),
+        }));
+        let start = hex_project::BeatTime::from_raw(48 << 32);
+        edit.timing = hex_project::AudioClipTiming::Musical(start);
+        row.start = project.tempo_map().beat_to_frame(start).unwrap();
+        project = Project::from_snapshot(snapshot).unwrap();
+    }
+    let (_, editor) = editor_window(cx, project, Arc::default());
     editor.read_with(cx, |view, _| {
         let old = view.state.as_ref().unwrap();
         let row = old.project.clip(clip).unwrap();
-        let peaks = Arc::new(
-            CachedWaveform::from_peaks(
-                root as usize,
-                vec![
-                    [CachedPeak {
-                        min: -0.6,
-                        max: 0.6
-                    }; 2];
-                    64
-                ],
-            )
-            .unwrap(),
-        );
+        let mut bins = vec![
+            [CachedPeak {
+                min: -0.6,
+                max: 0.6
+            }; 2];
+            64
+        ];
+        if relocate {
+            bins[..16].fill([CachedPeak { min: 0., max: 0. }; 2]);
+        }
+        let peaks = Arc::new(CachedWaveform::from_peaks(root as usize, bins).unwrap());
         let prepared = BTreeMap::from([(
             clip,
             AudioClipWaveform {
@@ -882,7 +905,12 @@ fn long_musical_loop_keeps_peaks_through_last_cycle(cx: &mut TestAppContext) {
             unsaved: old.unsaved,
             document_path: old.document_path.clone(),
         };
-        for range in [row.start()..end, end - root / 2..end] {
+        let end = row.start() + row.duration();
+        for range in [
+            row.start()..end,
+            row.start()..row.start() + root / 2,
+            end - root / 2..end,
+        ] {
             let (waveform, mapping) = view
                 .resolve_audio_waveform_source(&state, row, range.start, range.end)
                 .unwrap();
@@ -890,7 +918,14 @@ fn long_musical_loop_keeps_peaks_through_last_cycle(cx: &mut TestAppContext) {
             else {
                 panic!("shared root was painted as finite audio")
             };
-            let peaks = projection.peaks_with_detail(&waveform, range, 0).unwrap();
+            if relocate {
+                let quiet = end - root..end - root + root / 8;
+                let peaks = projection.peaks_with_detail(&waveform, quiet, 0).unwrap();
+                assert_eq!(peaks[0], CachedPeak { min: 0., max: 0. });
+            }
+            let peaks = projection
+                .peaks_with_detail(&waveform, range.clone(), 0)
+                .unwrap_or_else(|| panic!("missing peaks at {range:?}"));
             assert_eq!(peaks[0].max, 0.6);
         }
     });

@@ -162,11 +162,14 @@ impl LoopProjection {
         if start >= end {
             return None;
         }
-        if self.preview.audio_edit()?.content_view.is_some() {
+        let edit = self.preview.audio_edit()?;
+        if edit.content_view.is_some()
+            || (edit.processing_projection.is_some() && edit.placement.is_some())
+        {
             let mut peaks: Option<[CachedPeak; 2]> = None;
-            // Directed occurrences retain base-placement coordinates. The
-            // canonical interval query reflects/crops/wraps in constant work
-            // and returns at most two processing-root ranges.
+            // Directed reads and relocated sections retain their original
+            // processing clock. Project destination frames through that clock
+            // before querying the shared root, even for an ordinary repeat.
             for range in p
                 .root_ranges_for_frames(start..end)
                 .ok()?
@@ -204,7 +207,6 @@ impl LoopProjection {
         if first.checked_add(2)? < p.occurrence_count()
             && p.occurrence(first + 2).ok()?.destination_start < end
         {
-            let edit = self.preview.audio_edit()?;
             // The first pass may also include a contiguous intro. Include
             // only its visible suffix in the same bounded peak query.
             let mut root_start = self.root_frame(edit.view_start)?;
