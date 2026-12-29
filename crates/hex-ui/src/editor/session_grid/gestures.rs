@@ -18,7 +18,7 @@ impl EditorView {
                     .timeline_nav
                     .arrangement_focus
                     .projection
-                    .console_indices,
+                    .launch_indices,
                 self.session_grid.selected_cell,
                 self.session_grid.selected_scene,
                 direction,
@@ -75,7 +75,7 @@ impl EditorView {
                 .timeline_nav
                 .arrangement_focus
                 .projection
-                .console_indices
+                .launch_indices
                 .iter()
                 .any(|index| {
                     state
@@ -412,6 +412,14 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn select_session_cell(&mut self, track: TrackId, scene: SceneId) {
+        if self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.track(track))
+            .is_some_and(|track| track.is_drum_pad())
+        {
+            return;
+        }
         self.cancel_duplicate_chain();
         if self.session_grid.selected_cell != Some((track, scene)) {
             self.timeline_nav.zoom_fit.clear_clip();
@@ -541,6 +549,14 @@ impl EditorView {
             self.cancel_locked_play_start_drag();
             self.clear_timeline_cursor_hover(None);
             self.cancel_scene_duplicate_selection();
+            if mode == EditorMode::Arrangement
+                && let Some(rack) = self
+                    .selected_track
+                    .and_then(|id| self.state.as_ref()?.project.track(id))
+                    .and_then(hex_project::Track::drum_rack)
+            {
+                self.select_lane_track(rack);
+            }
         }
         if mode == EditorMode::Session {
             self.remember_arrangement_copy_source();

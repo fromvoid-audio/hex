@@ -61,6 +61,10 @@ impl EditorView {
                 else {
                     continue;
                 };
+                if track.is_drum_pad() {
+                    row = row.child(pending_device_column(active_theme, column_width));
+                    continue;
+                }
                 let id = track.id();
                 let cell = div()
                     .id(("console-append-track", id.value()))
