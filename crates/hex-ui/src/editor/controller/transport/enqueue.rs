@@ -330,6 +330,8 @@ impl EditorView {
             }
             _ => audio_lifecycle_restore,
         };
+        // A monitor preference never changes the timeline or playback revision.
+        let metronome_preference = matches!(&request, Request::SetMetronomeSettings { .. });
         let concurrent_automation_request = own_gain_take
             || matches!(
                 &request,
@@ -344,6 +346,7 @@ impl EditorView {
                 .permits_original_editor_window(&request)
             && !own_midi_request
             && !concurrent_automation_request
+            && !metronome_preference
             && !audio_lifecycle_restore
         {
             self.error = Some("finish the automation touch before another project action".into());
@@ -355,6 +358,7 @@ impl EditorView {
             && !device_control
             && !own_midi_request
             && !concurrent_automation_request
+            && !metronome_preference
         {
             self.error = Some(
                 "finish or explicitly discard the midi take before another project action".into(),
@@ -370,11 +374,13 @@ impl EditorView {
             && !audio_lifecycle_restore
             && !paired_midi_commit
             && !concurrent_automation_request
+            && !metronome_preference
         {
             self.error = Some("finish the audio recording before another project action".into());
             return false;
         }
         if self.recording.gain.blocks_edits()
+            && !metronome_preference
             && !own_gain_take
             && !own_midi_request
             && !audio_lifecycle_restore

@@ -243,6 +243,7 @@ pub fn build_showcase_project(
         target_gain_db: Some(-6.0),
         automation_write_style: Default::default(),
         groove_pool: Default::default(),
+        metronome_settings: Default::default(),
         scene_metronome: None,
         track_sounds: Vec::new(),
         review_markers: Default::default(),

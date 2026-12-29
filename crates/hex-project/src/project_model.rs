@@ -54,6 +54,7 @@ pub struct Project {
     /// see [`crate::Editor::set_automation_write_style`].
     pub(crate) automation_write_style: crate::AutomationWriteStyle,
     pub(crate) groove_pool: crate::GroovePool,
+    pub(crate) metronome_settings: crate::MetronomeSettings,
     pub(crate) scene_metronome: Option<crate::SceneMetronome>,
     pub(crate) parameter_reader: crate::track_device_automation::InstalledReader,
     pub(crate) main_devices: CowContent<Vec<Device>>,
@@ -111,6 +112,7 @@ impl Project {
             target_gain_db: None,
             automation_write_style: Default::default(),
             groove_pool: Default::default(),
+            metronome_settings: Default::default(),
             scene_metronome: None,
             parameter_reader: Default::default(),
             main_devices: CowContent::default(),
@@ -161,6 +163,7 @@ impl Project {
             target_gain_db,
             automation_write_style,
             groove_pool,
+            metronome_settings,
             scene_metronome,
             parameter_reader: _,
             main_devices,
@@ -206,6 +209,7 @@ impl Project {
             && target_gain_db == &other.target_gain_db
             && automation_write_style == &other.automation_write_style
             && groove_pool == &other.groove_pool
+            && metronome_settings == &other.metronome_settings
             && scene_metronome == &other.scene_metronome
             && tempo_map == &other.tempo_map
             && meter_map == &other.meter_map
@@ -425,6 +429,11 @@ impl Project {
     pub fn automation_write_style(&self) -> crate::AutomationWriteStyle {
         self.automation_write_style
     }
+    /// Sound and level used when the transport metronome is enabled.
+    pub fn metronome_settings(&self) -> crate::MetronomeSettings {
+        self.metronome_settings
+    }
+
     /// The project's frozen metronome, independent of its original scene.
     pub fn scene_metronome(&self) -> Option<&crate::SceneMetronome> {
         self.scene_metronome.as_ref()

@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = MODULATION_SCALE_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = METRONOME_SETTINGS_SCHEMA_VERSION;
+/// Schema 194 stores metronome choices beyond the default or selected scene print.
+pub const METRONOME_SETTINGS_SCHEMA_VERSION: u32 = 194;
 /// Schema 193 stores a non-unity source scale. Earlier banks omit this value
 /// and load with unity, preserving signed routes and their original sound.
 pub const MODULATION_SCALE_SCHEMA_VERSION: u32 = 193;

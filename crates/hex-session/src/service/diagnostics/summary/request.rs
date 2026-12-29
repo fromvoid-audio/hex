@@ -830,6 +830,12 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("save_current_with_format_upgrade"; ["project_generation" => project_generation, "path_redacted_bytes" => path.as_os_str().len()]; omitted="")
         }
+        Request::SetMetronomeSettings {
+            project_generation,
+            settings,
+        } => {
+            describe!("set_metronome_settings"; ["project_generation" => project_generation, "volume_percent" => settings.volume_percent()]; omitted="sound")
+        }
         Request::SetSceneMetronome {
             project_generation,
             scene,

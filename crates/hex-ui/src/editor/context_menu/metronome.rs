@@ -1,4 +1,4 @@
-//! The popup owns the volume control. The editor keeps the listening settings.
+//! Preview level changes immediately and save only the committed gesture.
 use super::*;
 use gpui::{AppContext, div, prelude::*, px};
 use hex_engine::playback::{MetronomeSettings, MetronomeSound};
@@ -48,13 +48,23 @@ impl EditorView {
                 config.with_device_gestures().with_revert_invalid_on_blur(),
             )
         });
-        cx.subscribe(&volume, |view, _, event: &NumericControlEvent, _| {
-            if event.phase != NumericEventPhase::Begin {
-                let sound = view.audio_pub.metronome_settings.sound;
-                view.audio_pub.metronome_settings =
-                    MetronomeSettings::new(sound, event.value as u16);
-                view.sync_metronome_settings();
+        let generation = self.project_generation;
+        let mut committed = settings.volume_percent();
+        cx.subscribe(&volume, move |view, _, event: &NumericControlEvent, _| {
+            if generation != view.project_generation || event.phase == NumericEventPhase::Begin {
+                return;
             }
+            let sound = view.audio_pub.metronome_settings.sound;
+            let mut next = MetronomeSettings::new(sound, event.value as u16);
+            if event.phase == NumericEventPhase::Commit {
+                if view.save_metronome_settings(next) {
+                    committed = next.volume_percent();
+                } else {
+                    next = MetronomeSettings::new(sound, committed);
+                }
+            }
+            view.audio_pub.metronome_settings = next;
+            view.sync_metronome_settings();
         })
         .detach();
 

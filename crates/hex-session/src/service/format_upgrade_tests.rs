@@ -942,6 +942,69 @@ fn sample_rate_apply_preserves_document_history_and_refuses_failed_media_prepara
 }
 
 #[test]
+fn metronome_preference_preserves_history_and_needs_consent_to_upgrade_an_older_file() {
+    use hex_project::{MetronomeSettings, MetronomeSound};
+    let files = Files::new();
+    let path = files.0.join("beat.hex");
+    let original = hex_storage::encode(&hex_project::Project::new(48_000).unwrap()).unwrap();
+    fs::write(&path, &original).unwrap();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    next(&service);
+    let initial = request(&service, Request::Open(path.clone()));
+    assert!(initial.error.is_none(), "{:?}", initial.error);
+    assert_eq!(
+        initial.state.project.metronome_settings(),
+        MetronomeSettings::default()
+    );
+    let set = |sound| Request::SetMetronomeSettings {
+        project_generation: 1,
+        settings: MetronomeSettings::new(sound, 275),
+    };
+    let invalid = request(&service, set(MetronomeSound::Custom));
+    assert!(invalid.error.is_some() && !invalid.state.unsaved);
+    let added = request(
+        &service,
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "drums".into(),
+            },
+        )),
+    );
+    assert!(added.error.is_none());
+    let undone = request(&service, Request::Undo);
+    let changed = request(&service, set(MetronomeSound::LowHigh));
+    assert!(changed.error.is_none() && changed.state.unsaved);
+    assert_eq!(changed.state.revision, undone.state.revision);
+    assert!(changed.state.can_redo && !changed.state.can_undo);
+    let expected = MetronomeSettings::new(MetronomeSound::LowHigh, 275);
+    let redone = request(&service, Request::Redo);
+    assert_eq!(redone.state.project.metronome_settings(), expected);
+    assert_eq!(redone.state.project.tracks().len(), 1);
+    let refused = request(&service, Request::SaveCurrent);
+    assert!(refused.save_confirmation_required, "{:?}", refused.error);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let saved = request(
+        &service,
+        Request::SaveCurrentWithFormatUpgrade {
+            project_generation: 1,
+            path: path.clone(),
+        },
+    );
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    assert!(
+        !request(&service, set(MetronomeSound::LowHigh))
+            .state
+            .unsaved
+    );
+    let opened = request(&service, Request::Open(path));
+    assert!(opened.error.is_none());
+    assert_eq!(opened.state.project.metronome_settings(), expected);
+    let stale = request(&service, set(MetronomeSound::Click));
+    assert!(stale.error.is_some() && !stale.state.unsaved);
+    assert_eq!(stale.state.project.metronome_settings(), expected);
+}
+
+#[test]
 fn each_project_keeps_its_own_automation_write_style_without_touching_history() {
     use hex_project::AutomationWriteStyle::{Latch, Touch};
 

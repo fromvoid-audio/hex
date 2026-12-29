@@ -376,6 +376,7 @@ impl Project {
             target_gain_db,
             automation_write_style,
             groove_pool,
+            metronome_settings,
             scene_metronome,
             parameter_reader: _,
             main_devices,
@@ -393,6 +394,7 @@ impl Project {
             && target_gain_db.map(f32::to_bits) == other.target_gain_db.map(f32::to_bits)
             && *automation_write_style == other.automation_write_style
             && groove_pool == &other.groove_pool
+            && metronome_settings == &other.metronome_settings
             && scene_metronome == &other.scene_metronome
             && *loop_region == other.loop_region
             && *tempo_map == other.tempo_map

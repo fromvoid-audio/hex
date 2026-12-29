@@ -53,6 +53,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         target_gain_db: None,
         automation_write_style: Default::default(),
         groove_pool: Default::default(),
+        metronome_settings: Default::default(),
         scene_metronome: None,
         track_sounds: Vec::new(),
         review_markers: Default::default(),

@@ -295,6 +295,8 @@ mod console_to_arrangement;
 pub use console_performance::{ConsoleElapsed, ConsoleTake, ConsoleTakeClip, grid_beat_at_frame};
 mod groove;
 pub use groove::{Groove, GrooveEdit, GroovePool, GrooveSettings, MAX_GROOVE_HITS, MAX_GROOVES};
+mod metronome;
+pub use metronome::{MetronomePattern, MetronomeSettings, MetronomeSound};
 mod scene_metronome;
 pub use scene_metronome::{MetronomePrint, SceneMetronome};
 mod session;

@@ -5167,6 +5167,73 @@ fn schema186_scene_values_round_trip_and_refuse_a_downgrade() {
 }
 
 #[test]
+fn metronome_settings_round_trip_and_reject_invalid_or_undeclared_data() {
+    use hex_project::{MetronomePattern, MetronomeSettings, MetronomeSound};
+    let project = Project::new(48_000).unwrap();
+    let original = encode(&project).unwrap();
+    let mut editor = hex_project::Editor::new(project, 16).unwrap();
+    assert!(
+        editor
+            .set_metronome_settings(MetronomeSettings::new(MetronomeSound::Custom, 60))
+            .is_err()
+    );
+    assert_eq!(encode(editor.project()).unwrap(), original);
+    for (sound, volume) in [
+        (MetronomeSound::Wood, 0),
+        (MetronomeSound::Click, 100),
+        (MetronomeSound::KickHat, 400),
+        (MetronomeSound::LowHigh, 85),
+        (
+            MetronomeSound::Pattern(MetronomePattern::new(4, 9, 0x9111, 0x0044)),
+            210,
+        ),
+    ] {
+        let settings = MetronomeSettings::new(sound, volume);
+        assert!(editor.set_metronome_settings(settings).unwrap());
+        let bytes = encode(editor.project()).unwrap();
+        let restored = crate::decode(&bytes).unwrap();
+        assert_eq!(restored.metronome_settings(), settings);
+        assert_eq!(encode(&restored).unwrap(), bytes);
+        let wire: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(wire["version"], crate::METRONOME_SETTINGS_SCHEMA_VERSION);
+        assert!(
+            wire["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|name| name == "metronome_settings")
+        );
+    }
+    let wire: Value = serde_json::from_slice(&encode(editor.project()).unwrap()).unwrap();
+    let reject = |wire: &Value| assert!(crate::decode(&serde_json::to_vec(wire).unwrap()).is_err());
+    let mut older = wire.clone();
+    older["version"] = (crate::METRONOME_SETTINGS_SCHEMA_VERSION - 1).into();
+    older["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|name| name != "metronome_settings");
+    reject(&older);
+    for (path, value) in [
+        ("/volume_percent", serde_json::json!(401)),
+        ("/sound/pattern/bars", serde_json::json!(0)),
+        ("/sound/pattern/steps", serde_json::json!(17)),
+        ("/sound", serde_json::json!("custom")),
+    ] {
+        let mut bad = wire.clone();
+        *bad["project"]["metronome_settings"]
+            .pointer_mut(path)
+            .unwrap() = value;
+        reject(&bad);
+    }
+    assert!(
+        editor
+            .set_metronome_settings(MetronomeSettings::default())
+            .unwrap()
+    );
+    assert_eq!(encode(editor.project()).unwrap(), original);
+}
+
+#[test]
 fn metronome_print_round_trips_stereo_timing_and_refuses_bad_data() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let project = Project::new(48_000).unwrap();

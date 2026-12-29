@@ -4,8 +4,101 @@ use super::{devices::TempoPointDto, dto::read_tempo_points, invalid};
 use crate::StorageError;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hex_project::{BeatTime, MetronomePrint, SceneMetronome, TempoMap, TempoPoint};
+use hex_project::{MetronomePattern, MetronomeSettings, MetronomeSound};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MetronomeSettingsDto {
+    sound: Sound,
+    volume_percent: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Sound {
+    Wood,
+    Click,
+    KickHat,
+    Custom,
+    LowHigh,
+    Pattern {
+        bars: u8,
+        steps: u8,
+        low: u16,
+        high: u16,
+    },
+}
+
+impl MetronomeSettingsDto {
+    // At unity volume, a selected print already carries the entire choice
+    // in schema 188. Keep older files byte-compatible when nothing changes.
+    pub(super) fn from_model(settings: MetronomeSettings) -> Option<Self> {
+        if settings.volume_percent() == 100
+            && matches!(
+                settings.sound,
+                MetronomeSound::Wood | MetronomeSound::Custom
+            )
+        {
+            return None;
+        }
+        let sound = match settings.sound {
+            MetronomeSound::Wood => Sound::Wood,
+            MetronomeSound::Click => Sound::Click,
+            MetronomeSound::KickHat => Sound::KickHat,
+            MetronomeSound::LowHigh => Sound::LowHigh,
+            MetronomeSound::Custom => Sound::Custom,
+            MetronomeSound::Pattern(pattern) => Sound::Pattern {
+                bars: pattern.bars(),
+                steps: pattern.steps(),
+                low: pattern.low,
+                high: pattern.high,
+            },
+        };
+        Some(Self {
+            sound,
+            volume_percent: settings.volume_percent(),
+        })
+    }
+
+    pub(super) fn restore(
+        saved: Option<Self>,
+        scene: Option<&SceneMetronome>,
+    ) -> Result<MetronomeSettings, StorageError> {
+        let Some(saved) = saved else {
+            return Ok(if scene.is_some_and(SceneMetronome::selected) {
+                MetronomeSettings::new(MetronomeSound::Custom, 100)
+            } else {
+                MetronomeSettings::default()
+            });
+        };
+        if saved.volume_percent > MetronomeSettings::MAX_VOLUME {
+            return Err(StorageError::Invalid("invalid metronome level"));
+        }
+        let sound = match saved.sound {
+            Sound::Wood => MetronomeSound::Wood,
+            Sound::Click => MetronomeSound::Click,
+            Sound::KickHat => MetronomeSound::KickHat,
+            Sound::LowHigh => MetronomeSound::LowHigh,
+            Sound::Custom => MetronomeSound::Custom,
+            Sound::Pattern {
+                bars,
+                steps,
+                low,
+                high,
+            } => {
+                if !(1..=MetronomePattern::MAX_BARS).contains(&bars)
+                    || !(1..=MetronomePattern::MAX_STEPS).contains(&steps)
+                {
+                    return Err(StorageError::Invalid("invalid metronome pattern length"));
+                }
+                MetronomeSound::Pattern(MetronomePattern::new(bars, steps, low, high))
+            }
+        };
+        Ok(MetronomeSettings::new(sound, saved.volume_percent))
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -595,6 +595,17 @@ impl Project {
         project.automation_write_style = snapshot.automation_write_style;
         project.groove_pool = snapshot.groove_pool;
         project.validate_groove_links()?;
+        if (snapshot.metronome_settings.sound == crate::MetronomeSound::Custom)
+            != snapshot
+                .scene_metronome
+                .as_ref()
+                .is_some_and(crate::SceneMetronome::selected)
+        {
+            return Err(crate::Invalid(
+                "metronome selection does not match the saved scene",
+            ));
+        }
+        project.metronome_settings = snapshot.metronome_settings;
         project.scene_metronome = snapshot.scene_metronome;
         for track in project.tracks() {
             for device in track

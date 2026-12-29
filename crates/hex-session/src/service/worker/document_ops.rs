@@ -51,6 +51,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::SaveCurrentWithFormatUpgrade { .. }
         | Request::Export(_)
         | Request::ExportRange { .. } => save::handle(ctx, request),
+        Request::SetMetronomeSettings {
+            project_generation,
+            settings,
+        } => {
+            if project_generation != ctx.worker.doc.project_generation {
+                ctx.outcome.error = Some("project changed · metronome not saved".into());
+            } else {
+                match ctx
+                    .worker
+                    .doc
+                    .session
+                    .editor
+                    .set_metronome_settings(settings)
+                {
+                    Ok(true) => {
+                        ctx.worker.doc.unsaved = true;
+                        ctx.outcome.canonical.preference_changed = true;
+                    }
+                    Ok(false) => {}
+                    Err(error) => ctx.outcome.error = Some(error.to_string()),
+                }
+            }
+            ControlFlow::Continue(())
+        }
         Request::SetSceneMetronome {
             project_generation,
             scene,

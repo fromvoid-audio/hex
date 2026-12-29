@@ -2,88 +2,7 @@
 use crate::Invalid;
 use std::f64::consts::TAU;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MetronomeSound {
-    #[default]
-    Wood,
-    Click,
-    KickHat,
-    /// An independent scene print mixed on the audible output clock.
-    Custom,
-    /// Low on each meter beat and high halfway to the next beat.
-    LowHigh,
-    Pattern(MetronomePattern),
-}
-
-/// Two independent step masks, with the first step in the least significant bit.
-/// The active steps divide the full cycle evenly. Shortening it keeps hidden notes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MetronomePattern {
-    bars: u8,
-    steps: u8,
-    pub low: u16,
-    pub high: u16,
-}
-
-impl MetronomePattern {
-    pub const MAX_BARS: u8 = 4;
-    pub const MAX_STEPS: u8 = 16;
-
-    pub fn new(bars: u8, steps: u8, low: u16, high: u16) -> Self {
-        Self {
-            bars: bars.clamp(1, Self::MAX_BARS),
-            steps: steps.clamp(1, Self::MAX_STEPS),
-            low,
-            high,
-        }
-    }
-
-    pub fn bars(self) -> u8 {
-        self.bars
-    }
-
-    pub fn steps(self) -> u8 {
-        self.steps
-    }
-}
-
-impl Default for MetronomePattern {
-    fn default() -> Self {
-        Self::new(1, 16, 0x1111, 0x4444)
-    }
-}
-
-/// Transient monitor choices. A volume of 100 preserves the original knock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MetronomeSettings {
-    pub sound: MetronomeSound,
-    volume_percent: u16,
-}
-
-impl MetronomeSettings {
-    pub const MAX_VOLUME: u16 = 400;
-
-    pub fn new(sound: MetronomeSound, volume_percent: u16) -> Self {
-        Self {
-            sound,
-            volume_percent: volume_percent.min(Self::MAX_VOLUME),
-        }
-    }
-
-    pub fn volume_percent(self) -> u16 {
-        self.volume_percent
-    }
-
-    pub fn gain(self) -> f32 {
-        f32::from(self.volume_percent) / 100.0
-    }
-}
-
-impl Default for MetronomeSettings {
-    fn default() -> Self {
-        Self::new(MetronomeSound::Wood, 100)
-    }
-}
+use hex_project::MetronomeSound;
 
 #[derive(Clone, Copy)]
 pub(super) enum Hit {
@@ -97,29 +16,27 @@ pub(super) enum Hit {
     Both,
 }
 
-impl MetronomeSound {
-    pub(super) fn hit(self, index: u16) -> Option<(Hit, f32)> {
-        let accent = index == 0;
-        Some(match self {
-            Self::Custom => return None,
-            Self::Wood => (if accent { Hit::Accent } else { Hit::Wood }, 1.0),
-            Self::Click => (Hit::Click, if accent { 0.18 } else { 0.12 }),
-            Self::KickHat if index % 2 == 1 => (Hit::Hat, 0.105),
-            Self::KickHat => (Hit::Kick, if accent { 0.18 } else { 0.14 }),
-            Self::LowHigh if index % 2 == 1 => (Hit::High, 1.0),
-            Self::LowHigh => (Hit::Low, 1.0),
-            Self::Pattern(pattern) => {
-                let bit = 1u16.checked_shl(u32::from(index))?;
-                let hit = match (pattern.low & bit != 0, pattern.high & bit != 0) {
-                    (true, true) => Hit::Both,
-                    (true, false) => Hit::Low,
-                    (false, true) => Hit::High,
-                    (false, false) => return None,
-                };
-                (hit, 1.0)
-            }
-        })
-    }
+pub(super) fn hit(sound: MetronomeSound, index: u16) -> Option<(Hit, f32)> {
+    let accent = index == 0;
+    Some(match sound {
+        MetronomeSound::Custom => return None,
+        MetronomeSound::Wood => (if accent { Hit::Accent } else { Hit::Wood }, 1.0),
+        MetronomeSound::Click => (Hit::Click, if accent { 0.18 } else { 0.12 }),
+        MetronomeSound::KickHat if index % 2 == 1 => (Hit::Hat, 0.105),
+        MetronomeSound::KickHat => (Hit::Kick, if accent { 0.18 } else { 0.14 }),
+        MetronomeSound::LowHigh if index % 2 == 1 => (Hit::High, 1.0),
+        MetronomeSound::LowHigh => (Hit::Low, 1.0),
+        MetronomeSound::Pattern(pattern) => {
+            let bit = 1u16.checked_shl(u32::from(index))?;
+            let hit = match (pattern.low & bit != 0, pattern.high & bit != 0) {
+                (true, true) => Hit::Both,
+                (true, false) => Hit::Low,
+                (false, true) => Hit::High,
+                (false, false) => return None,
+            };
+            (hit, 1.0)
+        }
+    })
 }
 
 pub(super) struct Sounds {

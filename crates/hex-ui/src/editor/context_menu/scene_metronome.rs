@@ -130,9 +130,16 @@ impl EditorView {
 
     pub(in crate::editor) fn restore_scene_metronome(&mut self) {
         self.audio_pub.scene_metronome = SceneMetronome::default();
-        if self.audio_pub.metronome_settings.sound == MetronomeSound::Custom {
-            self.audio_pub.metronome_settings.sound = MetronomeSound::Wood;
+        let settings = self
+            .state
+            .as_ref()
+            .map(|state| state.project.metronome_settings())
+            .unwrap_or_default();
+        self.interaction.metronome_pattern = Default::default();
+        if let MetronomeSound::Pattern(pattern) = settings.sound {
+            self.interaction.metronome_pattern.last_applied = pattern;
         }
+        self.audio_pub.metronome_settings = settings;
         if let Some(saved) = self
             .state
             .as_ref()
@@ -140,16 +147,18 @@ impl EditorView {
         {
             match MetronomeLoop::from_print(Arc::clone(saved.print())) {
                 Ok(audio) => {
-                    if saved.selected() {
-                        self.audio_pub.metronome_settings.sound = MetronomeSound::Custom;
-                    }
                     self.audio_pub.scene_metronome.captured = Some(Capture {
                         saved: saved.clone(),
                         audio,
                         output: None,
                     });
                 }
-                Err(error) => self.error = Some(error.to_string().into()),
+                Err(error) => {
+                    if saved.selected() {
+                        self.audio_pub.metronome_settings.sound = MetronomeSound::Wood;
+                    }
+                    self.error = Some(error.to_string().into());
+                }
             }
         }
         self.install_scene_metronome();
@@ -161,24 +170,29 @@ impl EditorView {
             self.status = "metronome capture cancelled".into();
         }
         let selected = sound == MetronomeSound::Custom;
-        if let Some(capture) = &self.audio_pub.scene_metronome.captured {
-            if capture.saved.selected() != selected {
-                let scene = capture.saved.with_selected(selected);
-                if !self.enqueue(Request::SetSceneMetronome {
-                    project_generation: self.project_generation,
-                    scene: scene.clone(),
-                }) {
-                    return;
-                }
-                if let Some(capture) = &mut self.audio_pub.scene_metronome.captured {
-                    capture.saved = scene;
-                }
-            }
-        } else if selected {
+        if selected && self.audio_pub.scene_metronome.captured.is_none() {
             return;
         }
-        self.audio_pub.metronome_settings.sound = sound;
+        let mut settings = self.audio_pub.metronome_settings;
+        settings.sound = sound;
+        if !self.save_metronome_settings(settings) {
+            return;
+        }
+        if let Some(capture) = &mut self.audio_pub.scene_metronome.captured {
+            capture.saved = capture.saved.with_selected(selected);
+        }
+        self.audio_pub.metronome_settings = settings;
         self.sync_metronome_settings();
+    }
+
+    pub(super) fn save_metronome_settings(
+        &mut self,
+        settings: hex_project::MetronomeSettings,
+    ) -> bool {
+        self.enqueue(Request::SetMetronomeSettings {
+            project_generation: self.project_generation,
+            settings,
+        })
     }
 
     // Retry a busy output on later ticks. Never publish Custom for a previous

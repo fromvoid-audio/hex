@@ -93,6 +93,7 @@ impl Project {
             target_gain_db,
             automation_write_style,
             groove_pool,
+            metronome_settings,
             scene_metronome,
             main_devices,
             main_out_device_count,
@@ -132,6 +133,7 @@ impl Project {
             || target_gain_db != &target.target_gain_db
             || automation_write_style != &target.automation_write_style
             || groove_pool != &target.groove_pool
+            || metronome_settings != &target.metronome_settings
             || scene_metronome != &target.scene_metronome
             || main_devices != &target.main_devices
             || main_out_device_count != &target.main_out_device_count
