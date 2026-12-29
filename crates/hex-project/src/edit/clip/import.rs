@@ -78,6 +78,7 @@ impl Project {
         commands: Vec<Command>,
         warp: crate::AudioImportWarp,
         new_track_gain: Option<f32>,
+        source_offset: u64,
     ) -> Result<Vec<Created>, Invalid> {
         let count = commands.len();
         let mut incoming = Vec::new();
@@ -178,7 +179,12 @@ impl Project {
                 _ => return Err(Invalid("unsupported arrangement audio import command")),
             };
             let media = self.asset(asset).ok_or(Invalid("imported media missing"))?;
-            interval_valid(start, playback_frames, 0, playback_frames, media)?;
+            // Overwrite only the visible pass, never the length of the full recording.
+            let duration = playback_frames
+                .checked_sub(source_offset)
+                .filter(|&n| n != 0)
+                .ok_or(Invalid("recording trim exceeds the captured audio"))?;
+            interval_valid(start, duration, source_offset, duration, media)?;
             let mut clip = Clip {
                 active: true,
                 name: crate::imported_clip_name(media.path()).into(),
@@ -186,12 +192,12 @@ impl Project {
                 id: ClipId(0),
                 asset,
                 start,
-                duration: playback_frames,
-                source_offset: 0,
-                source_length: playback_frames,
+                duration,
+                source_offset,
+                source_length: duration,
                 looping: false,
                 source_phase: 0,
-                fade: ClipFade::neutral(playback_frames)?,
+                fade: ClipFade::neutral(duration)?,
                 gain: crate::ClipGain::UNITY,
                 edit: None,
             };

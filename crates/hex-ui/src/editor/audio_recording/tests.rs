@@ -987,11 +987,32 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn routed_instrument_writes_a_playable_take_to_the_armed_arrangement_lane(cx: &mut TestAppContext) {
+    record_routed_instrument(cx, false);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn routed_take_keeps_previous_passes_behind_the_last_loop_trim(cx: &mut TestAppContext) {
+    record_routed_instrument(cx, true);
+}
+
+#[cfg(target_os = "macos")]
+fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("hex-routed-take");
     std::fs::write(root.join(".hex-project"), []).unwrap();
     let mut fixture =
         super::super::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
+            if looping {
+                edit(
+                    TrackCommand::SetLoopRegion {
+                        start: 128,
+                        end: 224,
+                        enabled: true,
+                    }
+                    .into(),
+                );
+            }
             let project = edit(
                 TrackCommand::AddTrack {
                     name: "print".into(),
@@ -1111,8 +1132,15 @@ fn routed_instrument_writes_a_playable_take_to_the_armed_arrangement_lane(cx: &m
         let state = view.state.as_ref().unwrap();
         let clips = state.project.track(track).unwrap().clips();
         assert_eq!(clips.len(), 1);
-        assert_eq!(clips[0].start(), u64::from(start));
-        assert_eq!(clips[0].duration(), 256);
+        if looping {
+            let last_pass_frames = (u64::from(start) + 256 - 128 - 1) % 96 + 1;
+            assert_eq!(clips[0].start(), 128);
+            assert_eq!(clips[0].duration(), last_pass_frames);
+            assert_eq!(clips[0].source_offset(), 256 - last_pass_frames);
+        } else {
+            assert_eq!(clips[0].start(), u64::from(start));
+            assert_eq!(clips[0].duration(), 256);
+        }
         let path = state.project.asset(clips[0].asset()).unwrap().path();
         assert!(
             path.canonicalize()
@@ -1120,6 +1148,7 @@ fn routed_instrument_writes_a_playable_take_to_the_armed_arrangement_lane(cx: &m
                 .starts_with(root.path().canonicalize().unwrap())
         );
         let wav = hex_media::decode_wav_file(path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(wav.audio().frames().len(), 256);
         assert!(
             wav.audio()
                 .frames()
@@ -1186,7 +1215,7 @@ fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut Tes
                     track,
                     context,
                 };
-                view.commit_audio_take(binding, path.clone(), 128);
+                view.commit_audio_take(binding, path.clone(), 128, 0);
                 assert!(view.persistence.audio_batch.is_some());
             });
             editor
@@ -1321,7 +1350,7 @@ fn recording_lanes_comp_three_committed_passes_and_undo(cx: &mut TestAppContext)
                 track: lane,
                 context,
             };
-            v.commit_audio_take(binding, path, 128);
+            v.commit_audio_take(binding, path, 128, 0);
             assert!(v.persistence.audio_batch.is_some());
         });
         let recorded = settle(cx);

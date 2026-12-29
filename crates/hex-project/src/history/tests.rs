@@ -651,6 +651,7 @@ mod prepared_capacity_tests {
                 crate::AudioImportWarp::Off,
                 None,
                 Some(1),
+                0,
                 |_, _| Ok::<(), Invalid>(()),
             )
             .unwrap();
@@ -671,6 +672,7 @@ mod prepared_capacity_tests {
                 crate::AudioImportWarp::Off,
                 None,
                 Some(1),
+                0,
                 |_, _| Ok::<(), Invalid>(()),
             )
             .unwrap();
@@ -916,6 +918,7 @@ mod batch_tests {
                 crate::AudioImportWarp::Off,
                 None,
                 Some(1),
+                0,
                 |_, _| Ok::<(), Invalid>(()),
             )
             .map(|_| ())

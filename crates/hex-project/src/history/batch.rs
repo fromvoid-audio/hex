@@ -53,23 +53,54 @@ impl Editor {
         new_track_gain: Option<f32>,
         prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
     ) -> Result<(Vec<Created>, T), E> {
-        self.execute_grouped_audio_imports_prepared(commands, warp, new_track_gain, None, prepare)
+        self.execute_grouped_audio_imports_prepared(
+            commands,
+            warp,
+            new_track_gain,
+            None,
+            0,
+            prepare,
+        )
     }
 
     /// The parts of a Finder drop share one undo edge at the original drop.
     /// Later independent edits keep their chronological position. Imports that
     /// overwrite existing clips can cross an edit only when the Finder reader
     /// has checked that its destination stayed unchanged during preparation.
+    /// A nonzero source offset is reserved for a single looped recording.
+    /// The full source stays available behind its visible left edge.
     pub fn execute_grouped_audio_imports_prepared<T, E: From<Invalid>>(
         &mut self,
         commands: Vec<Command>,
         warp: crate::AudioImportWarp,
         new_track_gain: Option<f32>,
         group: Option<u64>,
+        source_offset: u64,
         prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
     ) -> Result<(Vec<Created>, T), E> {
         if new_track_gain.is_some_and(|gain| !gain.is_finite() || !(0.0..=2.0).contains(&gain)) {
             return Err(E::from(Invalid("gain must be finite and within 0..2")));
+        }
+        if source_offset != 0 {
+            let single_track = commands.len() == 1
+                && matches!(
+                    commands[0].as_clip(),
+                    Some(
+                        crate::ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+                            | crate::ClipCommand::ImportExistingAudio {
+                                placement: crate::ExistingAudioPlacement::Clip {
+                                    overwrite: true,
+                                    ..
+                                },
+                                ..
+                            }
+                    )
+                );
+            if !single_track || group.is_some() || warp != crate::AudioImportWarp::Off {
+                return Err(E::from(Invalid(
+                    "recording trim requires a single unwarped track take",
+                )));
+            }
         }
         let arrangement = !commands.is_empty()
             && commands.iter().all(|command| {
@@ -113,7 +144,7 @@ impl Editor {
         }
         self.execute_batch_prepared(
             commands,
-            arrangement.then_some((warp, new_track_gain)),
+            arrangement.then_some((warp, new_track_gain, source_offset)),
             group.filter(|_| arrangement),
             prepare,
         )
@@ -122,7 +153,7 @@ impl Editor {
     fn execute_batch_prepared<T, E: From<Invalid>>(
         &mut self,
         commands: Vec<Command>,
-        arrangement_import: Option<(crate::AudioImportWarp, Option<f32>)>,
+        arrangement_import: Option<(crate::AudioImportWarp, Option<f32>, u64)>,
         group: Option<u64>,
         prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
     ) -> Result<(Vec<Created>, T), E> {
@@ -204,8 +235,9 @@ impl Editor {
             .filter(|&index| index < self.undo.len() || !self.redo.is_empty())
             .map(|_| commands.clone());
         let mut candidate = (*self.project).clone();
-        if let Some((warp, new_track_gain)) = arrangement_import {
-            results = candidate.apply_audio_imports(commands, warp, new_track_gain)?;
+        if let Some((warp, new_track_gain, source_offset)) = arrangement_import {
+            results =
+                candidate.apply_audio_imports(commands, warp, new_track_gain, source_offset)?;
             self.initialize_new_tracks(&mut candidate, self.project.next_id)?;
             if candidate.has_clip_aliases() {
                 crate::clip_alias_commands::prune(&mut candidate);
@@ -257,7 +289,7 @@ impl Editor {
         // edits, insertion anchor and routing. Use the live high-water mark
         // so Undo/Redo address exactly the same track, asset and clip IDs.
         let mut replacements = Vec::new();
-        if let (Some(index), Some(commands), Some((warp, gain))) = (
+        if let (Some(index), Some(commands), Some((warp, gain, source_offset))) = (
             history_start,
             historical_commands.as_ref(),
             arrangement_import,
@@ -269,7 +301,9 @@ impl Editor {
             for entry in entries {
                 let mut snapshot = (*entry.project).clone();
                 snapshot.next_id = self.project.next_id;
-                if snapshot.apply_audio_imports(commands.clone(), warp, gain)? != results {
+                if snapshot.apply_audio_imports(commands.clone(), warp, gain, source_offset)?
+                    != results
+                {
                     return Err(E::from(Invalid("audio import history identities changed")));
                 }
                 self.initialize_new_tracks(&mut snapshot, self.project.next_id)?;

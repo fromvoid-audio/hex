@@ -214,6 +214,7 @@ impl Session {
             hex_project::AudioImportWarp::Off,
             options.new_track_gain,
             options.history_group,
+            options.recording_offset,
             |candidate, results| {
                 let created = crate::import_batch::normalize_imports(
                     candidate,

@@ -121,7 +121,7 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
     let added = event(&s);
     let track = added.state.project.tracks()[0].id();
     let (request, _) =
-        Request::recorded_audio_take(first.clone(), track, 16, context(&added.state)).unwrap();
+        Request::recorded_audio_take(first.clone(), track, 16, 0, context(&added.state)).unwrap();
     s.submit(request).unwrap();
     let before = event(&s);
     assert!(before.error.is_none(), "{:?}", before.error);
@@ -133,7 +133,7 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
         (take.clone(), stale),
         (files.0.join("missing.wav"), context(&before.state)),
     ] {
-        let (request, control) = Request::recorded_audio_take(path, track, 16, source).unwrap();
+        let (request, control) = Request::recorded_audio_take(path, track, 16, 0, source).unwrap();
         s.submit(request).unwrap();
         let refused = event(&s);
         assert!(refused.error.is_some());
@@ -143,7 +143,7 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
         assert!(take.exists());
     }
     let (request, control) =
-        Request::recorded_audio_take(take.clone(), track, 16, context(&before.state)).unwrap();
+        Request::recorded_audio_take(take.clone(), track, 16, 0, context(&before.state)).unwrap();
     s.submit(request).unwrap();
     let mut committed = event(&s);
     assert!(committed.error.is_none(), "{:?}", committed.error);
@@ -201,6 +201,81 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
     assert_eq!(reopened_pcm, out);
     assert_eq!(fs::read(first).unwrap(), first_bytes);
     assert_eq!(fs::read(take).unwrap(), take_bytes);
+}
+
+#[test]
+fn recorded_loop_overwrites_only_the_last_pass_and_reopens_with_earlier_audio() {
+    use hex_engine::playback::PlaybackCommand;
+    let files = Files::new();
+    // Leave a tail above the Arrangement's minimum remnant length.
+    let neighbor = files.recorded_wav("neighbor.wav", &[[0.125, 0.25]; 2052]);
+    let take = files.recorded_wav(
+        "passes.wav",
+        &[[[-0.5, -0.25]; 16].as_slice(), &[[0.5, 0.25]; 4]].concat(),
+    );
+    let (s, initial) = service();
+    submit(
+        &s,
+        vec![neighbor],
+        AudioBatchDestination::NewTracks {
+            before_track: None,
+            start: 16,
+        },
+        &initial.state,
+    );
+    let initial = event(&s);
+    let track = initial.state.project.tracks()[0].id();
+    let (request, _) =
+        Request::recorded_audio_take(take.clone(), track, 16, 20, context(&initial.state)).unwrap();
+    s.submit(request).unwrap();
+    let refused = event(&s);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, initial.state.project);
+    let (request, _) =
+        Request::recorded_audio_take(take, track, 16, 16, context(&initial.state)).unwrap();
+    s.submit(request).unwrap();
+    let mut placed = event(&s);
+    assert!(placed.error.is_none(), "{:?}", placed.error);
+    let clips = placed.state.project.track(track).unwrap().clips();
+    assert_eq!(clips.len(), 2);
+    let printed = clips.iter().find(|c| c.start() == 16).unwrap();
+    let tail = clips.iter().find(|c| c.start() == 20).unwrap();
+    assert_eq!((printed.duration(), printed.source_offset()), (4, 16));
+    assert_eq!((tail.duration(), tail.source_offset()), (2048, 4));
+    let mut playback = placed.playback.take().unwrap();
+    playback.apply(PlaybackCommand::Seek(16));
+    playback.apply(PlaybackCommand::Play);
+    let mut out = [[0.; 2]; 8];
+    playback.render(&mut out).unwrap();
+    assert!(out[..4].iter().any(|frame| frame[0] > 0.));
+    s.submit(Request::Undo).unwrap();
+    assert_eq!(
+        event(&s).state.project.track(track).unwrap().clips().len(),
+        1
+    );
+    s.submit(Request::Redo).unwrap();
+    assert_eq!(event(&s).state.project, placed.state.project);
+    let encoded = hex_storage::encode(&placed.state.project).unwrap();
+    let reopened = hex_storage::decode(&encoded).unwrap();
+    let printed = reopened
+        .track(track)
+        .unwrap()
+        .clips()
+        .iter()
+        .find(|c| c.id() == printed.id())
+        .unwrap();
+    assert_eq!(printed.source_offset(), 16);
+    let restored = printed
+        .preview_edge_trim(hex_project::TrimEdge::Left, 0, 20)
+        .unwrap();
+    assert_eq!(
+        (
+            restored.start(),
+            restored.source_offset(),
+            restored.duration()
+        ),
+        (0, 0, 20)
+    );
 }
 
 #[test]
