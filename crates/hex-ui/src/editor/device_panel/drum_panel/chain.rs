@@ -90,7 +90,17 @@ pub(super) fn reveal(view: &EditorView, target: Target, slot: u8) {
     }
 }
 
+fn is_channel(view: &EditorView, id: DeviceId, pitch: u8) -> bool {
+    view.device_panel
+        .drum_grids
+        .get(&id)
+        .is_some_and(|grid| grid.channels & (1u128 << pitch) != 0)
+}
+
 fn layout(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary) -> (f32, f32) {
+    if is_channel(view, id, pad.receive_note) {
+        return (rack_width(None), SLOT_WIDTH);
+    }
     let rack = rack_width(pad.occupied_type);
     if !expanded(view, id, pad.occupied_type.is_some()) {
         return (rack, SLOT_WIDTH);
@@ -198,7 +208,8 @@ pub(super) fn render(
     voice: Option<voice::Voice>,
 ) -> Div {
     let active = theme::ActiveTheme::get(cx);
-    let occupied = pad.occupied_type.is_some();
+    let channel = is_channel(view, target.device, pad.receive_note);
+    let occupied = pad.occupied_type.is_some() && !channel;
     let open = expanded(view, target.device, occupied);
     let (_, width) = layout(view, target.device, pad);
     let id = target.device.value();
@@ -207,6 +218,7 @@ pub(super) fn render(
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
             if target.current_rack(view) == Some(target.device) && finalize_controls(view, cx) {
+                view.device_panel.drum_pad = Some((target.device, target.pad));
                 set_expanded(view, target.device, !open);
                 cx.notify();
             }
@@ -219,6 +231,7 @@ pub(super) fn render(
                     && target.current_rack(view) == Some(target.device)
                     && !expanded(view, target.device, occupied)
                 {
+                    view.device_panel.drum_pad = Some((target.device, target.pad));
                     set_expanded(view, target.device, true);
                     cx.notify();
                 }
@@ -270,7 +283,7 @@ pub(super) fn render(
                 slot = slot.child(cards::destination(end, target, v.effects.len(), cx));
             }
         }
-    } else if open {
+    } else if open && !channel {
         slot = slot.child(add_button(target, true, color, cx));
     }
     div()

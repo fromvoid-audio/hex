@@ -671,6 +671,31 @@ pub(in crate::editor) fn render_track(
     let out_elements =
         out_section::render_track_out(view, window, cx, track, &mut spectrum_identities);
     eq_panel::sync_visible_spectra(view, &spectrum_identities);
-    root = root.child(chain).children(out_elements);
+    if let Some(rack) = track.drum_rack()
+        && view.selected_track == Some(rack)
+        && let Some(device) = state
+            .project
+            .track(rack)
+            .and_then(hex_project::Track::instrument)
+    {
+        let (grid, toggle) = drum_panel::render_body(view, cx, device, None, Some(rack));
+        let color = theme::element_colors(active_theme, track.color()).accent;
+        let marker = nested::colored_marker(color)
+            .id(("drum-channel", track_id.value()))
+            .debug_selector(move || format!("drum-channel-{}", track_id.value()));
+        root = root.child(grid).child(toggle).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .h_full()
+                .child(chain)
+                .children(out_elements)
+                .child(marker),
+        );
+    } else {
+        root = root.child(chain).children(out_elements);
+    }
     root
 }

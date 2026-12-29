@@ -153,7 +153,11 @@ pub(in crate::editor) fn selected_owner(
         .or_else(|| {
             view.selected_track
                 .filter(|id| state.project.track(*id).is_some())
-                .map(DevicePanelOwner::Track)
+                .map(|id| {
+                    DevicePanelOwner::Track(
+                        drum_panel::channel::expanded(view, &state.project, id).unwrap_or(id),
+                    )
+                })
         })
         .or_else(|| {
             (view.device_panel.main_selected == Some(view.project_generation))

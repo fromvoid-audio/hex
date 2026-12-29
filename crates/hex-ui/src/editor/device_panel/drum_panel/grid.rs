@@ -1,11 +1,13 @@
 //! The visible note window is local to each rack. Only the model owns pads.
 use super::*;
+use std::rc::Rc;
+
+type Pads = Rc<Vec<rack::DrumRackPadSummary>>;
 
 pub(in crate::editor::device_panel) struct Grid {
-    pub(super) cache: Option<(
-        NativeDeviceState,
-        std::rc::Rc<Vec<rack::DrumRackPadSummary>>,
-    )>,
+    projected: Option<(u64, Pads)>,
+    pub(super) channels: u128,
+    pub(super) cache: Option<(NativeDeviceState, Pads)>,
     pub(super) selection: u128,
     pub(super) start: usize,
     pub(super) expanded: bool,
@@ -18,6 +20,8 @@ pub(in crate::editor::device_panel) struct Grid {
 impl Default for Grid {
     fn default() -> Self {
         Self {
+            projected: None,
+            channels: 0,
             cache: None,
             selection: 0,
             start: 36,
@@ -30,6 +34,38 @@ impl Default for Grid {
     }
 }
 impl Grid {
+    /// Keep the decoded kit across channel edits. Only channel-backed kits
+    /// need a separate display copy when the project revision changes.
+    pub(super) fn pads(
+        &mut self,
+        device: &hex_project::Device,
+        state: Option<(&ViewState, TrackId)>,
+    ) -> Option<Pads> {
+        if self
+            .cache
+            .as_ref()
+            .is_none_or(|(old, _)| old != device.state())
+        {
+            let pads = rack::full_grid(device.state()).ok()?;
+            self.cache = Some((device.state().clone(), Rc::new(pads)));
+            self.projected = None;
+            self.channels = 0;
+        }
+        let (_, embedded) = self.cache.as_ref()?;
+        let Some((state, rack)) = state else {
+            return Some(Rc::clone(embedded));
+        };
+        if let Some((revision, pads)) = &self.projected
+            && *revision == state.revision
+        {
+            return Some(Rc::clone(pads));
+        }
+        let mut pads = Rc::clone(embedded);
+        self.channels = channel::project_pads(&mut pads, &state.project, rack);
+        self.projected = Some((state.revision, Rc::clone(&pads)));
+        Some(pads)
+    }
+
     pub(super) fn side(&self) -> usize {
         if self.expanded { 8 } else { 4 }
     }
