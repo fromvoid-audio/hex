@@ -1858,6 +1858,7 @@ fn recorded_session_gesture_commits_one_take_and_reopens() {
                 case.as_str(),
                 "session_record"
                     | "session_latch"
+                    | "session_editor_pass"
                     | "session_record_changed"
                     | "session_first_lane"
                     | "session_first_lane_with_other"
@@ -4114,6 +4115,7 @@ fn verify_instrument_takeover(
                 | "renew"
                 | "author_empty"
                 | "idle_empty"
+                | "session_editor_pass"
                 | "session_first_lane"
                 | "session_first_lane_stop"
         ) || id == 7 && (!reading || author)
@@ -4364,6 +4366,62 @@ fn verify_instrument_takeover(
     if case.starts_with("session_") {
         let origin = query(h, 12);
         let binding = h.plugin_progress.lock().unwrap().binding;
+        if case == "session_editor_pass" {
+            let other = query_parameter(h, 13, 11);
+            assert_eq!(
+                (origin.initial.normalized(), other.initial.normalized()),
+                (0.25, 0.25)
+            );
+            let commands = [(7, 0.75), (11, 0.5)].map(|(parameter, value)| {
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::Vst3 { parameter },
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                }
+                .into()
+            });
+            let written = super::automation::edit_with_running_callback(
+                h,
+                Request::CommitAutomationPass {
+                    project_generation: context.project_generation,
+                    revision,
+                    pass: hex_session::automation_pass::AutomationPassCommit {
+                        automation_commands: commands.into(),
+                        mode_downgrade: None,
+                    },
+                },
+            );
+            assert!(written.error.is_none(), "{:?}", written.error);
+            assert_eq!(written.state.revision, revision + 1);
+            assert_eq!(
+                written
+                    .state
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .automation()
+                    .len(),
+                2
+            );
+            applied = h.applied(applied).0;
+            // The fixture multiplies both gains. The first is tripled,
+            // the second doubled, and Undo must restore the held note.
+            let heard = peak(h);
+            assert!(
+                (heard - baseline * 6.0).abs() < 0.0001,
+                "recorded gains: {heard} baseline {baseline}"
+            );
+            let undo = super::automation::edit_with_running_callback(h, Request::Undo);
+            assert!(undo.error.is_none(), "{:?}", undo.error);
+            assert_eq!(undo.state.project.as_ref(), &before);
+            h.applied(applied);
+            assert!((peak(h) - baseline).abs() < 0.0001);
+            return;
+        }
         if case == "session_latch" {
             use hex_session::service::automation_draft::{DraftProvenance, Vst3CaptureTarget};
             use hex_session::service::{

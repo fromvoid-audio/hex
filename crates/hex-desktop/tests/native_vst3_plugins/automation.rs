@@ -414,6 +414,8 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
 
         // A held edit must reach the running worker before the canonical
         // request, then commit exactly once without replacing that worker.
+        use crate::native_audio::tests::resident_preview::APPLIED_LIVE_PREVIEWS;
+        let receipts = APPLIED_LIVE_PREVIEWS.load(Acquire);
         let mut changed = points.clone();
         changed[0].value = AutomationValue::new(0.75).unwrap();
         h.service.audition_arrangement_automation(Some(
@@ -426,8 +428,21 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
                 points: changed.clone().into(),
             },
         ));
-        let (preview, held) = h.applied(applied);
-        assert_eq!(held.context, source.context);
+        // A curve patch on an existing lane is acknowledged in place.
+        // This isolated SDK child has exactly one live preview.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while APPLIED_LIVE_PREVIEWS.load(Acquire) == receipts {
+            h.pump();
+            h.render_worker_step();
+            assert!(
+                std::time::Instant::now() < deadline,
+                "held curve was not applied"
+            );
+            std::thread::yield_now();
+        }
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        assert_eq!(status.applied_revision.load(Acquire), applied);
+        assert_eq!(status.recording_source().unwrap().context, source.context);
         h.service.finish_arrangement_automation_audition();
         let committed = edit_with_running_callback(
             &mut h,
@@ -435,7 +450,7 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
         );
         assert!(committed.error.is_none(), "{:?}", committed.error);
         assert_eq!(committed.state.revision, redone.state.revision + 1);
-        let (_, updated) = h.applied(preview);
+        let (_, updated) = h.applied(applied);
         h.run(Request::QueryPluginParameters(
             hex_session::service::PluginParameterQuery {
                 context: updated.context,

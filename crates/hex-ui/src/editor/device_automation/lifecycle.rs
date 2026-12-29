@@ -1,5 +1,6 @@
 //! Live base queries, canonical-state installation, pending receipt lifecycle,
 //! draft cancellation, point deletion, and lane edit submission on `EditorView`.
+use super::lanes::EditorSubmission;
 use super::*;
 
 impl EditorView {
@@ -230,6 +231,21 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn pending_device_automation_matches(&self, request: &Request) -> bool {
+        let lanes = &self.tracks.automation_view.devices;
+        if let Some(EditorSubmission::Pending(receipt)) = &lanes.editor_submission
+            && receipt.is_queued()
+            && let Request::CommitAutomationPass { project_generation, revision, pass } = request
+            && let Some(first) = lanes.editor_takes.first()
+            && *project_generation == first.target.generation
+            && *revision == first.revision
+            && pass.automation_commands.first().is_some_and(|command| matches!(command.as_automation(),
+                Some(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {device, target, ..}
+                    | hex_project::AutomationCommand::ReplaceGroupDeviceAutomation {device, target, ..}
+                    | hex_project::AutomationCommand::SpliceDeviceAutomationTouch {device, target, ..})
+                    if *device == first.target.device && *target == first.target.kind))
+        {
+            return true;
+        }
         if let Some((preview, receipt)) = &self.recording.console_automation.pending_graph
             && receipt.is_queued()
             && let Request::CommitAutomationPass { project_generation, revision, pass } = request
@@ -253,6 +269,11 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn device_automation_submitted(&mut self) {
+        if let Some(EditorSubmission::Pending(receipt)) =
+            &mut self.tracks.automation_view.devices.editor_submission
+        {
+            receipt.submitted(self.worker_requests_pending);
+        }
         if let Some((_, receipt)) = &mut self.recording.console_automation.pending_graph {
             receipt.submitted(self.worker_requests_pending);
         }
@@ -271,7 +292,12 @@ impl EditorView {
             .pending_graph
             .take()
             .is_some();
-        let points = self.tracks.automation_view.devices.pending.take().is_some();
+        let lanes = &mut self.tracks.automation_view.devices;
+        let editor = matches!(lanes.editor_submission, Some(EditorSubmission::Pending(_)));
+        if editor {
+            lanes.editor_submission = Some(EditorSubmission::Retained);
+        }
+        let points = lanes.pending.take().is_some();
         if points {
             self.service.retire_arrangement_automation_audition();
         }
@@ -282,6 +308,7 @@ impl EditorView {
             .take()
             .is_some()
             || points
+            || editor
             || graph
     }
 
@@ -305,6 +332,30 @@ impl EditorView {
             self.tracks.automation_view.devices.read_pending = None;
         }
         let lanes = &mut self.tracks.automation_view.devices;
+        if let Some(EditorSubmission::Pending(receipt)) = &mut lanes.editor_submission {
+            match receipt.observe(
+                self.project_generation,
+                event.project_replaced,
+                event.request_complete,
+            ) {
+                Disposition::Waiting => {}
+                Disposition::Terminal
+                    if event.error.is_some()
+                        && lanes
+                            .editor_takes
+                            .first()
+                            .is_some_and(|take| take.revision == event.state.revision) =>
+                {
+                    // A worker refusal left the source unchanged. Keep the
+                    // captured intervals for a deliberate Stop retry.
+                    lanes.editor_submission = Some(EditorSubmission::Retained);
+                }
+                Disposition::Terminal | Disposition::Invalidated => {
+                    lanes.editor_submission = None;
+                    lanes.editor_takes.clear();
+                }
+            }
+        }
         let Some(pending) = &mut lanes.pending else {
             return;
         };
