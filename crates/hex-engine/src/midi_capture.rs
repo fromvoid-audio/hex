@@ -53,13 +53,34 @@ pub fn compensate_midi_capture_frame(
     first_frame: u64,
     loop_region: Option<(u64, u64)>,
 ) -> Option<(u64, u64)> {
+    if loop_region.is_some_and(|(_, end)| raw_frame >= end) {
+        return None;
+    }
+    compensate_delivered_frame(
+        raw_frame,
+        raw_loop_pass,
+        latency_frames,
+        first_frame,
+        loop_region,
+    )
+}
+
+// Unlike the active-loop entry point, a verified delivery can have run on
+// past the last enabled loop end. Its earlier wraps still count for latency.
+fn compensate_delivered_frame(
+    raw_frame: u64,
+    raw_loop_pass: u64,
+    latency_frames: u64,
+    first_frame: u64,
+    loop_region: Option<(u64, u64)>,
+) -> Option<(u64, u64)> {
     let Some((loop_start, loop_end)) = loop_region else {
         return Some((
             raw_frame.saturating_sub(latency_frames).max(first_frame),
             raw_loop_pass,
         ));
     };
-    if loop_start >= loop_end || raw_frame >= loop_end {
+    if loop_start >= loop_end {
         return None;
     }
     if raw_loop_pass == 0 || raw_frame < loop_start {
@@ -132,6 +153,89 @@ pub struct MidiCaptureClock {
     pub performance_frame: u64,
     pub loop_pass: u64,
 }
+/// Delivery for a take that can toggle one fixed Arrangement loop. A disabled
+/// pass runs linearly. Once it crosses the end, re-enabling cannot seek back,
+/// so the most recent confirmed boundary and the one wrap range suffice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MidiCaptureTimeline {
+    anchor: MidiCaptureClock,
+    region: Option<(u64, u64)>,
+    enabled: bool,
+}
+
+impl MidiCaptureTimeline {
+    pub fn new(anchor: MidiCaptureClock, region: Option<(u64, u64)>) -> Option<Self> {
+        if region.is_some_and(|(start, end)| start >= end || anchor.content_frame >= end) {
+            return None;
+        }
+        Some(Self {
+            anchor,
+            region,
+            enabled: region.is_some(),
+        })
+    }
+
+    pub fn anchor(self) -> MidiCaptureClock {
+        self.anchor
+    }
+
+    /// Retained even after loop-off for releases belonging to previous passes.
+    pub fn wrap_range(self) -> Option<(u64, u64)> {
+        self.region
+    }
+
+    pub fn active_region(self) -> Option<(u64, u64)> {
+        self.region
+            .filter(|&(_, end)| self.enabled && self.anchor.content_frame < end)
+    }
+
+    pub fn clock_at(self, performance_frame: u64) -> Option<MidiCaptureClock> {
+        let (content_frame, loop_pass) = advance_midi_capture_clock(
+            self.anchor.content_frame,
+            self.anchor.loop_pass,
+            performance_frame.checked_sub(self.anchor.performance_frame)?,
+            self.active_region(),
+        )?;
+        Some(MidiCaptureClock {
+            content_frame,
+            performance_frame,
+            loop_pass,
+        })
+    }
+
+    pub fn audible_at(
+        self,
+        performance_frame: u64,
+        latency_frames: u64,
+        first_frame: u64,
+    ) -> Option<(u64, u64)> {
+        let raw = self.clock_at(performance_frame)?;
+        compensate_delivered_frame(
+            raw.content_frame,
+            raw.loop_pass,
+            latency_frames,
+            first_frame,
+            self.region,
+        )
+    }
+
+    /// Only a switch at the boundary predicted by the previous setting is valid.
+    pub fn with_loop_at(self, clock: MidiCaptureClock, region: Option<(u64, u64)>) -> Option<Self> {
+        if self.clock_at(clock.performance_frame)? != clock
+            || region.is_some_and(|(start, end)| {
+                start >= end || self.region.is_some_and(|old| old != (start, end))
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            anchor: clock,
+            region: region.or(self.region),
+            enabled: region.is_some(),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MidiCaptureSource {
     Computer {

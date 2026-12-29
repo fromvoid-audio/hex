@@ -677,3 +677,168 @@ fn later_loop_pass_wins_even_when_its_gate_starts_earlier() {
         .is_err()
     );
 }
+
+fn typed_note(start: u64, end: u64, pitch: u8) -> RecordedMidiNote {
+    RecordedMidiNote {
+        channel: 0,
+        velocity: 100,
+        ..note(start, end, pitch)
+    }
+}
+
+fn delivered_clock(
+    content_frame: u64,
+    performance_frame: u64,
+    loop_pass: u64,
+) -> hex_engine::midi_capture::MidiCaptureClock {
+    hex_engine::midi_capture::MidiCaptureClock {
+        content_frame,
+        performance_frame,
+        loop_pass,
+    }
+}
+
+#[test]
+fn switching_loop_off_keeps_the_held_gate_past_the_old_end() {
+    use hex_engine::midi_capture::*;
+    let mut take = MidiTake::new_with_latency_and_loop(
+        0,
+        1000,
+        delivered_clock(140, 500, 0),
+        3,
+        Some((100, 160)),
+    )
+    .unwrap();
+    let source = capture_source();
+    take.push(
+        AcceptedMidiNote {
+            source,
+            occurrence_id: 1,
+            performance_frame: 507,
+            event: MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 100,
+            },
+        },
+        144,
+    )
+    .unwrap();
+    take.switch_loop(delivered_clock(150, 510, 0), None)
+        .unwrap();
+    assert_eq!(
+        take.held_notes_at(174, Some(534)).next().unwrap().end_frame,
+        171
+    );
+    // Re-enabling a loop behind the cursor must not seek back into it.
+    take.switch_loop(delivered_clock(175, 535, 0), Some((100, 160)))
+        .unwrap();
+    take.push(
+        AcceptedMidiNote {
+            source,
+            occurrence_id: 1,
+            performance_frame: 542,
+            event: MidiCaptureEvent::Off,
+        },
+        179,
+    )
+    .unwrap();
+    assert_eq!(take.finish(delivered_clock(190, 550, 0)).unwrap(), 187);
+    assert_eq!(take.notes(), &[typed_note(144, 179, 60)]);
+}
+
+#[test]
+fn switching_loop_after_a_wrap_keeps_latency_and_previous_pass_end() {
+    use hex_engine::midi_capture::*;
+    let mut take = MidiTake::new_with_latency(0, 1000, delivered_clock(140, 500, 0), 6).unwrap();
+    let source = capture_source();
+    let on = |occurrence_id, performance_frame, pitch| AcceptedMidiNote {
+        source,
+        occurrence_id,
+        performance_frame,
+        event: MidiCaptureEvent::On {
+            pitch,
+            velocity: 100,
+        },
+    };
+    take.push(on(1, 510, 60), 144).unwrap();
+    take.switch_loop(delivered_clock(155, 515, 0), Some((100, 160)))
+        .unwrap();
+    // The latency-compensated playhead is still on the first pass.
+    take.switch_loop(delivered_clock(102, 522, 1), None)
+        .unwrap();
+    assert_eq!(
+        take.held_notes_at(103, Some(523)).next().unwrap().end_frame,
+        157
+    );
+    assert_eq!(
+        take.held_notes_at(110, Some(530)).next().unwrap().end_frame,
+        160
+    );
+    take.push(
+        AcceptedMidiNote {
+            source,
+            occurrence_id: 1,
+            performance_frame: 531,
+            event: MidiCaptureEvent::Off,
+        },
+        105,
+    )
+    .unwrap();
+    take.push(on(2, 535, 64), 109).unwrap();
+    assert_eq!(take.finish(delivered_clock(128, 548, 1)).unwrap(), 160);
+    assert_eq!(
+        take.notes(),
+        &[typed_note(109, 122, 64), typed_note(144, 160, 60)]
+    );
+}
+
+#[test]
+fn switching_loop_rejects_rewinds_scope_edits_and_skipped_clocks_without_losing_notes() {
+    use hex_engine::midi_capture::*;
+    let mut take = MidiTake::new_with_latency_and_loop(
+        0,
+        1000,
+        delivered_clock(140, 500, 0),
+        0,
+        Some((100, 160)),
+    )
+    .unwrap();
+    take.push(
+        AcceptedMidiNote {
+            source: capture_source(),
+            occurrence_id: 1,
+            performance_frame: 505,
+            event: MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 100,
+            },
+        },
+        145,
+    )
+    .unwrap();
+    for invalid in [
+        delivered_clock(142, 502, 0),
+        delivered_clock(151, 510, 0),
+        delivered_clock(150, 510, 1),
+    ] {
+        assert!(take.switch_loop(invalid, None).is_err());
+    }
+    take.switch_loop(delivered_clock(150, 510, 0), None)
+        .unwrap();
+    assert!(
+        take.switch_loop(delivered_clock(149, 509, 0), Some((100, 160)))
+            .is_err()
+    );
+    assert!(
+        take.switch_loop(delivered_clock(151, 511, 0), Some((101, 160)))
+            .is_err()
+    );
+    take.switch_loop(delivered_clock(155, 515, 0), Some((100, 160)))
+        .unwrap();
+    assert_eq!(take.finish(delivered_clock(102, 522, 1)).unwrap(), 160);
+    assert_eq!(take.notes(), &[typed_note(145, 160, 60)]);
+    assert!(
+        take.switch_loop(delivered_clock(102, 522, 1), None)
+            .is_err()
+    );
+}

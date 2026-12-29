@@ -4,8 +4,7 @@ use super::{
     MAX_MIDI_TAKE_NOTES, RecordedExpressionSample, RecordedMidiNote, RecordedNoteExpression,
 };
 use hex_engine::midi_capture::{
-    AcceptedMidiNote, MidiCaptureClock, MidiCaptureEvent, MidiCaptureSource,
-    advance_midi_capture_clock, compensate_midi_capture_frame,
+    AcceptedMidiNote, MidiCaptureClock, MidiCaptureEvent, MidiCaptureSource, MidiCaptureTimeline,
 };
 
 const MAX_HELD: usize = 320;
@@ -27,8 +26,8 @@ pub struct MidiTake(Box<MidiTakeState>);
 struct MidiTakeState {
     first: u64,
     end: u64,
-    loop_region: Option<(u64, u64)>,
-    origin: MidiCaptureClock,
+    timeline: MidiCaptureTimeline,
+    first_pass: u64,
     latency_frames: u64,
     previous: Option<(u64, u64, u64)>,
     held: Vec<Held>,
@@ -64,11 +63,12 @@ impl MidiTake {
         if first >= end {
             return Err("midi take starts outside its clip");
         }
-        if let Some((loop_start, loop_end)) = loop_region {
-            if loop_start >= loop_end || origin.content_frame >= loop_end {
-                return Err("midi take starts outside its loop region");
-            }
-        } else if origin.content_frame < first || origin.content_frame >= end {
+        let timeline = MidiCaptureTimeline::new(origin, loop_region)
+            .ok_or("midi take starts outside its loop region")?;
+        let (_, first_pass) = timeline
+            .audible_at(origin.performance_frame, u64::from(latency_frames), first)
+            .ok_or("midi take delivery clock is invalid")?;
+        if loop_region.is_none() && (origin.content_frame < first || origin.content_frame >= end) {
             return Err("midi take starts outside its clip");
         }
         end.checked_add(u64::from(latency_frames))
@@ -91,8 +91,8 @@ impl MidiTake {
         Ok(Self(Box::new(MidiTakeState {
             first,
             end,
-            loop_region,
-            origin,
+            timeline,
+            first_pass,
             latency_frames: u64::from(latency_frames),
             previous: None,
             held,
@@ -104,6 +104,31 @@ impl MidiTake {
             faulted: false,
         })))
     }
+    /// Follow the applied transport at a confirmed boundary, before consuming
+    /// any notes from the new segment. A rejected switch leaves the prefix intact.
+    pub fn switch_loop(
+        &mut self,
+        clock: MidiCaptureClock,
+        region: Option<(u64, u64)>,
+    ) -> Result<(), &'static str> {
+        if self.0.finished.is_some() || self.0.faulted {
+            return Err("midi take is no longer recording");
+        }
+        if self
+            .0
+            .previous
+            .is_some_and(|(_, _, last)| last >= clock.performance_frame)
+        {
+            return Err("midi loop switch precedes delivered notes");
+        }
+        self.0.timeline = self
+            .0
+            .timeline
+            .with_loop_at(clock, region)
+            .ok_or("midi loop switch is not a continuous boundary")?;
+        Ok(())
+    }
+
     pub fn push(
         &mut self,
         event: AcceptedMidiNote,
@@ -222,50 +247,29 @@ impl MidiTake {
 }
 
 impl MidiTakeState {
-    /// The raw delivery clock one frame after the last accepted event.
+    /// A later confirmed switch also proves delivery through that boundary.
     fn end_of_events(&self) -> Option<MidiCaptureClock> {
-        let performance_frame = self.previous?.2.checked_add(1)?;
-        let (content_frame, loop_pass) = advance_midi_capture_clock(
-            self.origin.content_frame,
-            self.origin.loop_pass,
-            performance_frame.checked_sub(self.origin.performance_frame)?,
-            self.loop_region,
-        )?;
-        Some(MidiCaptureClock {
-            content_frame,
-            performance_frame,
-            loop_pass,
-        })
+        let end = self.previous?.2.checked_add(1)?;
+        self.timeline
+            .clock_at(end.max(self.timeline.anchor().performance_frame))
     }
     fn position_at(&self, performance_frame: u64) -> Result<(u64, u64), &'static str> {
-        let elapsed = performance_frame
-            .checked_sub(self.origin.performance_frame)
-            .ok_or("midi take performance clock moved backwards")?;
-        let (raw_frame, raw_pass) = advance_midi_capture_clock(
-            self.origin.content_frame,
-            self.origin.loop_pass,
-            elapsed,
-            self.loop_region,
-        )
-        .ok_or("midi take delivery clock is invalid")?;
-        compensate_midi_capture_frame(
-            raw_frame,
-            raw_pass,
-            self.latency_frames,
-            self.first,
-            self.loop_region,
-        )
-        .ok_or("midi take delivery clock is invalid")
+        self.timeline
+            .audible_at(performance_frame, self.latency_frames, self.first)
+            .ok_or("midi take delivery clock is invalid")
     }
 
     fn can_clamp_preroll(&self, frame: u64, pass: u64) -> bool {
-        self.latency_frames != 0 && frame == self.first && (self.loop_region.is_none() || pass == 0)
+        self.latency_frames != 0
+            && frame == self.first
+            && (self.timeline.wrap_range().is_none() || pass == 0)
     }
 
     fn push_inner(&mut self, event: AcceptedMidiNote, frame: u64) -> Result<(), &'static str> {
         let (expected_frame, expected_pass) = self.position_at(event.performance_frame)?;
         if expected_frame != frame
-            || (self.loop_region.is_none() && (frame < self.first || frame >= self.end))
+            || (self.timeline.active_region().is_none()
+                && (frame < self.first || frame >= self.end))
             || self
                 .previous
                 .is_some_and(|(prev_pass, prev_frame, prev_perf)| {
@@ -335,7 +339,8 @@ impl MidiTakeState {
                 // deliberately absent from this take's onset set.
                 if let Some(index) = held {
                     let wrapped_hold = self
-                        .loop_region
+                        .timeline
+                        .wrap_range()
                         .filter(|_| expected_pass > self.held[index].start_pass)
                         .map(|(_, loop_end)| loop_end.min(self.end));
                     let mut close_frame = wrapped_hold.unwrap_or_else(|| frame.min(self.end));
@@ -399,34 +404,13 @@ impl MidiTakeState {
         if let Some(frame) = self.finished {
             return Ok(frame);
         }
-        let elapsed = clock
-            .performance_frame
-            .checked_sub(self.origin.performance_frame)
-            .ok_or("midi take end clock moved backwards")?;
-        let Some((expected_raw, expected_raw_pass)) = advance_midi_capture_clock(
-            self.origin.content_frame,
-            self.origin.loop_pass,
-            elapsed,
-            self.loop_region,
-        ) else {
-            return Err("midi take end is not a delivered boundary");
-        };
-        if expected_raw != clock.content_frame
-            || expected_raw_pass != clock.loop_pass
-            || (self.loop_region.is_none()
+        if self.timeline.clock_at(clock.performance_frame) != Some(clock)
+            || (self.timeline.active_region().is_none()
                 && clock.content_frame > self.end.saturating_add(self.latency_frames))
         {
             return Err("midi take end is not a delivered boundary");
         }
-        let Some((compensated_end, final_pass)) = compensate_midi_capture_frame(
-            clock.content_frame,
-            clock.loop_pass,
-            self.latency_frames,
-            self.first,
-            self.loop_region,
-        ) else {
-            return Err("midi take end is not a delivered boundary");
-        };
+        let (compensated_end, final_pass) = self.position_at(clock.performance_frame)?;
         // Compare delivery cursors before limiting note gates to the clip.
         if self
             .previous
@@ -442,9 +426,8 @@ impl MidiTakeState {
         let corrected_end = compensated_end.clamp(self.first, self.end);
         // Arm and stop may each lag the raw transport by a loop pass.
         // Only a wrap in the audible clock requires the earlier pass end.
-        let stop_frame = if let Some((_, loop_end)) = self.loop_region {
-            let (_, first_pass) = self.position_at(self.origin.performance_frame)?;
-            if final_pass > first_pass {
+        let stop_frame = if let Some((_, loop_end)) = self.timeline.wrap_range() {
+            if final_pass > self.first_pass {
                 corrected_end.max(loop_end.min(self.end))
             } else {
                 corrected_end
@@ -454,7 +437,8 @@ impl MidiTakeState {
         };
         for held in std::mem::take(&mut self.held) {
             let end_frame = self
-                .loop_region
+                .timeline
+                .wrap_range()
                 .filter(|_| final_pass > held.start_pass)
                 .map_or(corrected_end, |(_, loop_end)| loop_end.min(self.end));
             self.close_gate(held, end_frame);
@@ -486,7 +470,7 @@ impl MidiTakeState {
         cursor: u64,
         performance: Option<u64>,
     ) -> impl Iterator<Item = RecordedMidiNote> + '_ {
-        let position = self.loop_region.and_then(|_| {
+        let position = self.timeline.wrap_range().and_then(|_| {
             let observed = performance
                 .filter(|&perf| self.previous.is_none_or(|(_, _, last)| perf >= last))
                 .and_then(|perf| self.position_at(perf).ok());
@@ -496,7 +480,7 @@ impl MidiTakeState {
             })
         });
         self.held.iter().map(move |entry| {
-            let end = match (self.loop_region, position) {
+            let end = match (self.timeline.wrap_range(), position) {
                 (Some((_, end)), Some((_, pass))) if pass > entry.start_pass => end,
                 (_, Some((frame, _))) => frame,
                 _ => cursor,
