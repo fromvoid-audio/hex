@@ -1135,6 +1135,17 @@ put **alloy** after a short sound and turn up **mix** to hear the body ring. sta
 - **motion** sets how far the pitch swings. choose a wave and a free rate or turn on **sync** and select a division. **offset** shifts both channels and **phase** shifts the right channel. **spin** separates their rates in free mode.
 - turn on **filter** to isolate a band with **center** and **band**. add **bleed** for more of the original attack. **gain** trims the wet sound and **limit** lights when the stereo limiter catches a peak. turning **mix** down stops new excitation while the existing tail rings out.
 
+## bond
+
+![the bond device.](devices/hex.bond.png){.device}
+
+put **bond** on a drum group or on main. start with **2:1**, a **10 ms** attack and **auto** release. lower **threshold** until the needle moves a few db on the loudest hits. the fading mark shows the deepest recent reduction. watch how far the needle returns toward zero before the next hit.
+
+- both channels follow the louder peak. raise **ratio** for firmer compression and a tighter knee. use **range** to cap the reduction. slower **attack** lets more of the transient through.
+- **auto** recovers quickly from short hits and more slowly after sustained sound. choose **sync** under **release** to set the recovery in beats with **division**. a time in seconds stays fixed when tempo changes.
+- choose a sidechain track and turn on **ext**. **key gain** adjusts the external signal and **key mix** blends it with the original input for detection. turn on **eq** to filter the detector and **listen** to hear it. turn listen off to hear the compressed group again.
+- **makeup** and **soft** shape the compressed signal before **mix** blends it with the dry input. **soft** lights on peaks that reach the soft knee. **over** lights when the device output reaches full scale. **2x** reduces aliasing and adds eleven frames of compensated delay. switching it changes timing, so it cannot be automated.
+
 ## shifter
 
 ![the shifter device.](devices/hex.shifter.png){.device}

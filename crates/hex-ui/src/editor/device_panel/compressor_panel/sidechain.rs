@@ -80,6 +80,8 @@ pub(in crate::editor::device_panel) fn control(
             "vst3-sidechain"
         } else if device_type == hex_lattice_contract::DeviceTypeId::from_static("hex.gate") {
             "gate-sidechain"
+        } else if device_type == hex_devices::bond::TYPE_ID {
+            "bond-sidechain"
         } else if device_type == hex_lattice_contract::DeviceTypeId::from_static("hex.compressor") {
             "compressor-sidechain"
         } else {
@@ -148,7 +150,9 @@ pub(in crate::editor::device_panel) fn control(
             },
         );
         entry.insert(Control {
-            label: if device_type == hex_devices::compressor::COMPRESSOR_TYPE_ID {
+            label: if device_type == hex_devices::compressor::COMPRESSOR_TYPE_ID
+                || device_type == hex_devices::bond::TYPE_ID
+            {
                 "sc"
             } else {
                 "sidechain"

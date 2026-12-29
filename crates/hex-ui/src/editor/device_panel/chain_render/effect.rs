@@ -430,6 +430,8 @@ pub(in crate::editor::device_panel) fn effect_body(
         auto_pan_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.chorus") {
         chorus_panel::render_body(view, cx, device_id, device_view)
+    } else if panel == hex_devices::bond::TYPE_ID {
+        bond_panel::render_body(view, cx, device, device_view)
     } else if panel == hex_devices::alloy::TYPE_ID {
         alloy_panel::render_body(view, cx, device, device_view)
     } else if panel.as_str() == Ok("hex.shifter") {

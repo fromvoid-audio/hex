@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod accessibility_tests;
 
 mod alloy_ui_tests;
+mod bond_ui_tests;
 
 mod auto_pan_ui_tests;
 
