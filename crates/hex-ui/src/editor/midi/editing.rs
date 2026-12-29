@@ -136,7 +136,15 @@ impl EditorView {
     /// so `tick_stopped_vst3_restore()` restores the stop-revoked VST3 before
     /// the deferred `CommitMidiTake` runs.
     pub(in crate::editor) fn edit_pending_for_stopped_restore(&self) -> bool {
-        self.midi_editor.recorder.capture_active_on_audio()
+        // A preview receipt can arrive before its audio publication settles.
+        // Stop still goes straight to the callback. Renew plug-ins against
+        // the resulting source, unless the output itself needs recovery.
+        let pending_audio = self.audio_publication_pending()
+            && (self.has_resident_vst3() || self.has_live_vst3_for_restore())
+            && !self.has_output_fault()
+            && !self.audio_output_closed();
+        pending_audio
+            || self.midi_editor.recorder.capture_active_on_audio()
             || self
                 .audio
                 .as_ref()
