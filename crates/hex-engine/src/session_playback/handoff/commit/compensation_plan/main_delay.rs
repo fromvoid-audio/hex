@@ -302,8 +302,12 @@ impl SessionPlayback {
         }
         let same_periodic_timing =
             previous.periodic_tempo() == self.periodic_tempo_at(previous.clocks.arrangement_frame);
+        // A confirmed effect insert can rebuild downstream delays without
+        // relocating the launched clip. The generator and its gate deadlines
+        // must stay on the original clock. Both reset and continuous planners
+        // validate the effective Session source before committing anything.
         if foreign_handoff.has_held_session()
-            && (relocate
+            && ((relocate && !(confirmed_insert && mapped_main_clock))
                 || !same_base_timing
                 || !same_periodic_timing
                 || old_loop_region != new_loop_region)

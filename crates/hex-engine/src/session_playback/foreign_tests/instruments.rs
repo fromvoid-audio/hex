@@ -1531,6 +1531,153 @@ fn session_held_note_project() -> (Editor, ProcessorInstanceIdentity, hex_projec
     (editor, identity, clip)
 }
 
+fn prepare_hosted_insert(
+    editor: &Editor,
+    instrument: ProcessorInstanceIdentity,
+    owner: ProcessorChainOwner,
+    device: hex_project::DeviceId,
+) -> Arc<PreparedRevision> {
+    let effect = BorrowedDefinition {
+        binding_epoch: Some(1),
+        unbounded_tail: false,
+        instances: vec![(
+            ProcessorInstanceIdentity::new(owner, device.value()).unwrap(),
+            3,
+        )],
+    };
+    let synth = InstrumentDefinition {
+        identity: instrument,
+        second: None,
+        paired_move_timing: false,
+        instrument_profile: true,
+        epoch: 1,
+    };
+    let definitions: [&dyn NativeDeviceDefinition; 2] = [&synth, &effect];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let prepared = PreparedRevision::prepare_with_effect_registry(
+        editor.project(),
+        &std::collections::BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+        &registry,
+    )
+    .unwrap();
+    Arc::new(prepared)
+}
+
+#[test]
+fn effect_insert_keeps_launched_instrument_and_session_deadline() {
+    for hosted in [false, true] {
+        let (mut editor, identity, clip) = session_held_note_project();
+        let track = editor.project().tracks()[0].id();
+        let before = prepare(&editor, identity, true).unwrap();
+        let mut playing = SessionPlayback::new(Arc::clone(&before)).unwrap();
+        let mut endpoint = NoteEndpoint {
+            instrument_sample: 0.25,
+            ..Default::default()
+        };
+        playing
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        playing.apply(SessionPlaybackCommand::Play).unwrap();
+        endpoint.render(&mut playing, &mut [[0.0; 2]; 128]).unwrap();
+        let [(0, onset)] = endpoint.notes.as_slice() else {
+            panic!("one launched note")
+        };
+        let onset = *onset;
+        assert!(onset.kind == On);
+        let Created::Device(device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: if hosted {
+                    state(19).unwrap()
+                } else {
+                    crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
+                        .unwrap()
+                },
+            }))
+            .unwrap()
+        else {
+            panic!("track effect")
+        };
+        let owner = ProcessorChainOwner::Track(track.value());
+        let prepare_after = |editor: &Editor| {
+            if hosted {
+                prepare_hosted_insert(editor, identity, owner, device)
+            } else {
+                prepare(editor, identity, true).unwrap()
+            }
+        };
+        let after = prepare_after(&editor);
+        assert!(
+            after.arrangement().main_latency_frames() > before.arrangement().main_latency_frames()
+        );
+        let mut offered = SessionPlayback::new(Arc::clone(&after)).unwrap();
+        offered.handoff_policy.require_continuous_insert = true;
+        assert!(matches!(
+            offered.try_inherit_state_live_from(&mut playing),
+            Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+        ));
+        // A changed launch cannot borrow the previous held gate merely because
+        // both versions also contain a latency-changing effect.
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_ratio(1, 64).unwrap(),
+                duration: BeatTime::from_ratio(1, 128).unwrap(),
+                pitch: 67,
+                channel: 3,
+                velocity: 98,
+            }))
+            .unwrap();
+        let mut changed = SessionPlayback::new(prepare_after(&editor)).unwrap();
+        assert!(matches!(
+            changed.preview_stream_device_insert(&mut playing, 32, 128, true, &mut |_| Ok(())),
+            Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
+        ));
+        let mut confirmed = SessionPlayback::new(after).unwrap();
+        confirmed
+            .preview_stream_device_insert(&mut playing, 32, 128, true, &mut |_| Ok(()))
+            .expect("project the cut with the same launched instrument");
+        assert_eq!(playing.performance_frame(), 128);
+        endpoint.render(&mut playing, &mut [[0.0; 2]; 32]).unwrap();
+        assert!(endpoint.notes.is_empty());
+        playing.set_playing_at_device_insert_cut(false);
+        confirmed
+            .try_inherit_state_at_device_insert_cut(&mut playing)
+            .expect("keep the original session gate at the actual cut");
+        assert_eq!(confirmed.performance_frame(), 160);
+        assert_eq!(confirmed.arrangement_frame(), 160);
+        confirmed.set_playing_at_device_insert_cut(true);
+        if hosted {
+            let mut effect = Borrowed::new(owner, device.value());
+            effect.initial_unstamped_frames = before.arrangement().main_latency_frames() as usize;
+            endpoint.effect = Some(effect);
+        }
+        let mut wet = [[0.0; 2]; 256];
+        endpoint.render(&mut confirmed, &mut wet).unwrap();
+        if hosted {
+            assert_eq!(endpoint.effect.as_ref().unwrap().processed, wet.len());
+            assert_eq!(wet[255], [0.0625; 2]);
+        }
+        assert_eq!(
+            endpoint.notes,
+            [(
+                375 - 160,
+                hex_lattice::foreign::ForeignNote {
+                    kind: Off,
+                    value: 0,
+                    ..onset
+                }
+            )]
+        );
+    }
+}
+
 #[test]
 fn gain_previews_preserve_a_held_session_instrument_until_its_original_release() {
     let (mut editor, identity, clip) = session_held_note_project();
@@ -2587,32 +2734,8 @@ fn confirmed_hosted_main_append_keeps_the_original_instrument_gate() {
         panic!("one hosted Main effect");
     };
     let owner = ProcessorChainOwner::Main;
-    let effect = BorrowedDefinition {
-        binding_epoch: Some(1),
-        unbounded_tail: false,
-        instances: vec![(
-            ProcessorInstanceIdentity::new(owner, device.value()).unwrap(),
-            3,
-        )],
-    };
-    let synth = InstrumentDefinition {
-        identity: instrument,
-        second: None,
-        paired_move_timing: false,
-        instrument_profile: true,
-        epoch: 1,
-    };
-    let definitions: [&dyn NativeDeviceDefinition; 2] = [&synth, &effect];
-    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
-    let prepared = PreparedRevision::prepare_with_effect_registry(
-        editor.project(),
-        &std::collections::BTreeMap::new(),
-        Arc::new(SineTable::new()),
-        None,
-        &registry,
-    )
-    .unwrap();
-    let mut edited = SessionPlayback::new(Arc::new(prepared)).unwrap();
+    let prepared = prepare_hosted_insert(&editor, instrument, owner, device);
+    let mut edited = SessionPlayback::new(prepared).unwrap();
 
     playing.set_playing_at_device_insert_cut(false);
     edited
