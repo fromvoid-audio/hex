@@ -42,6 +42,9 @@ pub enum MidiViewResizeOperation {
         end: BeatTime,
         looping: bool,
     },
+    /// Activate a forward scope and pin the first read to its beginning.
+    /// This also resets any offset left by an earlier outer-edge resize.
+    FollowScope { start: BeatTime, end: BeatTime },
 }
 
 /// Opaque Copy geometry for a loop gesture. The command recomputes against the
@@ -226,11 +229,30 @@ impl MidiClip {
         end: BeatTime,
         looping: bool,
     ) -> Result<MidiClip, Invalid> {
+        self.clone().into_scope_range(start, end, looping)
+    }
+
+    /// Preview a single active scope edit with Play Start pinned to its beginning.
+    pub fn with_followed_scope(&self, start: BeatTime, end: BeatTime) -> Result<MidiClip, Invalid> {
+        if self.content_view.is_some() {
+            return Err(Invalid("follow scope requires a forward midi clip"));
+        }
+        let mut next = self.clone();
+        next.playback_offset = BeatTime::ZERO;
+        std::sync::Arc::make_mut(&mut next.source).source_start = start;
+        next.into_scope_range(start, end, true)
+    }
+
+    fn into_scope_range(
+        mut self,
+        start: BeatTime,
+        end: BeatTime,
+        looping: bool,
+    ) -> Result<Self, Invalid> {
         if start >= end {
             return Err(Invalid("midi scope must be a positive interval"));
         }
-        let mut next = self.clone();
-        let source = std::sync::Arc::make_mut(&mut next.source);
+        let source = std::sync::Arc::make_mut(&mut self.source);
         if source.source_length < end {
             source.source_length = end;
         }
@@ -240,18 +262,18 @@ impl MidiClip {
         source.loop_start = start;
         source.loop_end = end;
         source.looping = looping;
-        crate::midi::validate_clip(next.start, next.length)?;
-        next.volume.validate_source_length(next.source_length())?;
+        crate::midi::validate_clip(self.start, self.length)?;
+        self.volume.validate_source_length(self.source_length())?;
         crate::midi::validate_source_boundary(
-            next.source_length(),
-            next.source_start(),
-            next.loop_start(),
-            next.loop_end(),
-            next.looping(),
-            next.one_shot_boundary(),
+            self.source_length(),
+            self.source_start(),
+            self.loop_start(),
+            self.loop_end(),
+            self.looping(),
+            self.one_shot_boundary(),
         )?;
-        next.source_playback()?;
-        Ok(next)
+        self.source_playback()?;
+        Ok(self)
     }
 
     /// Slip playback start without moving the clip on the Arrangement timeline
@@ -371,7 +393,8 @@ impl MidiClip {
             MidiViewResizeOperation::Slide { .. }
             | MidiViewResizeOperation::PlayStart { .. }
             | MidiViewResizeOperation::ClipEnd { .. }
-            | MidiViewResizeOperation::ScopeRange { .. } => {
+            | MidiViewResizeOperation::ScopeRange { .. }
+            | MidiViewResizeOperation::FollowScope { .. } => {
                 return Err(Invalid(
                     "midi play start, clip end, or scope is not a loop resize",
                 ));
@@ -428,7 +451,8 @@ impl MidiClip {
             MidiViewResizeOperation::Slide { .. }
             | MidiViewResizeOperation::PlayStart { .. }
             | MidiViewResizeOperation::ClipEnd { .. }
-            | MidiViewResizeOperation::ScopeRange { .. } => {
+            | MidiViewResizeOperation::ScopeRange { .. }
+            | MidiViewResizeOperation::FollowScope { .. } => {
                 return Err(Invalid(
                     "midi play start, clip end, or scope is not a loop resize",
                 ));
@@ -541,13 +565,18 @@ pub(crate) fn apply(
         }
         return crate::clip_group::replace_midi(project, candidate);
     }
-    if let MidiViewResizeOperation::ScopeRange {
-        start,
-        end,
-        looping,
-    } = operation
-    {
-        let candidate = original.with_scope_range(start, end, looping)?;
+    let scope = match operation {
+        MidiViewResizeOperation::ScopeRange {
+            start,
+            end,
+            looping,
+        } => Some(original.with_scope_range(start, end, looping)?),
+        MidiViewResizeOperation::FollowScope { start, end } => {
+            Some(original.with_followed_scope(start, end)?)
+        }
+        _ => None,
+    };
+    if let Some(candidate) = scope {
         if candidate == *original {
             return Ok(Created::None);
         }
@@ -707,6 +736,49 @@ mod tests {
             let moved = looped.with_content_slide(delta).unwrap();
             assert_eq!(moved.source_start(), b(2));
             assert_eq!(moved.length(), b(4));
+        }
+    }
+
+    #[test]
+    fn follow_scope_pins_first_read_and_history_to_the_scope_beginning() {
+        let b = |quarters| BeatTime::from_quarters(quarters).unwrap();
+        for setup in [
+            MidiViewResizeOperation::PlayStart { source_start: b(2) },
+            MidiViewResizeOperation::RepeatOuterStart { beat: b(2) },
+        ] {
+            let (mut editor, clip) = slide_fixture();
+            let resize = |operation| {
+                Command::from(crate::MidiCommand::ResizeMidiClipView { clip, operation })
+            };
+            editor.execute(resize(setup)).unwrap();
+            let before = editor.project().snapshot();
+            let old = editor.project().midi_clip(clip).unwrap();
+            let (start, end) = (b(1), b(4));
+            assert!(old.with_followed_scope(start, start).is_err());
+            let preview = old.with_followed_scope(start, end).unwrap();
+            assert_eq!(
+                (preview.start(), preview.length()),
+                (old.start(), old.length())
+            );
+            assert_eq!(preview.scope_range(), Some((start, end)));
+            assert_eq!(
+                preview
+                    .source_playback()
+                    .unwrap()
+                    .source_phase_at_elapsed(BeatTime::ZERO),
+                Some(start)
+            );
+            assert_eq!(preview.source_start(), start);
+            assert_eq!(preview.notes(), old.notes());
+            editor
+                .execute(resize(MidiViewResizeOperation::FollowScope { start, end }))
+                .unwrap();
+            assert_eq!(editor.project().midi_clip(clip), Some(&preview));
+            let after = editor.project().snapshot();
+            assert!(editor.undo());
+            assert_eq!(editor.project().snapshot(), before);
+            assert!(editor.redo());
+            assert_eq!(editor.project().snapshot(), after);
         }
     }
 
