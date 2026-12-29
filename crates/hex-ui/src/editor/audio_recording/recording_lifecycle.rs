@@ -242,6 +242,15 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_audio_recording(&mut self) -> bool {
+        let changed = self.advance_audio_recording();
+        let recorder = &mut self.recording.audio;
+        let retired = !recorder.blocks_edits()
+            && recorder.pending_commit_path.is_none()
+            && recorder.preview.take().is_some();
+        changed || retired
+    }
+
+    fn advance_audio_recording(&mut self) -> bool {
         if let Some(identity) = self.recording.audio.retiring_monitor_output {
             let finished = match self
                 .audio

@@ -1,7 +1,7 @@
-//! Clip content, title, selection, and live MIDI recording paint passes for `TrackLaneCanvas`.
+//! Clip content, title, selection, and live recording paint passes for `TrackLaneCanvas`.
 use super::*;
 
-use super::paint_live_midi::LiveMidiRecordingLayout;
+use super::paint_recording::RecordingLayout;
 
 pub(super) struct ClipContentsPassArgs<'a> {
     pub(super) bounds: Bounds<Pixels>,
@@ -747,25 +747,19 @@ impl TrackLaneCanvas {
             }
         }
 
-        if let Some(live) = self
-            .editor
-            .read(cx)
-            .live_midi_recording_preview_for_track(self.track_id)
-        {
-            self.paint_live_midi_recording_preview(
-                active_theme,
-                &live,
-                track,
-                LiveMidiRecordingLayout {
-                    bounds,
-                    viewport_end,
-                    lane_width,
-                    scale,
-                    stroke,
-                    track_height,
-                },
-                window,
-            );
-        }
+        self.paint_recording_preview(
+            active_theme,
+            track,
+            RecordingLayout {
+                bounds,
+                viewport_end,
+                lane_width,
+                scale,
+                stroke,
+                track_height,
+            },
+            window,
+            cx,
+        );
     }
 }

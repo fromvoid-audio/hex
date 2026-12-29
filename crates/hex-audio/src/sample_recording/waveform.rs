@@ -10,6 +10,7 @@ const MAX_BINS: usize = 65_536;
 
 #[derive(Clone, Debug)]
 pub struct TakeWaveform {
+    timeline_start: Option<u64>,
     frames: u64,
     bin_frames: u64,
     peaks: Vec<[f32; 2]>,
@@ -18,6 +19,7 @@ pub struct TakeWaveform {
 impl Default for TakeWaveform {
     fn default() -> Self {
         Self {
+            timeline_start: None,
             frames: 0,
             bin_frames: 1,
             peaks: Vec::new(),
@@ -30,6 +32,12 @@ fn merge([low, high]: [f32; 2], [other_low, other_high]: [f32; 2]) -> [f32; 2] {
 }
 
 impl TakeWaveform {
+    /// First audible frame of the current Arrangement pass. Free-running
+    /// recorder takes are independent of the Arrangement clock.
+    pub fn timeline_start(&self) -> Option<u64> {
+        self.timeline_start
+    }
+
     pub fn frames(&self) -> u64 {
         self.frames
     }
@@ -76,6 +84,23 @@ impl LiveWaveform {
         (wave.frames != 0).then(|| Arc::clone(&wave))
     }
 
+    /// Keep only the newest contiguous pass for the display. The WAV keeps all
+    /// passes, and final placement still validates every clock transition.
+    pub(crate) fn append_at(&self, start: u64, frames: &[[f32; 2]]) {
+        if frames.is_empty() {
+            return;
+        }
+        if let Ok(mut wave) = self.0.lock() {
+            if wave.timeline_start.and_then(|t| t.checked_add(wave.frames)) != Some(start) {
+                *wave = Arc::new(TakeWaveform {
+                    timeline_start: Some(start),
+                    ..TakeWaveform::default()
+                });
+            }
+            Arc::make_mut(&mut wave).append(frames);
+        }
+    }
+
     pub(crate) fn append(&self, frames: &[[f32; 2]]) {
         if let Ok(mut wave) = self.0.lock() {
             Arc::make_mut(&mut wave).append(frames);
@@ -86,6 +111,23 @@ impl LiveWaveform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrangement_preview_isolates_the_latest_pass_and_its_peaks() {
+        let live = LiveWaveform::default();
+        live.append_at(102, &[[1.0, -1.0]; 2]);
+        live.append_at(104, &[[0.0; 2]; 2]);
+        let first = live.snapshot().unwrap();
+        assert_eq!(first.timeline_start(), Some(102));
+        assert_eq!(first.frames(), 4);
+        live.append_at(100, &[[0.0; 2], [-0.01, 0.02]]);
+        let current = live.snapshot().unwrap();
+        assert_eq!(current.timeline_start(), Some(100));
+        assert_eq!(current.frames(), 2);
+        assert_eq!(current.extrema(0..1), Some([0.0; 2]));
+        assert_eq!(current.extrema(0..2), Some([-0.01, 0.02]));
+        assert_eq!(first.extrema(0..4), Some([-1.0, 1.0]));
+    }
 
     #[test]
     fn retained_views_stay_stable_and_compaction_preserves_both_channels() {

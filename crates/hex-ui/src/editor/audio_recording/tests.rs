@@ -1098,13 +1098,78 @@ fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
         offset += 64;
         std::thread::yield_now();
     };
-    for _ in 0..3 {
+    let wait_for_pass = |cx: &mut TestAppContext, frames: u64| {
+        // Writer readiness is asynchronous. Playback can already be on a
+        // later pass when the first 64 frames are admitted.
+        let first = if looping && start >= 224 {
+            128 + (start - 128) % 96
+        } else {
+            start
+        };
+        let end = u64::from(first) + frames;
+        let (origin, length) = if looping && end > 224 {
+            (128, (end - 128 - 1) % 96 + 1)
+        } else {
+            (u64::from(first), frames)
+        };
+        loop {
+            let peaks = editor.update(cx, |view, _| {
+                view.tick_audio_recording();
+                assert!(view.error.is_none(), "{:?}", view.error);
+                let recorder = &view.recording.audio;
+                assert!(
+                    recorder
+                        .live_waveform(view.project_generation + 1, track)
+                        .is_none()
+                );
+                let wave = recorder.live_waveform(view.project_generation, track)?;
+                (wave.frames() == length && wave.timeline_start() == Some(origin))
+                    .then(|| wave.clone())
+            });
+            if let Some(peaks) = peaks {
+                return peaks;
+            }
+            assert!(Instant::now() < deadline, "missing pass {origin}+{length}");
+            std::thread::yield_now();
+        }
+    };
+    let mut live = wait_for_pass(cx, 64);
+    for block in 2..=4 {
         offset += 64;
         fixture
             .backend
             .render_recording_fixture(&mut [[0.; 2]; 64], offset)
             .unwrap();
+        live = wait_for_pass(cx, block * 64);
     }
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.mode = EditorMode::Arrangement;
+        view.viewport = Some(crate::editor::Viewport {
+            start: live.timeline_start().unwrap().saturating_sub(32),
+            length: 512,
+        });
+        view.tick_audio_recording();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let preview = visual
+        .debug_bounds("live-audio-recording-clip")
+        .expect("armed lane must show captured audio before Stop");
+    visual
+        .debug_bounds("live-audio-recording-waveform")
+        .expect("live peaks must be painted");
+    editor.update(&mut visual, |view, cx| {
+        view.viewport = Some(crate::editor::Viewport {
+            start: live.timeline_start().unwrap() + live.frames() / 2,
+            length: 128,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let zoomed = visual.debug_bounds("live-audio-recording-clip").unwrap();
+    assert!(zoomed.size.width > preview.size.width);
+    assert!(zoomed.left() < preview.left());
     editor.update(cx, |view, _| view.toggle_audio_recording());
     loop {
         offset += 64;
@@ -1149,6 +1214,18 @@ fn record_routed_instrument(cx: &mut TestAppContext, looping: bool) {
         );
         let wav = hex_media::decode_wav_file(path, hex_media::Limits::new(8192, 512)).unwrap();
         assert_eq!(wav.audio().frames().len(), 256);
+        assert!(
+            view.recording
+                .audio
+                .live_waveform(view.project_generation, track)
+                .is_none()
+        );
+        assert_eq!(live.timeline_start(), Some(clips[0].start()));
+        assert_eq!(live.frames(), clips[0].duration());
+        for i in 0..live.frames() {
+            let [l, r] = wav.audio().frames()[(clips[0].source_offset() + i) as usize];
+            assert_eq!(live.extrema(i..i + 1), Some([l.min(r), l.max(r)]));
+        }
         assert!(
             wav.audio()
                 .frames()

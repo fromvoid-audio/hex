@@ -29,6 +29,36 @@ pub(super) use paint_geometry::{
     projected_fade_envelope_samples,
 };
 
+pub(super) fn paint_capture(
+    wave: &hex_audio::sample_recording::TakeWaveform,
+    view: Range<u64>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    window: &mut gpui::Window,
+    active_theme: theme::ActiveTheme,
+) {
+    use gpui::{Bounds, fill, point, rgb, size};
+    let columns = f32::from(bounds.size.width).ceil() as u64;
+    let color = rgb(active_theme.color(theme::PaletteRole::Text));
+    let center = bounds.center().y;
+    let half = bounds.size.height * 0.45;
+    for x in 0..columns {
+        let start = view.start + x * (view.end - view.start) / columns;
+        let end = view.start + ((x + 1) * (view.end - view.start)).div_ceil(columns);
+        let Some([low, high]) = wave.extrema(start..end) else {
+            break;
+        };
+        let top = center - half * high.clamp(-1.0, 1.0);
+        let bottom = center - half * low.clamp(-1.0, 1.0);
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.left() + px(x as f32), top),
+                size(px(1.0), (bottom - top).max(px(1.0))),
+            ),
+            color,
+        ));
+    }
+}
+
 /// Same-revision accepted peaks and the original/prospective metadata view.
 /// Trim retains its processing root or proves a silent frame prefix before
 /// borrowing unchanged output. No decoding or DSP belongs here.

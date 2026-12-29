@@ -183,6 +183,7 @@ fn write_takes_with_preview(
         files.push((source, path, file));
     }
     reader.ready();
+    let routed = !reader.input_gains.is_empty();
     let mut written: u64 = 0;
     let mut timing_index = Vec::new();
     let mut write_error = None;
@@ -225,7 +226,17 @@ fn write_takes_with_preview(
                 && let Some(layer) = files.len().checked_sub(1)
                 && let Some(samples) = Reader::source_frames(pcm, frames, layer)
             {
-                preview.append(samples);
+                if routed {
+                    for span in clock {
+                        if let Some(part) =
+                            samples.get(span.take_start as usize..span.take_end as usize)
+                        {
+                            preview.append_at(span.timeline_start, part);
+                        }
+                    }
+                } else {
+                    preview.append(samples);
+                }
             }
             for span in clock {
                 timing::append(

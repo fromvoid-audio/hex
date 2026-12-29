@@ -176,11 +176,18 @@ impl EditorView {
             take.invalidated = true;
             take.stop();
         }
+        let mut changed = take.invalidated && self.recording.audio.preview.take().is_some();
         let audio = self
             .audio
             .as_mut()
             .filter(|a| a.control.output_identity() == Some(binding.source.output_identity));
-        let result = match take.job.try_recv() {
+        let result = take.job.try_recv();
+        if !take.invalidated
+            && let Some(wave) = take.job.waveform()
+        {
+            changed |= self.recording.audio.show_preview(binding, wave);
+        }
+        let result = match result {
             Err(TryRecvError::Empty) => {
                 let began = !take.started
                     && !take.stopping
@@ -192,7 +199,7 @@ impl EditorView {
                     take.started = true;
                 }
                 self.recording.audio.stage = Stage::Routed(take);
-                return began;
+                return began || changed;
             }
             Err(TryRecvError::Disconnected) => {
                 Err("track recording ended without a result".to_owned())
