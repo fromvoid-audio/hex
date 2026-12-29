@@ -79,6 +79,23 @@ pub(crate) fn delete_section(
     assemble(project, &[(BeatTime::ZERO, Some(start)), (end, None)])
 }
 
+/// Moving a section in either direction exchanges the two intervals between
+/// the three sorted cuts. The prefix and suffix stay at their original beats.
+pub(crate) fn reorder_section(
+    project: &mut Project,
+    [a, b, c]: [BeatTime; 3],
+) -> Result<(), Invalid> {
+    assemble(
+        project,
+        &[
+            (BeatTime::ZERO, Some(a)),
+            (b, Some(c)),
+            (a, Some(b)),
+            (c, None),
+        ],
+    )
+}
+
 fn assemble(project: &mut Project, slices: &[(BeatTime, Option<BeatTime>)]) -> Result<(), Invalid> {
     if !project.has_device_automation() && !project.has_group_device_automation() {
         return Ok(());

@@ -37,26 +37,20 @@ pub(super) fn apply(
     if source == target {
         return Ok(Created::None);
     }
-    if project.has_device_automation() {
-        return Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED));
-    }
     super::splice::delete(project, target)?;
     if copy {
-        let Created::ArrangementSection(id) =
-            super::splice::duplicate_colored(project, source, color)?
-        else {
-            return Err(Invalid("section replacement copy produced no identity"));
-        };
-        let marker = project
-            .arrangement_section(id)
-            .ok_or(Invalid("section replacement copy is missing"))?;
-        let insertion = copy_insertion(
-            marker.start,
-            destination,
-            marker.end.raw() - marker.start.raw(),
-        )?;
-        super::reorder::reorder_at(project, id, insertion)?;
-        Ok(Created::ArrangementSection(id))
+        super::splice::duplicate_colored(project, source, color, |project, id| {
+            let marker = project
+                .arrangement_section(id)
+                .ok_or(Invalid("section replacement copy is missing"))?;
+            let insertion = copy_insertion(
+                marker.start,
+                destination,
+                marker.end.raw() - marker.start.raw(),
+            )?;
+            super::reorder::place_duplicate_at(project, id, insertion)?;
+            Ok(())
+        })
     } else {
         // The old target slot is expressed before the source cut. Existing
         // reorder subtracts source length for a later destination.
