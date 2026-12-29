@@ -267,6 +267,7 @@ impl EditorView {
                 .native_automation
                 .loop_installed(pending.generation, state.revision);
             self.observe_native_loop_source();
+            self.editor_touch_loop_installed();
         }
         if pending.keyboard_target.is_some()
             && self.interaction.scope_selected

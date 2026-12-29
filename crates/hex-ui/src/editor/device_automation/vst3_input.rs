@@ -14,6 +14,7 @@ pub(super) struct EditorTake {
     pub(super) target: Target,
     pub(super) revision: u64,
     binding: hex_lattice_contract::ForeignProcessorBinding,
+    transport_epoch: Option<u64>,
     base: AutomationValue,
     discrete: bool,
     latch: bool,
@@ -203,10 +204,53 @@ impl EditorView {
         }
     }
 
+    /// Called only for a confirmed toggle of the same saved bounds. The
+    /// callback may still be delivering the previous revision. Keep both
+    /// released intervals and active touches on the original instance.
+    pub(in crate::editor) fn editor_touch_loop_installed(&mut self) {
+        let lanes = &self.tracks.automation_view.devices;
+        if lanes.editor_takes.is_empty() || lanes.editor_submission.is_some() {
+            return;
+        }
+        let (Some(state), Some(status)) = (self.state.as_ref(), self.audio_status()) else {
+            return;
+        };
+        let Some(source) = status.recording_source() else {
+            return;
+        };
+        let epoch = status
+            .transport_epoch
+            .load(std::sync::atomic::Ordering::Acquire);
+        if source.context.project_generation != self.project_generation
+            || !lanes.editor_takes.iter().all(|take| {
+                !take.preview_only
+                    && take.transport_epoch == Some(epoch)
+                    && take.binding.root == source.output_identity
+                    && take.revision.checked_add(1) == Some(state.revision)
+                    && (source.context.editor_revision == take.revision
+                        || source.context.editor_revision == state.revision)
+                    && take
+                        .target
+                        .current(&state.project, self.project_generation)
+                        .is_some()
+            })
+        {
+            return;
+        }
+        for take in &mut self.tracks.automation_view.devices.editor_takes {
+            take.revision = state.revision;
+        }
+    }
+
     pub(super) fn record_editor_input(&mut self, input: &PluginEditorInput) -> bool {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
+        let transport_epoch = self.audio_status().map(|status| {
+            status
+                .transport_epoch
+                .load(std::sync::atomic::Ordering::Acquire)
+        });
         let device = input.query.device;
         let parameter = input.row.id;
         let lanes = &mut self.tracks.automation_view.devices;
@@ -220,6 +264,7 @@ impl EditorView {
         let join_within = if let Some(index) = index {
             let take = &lanes.editor_takes[index];
             if take.binding != input.binding
+                || take.transport_epoch != transport_epoch
                 || take.target.vst3_class != input.row.automation_class
                 || take.revision != state.revision
                 || take.target.generation != self.project_generation
@@ -305,6 +350,7 @@ impl EditorView {
                 target: entry.target,
                 revision: state.revision,
                 binding: input.binding,
+                transport_epoch,
                 base,
                 discrete: entry.is_discrete(),
                 latch: mode.holds_after_release(),

@@ -264,6 +264,7 @@ class RestoreController final : public IEditController, public IMidiMapping, pub
         return values;
     }();
     CFRunLoopTimerRef edit_timer=nullptr;bool edits_sent=false,first_group_end_sent=false,ordinary_sent=false;
+    bool touch_released=false;
     void grouped_edit_tick() {
         const auto* pattern=std::getenv("HEX_ORIGINAL_GROUPED_EDITOR_PATTERN");
         const bool ordinary_first=pattern && !std::strcmp(pattern,"ordinary-first");
@@ -357,13 +358,27 @@ class RestoreController final : public IEditController, public IMidiMapping, pub
             self->fault==stopped_editor_echo_variant)
             ?std::getenv("HEX_ORIGINAL_EDITOR_END_RELEASE"):nullptr;
         if(self->edits_sent) {
+            const auto* retouch=self->fault==touched_automation_variant
+                ?std::getenv("HEX_ORIGINAL_EDITOR_RETOUCH"):nullptr;
+            if(retouch && self->touch_released) {
+                if(std::strlen(retouch)<=4096 && ::access(retouch,F_OK)==0) {
+                    const auto id=parameter_id(self->fault);
+                    self->handler->beginEdit(id);
+                    self->component_gain=2.5;
+                    if(self->handler->performEdit(id,0.625)!=kResultOk) ++observed.violations;
+                    self->handler->endEdit(id);
+                    CFRunLoopTimerInvalidate(self->edit_timer);
+                }
+                return;
+            }
             if(end_release && std::strlen(end_release)<=4096 && ::access(end_release,F_OK)==0) {
-                if(self->fault==stopped_editor_echo_variant) {
+                if(self->fault==stopped_editor_echo_variant || retouch) {
                     self->component_gain=3.5;
                     if(self->handler->performEdit(parameter_id(self->fault),0.875)!=kResultOk) ++observed.violations;
                 }
                 self->handler->endEdit(parameter_id(self->fault));
-                CFRunLoopTimerInvalidate(self->edit_timer);
+                self->touch_released=true;
+                if(!retouch) CFRunLoopTimerInvalidate(self->edit_timer);
             }
             return;
         }
