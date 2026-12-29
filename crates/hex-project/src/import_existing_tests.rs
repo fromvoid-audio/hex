@@ -443,6 +443,7 @@ fn progressive_import_preserves_separate_edits_and_refused_parts_do_not_consume_
             AudioImportWarp::Off,
             None,
             Some(42),
+            0,
             |_, _| {
                 if reject {
                     Err(Invalid("refused"))
@@ -491,6 +492,7 @@ fn edits_during_new_track_import_undo_before_the_whole_drop() {
             AudioImportWarp::Off,
             None,
             Some(99),
+            0,
             |_, _| {
                 if refuse {
                     Err(Invalid("refused"))

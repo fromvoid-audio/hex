@@ -299,7 +299,12 @@ impl EditorView {
                     {
                         pending.binding.context.revision = state.revision;
                     }
-                    self.commit_audio_take(pending.binding, pending.path, pending.timeline_start);
+                    self.commit_audio_take(
+                        pending.binding,
+                        pending.path,
+                        pending.timeline_start,
+                        pending.source_offset,
+                    );
                     return true;
                 }
                 paused_changed
@@ -641,7 +646,7 @@ impl EditorView {
                 return;
             }
         };
-        self.commit_or_defer_audio_take(binding, take.path.to_owned(), take.timeline_start);
+        self.commit_or_defer_audio_take(binding, take.path.to_owned(), take.timeline_start, 0);
     }
 
     pub(super) fn commit_or_defer_audio_take(
@@ -649,17 +654,19 @@ impl EditorView {
         binding: Binding,
         path: PathBuf,
         timeline_start: u64,
+        source_offset: u64,
     ) {
         if self.recording.native_automation.has_deferred_or_busy() {
             self.recording.audio.pending_commit = Some(PendingCommit {
                 binding,
                 path,
                 timeline_start,
+                source_offset,
             });
             self.status = "finishing automation takes · committing audio take next".into();
             return;
         }
-        self.commit_audio_take(binding, path, timeline_start);
+        self.commit_audio_take(binding, path, timeline_start, source_offset);
     }
 
     pub(super) fn commit_audio_take(
@@ -667,6 +674,7 @@ impl EditorView {
         binding: Binding,
         path: PathBuf,
         timeline_start: u64,
+        source_offset: u64,
     ) {
         if self.persistence.audio_batch.is_some() || self.device_panel.gesture.snapshot().is_some()
         {
@@ -684,6 +692,7 @@ impl EditorView {
                 path.clone(),
                 binding.track,
                 timeline_start,
+                source_offset,
                 binding.context,
             ) {
                 Ok(request) => request,

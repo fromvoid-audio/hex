@@ -11,6 +11,8 @@ pub(crate) use console::{ResolvedCell, normalize as normalize_imports};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioImportOptions {
     pub warp: hex_project::AudioImportWarp,
+    /// Captured passes hidden behind a recording’s left trim, in project frames.
+    pub recording_offset: u64,
     pub overwrite: bool,
     /// With a new-track destination, concatenate onto the first created track.
     pub sequence_on_new_track: bool,
@@ -34,6 +36,7 @@ impl Default for AudioImportOptions {
     fn default() -> Self {
         Self {
             warp: hex_project::AudioImportWarp::Off,
+            recording_offset: 0,
             overwrite: true,
             sequence_on_new_track: false,
             history_group: None,
@@ -600,6 +603,7 @@ impl Session {
             options.warp,
             options.new_track_gain,
             options.history_group,
+            options.recording_offset,
             |candidate, results| {
                 let created =
                     console::normalize(candidate, results, console_cell, residents.len())?;

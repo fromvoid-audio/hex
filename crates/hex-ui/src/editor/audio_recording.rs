@@ -102,6 +102,7 @@ struct PendingCommit {
     binding: Binding,
     path: PathBuf,
     timeline_start: u64,
+    source_offset: u64,
 }
 
 #[derive(Default)]

@@ -199,18 +199,24 @@ impl Request {
 
     /// Commit one finalized recording through the existing atomic import path.
     /// The caller must validate clock alignment and source identity before passing
-    /// the captured Arrangement frame. A stale context is refused by the worker.
+    /// the Arrangement start and the offset of the visible pass within the file.
+    /// A stale context is refused by the worker.
     pub fn recorded_audio_take(
         path: PathBuf,
         track: hex_project::TrackId,
         start: u64,
+        source_offset: u64,
         context: AudioBatchContext,
     ) -> Result<(Self, Arc<AudioBatchControl>), String> {
-        Self::audio_batch(
+        let (mut request, control) = Self::audio_batch(
             vec![path],
             AudioBatchDestination::Track { track, start },
             context,
-        )
+        )?;
+        if let Self::ImportAudioBatch { options, .. } = &mut request {
+            options.recording_offset = source_offset;
+        }
+        Ok((request, control))
     }
 
     /// Preserve the captured authored frame while monitoring the imported

@@ -1523,6 +1523,7 @@ mod tests {
                 AudioImportWarp::Off,
                 Some(0.25),
                 None,
+                0,
                 |_, _| Ok::<(), Invalid>(()),
             )
             .unwrap();
@@ -1563,6 +1564,7 @@ mod tests {
                 AudioImportWarp::Off,
                 None,
                 None,
+                0,
                 |_, _| Ok::<(), Invalid>(()),
             )
             .unwrap();

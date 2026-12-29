@@ -6,7 +6,7 @@ use hex_audio::sample_recording::{
     End, OutputCaptureId, Phase, Source, Take, TakeWriteError, TakeWriteJob, Takes,
     spawn_take_writer,
 };
-use hex_project::{Project, RoutingOwner, TrackId};
+use hex_project::{LoopRegion, Project, RoutingOwner, TrackId};
 use hex_session::service::text::verbatim;
 use std::{
     path::PathBuf,
@@ -31,6 +31,7 @@ pub(super) fn inputs(project: &Project, track: TrackId) -> Vec<(OutputCaptureId,
 pub(super) struct RoutedTake {
     binding: Binding,
     job: TakeWriteJob,
+    region: Option<LoopRegion>,
     started: bool,
     stopping: bool,
     invalidated: bool,
@@ -58,26 +59,41 @@ impl RoutedTake {
     }
 }
 
-fn placement(take: &Take) -> Option<u64> {
-    let start = take.timing.first()?.timeline_start;
+// The writer appends every cycle to one file. Only a jump from the
+// captured loop end to its start begins a new visible pass. Tempo splits
+// within a pass are contiguous and must not move its left trim.
+fn placement(take: &Take, region: Option<LoopRegion>) -> Option<(u64, u64)> {
+    let mut start = take.timing.first()?.timeline_start;
+    let mut offset = 0;
     let mut next = 0;
+    let mut timeline = start;
     for span in take.timing.iter() {
-        if span.take_start != next
-            || span.take_end <= next
-            || start.checked_add(next) != Some(span.timeline_start)
-        {
+        if span.take_start != next || span.take_end <= next {
             return None;
         }
+        if span.timeline_start != timeline {
+            let region = region?;
+            if !region.enabled()
+                || timeline != region.end()
+                || span.timeline_start != region.start()
+            {
+                return None;
+            }
+            start = region.start();
+            offset = next;
+        }
+        timeline = span.timeline_start.checked_add(span.take_end - next)?;
         next = span.take_end;
     }
-    (next == take.frames && next > 0).then_some(start)
+    (next == take.frames && next != 0).then_some((start, offset))
 }
 
 fn completed(
     result: Result<Takes, TakeWriteError>,
     destination: TrackId,
     invalidated: bool,
-) -> Result<(PathBuf, u64), String> {
+    region: Option<LoopRegion>,
+) -> Result<(PathBuf, u64, u64), String> {
     let batch = result.map_err(|error| match error {
         TakeWriteError::Storage(message) => message,
         TakeWriteError::Io { directory, error } => {
@@ -97,9 +113,9 @@ fn completed(
     if batch.end != End::Stopped {
         return Err(failed("routed audio recording interrupted"));
     }
-    let timeline_start = placement(take)
+    let (timeline_start, source_offset) = placement(take, region)
         .ok_or_else(|| failed("recorded audio needs a continuous arrangement range"))?;
-    Ok((take.path.clone(), timeline_start))
+    Ok((take.path.clone(), timeline_start, source_offset))
 }
 
 impl EditorView {
@@ -142,6 +158,10 @@ impl EditorView {
         self.recording.audio.stage = Stage::Routed(RoutedTake {
             binding,
             job,
+            region: self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.loop_region()),
             started: false,
             stopping: false,
             invalidated: false,
@@ -177,7 +197,7 @@ impl EditorView {
             Err(TryRecvError::Disconnected) => {
                 Err("track recording ended without a result".to_owned())
             }
-            Ok(result) => completed(result, binding.track, take.invalidated),
+            Ok(result) => completed(result, binding.track, take.invalidated, take.region),
         };
         if let Some(audio) = audio {
             audio.control.reclaim_sample_recording();
@@ -186,12 +206,68 @@ impl EditorView {
             self.stop();
         }
         match result {
-            Ok((path, start)) => self.commit_or_defer_audio_take(binding, path, start),
+            Ok((path, start, offset)) => {
+                self.commit_or_defer_audio_take(binding, path, start, offset)
+            }
             Err(error) => {
                 self.disarm_failed_audio_take(binding);
                 self.error = Some(error.into());
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_audio::sample_recording::TimingSpan;
+
+    #[test]
+    fn only_a_complete_clock_and_exact_loop_seam_can_move_the_take_trim() {
+        let map = hex_engine::PreparedTempoMap::prepare(
+            Project::new(44_100).unwrap().tempo_map().clone(),
+            44_100,
+        )
+        .unwrap();
+        let tempo = map.capture_tempo(0).unwrap().0;
+        let span = |take_start, take_end, timeline_start| TimingSpan {
+            take_start,
+            take_end,
+            timeline_start,
+            tempo,
+        };
+        let audio = |timing: &[TimingSpan]| Take {
+            source: Source::Track(1),
+            path: PathBuf::new(),
+            frames: 151_552,
+            sample_rate: 44_100,
+            timing: timing.into(),
+        };
+        let region = LoopRegion::new(0, 148_028, true).unwrap();
+        // The user stopped 5,188 frames into the next pass. A clock
+        // segment boundary partway through the first pass is not a wrap.
+        let first = span(0, 146_364, 1_664);
+        let last = span(146_364, 151_552, 0);
+        let take = audio(&[span(0, 100, 1_664), span(100, 146_364, 1_764), last]);
+        assert_eq!(placement(&take, Some(region)), Some((0, 146_364)));
+        assert_eq!(placement(&take, None), None);
+        assert_eq!(
+            placement(&take, LoopRegion::new(0, 148_028, false).ok()),
+            None
+        );
+        assert_eq!(
+            placement(&audio(&[first, span(146_364, 151_552, 1)]), Some(region)),
+            None
+        );
+        assert_eq!(
+            placement(&audio(&[first, span(146_365, 151_552, 0)]), Some(region)),
+            None
+        );
+        assert_eq!(placement(&audio(&[first]), Some(region)), None);
+        assert_eq!(
+            placement(&audio(&[span(0, 151_552, 10)]), None),
+            Some((10, 0))
+        );
     }
 }
