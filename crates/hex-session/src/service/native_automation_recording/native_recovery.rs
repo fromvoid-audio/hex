@@ -74,7 +74,7 @@ pub fn copy_native_recovery_on_control(
                         device: target.device(),
                         target: target.target(),
                     })
-                || reader.capture_clock() != Some(source.capture_clock(reader.source()))
+                || !source.matches_draft_clock(reader.source(), reader.capture_clock())
             {
                 return Err("native recovery draft differs from the original scope".into());
             }

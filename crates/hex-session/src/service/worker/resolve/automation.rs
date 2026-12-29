@@ -366,7 +366,7 @@ impl WorkerLoop {
                         | DeviceAutomationTakeAction::ChangePluginLatch(_)
                         | DeviceAutomationTakeAction::ReleasePluginLatch
                 ) {
-                    if scope.context() != current
+                    if native_automation_take.plugin_latch_context(*scope) != current
                         || gesture_active
                         || !plugin_recording.close_safe()
                     {

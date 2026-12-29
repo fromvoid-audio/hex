@@ -111,6 +111,40 @@ impl DeviceAutomationSource {
             && self.transport_epoch == scope.stamp.transport_epoch
     }
 
+    // A single control can follow a later saved Loop switch. The writer
+    // needs the bounds only for passes actually reported by the renderer.
+    pub(super) fn draft_clock(
+        self,
+        project: &hex_project::Project,
+    ) -> Result<CaptureClock, &'static str> {
+        let mut clock = self.capture_clock(project);
+        if !matches!(self.target, DeviceCaptureTarget::Vst3Group(_))
+            && clock.loop_region.is_none()
+            && let Some(region) = project.loop_region()
+        {
+            clock.loop_region = Some(
+                hex_project::LoopRegion::new(region.start(), region.end(), true)
+                    .map_err(|e| e.0)?,
+            );
+        }
+        Ok(clock)
+    }
+
+    pub(super) fn matches_draft_clock(
+        self,
+        project: &hex_project::Project,
+        saved: Option<CaptureClock>,
+    ) -> bool {
+        // Older drafts omit a disabled range. Accept the exact clock of
+        // either writer, including any section override and sample rate.
+        saved.is_some_and(|clock| {
+            clock == self.capture_clock(project)
+                || self
+                    .draft_clock(project)
+                    .is_ok_and(|expected| expected == clock)
+        })
+    }
+
     pub(super) fn capture_clock(self, project: &hex_project::Project) -> CaptureClock {
         CaptureClock {
             sample_rate: self.sample_rate,

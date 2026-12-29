@@ -27,6 +27,8 @@ enum Sent {
 pub(super) struct PluginLatch {
     pub(super) scope: DeviceAutomationTakeScope,
     pub(super) origin: PluginParameterOrigin,
+    pub(super) live_source: hex_audio::prepared::AppliedAudioSource,
+    pub(super) pending_loop_revision: Option<u64>,
     pub(super) latest: Value,
     applied: Option<Value>,
     cancelled: bool,
@@ -35,6 +37,20 @@ pub(super) struct PluginLatch {
     pub(super) history: preview::History,
 }
 impl PluginLatch {
+    pub(super) fn can_switch_loop(
+        &self,
+        source: hex_audio::prepared::AppliedAudioSource,
+        epoch: u64,
+    ) -> bool {
+        self.phase == Phase::Live
+            && !self.cancelled
+            && self.flight.is_none()
+            && self.applied == Some(self.latest)
+            && self.pending_loop_revision.is_none()
+            && self.live_source == source
+            && self.scope.stamp.transport_epoch == epoch
+    }
+
     fn next(&self, ending: bool) -> Option<(Sent, Action)> {
         if self.flight.is_some() {
             return None;
@@ -289,6 +305,8 @@ impl EditorView {
             rec.plugins.push(PluginLatch {
                 scope,
                 origin,
+                live_source: source,
+                pending_loop_revision: None,
                 latest: value,
                 // The SDK may already have updated the inventory to the
                 // performed value. The host still needs its first PCM hold.
@@ -308,15 +326,28 @@ impl EditorView {
         let Some(first) = self.recording.native_automation.plugins.first() else {
             return false;
         };
+        // Keep controller motion coalesced until both the editor and audio
+        // have acknowledged the requested switch. A release must use that
+        // same installed output, even when Stop follows the toggle.
+        if self.pending_recording_loop_toggle() {
+            return false;
+        }
         let stamp = first.scope.stamp;
+        let live = first.live_source;
+        if first.pending_loop_revision.is_some()
+            && self.audio_status().is_some_and(|s| {
+                s.playing.load(Acquire)
+                    && s.transport_epoch.load(Acquire) == stamp.transport_epoch
+                    && s.recording_source() == Some(live)
+            })
+        {
+            return false;
+        }
         if self.automation_write_mode() != Some(hex_project::AutomationMode::Latch)
             || !self.audio_status().is_some_and(|s| {
                 s.playing.load(Acquire)
                     && s.transport_epoch.load(Acquire) == stamp.transport_epoch
-                    && s.recording_source().is_some_and(|source| {
-                        source.output_identity == stamp.output_identity
-                            && source.audio_revision == stamp.audio_revision
-                    })
+                    && s.recording_source() == Some(live)
             })
         {
             self.recording.native_automation.finish_plugins();
@@ -390,6 +421,8 @@ fn stop_drains_backpressured_delivery_then_the_last_motion_before_release() {
     recorder.plugins.push(PluginLatch {
         scope,
         origin,
+        live_source: native.audio.source,
+        pending_loop_revision: None,
         latest,
         applied: Some(origin.initial),
         cancelled: false,

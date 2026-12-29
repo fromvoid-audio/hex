@@ -615,6 +615,7 @@ impl Plugins {
         let result = if !gesture.current(self, control, input.context()) {
             Err(lost())
         } else {
+            gesture.observe_parameter_loop(control);
             gesture.apply(
                 GestureApplyContext {
                     control,

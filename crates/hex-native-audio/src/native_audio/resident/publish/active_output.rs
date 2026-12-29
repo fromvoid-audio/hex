@@ -121,6 +121,10 @@ impl NativeAudioSink {
             parameter_source,
         } = request;
         let section_loop = playback.section_loop();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let parameter_loop = self
+            .plugins
+            .parameter_loop_source(&playback, metadata.context);
         let powered_off = playback
             .prepared_revision()
             .and_then(|revision| revision.sole_powered_off_device_on_control())
@@ -552,6 +556,17 @@ impl NativeAudioSink {
             };
             return match result {
                 Ok(audio_revision) => {
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    if let Some(before) = parameter_loop {
+                        self.plugins.parameter_loop_submitted(
+                            before,
+                            hex_audio::prepared::AppliedAudioSource {
+                                context: metadata.context,
+                                audio_revision,
+                                output_identity,
+                            },
+                        );
+                    }
                     if metadata.stopped_restore {
                         self.plugins.restore_submitted(audio_revision);
                     }

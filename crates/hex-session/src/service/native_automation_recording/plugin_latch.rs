@@ -16,6 +16,19 @@ pub(super) struct Hold {
 }
 
 impl Lane {
+    // The draft key stays at Begin. Only a verified loop successor can
+    // change the context in which this same held parameter is delivered.
+    pub(in crate::service) fn plugin_latch_context(
+        &self,
+        scope: DeviceAutomationTakeScope,
+    ) -> AudioSourceContext {
+        self.active
+            .iter()
+            .chain(&self.held)
+            .find(|a| a.scope == scope && a.plugin.is_some())
+            .map_or_else(|| scope.context(), |a| a.binding.context)
+    }
+
     fn hold(&mut self, scope: DeviceAutomationTakeScope) -> Result<&mut Hold, String> {
         self.active
             .iter_mut()
@@ -64,7 +77,7 @@ impl Lane {
                 hold.pending.push_back(receipt);
             }
         }
-        let context = scope.context();
+        let context = self.plugin_latch_context(scope);
         let device = session
             .project()
             .device(target.device)

@@ -219,18 +219,7 @@ impl Lane {
         if !source.matches(scope) || source.sample_rate != session.project().sample_rate() {
             return Err("device automation source or transport changed".into());
         }
-        let mut clock = source.capture_clock(session.project());
-        // A built-in draft can follow a later saved Loop switch. The writer
-        // needs the bounds only for passes actually reported by the renderer.
-        if scope.target.native().is_some()
-            && clock.loop_region.is_none()
-            && let Some(region) = session.project().loop_region()
-        {
-            clock.loop_region = Some(
-                hex_project::LoopRegion::new(region.start(), region.end(), true)
-                    .map_err(|e| e.0)?,
-            );
-        }
+        let clock = source.draft_clock(session.project())?;
         let path = draft_path(directory)?;
         let (input, worker) = match scope.target {
             DeviceCaptureTarget::Native(target) => DeviceDraftInput::start_on_control(
@@ -679,7 +668,7 @@ impl Lane {
         }
         for active in self.active.iter_mut().chain(&mut self.held) {
             if active.binding == before
-                && active.scope.target.native().is_some()
+                && (active.scope.target.native().is_some() || active.plugin.is_some())
                 && active.source.section_loop.is_none()
                 && !active.preparing_native_recovery
             {

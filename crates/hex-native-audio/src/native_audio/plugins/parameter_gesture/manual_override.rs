@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct LiveOverride {
     pub(super) source: AppliedAudioSource,
     pub(super) transport_epoch: u64,
+    loop_successor: Option<AppliedAudioSource>,
     pub(super) class: [u8; 16],
     pub(super) reading: bool,
     pub(super) uses_hold: bool,
@@ -28,6 +29,7 @@ impl LiveOverride {
         Self {
             source,
             transport_epoch,
+            loop_successor: None,
             class,
             reading,
             uses_hold,
@@ -98,6 +100,63 @@ fn accepted_commit_release(
 }
 
 impl Plugins {
+    /// A hold belongs to one processor instance. Only the exact saved Loop
+    /// edit with that same binding may keep it across a graph publication.
+    pub(in crate::native_audio) fn parameter_loop_source(
+        &self,
+        playback: &hex_engine::playback::Playback,
+        next: AudioSourceContext,
+    ) -> Option<AppliedAudioSource> {
+        let marker = playback.recording_loop_source()?;
+        let source = AppliedAudioSource {
+            context: marker.context,
+            output_identity: marker.output_identity,
+            audio_revision: marker.audio_revision,
+        };
+        let mut gestures = self.parameter_gesture.iter().chain(&self.held_parameters);
+        (next.project_generation == marker.context.project_generation
+            && marker.context.editor_revision.checked_add(1) == Some(next.editor_revision)
+            && gestures.clone().next().is_some()
+            && gestures.all(|g| {
+                g.can_park()
+                    && g.live.as_ref().is_some_and(|l| {
+                        l.playing
+                            && l.source == source
+                            && l.hold.is_some()
+                            && l.loop_successor.is_none()
+                    })
+                    && playback.foreign_nodes_on_control().any(|node| {
+                        node.device_id == g.origin.device.value()
+                            && playback.has_foreign_binding_on_control(
+                                node.owner,
+                                node.device_id,
+                                g.binding,
+                            )
+                    })
+            }))
+        .then_some(source)
+    }
+
+    pub(in crate::native_audio) fn parameter_loop_submitted(
+        &mut self,
+        before: AppliedAudioSource,
+        next: AppliedAudioSource,
+    ) {
+        for gesture in self
+            .parameter_gesture
+            .iter_mut()
+            .chain(&mut self.held_parameters)
+        {
+            if let Some(live) = gesture.live.as_mut()
+                && live.source == before
+                && before.output_identity == next.output_identity
+                && before.audio_revision < next.audio_revision
+            {
+                live.loop_successor = Some(next);
+            }
+        }
+    }
+
     pub(in crate::native_audio) fn override_publication_source(
         &self,
         successor: AudioSourceContext,
@@ -208,7 +267,19 @@ impl Plugins {
             live.scratch = None;
         }
         if gesture.commit.is_none() {
-            let source_changed = context != Some(live.source.context)
+            // Use one coherent audio observation for both advancement and
+            // invalidation. The callback may install the switch between reads.
+            let observed = control.status.native_parameter_source(live.playing);
+            if binding_active
+                && live.observe_loop(observed)
+                && let Some(capture) = gesture.recording_context.as_mut()
+            {
+                capture.applied = live.source;
+            }
+            let source_changed = (context != Some(live.source.context)
+                && live
+                    .loop_successor
+                    .is_none_or(|next| context != Some(next.context)))
                 || control.status.recording_source() != Some(live.source);
             live.discard |= source_changed
                 || (!live.playing
@@ -217,8 +288,7 @@ impl Plugins {
                         .status
                         .playing
                         .load(std::sync::atomic::Ordering::Acquire));
-            live.invalidated |= control.status.native_parameter_source(live.playing)
-                != Some((live.source, live.transport_epoch));
+            live.invalidated |= observed != Some((live.source, live.transport_epoch));
         }
         if gesture.recording && live.invalidated {
             // The original recording scope ended even when the output itself
@@ -238,7 +308,31 @@ impl Plugins {
     }
 }
 
+impl LiveOverride {
+    fn observe_loop(&mut self, observed: Option<(AppliedAudioSource, u64)>) -> bool {
+        if let Some(next) = self.loop_successor
+            && !self.invalidated
+            && observed == Some((next, self.transport_epoch))
+        {
+            self.source = next;
+            self.loop_successor = None;
+            return true;
+        }
+        false
+    }
+}
+
 impl Gesture {
+    pub(super) fn observe_parameter_loop(&mut self, control: &PublicationControl) {
+        if let Some(live) = self.live.as_mut()
+            && live.loop_successor.is_some()
+            && live.observe_loop(control.status.native_parameter_source(true))
+            && let Some(capture) = self.recording_context.as_mut()
+        {
+            capture.applied = live.source;
+        }
+    }
+
     pub(super) fn restore_override(
         &mut self,
         control: &mut PublicationControl,
@@ -426,6 +520,44 @@ impl Gesture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loop_rebind_requires_the_submitted_source_and_original_epoch() {
+        let before = AppliedAudioSource {
+            context: AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 10,
+            },
+            audio_revision: 5,
+            output_identity: 3,
+        };
+        let mut next = before;
+        next.context.editor_revision += 1;
+        next.audio_revision += 1;
+        let mut live = LiveOverride::new(before, 2, [1; 16], false, true, true);
+        assert!(!live.observe_loop(Some((next, 2))));
+        live.loop_successor = Some(next);
+        assert!(!live.observe_loop(Some((before, 2))));
+        assert!(!live.observe_loop(Some((next, 3))));
+        assert!(!live.observe_loop(Some((
+            AppliedAudioSource {
+                output_identity: 4,
+                ..next
+            },
+            2
+        ))));
+        assert!(!live.observe_loop(Some((
+            AppliedAudioSource {
+                audio_revision: 8,
+                ..next
+            },
+            2
+        ))));
+        assert_eq!(live.source, before);
+        assert!(live.observe_loop(Some((next, 2))));
+        assert_eq!(live.source, next);
+        assert_eq!(live.loop_successor, None);
+    }
 
     #[test]
     fn accepted_commit_release_clears_missing_retired_superseded_and_releases_on_pause() {
