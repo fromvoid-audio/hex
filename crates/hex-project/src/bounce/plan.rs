@@ -65,21 +65,27 @@ impl Project {
         })
     }
 
-    /// Reject tracks that receive external audio or MIDI routing, since bounce
-    /// isolates the planned tracks without external feeds, MIDI routes,
-    /// auxiliary device output buses, or other tracks' exclusive outputs.
     fn validate_bounce_incoming_routing(
         &self,
         includes: impl Fn(TrackId) -> bool,
     ) -> Result<(), Invalid> {
-        let has_incoming = self
-            .audio_feeds
+        self.validate_bounce_inputs(includes, false)
+    }
+
+    /// Only individual clip and time-selection prints preserve additive track
+    /// inputs. Other operations isolate their contributors without live feeds.
+    fn validate_bounce_inputs(
+        &self,
+        includes: impl Fn(TrackId) -> bool,
+        allow_track_inputs: bool,
+    ) -> Result<(), Invalid> {
+        let has_incoming = self.audio_feeds.iter().any(|feed| {
+            includes(feed.destination())
+                && !(allow_track_inputs && matches!(feed.source(), crate::RoutingOwner::Track(_)))
+        }) || self
+            .midi_routes
             .iter()
-            .any(|feed| includes(feed.destination()))
-            || self
-                .midi_routes
-                .iter()
-                .any(|route| includes(route.destination()))
+            .any(|route| includes(route.destination()))
             || self.tracks.iter().any(|track| {
                 matches!(
                     track.output_destination(),
@@ -1018,7 +1024,7 @@ impl Project {
                 if track.is_group() {
                     self.group_bounce_tracks(track.id())?;
                 } else {
-                    self.validate_bounce_incoming_routing(|candidate| candidate == track.id())?;
+                    self.validate_bounce_inputs(|candidate| candidate == track.id(), true)?;
                 }
                 start = range.start();
                 end = range.end();
@@ -1051,7 +1057,7 @@ impl Project {
                 if clips.is_empty() {
                     continue;
                 }
-                self.validate_bounce_incoming_routing(|candidate| candidate == track.id())?;
+                self.validate_bounce_inputs(|candidate| candidate == track.id(), true)?;
                 found += clips.len();
             }
             if end

@@ -10,13 +10,23 @@ pub(super) fn sidechain_key_dependencies(
     project: &Project,
     targets: &std::collections::BTreeSet<hex_project::TrackId>,
 ) -> std::collections::BTreeMap<u64, hex_project::TrackOutputDestination> {
-    let mut key_tracks = std::collections::BTreeSet::new();
+    upstream_dependencies(project, targets, false)
+}
+
+/// Retain the transitive sources needed to drive the printed tracks, without
+/// also printing their independent dry outputs.
+fn upstream_dependencies(
+    project: &Project,
+    targets: &std::collections::BTreeSet<hex_project::TrackId>,
+    include_track_inputs: bool,
+) -> std::collections::BTreeMap<u64, hex_project::TrackOutputDestination> {
+    let mut dependencies = std::collections::BTreeSet::new();
     let mut frontier = std::collections::BTreeSet::new();
     let enqueue =
         |id: hex_project::TrackId,
-         key_tracks: &mut std::collections::BTreeSet<hex_project::TrackId>,
+         dependencies: &mut std::collections::BTreeSet<hex_project::TrackId>,
          frontier: &mut std::collections::BTreeSet<hex_project::TrackId>| {
-            if !targets.contains(&id) && key_tracks.insert(id) {
+            if !targets.contains(&id) && dependencies.insert(id) {
                 frontier.insert(id);
             }
         };
@@ -32,7 +42,16 @@ pub(super) fn sidechain_key_dependencies(
     };
     for route in project.sidechains() {
         if device_owner(route.device).is_some_and(|owner| targets.contains(&owner)) {
-            enqueue(route.source, &mut key_tracks, &mut frontier);
+            enqueue(route.source, &mut dependencies, &mut frontier);
+        }
+    }
+    if include_track_inputs {
+        for feed in project.audio_feeds() {
+            if targets.contains(&feed.destination())
+                && let hex_project::RoutingOwner::Track(source) = feed.source()
+            {
+                enqueue(source, &mut dependencies, &mut frontier);
+            }
         }
     }
     if frontier.is_empty() {
@@ -52,7 +71,7 @@ pub(super) fn sidechain_key_dependencies(
                 let mut depth = 0;
                 while let Some(group) = parent {
                     if group == track_id {
-                        enqueue(candidate.id(), &mut key_tracks, &mut frontier);
+                        enqueue(candidate.id(), &mut dependencies, &mut frontier);
                         break;
                     }
                     depth += 1;
@@ -67,42 +86,42 @@ pub(super) fn sidechain_key_dependencies(
         }
         for route in project.sidechains() {
             if device_owner(route.device) == Some(track_id) {
-                enqueue(route.source, &mut key_tracks, &mut frontier);
+                enqueue(route.source, &mut dependencies, &mut frontier);
             }
         }
         for feed in project.audio_feeds() {
             if feed.destination() == track_id
                 && let hex_project::RoutingOwner::Track(source) = feed.source()
             {
-                enqueue(source, &mut key_tracks, &mut frontier);
+                enqueue(source, &mut dependencies, &mut frontier);
             }
         }
         for route in project.midi_routes() {
             if route.destination() == track_id {
-                enqueue(route.source(), &mut key_tracks, &mut frontier);
+                enqueue(route.source(), &mut dependencies, &mut frontier);
             }
         }
         for other in project.tracks() {
             if other.output_destination() == hex_project::TrackOutputDestination::Track(track_id) {
-                enqueue(other.id(), &mut key_tracks, &mut frontier);
+                enqueue(other.id(), &mut dependencies, &mut frontier);
             }
         }
         for route in project.device_output_routes() {
             if route.destination == hex_project::DeviceOutputDestination::Track(track_id)
                 && let Some(owner) = device_owner(route.device)
             {
-                enqueue(owner, &mut key_tracks, &mut frontier);
+                enqueue(owner, &mut dependencies, &mut frontier);
             }
         }
         if let Some(source_id) = track.source_id() {
             for peer in project.tracks() {
                 if peer.source_id() == Some(source_id) {
-                    enqueue(peer.id(), &mut key_tracks, &mut frontier);
+                    enqueue(peer.id(), &mut dependencies, &mut frontier);
                 }
             }
         }
     }
-    key_tracks
+    dependencies
         .into_iter()
         .filter_map(|id| {
             project
@@ -267,23 +286,32 @@ fn isolate_item(
         std::collections::BTreeSet::from([item.track])
     };
     let instrument_groups = InstrumentGroups::outside(project, &printed);
-    let mut key_only = if project.sidechains().is_empty() || target.is_clip_render() {
+    let with_inputs = matches!(target, BounceTarget::Clips(_) | BounceTarget::Range(_))
+        && !group_bus
+        && project
+            .audio_feeds()
+            .iter()
+            .any(|feed| feed.destination() == item.track)
+        && project
+            .track(item.track)
+            .is_some_and(|track| track.input_monitoring() != hex_project::InputMonitoring::Off);
+    let mut upstream = if target.is_clip_render() {
         std::collections::BTreeMap::new()
-    } else if let Some(tracks) = &merged_tracks {
-        sidechain_key_dependencies(project, tracks)
-    } else if let Some(members) = group_members {
-        let targets: std::collections::BTreeSet<_> =
-            members.iter().map(hex_project::Track::id).collect();
-        sidechain_key_dependencies(project, &targets)
     } else {
-        let targets = std::collections::BTreeSet::from([item.track]);
-        sidechain_key_dependencies(project, &targets)
+        upstream_dependencies(project, &printed, with_inputs)
     };
-    key_only.retain(|&track, _| !instrument_groups.keeps(track));
-    let key_only = key_only;
+    upstream.retain(|&track, _| !instrument_groups.keeps(track));
+    if with_inputs
+        && project.audio_feeds().iter().any(|feed| {
+            upstream.contains_key(&feed.destination().value())
+                && !matches!(feed.source(), hex_project::RoutingOwner::Track(_))
+        })
+    {
+        return Err("bounce does not support a return feeding an input track".into());
+    }
     // Single-track prints isolate the selected contributor. Group, merged,
-    // sidechain-keyed, and peer-dependent in-place renders retain the wider graph.
-    let single_track = key_only.is_empty()
+    // routed, and peer-dependent in-place renders retain the wider graph.
+    let single_track = upstream.is_empty()
         && instrument_groups.is_empty()
         && match target {
             BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
@@ -328,7 +356,7 @@ fn isolate_item(
             tracks.into_iter().map(|id| id.value()).collect();
         snapshot.tracks.retain(|track| {
             selected.contains(&track.id)
-                || key_only.contains_key(&track.id)
+                || upstream.contains_key(&track.id)
                 || instrument_groups.keeps(track.id)
         });
         for track in &mut snapshot.tracks {
@@ -342,12 +370,12 @@ fn isolate_item(
             members.iter().map(|track| track.id().value()).collect();
         snapshot.tracks.retain(|track| {
             ids.contains(&track.id)
-                || key_only.contains_key(&track.id)
+                || upstream.contains_key(&track.id)
                 || instrument_groups.keeps(track.id)
         });
         for track in &mut snapshot.tracks {
             track.sends.clear();
-            if key_only.contains_key(&track.id) {
+            if upstream.contains_key(&track.id) {
                 track.soloed = false;
             } else if track.id == selected_track_id {
                 // The descendants mix through their ordinary routes. Only
@@ -501,7 +529,7 @@ fn isolate_item(
             && (in_place || !matches!(target, BounceTarget::Clips(_) | BounceTarget::Range(_)));
         snapshot.tracks.retain(|track| {
             track.id == selected_track_id
-                || key_only.contains_key(&track.id)
+                || upstream.contains_key(&track.id)
                 || instrument_groups.keeps(track.id)
                 || (retain_contributors
                     && track.instrument.as_ref().is_some_and(|instrument| {
@@ -531,7 +559,7 @@ fn isolate_item(
                         }
                         _ => return Err("bounce requires a hybrid track".into()),
                     }
-                } else if !key_only.contains_key(&track.id) {
+                } else if !upstream.contains_key(&track.id) {
                     track.audio_clips_mut().map_err(|e| e.to_string())?.clear();
                 }
             }
@@ -572,10 +600,9 @@ fn isolate_item(
                         midi_clips: Vec::new(),
                     };
                 }
-            } else if key_only.contains_key(&track.id) {
-                // Silent sidechain-key dependencies keep their authored signal,
-                // mixer gain/balance/mute, and automation so the detector sees
-                // the exact live key; solo and return sends are cleared below.
+            } else if upstream.contains_key(&track.id) {
+                // The input or detector sees the source's authored signal,
+                // mixer gain, balance, mute and automation.
                 track.sends.clear();
                 track.soloed = false;
             } else if retain_contributors {
@@ -643,7 +670,7 @@ fn isolate_item(
     });
     let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();
     // Only retained processors can own a sidechain or auxiliary output.
-    // Key-only processors may feed each other but must never add dry audio
+    // Upstream processors may feed each other but must never add dry audio
     // to the printed tracks or Main through an auxiliary output.
     if !snapshot.sidechains.is_empty() || !snapshot.device_output_routes.is_empty() {
         let processors: std::collections::BTreeSet<_> = snapshot
@@ -652,10 +679,10 @@ fn isolate_item(
             .flat_map(|track| track.devices.iter().chain(track.instrument.iter()))
             .map(|device| device.id)
             .collect();
-        let key_only_processors: std::collections::BTreeSet<_> = snapshot
+        let upstream_processors: std::collections::BTreeSet<_> = snapshot
             .tracks
             .iter()
-            .filter(|track| key_only.contains_key(&track.id))
+            .filter(|track| upstream.contains_key(&track.id))
             .flat_map(|track| track.devices.iter().chain(track.instrument.iter()))
             .map(|device| device.id)
             .collect();
@@ -665,10 +692,10 @@ fn isolate_item(
         snapshot.device_output_routes.retain(|route| {
             processors.contains(&route.device)
                 && match route.destination {
-                    hex_project::RoutingOwner::Main => !key_only_processors.contains(&route.device),
+                    hex_project::RoutingOwner::Main => !upstream_processors.contains(&route.device),
                     hex_project::RoutingOwner::Track(id) => {
-                        if key_only_processors.contains(&route.device) {
-                            key_only.contains_key(&id.value())
+                        if upstream_processors.contains(&route.device) {
+                            upstream.contains_key(&id.value())
                         } else {
                             kept.contains(&id.value())
                         }
@@ -716,51 +743,61 @@ fn isolate_item(
         let detached = snapshot.tracks.remove(position);
         snapshot.tracks.push(detached);
     }
+    let input_modes = if with_inputs {
+        std::mem::take(&mut snapshot.track_io)
+    } else {
+        Vec::new()
+    };
     if matches!(target, BounceTarget::MergedRange { .. }) {
         // Merged bounces preserve explicit `Main` bypasses inside groups while
         // forcing `InputMonitoring::Auto` so offline rendering never silences
         // authored clips and instruments.
         snapshot.track_io.retain_mut(|entry| {
-            if !kept.contains(&entry.track) || key_only.contains_key(&entry.track) {
+            if !kept.contains(&entry.track) || upstream.contains_key(&entry.track) {
                 return false;
             }
             entry.monitoring = hex_project::InputMonitoring::Auto;
             entry.output != hex_project::TrackOutputDestination::Default
         });
     } else {
-        // Post-device/pre-mixer bounces tap before the target track's post-fader
-        // output destination, so the isolated target routes to offline Main with
-        // `InputMonitoring::Auto` regardless of its live output or monitoring.
+        // The selected clips always play through their track devices to
+        // offline Main, even when the live track monitors only its input.
         snapshot.track_io.clear();
     }
-    if !key_only.is_empty() {
-        // Route silent sidechain-key dependencies to `SendsOnly` (or to their
-        // surviving `key_only` group/track consumer) so they drive sidechain
-        // detectors without adding dry audio to offline Main.
+    if !upstream.is_empty() {
+        // Upstream sources must feed the selected track or a sidechain,
+        // never the offline Main bus directly.
         let entries = &mut snapshot.track_io;
         for track in &snapshot.tracks {
-            let Some(&live_output) = key_only.get(&track.id) else {
+            let Some(&live_output) = upstream.get(&track.id) else {
                 continue;
             };
             let output = match live_output {
                 hex_project::TrackOutputDestination::Track(dest)
-                    if key_only.contains_key(&dest.value()) =>
+                    if upstream.contains_key(&dest.value()) =>
                 {
                     hex_project::TrackOutputDestination::Track(dest)
                 }
                 hex_project::TrackOutputDestination::Default
                     if track
                         .parent_group
-                        .is_some_and(|parent| key_only.contains_key(&parent)) =>
+                        .is_some_and(|parent| upstream.contains_key(&parent)) =>
                 {
                     hex_project::TrackOutputDestination::Default
                 }
                 _ => hex_project::TrackOutputDestination::SendsOnly,
             };
-            if output != hex_project::TrackOutputDestination::Default {
+            let monitoring = input_modes
+                .binary_search_by_key(&track.id, |entry| entry.track)
+                .map_or(hex_project::InputMonitoring::Auto, |index| {
+                    input_modes[index].monitoring
+                });
+            if output != hex_project::TrackOutputDestination::Default
+                || monitoring != hex_project::InputMonitoring::Auto
+            {
                 entries.push(hex_project::TrackIoSnapshot {
                     track: track.id,
-                    monitoring: hex_project::InputMonitoring::Auto,
+                    monitoring,
                     output,
                 });
             }
@@ -784,29 +821,30 @@ fn isolate_item(
     snapshot.main_mono = false;
     snapshot.return_tracks.clear();
     snapshot.main_devices.clear();
-    if key_only.is_empty() {
+    if upstream.is_empty() {
         snapshot.audio_feeds.clear();
         snapshot.midi_routes.clear();
     } else {
         snapshot.audio_feeds.retain(|feed| {
-            key_only.contains_key(&feed.destination)
+            let feeds_target = with_inputs && feed.destination == selected_track_id;
+            (feeds_target || upstream.contains_key(&feed.destination))
                 && matches!(
                     feed.source,
-                    hex_project::RoutingOwner::Track(source) if key_only.contains_key(&source.value())
+                    hex_project::RoutingOwner::Track(source) if upstream.contains_key(&source.value())
                 )
         });
         snapshot.midi_routes.retain(|route| {
-            key_only.contains_key(&route.destination) && key_only.contains_key(&route.source)
+            upstream.contains_key(&route.destination) && upstream.contains_key(&route.source)
         });
     }
     snapshot.return_feeds.clear();
     // A group print includes the children's mixers but leaves its own
     // post-device fader, pan and mute live. Merged ranges print all mixers.
-    // Cross-track merges also print the target mixer. Keys retain their own automation.
+    // The target mixer is printed for cross-track merges. Upstream tracks keep their automation.
     if print_mixer
         || group_bus
         || matches!(target, BounceTarget::MergedRange { .. })
-        || !key_only.is_empty()
+        || !upstream.is_empty()
     {
         snapshot.mixer_automation.retain_mut(|entry| {
             entry.sends.clear();
@@ -816,7 +854,7 @@ fn isolate_item(
                 kept.contains(&entry.track)
             } else {
                 (print_mixer && entry.track == selected_track_id)
-                    || key_only.contains_key(&entry.track)
+                    || upstream.contains_key(&entry.track)
             };
             retain_track && (!entry.balance.is_empty() || !entry.mute.is_empty())
         });
@@ -857,6 +895,12 @@ fn isolate_item(
     snapshot.retain_modulation_after_projection();
     // Snapshots exclude runtime availability; offline clips stay silent here too.
     let isolated = Project::from_snapshot(snapshot).map_err(|e| e.to_string())?;
+    let isolated = if with_inputs && target.includes_tails() {
+        stop_input_clips(isolated, item)
+    } else {
+        Ok(isolated)
+    }
+    .map_err(|e| e.to_string())?;
     let offline: Vec<_> = project
         .offline_assets()
         .filter(|id| isolated.asset(*id).is_some())
@@ -864,4 +908,31 @@ fn isolate_item(
     isolated
         .with_offline_assets(offline)
         .map_err(|e| e.to_string())
+}
+
+/// Let devices ring out after the last selected clip without exciting them
+/// with later input material. Keep preroll and split crossing audio and MIDI
+/// using the same time-selection rules as the editor, on the render copy only.
+fn stop_input_clips(project: Project, item: &BounceTrack) -> Result<Project, hex_project::Invalid> {
+    let tracks = project
+        .tracks()
+        .iter()
+        .filter(|t| t.id() != item.track && !t.is_group() && !t.is_frozen())
+        .map(hex_project::Track::id)
+        .collect::<Vec<_>>();
+    if tracks.is_empty() {
+        return Ok(project);
+    }
+    let tail = u64::from(project.sample_rate()) * hex_export::MAX_ARRANGEMENT_BOUNCE_TAIL_SECONDS;
+    let range = hex_project::TimeRange::new(tracks, item.end, item.end.saturating_add(tail))?;
+    if project.time_range_has_active_clips(&range)? != Some(true) {
+        return Ok(project);
+    }
+    let (project, _) = project.preview_command(hex_project::Command::from(
+        hex_project::ClipCommand::SetTimeRangeActive {
+            range,
+            active: false,
+        },
+    ))?;
+    Ok(project)
 }

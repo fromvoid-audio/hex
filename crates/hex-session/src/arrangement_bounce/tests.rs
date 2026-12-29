@@ -3931,3 +3931,5 @@ fn capture_and_compare(hybrid: bool) {
         BeatTime::from_quarters(9).unwrap()
     );
 }
+
+mod routed_inputs;
