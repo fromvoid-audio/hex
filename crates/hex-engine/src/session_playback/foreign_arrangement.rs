@@ -164,8 +164,14 @@ impl ForeignArrangement {
                 .map_err(|_| SessionPlaybackError::Allocation)?;
             for (index, track) in tracks.iter().enumerate() {
                 if has_generator(track) {
+                    // A pad owns independent Arrangement and Console events,
+                    // already filtered and transposed from its rack on control.
+                    let pad = matches!(
+                        track.midi_destination_kind,
+                        hex_project::TrackKind::DrumPad { .. }
+                    );
                     if revision.source_routing().is_shared(index)
-                        || track.midi_source_index.is_some()
+                        || (track.midi_source_index.is_some() && !pad)
                     {
                         return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
                             "routed vst3 instrument sources are unavailable",

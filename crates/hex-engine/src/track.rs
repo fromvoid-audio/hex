@@ -63,6 +63,8 @@ pub struct Track {
     pub(crate) mutable_instrument: bool,
     pub(crate) mutable_looping_source: bool,
     pub(crate) midi_source_index: Option<usize>,
+    /// The destination that projected the source notes during preparation.
+    pub(crate) midi_destination_kind: hex_project::TrackKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

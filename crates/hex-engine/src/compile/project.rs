@@ -457,11 +457,10 @@ pub(super) fn compile_project_inner<'a>(
                         })
                 },
             )
-            .with_midi_source_index(if is_frozen {
-                None
-            } else {
-                (source_index != track_index).then_some(source_index)
-            })
+            .with_midi_source(
+                (!is_frozen && source_index != track_index).then_some(source_index),
+                track.kind(),
+            )
             .with_instrument_config(if is_frozen {
                 None
             } else {

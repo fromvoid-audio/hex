@@ -71,6 +71,7 @@ impl Track {
             mutable_instrument: false,
             mutable_looping_source: false,
             midi_source_index: None,
+            midi_destination_kind: hex_project::TrackKind::Ordinary,
         })
     }
 
@@ -141,6 +142,7 @@ impl Track {
             mutable_instrument: false,
             mutable_looping_source: false,
             midi_source_index: None,
+            midi_destination_kind: hex_project::TrackKind::Ordinary,
         })
     }
 
@@ -618,8 +620,13 @@ impl Track {
         self.instrument.is_some() || self.foreign_instrument.is_some()
     }
 
-    pub(crate) fn with_midi_source_index(mut self, source: Option<usize>) -> Self {
+    pub(crate) fn with_midi_source(
+        mut self,
+        source: Option<usize>,
+        destination: hex_project::TrackKind,
+    ) -> Self {
         self.midi_source_index = source;
+        self.midi_destination_kind = destination;
         if source.is_some() {
             // Audio keeps its local owner; the block renderer adds the selected
             // MIDI bus at the destination instrument and applies its fader once.
