@@ -395,20 +395,21 @@ fn pending_reorder_draws_final_clips_until_exact_terminal_and_refusal_restores(
     assert_eq!(midi_clip_bounds(&mut visual, &committed), released);
 }
 
-#[gpui::test]
-fn backspace_deletes_section_with_device_automation_and_undo_restores_it(cx: &mut TestAppContext) {
-    use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId};
-    use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue};
+fn automation_point(at: u64, value: f32) -> hex_project::AutomationPoint {
+    hex_project::AutomationPoint {
+        beat: BeatTime::from_quarters(at).unwrap(),
+        value: hex_project::AutomationValue::new(value).unwrap(),
+        outgoing: hex_project::AutomationInterpolation::Step,
+    }
+}
 
-    let (handle, editor, [intro, chorus]) = fixture(cx);
-    let beat = |n| BeatTime::from_quarters(n).unwrap();
-    let automation_point = |at, value| AutomationPoint {
-        beat: beat(at),
-        value: AutomationValue::new(value).unwrap(),
-        outgoing: AutomationInterpolation::Step,
-    };
+fn add_section_automation(
+    cx: &mut TestAppContext,
+    editor: &Entity<EditorView>,
+) -> hex_project::DeviceId {
+    use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId};
     let target = DeviceAutomationTarget::HostInputGain;
-    let (device, mut before) = editor.update(cx, |v, cx| {
+    editor.update(cx, |v, cx| {
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();
         let state =
             hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
@@ -444,11 +445,65 @@ fn backspace_deletes_section_with_device_automation_and_undo_restores_it(cx: &mu
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none(), "{:?}", event.error);
-        let before = event.state.project.snapshot();
         v.receive(event);
         cx.notify();
-        (device, before)
-    });
+        device
+    })
+}
+
+#[gpui::test]
+fn option_drag_onto_a_scene_replaces_its_device_automation_and_keeps_the_source(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, [intro, chorus]) = fixture(cx);
+    let device = add_section_automation(cx, &editor);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (down, to) = editor.read_with(cx, |v, _| (position(v, 10), position(v, 2)));
+    let copy = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, copy);
+    visual.simulate_mouse_move(to, MouseButton::Left, copy);
+    visual.simulate_mouse_up(to, MouseButton::Left, copy);
+    let event = editor.update(cx, |v, _| next(&v.service));
+    assert!(event.error.is_none(), "{:?}", event.error);
+    let project = &event.state.project;
+    assert!(project.arrangement_section(intro).is_none());
+    assert!(project.arrangement_section(chorus).is_some());
+    assert_eq!(project.arrangement_sections().len(), 2);
+    let lane = project
+        .device(device)
+        .unwrap()
+        .automation_target(hex_lattice_contract::DeviceAutomationTarget::HostInputGain)
+        .unwrap();
+    for (at, value) in [
+        (0, 0.25),
+        (1, 0.5),
+        (4, 0.25),
+        (8, 0.25),
+        (9, 0.5),
+        (12, 0.75),
+        (14, 1.0),
+    ] {
+        assert_eq!(
+            lane.value_at(BeatTime::from_quarters(at).unwrap())
+                .unwrap()
+                .get(),
+            value,
+            "beat {at}"
+        );
+    }
+}
+
+#[gpui::test]
+fn backspace_deletes_section_with_device_automation_and_undo_restores_it(cx: &mut TestAppContext) {
+    let (handle, editor, [intro, chorus]) = fixture(cx);
+    let beat = |n| BeatTime::from_quarters(n).unwrap();
+    let target = hex_lattice_contract::DeviceAutomationTarget::HostInputGain;
+    let device = add_section_automation(cx, &editor);
+    let mut before = editor.read_with(cx, |v, _| v.state.as_ref().unwrap().project.snapshot());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let _ = bounds(&mut visual, 1);

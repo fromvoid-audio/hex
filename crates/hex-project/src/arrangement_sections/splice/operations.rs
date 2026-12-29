@@ -94,19 +94,8 @@ pub(in crate::arrangement_sections) fn copy_section(
     section: SectionId,
     place: impl FnOnce(&mut Project, SectionId) -> Result<(), Invalid>,
 ) -> Result<Created, Invalid> {
-    let source = &project.arrangement_sections[section_index(project, section)?];
-    let (start, end) = (source.start, source.end);
     let color = color::duplicate_color(project, section);
-    let Created::ArrangementSection(copy) = duplicate_colored(project, section, color)? else {
-        return Err(Invalid("section duplication produced no identity"));
-    };
-    place(project, copy)?;
-    let insertion = project
-        .arrangement_section(copy)
-        .ok_or(Invalid("section copy is missing"))?
-        .start;
-    crate::device_automation::arrangement::copy_section(project, start, end, insertion)?;
-    Ok(Created::ArrangementSection(copy))
+    duplicate_colored(project, section, color, place)
 }
 
 /// Replacement carries source appearance; ordinary copies keep their normal draw.
@@ -114,6 +103,7 @@ pub(in crate::arrangement_sections) fn duplicate_colored(
     project: &mut Project,
     section: SectionId,
     color: ElementColor,
+    place: impl FnOnce(&mut Project, SectionId) -> Result<(), Invalid>,
 ) -> Result<Created, Invalid> {
     let index = section_index(project, section)?;
     let marker = project.arrangement_sections[index].clone();
@@ -139,6 +129,17 @@ pub(in crate::arrangement_sections) fn duplicate_colored(
             end: marker.end,
         },
         TransformPurpose::Duplicate(section, copy),
+    )?;
+    place(project, copy_id)?;
+    let insertion = project
+        .arrangement_section(copy_id)
+        .ok_or(Invalid("section copy is missing"))?
+        .start;
+    crate::device_automation::arrangement::copy_section(
+        project,
+        marker.start,
+        marker.end,
+        insertion,
     )?;
     Ok(Created::ArrangementSection(copy_id))
 }

@@ -470,9 +470,6 @@ fn reorder_preview(
             "unfreeze tracks before editing arrangement sections",
         ));
     }
-    if !placing_copy && project.has_device_automation() {
-        return Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED));
-    }
     let old_tempo = std::sync::Arc::clone(&project.tempo_map);
     let frame_permutation = FramePermutation::new(&old_tempo, &preview)?;
     let new_tempo = preview.tempo_map.clone();
@@ -563,6 +560,9 @@ fn reorder_preview(
     project.tempo_map = new_tempo;
     project.meter_map = std::sync::Arc::new(new_meter);
     project.loop_region = loop_region;
+    if !placing_copy {
+        crate::device_automation::arrangement::reorder_section(project, preview.cuts())?;
+    }
     project.arrangement_sections = preview.sections.into();
     Ok(Created::None)
 }

@@ -360,7 +360,7 @@ fn provider_replacement_refuses_to_reinterpret_existing_parameter_ids() {
     assert!(e.project().device(device).unwrap().automation().is_empty());
 }
 #[test]
-fn unsupported_time_transforms_refuse_without_separating_envelopes_from_music() {
+fn resizing_still_refuses_without_separating_envelopes_from_music() {
     let (mut e, track, device) = fixture();
     let Created::ArrangementSection(section) = e
         .execute(Command::from(
@@ -369,19 +369,6 @@ fn unsupported_time_transforms_refuse_without_separating_envelopes_from_music() 
                 color: crate::ElementColor::Cyan,
                 start: BeatTime::ZERO,
                 end: BeatTime::from_quarters(4).unwrap(),
-            },
-        ))
-        .unwrap()
-    else {
-        panic!("section")
-    };
-    let Created::ArrangementSection(next) = e
-        .execute(Command::from(
-            crate::SectionCommand::AddArrangementSection {
-                name: "next".into(),
-                color: crate::ElementColor::Cyan,
-                start: BeatTime::from_quarters(4).unwrap(),
-                end: BeatTime::from_quarters(8).unwrap(),
             },
         ))
         .unwrap()
@@ -402,23 +389,144 @@ fn unsupported_time_transforms_refuse_without_separating_envelopes_from_music() 
         e.project().capture_time_range(&range).unwrap().duration(),
         48_000
     );
-    for command in [
-        Command::from(crate::SectionCommand::ReplaceArrangementSection {
-            source: section,
-            target: next,
-            copy: false,
-        }),
-        Command::from(crate::SectionCommand::ResizeArrangementSection {
-            section,
-            edge: crate::TrimEdge::Right,
-            length: BeatTime::from_quarters(8).unwrap(),
-        }),
-    ] {
-        assert_eq!(
-            e.execute(command).unwrap_err().0,
-            crate::AUTOMATION_EDIT_UNSUPPORTED
-        );
-        assert_eq!(e.project(), &original);
+    let resize = Command::from(crate::SectionCommand::ResizeArrangementSection {
+        section,
+        edge: crate::TrimEdge::Right,
+        length: BeatTime::from_quarters(8).unwrap(),
+    });
+    assert_eq!(
+        e.execute(resize).unwrap_err().0,
+        crate::AUTOMATION_EDIT_UNSUPPORTED
+    );
+    assert_eq!(e.project(), &original);
+}
+
+#[test]
+fn section_replacement_carries_device_envelopes_in_both_directions() {
+    use crate::SectionCommand;
+    use AutomationInterpolation::{Linear, Step};
+    let (mut editor, _, device) = fixture();
+    let beat = |n| BeatTime::from_quarters(n).unwrap();
+    let mut add = |name: &str, start, end| {
+        let Created::ArrangementSection(id) = editor
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color: crate::ElementColor::Blue,
+                    start: beat(start),
+                    end: beat(end),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("section")
+        };
+        id
+    };
+    let early = add("early", 2, 6);
+    let late = add("late", 8, 11);
+    let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![
+                    point(0, 0.0, Linear),
+                    point(8, 1.0, Step),
+                    point(8, 0.25, Linear),
+                    point(12, 0.75, Step),
+                ],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: None,
+                spans: vec![DeviceAutomationTouchSpan {
+                    start: beat(5),
+                    end: beat(9),
+                    steps: vec![DeviceAutomationTouchStep {
+                        beat: beat(5),
+                        value: AutomationValue::new(0.125).unwrap(),
+                    }],
+                }],
+            },
+        ))
+        .unwrap();
+    let lane = |editor: &Editor| {
+        editor
+            .project()
+            .device(device)
+            .unwrap()
+            .automation_target(target)
+            .unwrap()
+            .clone()
+    };
+    let original = lane(&editor);
+    let replace = |source, target, copy| SectionCommand::ReplaceArrangementSection {
+        source,
+        target,
+        copy,
+    };
+    // Each entry names the original quarter heard in that output quarter.
+    let cases: [(SectionCommand, &[u64]); 6] = [
+        (
+            replace(early, late, true),
+            &[0, 1, 2, 3, 4, 5, 6, 7, 2, 3, 4, 5, 11, 12],
+        ),
+        (
+            replace(late, early, true),
+            &[0, 1, 8, 9, 10, 6, 7, 8, 9, 10, 11, 12],
+        ),
+        (
+            replace(early, late, false),
+            &[0, 1, 6, 7, 2, 3, 4, 5, 11, 12],
+        ),
+        (replace(late, early, false), &[0, 1, 8, 9, 10, 6, 7, 11, 12]),
+        (
+            SectionCommand::ReorderSectionAfter {
+                section: early,
+                after: late,
+            },
+            &[0, 1, 6, 7, 8, 9, 10, 2, 3, 4, 5, 11, 12],
+        ),
+        (
+            SectionCommand::ReorderSectionBefore {
+                section: late,
+                before: early,
+            },
+            &[0, 1, 8, 9, 10, 2, 3, 4, 5, 6, 7, 11, 12],
+        ),
+    ];
+    let base = |lane: &DeviceAutomation, time| {
+        base_sample(target, &lane.points, time, false)
+            .unwrap()
+            .0
+            .get()
+    };
+    for (command, quarters) in cases {
+        editor.execute(Command::from(command)).unwrap();
+        let edited = lane(&editor);
+        for (index, &quarter) in quarters.iter().enumerate() {
+            for offset in [0, BeatTime::ONE.raw() / 2, BeatTime::ONE.raw() - 1] {
+                let from = BeatTime::from_raw(beat(quarter).raw() + offset);
+                let to = BeatTime::from_raw(beat(index as u64).raw() + offset);
+                assert_eq!(touch_value(&edited, to), touch_value(&original, from));
+                assert!(
+                    (base(&edited, to) - base(&original, from)).abs() < 1e-6,
+                    "beat {index} from {quarter}"
+                );
+            }
+        }
+        assert!(editor.undo());
+        assert_eq!(lane(&editor), original);
+        assert!(editor.redo());
+        assert_eq!(lane(&editor), edited);
+        assert!(editor.undo());
     }
 }
 
