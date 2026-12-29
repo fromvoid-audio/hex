@@ -389,6 +389,13 @@ impl EditorView {
         if self.midi_editor.recorder.mode != Mode::Ready {
             return;
         }
+        // Stop has sealed the notes. An accepted insert can still advance the
+        // project before the worker sees a commit stamped with this revision.
+        if self.device_panel.pending_plugin_effect.is_some() {
+            self.midi_editor.recorder.commit_deferred = true;
+            self.status = "finishing device insert · committing midi take next".into();
+            return;
+        }
         // Stopping a VST3 track revokes its native endpoint until
         // RestoreStoppedPlayback or output recovery finishes. Defer submitting
         // CommitMidiTake until restoration completes so the graph source is live.

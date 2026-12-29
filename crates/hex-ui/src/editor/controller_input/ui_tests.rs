@@ -2728,7 +2728,21 @@ fn transport_loop_switches_while_typing_one_midi_take(cx: &mut gpui::TestAppCont
     record_typed_notes(cx, Typing::Loop);
 }
 
+#[gpui::test]
+fn browser_effect_keeps_a_held_note_and_the_recorded_release(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    record_typed_notes(cx, Typing::Insert);
+}
+
+#[gpui::test]
+fn browser_effect_at_stop_keeps_the_recorded_notes(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    record_typed_notes(cx, Typing::StopDuringInsert);
+}
+
 enum Typing {
+    Insert,
+    StopDuringInsert,
     Loop,
     Automatic,
     ToggleDuringNote,
@@ -2840,7 +2854,55 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
         heard |= tick(cx);
     }
     assert!(heard, "note must be audible during recording");
+    let insert = |view: &mut EditorView, cx: &gpui::App| {
+        let request = view
+            .browser_device_append_request(
+                track,
+                hex_engine::NativeDeviceClass::Effect,
+                hex_engine::DeviceTypeId::from_static("hex.utility"),
+                cx,
+            )
+            .expect("browser effect should be an eligible drop during capture");
+        assert!(view.enqueue_catalog_device(request), "{:?}", view.error);
+    };
     let mut held_frames = 512;
+    if matches!(typing, Typing::Insert) {
+        let before = editor.update(cx, |view, cx| {
+            assert!(!view.enqueue(hex_session::service::Request::Edit(
+                TrackCommand::ClearLoopRegion.into()
+            )));
+            assert!(view.error.take().is_some());
+            assert!(
+                view.browser_device_append_request(
+                    track,
+                    hex_engine::NativeDeviceClass::Instrument,
+                    hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
+                    cx,
+                )
+                .is_err()
+            );
+            let before = view.audio_status().unwrap().recording_source().unwrap();
+            insert(view, cx);
+            before
+        });
+        loop {
+            assert!(tick(cx), "held note went silent during insertion");
+            held_frames += 128;
+            if editor.read_with(cx, |view, _| {
+                let state = view.state.as_ref().unwrap();
+                let current = view.audio_status().unwrap().recording_source().unwrap();
+                assert_eq!(current.output_identity, before.output_identity);
+                assert!(view.live_midi_recording_preview_for_track(track).is_some());
+                current.audio_revision > before.audio_revision
+                    && current.context.editor_revision == state.revision
+                    && state.project.track(track).unwrap().devices().len() == 1
+                    && view.worker_requests_pending == 0
+            }) {
+                break;
+            }
+        }
+        assert!(!input.is_cancelled());
+    }
     if matches!(typing, Typing::Loop) {
         editor.update(cx, |view, _| {
             assert!(!view.enqueue(hex_session::service::Request::Edit(
@@ -2908,7 +2970,7 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
     }
     key(cx, "d", false);
     tick(cx);
-    editor.update(cx, |view, _| {
+    editor.update(cx, |view, cx| {
         let notes: Vec<_> = view
             .live_midi_recording_preview_for_track(track)
             .unwrap()
@@ -2920,6 +2982,9 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
             assert!(!held);
             assert_eq!(end - start, if pitch == 62 { held_frames } else { 512 });
         }
+        if matches!(typing, Typing::StopDuringInsert) {
+            insert(view, cx);
+        }
         view.stop();
     });
     while editor.read_with(cx, |view, _| view.midi_editor.recorder.blocks_edits()) {
@@ -2928,7 +2993,10 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
     editor.read_with(cx, |view, _| {
         assert_eq!(
             view.recording.computer_keyboard.enabled,
-            !matches!(typing, Typing::Automatic | Typing::Loop)
+            matches!(
+                typing,
+                Typing::ToggleDuringNote | Typing::JoinAfterPreparation
+            )
         );
         let track = view.state.as_ref().unwrap().project.track(track).unwrap();
         let notes: Vec<_> = track
@@ -2938,6 +3006,16 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
             .map(|n| n.pitch())
             .collect();
         assert_eq!(notes, [62, 64]);
+        if matches!(typing, Typing::Insert | Typing::StopDuringInsert) {
+            assert_eq!(track.devices().len(), 1);
+            let saved = track.midi_clips()[0].notes();
+            let tempo = view.state.as_ref().unwrap().project.tempo_map();
+            assert_eq!(
+                tempo.beat_to_frame(saved[0].duration()).unwrap(),
+                held_frames
+            );
+            assert_eq!(tempo.beat_to_frame(saved[1].duration()).unwrap(), 512);
+        }
     });
     if matches!(typing, Typing::Loop) {
         editor.update(cx, |view, _| {

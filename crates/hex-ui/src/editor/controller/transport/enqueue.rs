@@ -21,6 +21,41 @@ fn is_device_control(request: &Request) -> bool {
     }
 }
 
+/// Only tracked insertions on existing tracks can settle before a take commits.
+/// The audio owner still decides whether the handoff can be continuous.
+fn is_track_effect_insert(request: &Request) -> bool {
+    use hex_engine::NativeDeviceClass::Effect;
+    use hex_session::service::{
+        ArrangementDeviceDestination, ArrangementDeviceSource, NativeDeviceDropSource,
+        PluginEffectDestination, TrackCatalogPlacement,
+    };
+    match request {
+        Request::DropNativeDevice {
+            source: NativeDeviceDropSource::Browser { class: Effect, .. },
+            replace: None,
+            control: Some(_),
+            ..
+        }
+        | Request::DropBrowserDeviceOnArrangement {
+            source: ArrangementDeviceSource::Catalog { class: Effect, .. },
+            destination: ArrangementDeviceDestination::ExistingTrack { .. },
+            control: Some(_),
+            ..
+        }
+        | Request::LoadTrackCatalogDevice {
+            class: Effect,
+            placement:
+                TrackCatalogPlacement::Insert { .. } | TrackCatalogPlacement::InsertInOut { .. },
+            ..
+        } => true,
+        Request::InsertPluginEffect(insert) => matches!(
+            insert.destination,
+            PluginEffectDestination::Track(_) | PluginEffectDestination::TrackOut(_)
+        ),
+        _ => false,
+    }
+}
+
 impl EditorView {
     pub(in crate::editor) fn enqueue(&mut self, request: Request) -> bool {
         let history = matches!(request, Request::Undo | Request::Redo);
@@ -355,7 +390,7 @@ impl EditorView {
         let loop_toggle = matches!(&request, Request::Edit(command)
             if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
         let live_midi_control = (self.midi_editor.recorder.permits_device_controls()
-            && is_device_control(&request))
+            && (is_device_control(&request) || is_track_effect_insert(&request)))
             || (loop_toggle && self.midi_editor.recorder.permits_loop_toggle());
         if self.midi_editor.recorder.blocks_edits()
             && !live_midi_control
