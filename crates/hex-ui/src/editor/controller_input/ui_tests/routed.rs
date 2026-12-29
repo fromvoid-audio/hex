@@ -27,7 +27,19 @@ fn paired_record_from_stopped_punches_out_on_a_later_loop_pass(cx: &mut gpui::Te
     play_keys_into_audio(cx, Start::PairedLoop);
 }
 
+#[gpui::test]
+fn effect_drop_keeps_paired_midi_and_routed_audio_in_time(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::Insert);
+}
+
+#[gpui::test]
+fn effect_drop_at_stop_preserves_the_audio_only_take(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::InsertAtStop);
+}
+
 enum Start {
+    Insert,
+    InsertAtStop,
     Both,
     PairedLoop,
     Playing,
@@ -37,8 +49,9 @@ enum Start {
 
 fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     let looping = matches!(start, Start::PairedLoop);
-    let both = looping || matches!(start, Start::Both);
-    let immediate = !matches!(start, Start::Playing | Start::Both);
+    let inserting = matches!(start, Start::Insert | Start::InsertAtStop);
+    let both = looping || matches!(start, Start::Both | Start::Insert);
+    let immediate = !inserting && !matches!(start, Start::Playing | Start::Both);
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("live-keyboard-print");
     std::fs::write(root.join(".hex-project"), []).unwrap();
@@ -249,9 +262,91 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
             tick(cx);
         }
     }
+    let insert = |view: &mut EditorView, cx: &gpui::App| {
+        let request = view
+            .browser_device_append_request(
+                source,
+                hex_engine::NativeDeviceClass::Effect,
+                hex_engine::DeviceTypeId::from_static("hex.utility"),
+                cx,
+            )
+            .expect("drop a browser effect on the sounding track");
+        assert!(view.enqueue_catalog_device(request), "{:?}", view.error);
+    };
     let onset = position(cx);
     send_controller_note(&sink, 1, 62, true);
     let peak = (0..8).map(|_| tick(cx)).fold(0.0, f32::max);
+    let mut held_frames = 1024;
+    if inserting {
+        fixture
+            .observe_recording_source
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    if matches!(start, Start::Insert) {
+        // Keep the worker behind a gate while the writer advances. Then
+        // advance the simulated clock only for actual publications, so the
+        // length of the take does not depend on worker scheduling.
+        let gate = fixture.publication_gate.lock().unwrap();
+        let original = editor.update(cx, |view, cx| {
+            let original = view.audio_status().unwrap().recording_source().unwrap();
+            insert(view, cx);
+            original
+        });
+        for _ in 0..4 {
+            assert!(
+                tick(cx) > 0.001,
+                "held note became silent during preparation"
+            );
+            held_frames += 128;
+        }
+        while !editor.update(cx, |view, _| {
+            assert!(view.device_panel.pending_plugin_effect.is_some());
+            view.tick_audio_recording();
+            view.recording
+                .audio
+                .live_waveform(view.project_generation, destination)
+                .is_some_and(|wave| {
+                    wave.timeline_start().unwrap() + wave.frames() >= onset + held_frames
+                })
+        }) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "waveform paused during insert"
+            );
+            std::thread::yield_now();
+        }
+        drop(gate);
+        loop {
+            let publishing = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
+                assert!(std::time::Instant::now() < deadline, "{}", view.status);
+                assert!(view.recording.audio.capture_active_on_audio());
+                let status = view.audio_status().unwrap();
+                if view.device_panel.pending_plugin_effect.is_none() {
+                    let applied = status.recording_source().unwrap();
+                    assert_eq!(applied.output_identity, original.output_identity);
+                    assert!(applied.audio_revision > original.audio_revision);
+                    assert_eq!(
+                        applied.context.editor_revision,
+                        view.state.as_ref().unwrap().revision
+                    );
+                    return None;
+                }
+                Some(status.publication_in_flight())
+            });
+            match publishing {
+                Some(true) => {
+                    assert!(tick(cx) > 0.001, "silent block during install");
+                    held_frames += 128;
+                }
+                Some(false) => std::thread::yield_now(),
+                None => break,
+            }
+        }
+        assert!(tick(cx) > 0.001, "held note went silent after insert");
+        held_frames += 128;
+    }
     send_controller_note(&sink, 2, 62, false);
     tick(cx);
     assert!(
@@ -266,7 +361,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 let notes = note.notes().collect::<Vec<_>>();
                 assert_eq!(notes.len(), 1);
                 let (on, off, pitch, held) = notes[0];
-                assert_eq!((on, off - on, pitch, held), (onset, 1024, 62, false));
+                assert_eq!((on, off - on, pitch, held), (onset, held_frames, 62, false));
                 let Some(audio) = view
                     .recording
                     .audio
@@ -293,7 +388,10 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
             std::thread::yield_now();
         }
     }
-    editor.update(cx, |view, _| {
+    editor.update(cx, |view, cx| {
+        if matches!(start, Start::InsertAtStop) {
+            insert(view, cx);
+        }
         if looping {
             view.toggle_normal_record();
         } else {
@@ -316,6 +414,9 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         // finishes both takes before clearing the recording targets.
         assert_eq!(view.is_track_armed(destination), looping);
         assert_eq!(view.is_track_armed(source), both && looping);
+        if inserting {
+            assert_eq!(project.track(source).unwrap().devices().len(), 1);
+        }
         let midi = project.track(source).unwrap().midi_clips();
         assert_eq!(midi.len(), usize::from(both), "{}", view.status);
         if both {
@@ -351,6 +452,21 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         if both {
             let at = (clips[0].source_offset() + onset - clips[0].start()) as usize;
             let pcm = wav.audio().frames();
+            if inserting {
+                assert_eq!(
+                    project
+                        .tempo_map()
+                        .beat_to_frame(midi[0].notes()[0].duration())
+                        .unwrap(),
+                    held_frames
+                );
+                for block in pcm[at..at + held_frames as usize].chunks_exact(128) {
+                    assert!(
+                        block.iter().flatten().any(|s| s.abs() > 0.001),
+                        "gap in saved audio"
+                    );
+                }
+            }
             assert!(
                 pcm[..at]
                     .iter()

@@ -42,6 +42,10 @@ impl RoutedTake {
         self.started && !self.stopping && !self.invalidated
     }
 
+    pub(super) fn waveform(&self) -> Option<std::sync::Arc<super::TakeWaveform>> {
+        self.job.waveform()
+    }
+
     pub(super) fn label(&self) -> &'static str {
         if self.stopping {
             "finishing track recording"
@@ -207,7 +211,7 @@ impl EditorView {
     pub(super) fn poll_routed_take(&mut self, mut take: RoutedTake) -> bool {
         let binding = take.binding;
         if !(self.record_target_is_current(binding)
-            || (take.stopping && self.stopped_before_loop(binding)))
+            || (take.stopping && self.stopped_before_edit(binding)))
         {
             take.invalidated = true;
             take.stop();
@@ -219,7 +223,7 @@ impl EditorView {
             .filter(|a| a.control.output_identity() == Some(binding.source.output_identity));
         let result = take.job.try_recv();
         if !take.invalidated
-            && let Some(wave) = take.job.waveform()
+            && let Some(wave) = take.waveform()
         {
             changed |= self.recording.audio.show_preview(binding, wave);
         }

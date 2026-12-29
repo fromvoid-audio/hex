@@ -32,6 +32,15 @@ impl EditorView {
         };
         if terminal.accepted
             && !event.project_replaced
+            && let Some(done) = event.device_insert_complete.as_ref()
+            && done.outcome == hex_session::service::DeviceInsertOutcome::Installed
+            && done.submission.context.editor_revision == event.state.revision
+            && done.submission.context.project_generation == self.project_generation
+        {
+            self.recording.audio.effect_installed(done.submission);
+        }
+        if terminal.accepted
+            && !event.project_replaced
             && self.mode == EditorMode::Session
             && let Some((_, proposal)) = self.proposed_plugin_track()
         {
