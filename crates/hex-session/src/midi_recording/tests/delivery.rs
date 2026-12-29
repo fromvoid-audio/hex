@@ -467,6 +467,15 @@ fn loop_enabled_midi_recording_wraps_across_passes_with_undo_redo_and_save_reope
 
 #[test]
 fn automatic_overdub_keeps_onsets_after_a_wrap_before_the_selected_clip() {
+    automatic_overdub_before_placement(true);
+}
+
+#[test]
+fn enabling_loop_mid_take_can_overdub_before_the_selected_clip() {
+    automatic_overdub_before_placement(false);
+}
+
+fn automatic_overdub_before_placement(enabled: bool) {
     use hex_engine::midi_capture::*;
     let (project, track, clip) = fixture();
     let mut editor = Editor::new(project, 16).unwrap();
@@ -474,7 +483,7 @@ fn automatic_overdub_keeps_onsets_after_a_wrap_before_the_selected_clip() {
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4_000,
             end: 16_000,
-            enabled: true,
+            enabled,
         }))
         .unwrap();
     let binding = MidiTakeBinding::capture_track(
@@ -536,6 +545,10 @@ fn automatic_overdub_keeps_onsets_after_a_wrap_before_the_selected_clip() {
         ),
         (7_000, 5_000, 2, MidiCaptureEvent::Off),
     ] {
+        if !enabled && perf == 6_000 {
+            take.switch_loop(delivered_clock(12_000, 2_000, 0), Some((4_000, 16_000)))
+                .unwrap();
+        }
         take.push(
             AcceptedMidiNote {
                 source,

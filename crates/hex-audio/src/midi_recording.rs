@@ -7,13 +7,13 @@
 //! retains take construction/history. Neither endpoint owns a project,
 //! graph, input worker or native device. Ordinary receipt pressure interrupts a
 //! take explicitly; independent terminal capacity keeps Stop effective.
-//! There is one pending Arm, 1024 note receipts and two critical receipts
+//! There is one pending Arm, 1024 ordered note or loop receipts and two critical receipts
 //! (Armed plus terminal). One callback consumes at most one Arm and the engine
 //! bounds a delivered batch to 576 transitions. A take admits at most 16384 On
 //! events; control must consume the terminal before admission can be reused.
 use hex_engine::midi_capture::{
     AcceptedMidiNote, MidiCaptureBinding, MidiCaptureClock, MidiCaptureEvent, MidiCaptureRender,
-    advance_midi_capture_clock, compensate_midi_capture_frame,
+    MidiCaptureRoute, MidiCaptureTimeline,
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::{
@@ -86,6 +86,12 @@ pub enum Receipt {
         /// Main graph latency, frozen for this source-bound take.
         latency_frames: u32,
     },
+    /// Applied before the notes of this delivered block, even if it is silent.
+    LoopChanged {
+        target: Target,
+        clock: MidiCaptureClock,
+        region: Option<(u64, u64)>,
+    },
     Note {
         target: Target,
         note: AcceptedMidiNote,
@@ -107,6 +113,7 @@ impl Receipt {
     pub fn target(self) -> Target {
         match self {
             Self::Armed { target, .. }
+            | Self::LoopChanged { target, .. }
             | Self::Note { target, .. }
             | Self::Finished { target, .. }
             | Self::Aborted { target, .. } => target,
@@ -136,7 +143,7 @@ pub(crate) struct Callback {
     staged: Option<(MidiCaptureClock, usize, u32)>,
     latency_frames: Option<u32>,
     last_delivered: Option<MidiCaptureClock>,
-    armed_delivered: bool,
+    timeline: Option<MidiCaptureTimeline>,
     note_ons: u64,
     pub(crate) receipt_fault: bool,
 }
@@ -173,7 +180,7 @@ pub(crate) fn channel() -> (Control, Callback) {
             staged: None,
             latency_frames: None,
             last_delivered: None,
-            armed_delivered: false,
+            timeline: None,
             note_ons: 0,
             receipt_fault: false,
         },
@@ -287,7 +294,7 @@ impl Callback {
         self.staged = None;
         self.latency_frames = None;
         self.last_delivered = None;
-        self.armed_delivered = false;
+        self.timeline = None;
         self.note_ons = 0;
     }
     pub(crate) fn source(&self) -> Option<(u64, u64)> {
@@ -366,7 +373,15 @@ impl Callback {
             self.abort(AbortReason::InvalidClock);
             return;
         };
-        if render.binding != target.capture
+        let region = render.binding.loop_region;
+        // The engine can change the active arrangement loop at a quantum
+        // boundary. The original source, route, take and input stay pinned.
+        let expected = MidiCaptureBinding {
+            loop_region: region,
+            ..target.capture
+        };
+        if render.binding != expected
+            || (region.is_some() && !matches!(expected.route, MidiCaptureRoute::Arrangement))
             || render.clock != clock
             || self.last_delivered.is_some_and(|end| end != clock)
             || render.frames == 0
@@ -384,62 +399,46 @@ impl Callback {
             self.abort(AbortReason::InvalidClock);
             return;
         };
-        let (last_delivered, auto_finish, linear_bounds) =
-            if let Some((loop_start, loop_end)) = target.capture.loop_region {
-                let Some((end_frame, end_pass)) = advance_midi_capture_clock(
-                    clock.content_frame,
-                    clock.loop_pass,
-                    frame_count,
-                    Some((loop_start, loop_end)),
-                ) else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                (
-                    MidiCaptureClock {
-                        content_frame: end_frame,
-                        performance_frame: performance_end,
-                        loop_pass: end_pass,
-                    },
-                    false,
-                    None,
-                )
-            } else {
-                let Some(end) = clock.content_frame.checked_add(frame_count) else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                let Some(capture_end) = target
-                    .capture
-                    .end_frame
-                    .checked_add(u64::from(latency_frames))
-                else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                if clock.content_frame >= capture_end {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                }
-                let Some(delivered_performance_end) =
-                    performance_end.checked_sub(end.saturating_sub(capture_end))
-                else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                (
-                    MidiCaptureClock {
-                        content_frame: end.min(capture_end),
-                        performance_frame: delivered_performance_end,
-                        loop_pass: clock.loop_pass,
-                    },
-                    end >= capture_end,
-                    Some((end, capture_end)),
-                )
+        let Some(previous) = self
+            .timeline
+            .or_else(|| MidiCaptureTimeline::new(clock, target.capture.loop_region))
+        else {
+            self.abort(AbortReason::InvalidClock);
+            return;
+        };
+        let switched = previous.active_region() != region;
+        let Some(timeline) = previous
+            .with_loop_at(clock, region)
+            .filter(|next| next.active_region() == region)
+        else {
+            self.abort(AbortReason::InvalidClock);
+            return;
+        };
+        let first = timeline.capture_start(target.capture.first_frame, target.capture.end_frame);
+        let mut delivered_end = performance_end;
+        let mut auto_finish = false;
+        if region.is_none() {
+            let Some(remaining) = target
+                .capture
+                .end_frame
+                .checked_add(u64::from(latency_frames))
+                .and_then(|end| end.checked_sub(clock.content_frame))
+                .filter(|&remaining| remaining > 0)
+            else {
+                self.abort(AbortReason::InvalidClock);
+                return;
             };
-        self.last_delivered = Some(last_delivered);
-        if !self.armed_delivered {
-            if self
+            if remaining <= frame_count {
+                delivered_end = clock.performance_frame + remaining;
+                auto_finish = true;
+            }
+        }
+        let Some(last_delivered) = timeline.clock_at(delivered_end) else {
+            self.abort(AbortReason::InvalidClock);
+            return;
+        };
+        if self.timeline.is_none()
+            && self
                 .terminals
                 .push(Receipt::Armed {
                     target,
@@ -447,13 +446,26 @@ impl Callback {
                     latency_frames,
                 })
                 .is_err()
-            {
-                self.receipt_fault = true;
-                self.abort(AbortReason::ReceiptPressure);
-                return;
-            }
-            self.armed_delivered = true;
+        {
+            self.receipt_fault = true;
+            self.abort(AbortReason::ReceiptPressure);
+            return;
         }
+        if switched
+            && self
+                .events
+                .push(Receipt::LoopChanged {
+                    target,
+                    clock,
+                    region,
+                })
+                .is_err()
+        {
+            self.abort(AbortReason::ReceiptPressure);
+            return;
+        }
+        self.timeline = Some(timeline);
+        self.last_delivered = Some(last_delivered);
         for note in render.events {
             let Some(offset) = note.performance_frame.checked_sub(clock.performance_frame) else {
                 self.abort(AbortReason::InvalidClock);
@@ -463,50 +475,24 @@ impl Callback {
                 self.abort(AbortReason::InvalidClock);
                 return;
             }
-            let content_frame = if let Some((end, capture_end)) = linear_bounds {
-                let Some(raw_frame) = clock.content_frame.checked_add(offset) else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                if raw_frame >= capture_end {
-                    continue;
-                }
-                if raw_frame < target.capture.first_frame || raw_frame >= end {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                }
-                raw_frame
-                    .saturating_sub(u64::from(latency_frames))
-                    .max(target.capture.first_frame)
-            } else {
-                let Some((raw_frame, raw_pass)) = advance_midi_capture_clock(
-                    clock.content_frame,
-                    clock.loop_pass,
-                    offset,
-                    target.capture.loop_region,
-                ) else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                let Some((audible_frame, _)) = compensate_midi_capture_frame(
-                    raw_frame,
-                    raw_pass,
-                    u64::from(latency_frames),
-                    target.capture.first_frame,
-                    target.capture.loop_region,
-                ) else {
-                    self.abort(AbortReason::InvalidClock);
-                    return;
-                };
-                audible_frame
+            if note.performance_frame >= delivered_end {
+                continue;
+            }
+            if region.is_none() && clock.content_frame.saturating_add(offset) < first {
+                self.abort(AbortReason::InvalidClock);
+                return;
+            }
+            let Some((content_frame, _)) =
+                timeline.audible_at(note.performance_frame, u64::from(latency_frames), first)
+            else {
+                self.abort(AbortReason::InvalidClock);
+                return;
             };
             if matches!(note.event, MidiCaptureEvent::On { .. }) {
                 // The arrangement loop can extend beyond this clip. Only
                 // admitted gates consume capacity. Releases outside the
                 // window may still close a gate from the previous pass.
-                if content_frame < target.capture.first_frame
-                    || content_frame >= target.capture.end_frame
-                {
+                if content_frame < first || content_frame >= target.capture.end_frame {
                     continue;
                 }
                 if self.note_ons >= MAX_TAKE_NOTES {
@@ -740,6 +726,140 @@ mod tests {
         assert!(control.try_receipt().is_none());
         assert!(control.begin(next).is_ok());
     }
+    #[test]
+    fn switching_off_delivers_the_previous_pass_release_before_linear_stop() {
+        let (mut control, mut callback) = channel();
+        let mut target = target();
+        target.capture.loop_region = Some((10, 14));
+        control.begin(target).unwrap();
+        let requested = callback.next_arm().unwrap();
+        callback.accept(requested);
+        let mut binding = target.capture;
+        for (start, content_frame, loop_pass, frames) in [(0, 12, 0, 2), (2, 10, 1, 6)] {
+            let clock = MidiCaptureClock {
+                content_frame,
+                performance_frame: start,
+                loop_pass,
+            };
+            if start == 2 {
+                binding.loop_region = None;
+            }
+            assert!(callback.stage(clock, frames, 2));
+            callback.delivered(MidiCaptureRender {
+                binding,
+                clock,
+                frames,
+                events: &[if start == 0 {
+                    note(target, 0)
+                } else {
+                    AcceptedMidiNote {
+                        performance_frame: 3,
+                        ..note(target, 1)
+                    }
+                }],
+            });
+        }
+        callback.finish();
+        let receipts: Vec<_> = std::iter::from_fn(|| control.try_receipt()).collect();
+        assert!(
+            matches!(
+                receipts.last(),
+                Some(Receipt::Finished {
+                    clock: Some(MidiCaptureClock {
+                        content_frame: 16,
+                        performance_frame: 8,
+                        loop_pass: 1
+                    }),
+                    ..
+                })
+            ),
+            "{receipts:?}"
+        );
+        assert!(
+            matches!(receipts[2], Receipt::LoopChanged {target: original, clock: MidiCaptureClock{content_frame:10,performance_frame:2, loop_pass:1},region:None} if original==target)
+        );
+        assert!(matches!(
+            receipts[3],
+            Receipt::Note {
+                content_frame: 13,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn loop_switches_in_silent_blocks_share_the_event_bound_and_preserve_the_terminal() {
+        let (mut control, mut callback) = channel();
+        let target = target();
+        control.begin(target).unwrap();
+        let requested = callback.next_arm().unwrap();
+        callback.accept(requested);
+        for frame in 0..=EVENT_CAPACITY as u64 {
+            let clock = MidiCaptureClock {
+                content_frame: frame,
+                performance_frame: frame,
+                loop_pass: 0,
+            };
+            assert!(callback.stage(clock, 1, 0));
+            callback.delivered(MidiCaptureRender {
+                binding: MidiCaptureBinding {
+                    loop_region: frame.is_multiple_of(2).then_some((0, 2048)),
+                    ..target.capture
+                },
+                clock,
+                frames: 1,
+                events: &[],
+            });
+        }
+        assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
+        for index in 0..EVENT_CAPACITY {
+            assert!(
+                matches!(control.try_receipt(), Some(Receipt::LoopChanged{clock, ..}) if clock.performance_frame == index as u64)
+            );
+        }
+        assert!(matches!(control.try_receipt(), Some(Receipt::Aborted {
+            reason: AbortReason::ReceiptPressure, last_delivered: Some(clock), ..
+        }) if clock.performance_frame == EVENT_CAPACITY as u64));
+        assert!(control.try_receipt().is_none());
+    }
+
+    #[test]
+    fn a_loop_switch_cannot_replace_the_scope_or_input_binding() {
+        for change_input in [true, false] {
+            let (mut control, mut callback) = channel();
+            let mut target = target();
+            target.capture.loop_region = Some((10, 14));
+            control.begin(target).unwrap();
+            let requested = callback.next_arm().unwrap();
+            callback.accept(requested);
+            let mut binding = target.capture;
+            binding.loop_region = if change_input { None } else { Some((9, 14)) };
+            if change_input {
+                binding.output_epoch += 1;
+            }
+            let clock = MidiCaptureClock {
+                content_frame: 11,
+                performance_frame: 0,
+                loop_pass: 0,
+            };
+            assert!(callback.stage(clock, 1, 0));
+            callback.delivered(MidiCaptureRender {
+                binding,
+                clock,
+                frames: 1,
+                events: &[],
+            });
+            assert!(matches!(
+                control.try_receipt(),
+                Some(Receipt::Aborted {
+                    reason: AbortReason::InvalidClock,
+                    last_delivered: None,
+                    ..
+                })
+            ));
+        }
+    }
+
     #[test]
     fn only_contiguous_quanta_extend_the_delivered_prefix() {
         for next in [2, 4, 6] {

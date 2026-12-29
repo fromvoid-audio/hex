@@ -83,6 +83,14 @@ impl EditorView {
         self.status = "midi recording requested · waiting for output".into();
         Ok(true)
     }
+    fn cancel_invalid_midi_delivery(&mut self, reason: &'static str) {
+        self.error = Some(reason.into());
+        if let Some(audio) = &self.audio {
+            audio.control.midi_cancel();
+        }
+        self.midi_editor.recorder.mode = Mode::Finishing;
+    }
+
     pub(in crate::editor) fn tick_midi_recording(&mut self) -> bool {
         if !self.midi_editor.recorder.blocks_edits() {
             // An explicit discard can precede a late terminal on a faulted
@@ -190,13 +198,21 @@ impl EditorView {
                             self.midi_editor.recorder.take = Some(take);
                             self.status = "midi recording · next-block input timing".into();
                         }
-                        Err(reason) => {
-                            self.error = Some(reason.into());
-                            if let Some(audio) = &self.audio {
-                                audio.control.midi_cancel();
-                            }
-                            self.midi_editor.recorder.mode = Mode::Finishing;
-                        }
+                        Err(reason) => self.cancel_invalid_midi_delivery(reason),
+                    }
+                }
+                Receipt::LoopChanged { clock, region, .. } => {
+                    let recorder = &mut self.midi_editor.recorder;
+                    if region.is_some()
+                        && region != recorder.binding.as_ref().and_then(|b| b.loop_bounds())
+                    {
+                        self.cancel_invalid_midi_delivery(
+                            "midi loop bounds changed during recording",
+                        );
+                    } else if let Some(take) = &mut recorder.take
+                        && let Err(reason) = take.switch_loop(clock, region)
+                    {
+                        self.cancel_invalid_midi_delivery(reason);
                     }
                 }
                 Receipt::Note {
@@ -207,11 +223,7 @@ impl EditorView {
                     if let Some(take) = &mut self.midi_editor.recorder.take
                         && let Err(reason) = take.push(note, content_frame)
                     {
-                        self.error = Some(reason.into());
-                        if let Some(audio) = &self.audio {
-                            audio.control.midi_cancel();
-                        }
-                        self.midi_editor.recorder.mode = Mode::Finishing;
+                        self.cancel_invalid_midi_delivery(reason);
                     }
                 }
                 Receipt::Finished { clock, .. } => {
