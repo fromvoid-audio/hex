@@ -70,6 +70,7 @@ pub(super) struct ClipAliasAction {
 pub(super) enum EditorContextAction {
     AudioEvent(super::audio_event_editor::EventAction),
     SetClipStart(ClipStartAction),
+    FollowClipScope(clip_start::ClipScopeAction),
     TakeLane {
         track: TrackId,
         generation: u64,

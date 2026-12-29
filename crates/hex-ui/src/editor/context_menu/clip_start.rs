@@ -88,3 +88,67 @@ impl EditorView {
         cx.notify();
     }
 }
+
+#[derive(Clone, Copy)]
+pub(in crate::editor) struct ClipScopeAction {
+    generation: u64,
+    revision: u64,
+    clip: ClipId,
+}
+
+impl ClipScopeAction {
+    pub(super) fn current(self, view: &EditorView) -> bool {
+        view.project_generation == self.generation
+            && view.detail_clip_id() == Some(self.clip)
+            && view.audio_detail.clip_view_open
+            && !view.edit_pending()
+            && !view.clip_loop_held()
+            && !view.audio_detail.clip_loop.has_pending()
+            && !view.midi_editor.ruler.held()
+            && view.audio_detail.event.gesture.is_none()
+            && view
+                .state
+                .as_ref()
+                .is_some_and(|s| s.revision == self.revision)
+    }
+
+    pub(super) fn run(self, view: &mut EditorView) {
+        if self.current(view) {
+            view.toggle_clip_scope_follow(self.clip);
+        }
+    }
+}
+
+impl EditorView {
+    pub(in crate::editor) fn open_clip_scope_menu(
+        &mut self,
+        clip: ClipId,
+        generation: u64,
+        revision: u64,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let action = ClipScopeAction {
+            clip,
+            generation,
+            revision,
+        };
+        if self.has_blocking_overlay() || cx.has_active_drag() || !action.current(self) {
+            return;
+        }
+        self.replace_context_menu(
+            position,
+            vec![MenuItem {
+                label: "follow scope bar",
+                swatch: None,
+                checked: self.clip_follows_scope(clip),
+                action: EditorContextAction::FollowClipScope(action),
+            }],
+            window,
+            cx,
+        );
+        cx.stop_propagation();
+        cx.notify();
+    }
+}

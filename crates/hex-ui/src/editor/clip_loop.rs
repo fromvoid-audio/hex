@@ -8,12 +8,14 @@ use super::{
 use hex_project::{AudioViewResizeOperation, Clip, ClipCommand, ClipId, Command, MidiCommand};
 #[path = "audio_clip_loop.rs"]
 mod audio;
+mod follow;
 mod seam;
 mod slide;
 use hex_session::service::{ArrangementPlayStartAudition, Event, Request};
 
 #[derive(Default)]
 pub(super) struct State {
+    following: std::collections::HashSet<ClipId>,
     seam: Option<seam::Audition>,
     pending: Option<Pending>,
     slide: Option<slide::Slide>,
@@ -234,36 +236,18 @@ impl EditorView {
                 .midi_time_selection_bounds()
                 .filter(|(a, b)| a != b)
                 .map(|(a, b)| (a.min(b), a.max(b)));
-            if let Some(clip_item) = arrangement {
+            if arrangement.is_some() {
                 let (first, last, next_looping) = if let Some((first, last)) = selected {
                     let unchanged = (first, last) == (values.loop_start, values.loop_end);
                     (first, last, if unchanged { !values.looping } else { true })
                 } else {
                     (values.loop_start, values.loop_end, !values.looping)
                 };
-                let preview = match clip_item.with_scope_range(
+                self.commit_midi_clip_scope_range(
+                    clip,
                     hex_project::BeatTime::from_raw(first),
                     hex_project::BeatTime::from_raw(last),
                     next_looping,
-                ) {
-                    Ok(preview) => preview,
-                    Err(error) => {
-                        self.error = Some(error.to_string().into());
-                        return true;
-                    }
-                };
-                let displayed = SourceValues::from_clip(&preview);
-                let operation = hex_project::MidiViewResizeOperation::ScopeRange {
-                    start: hex_project::BeatTime::from_raw(first),
-                    end: hex_project::BeatTime::from_raw(last),
-                    looping: next_looping,
-                };
-                self.commit_midi_clip_command(
-                    clip,
-                    displayed,
-                    Some(preview),
-                    MidiEdit::Resize(operation),
-                    Command::from(hex_project::MidiCommand::ResizeMidiClipView { clip, operation }),
                 );
             } else {
                 if let Some((first, last)) = selected {
@@ -281,7 +265,9 @@ impl EditorView {
                 } else {
                     values.looping = !values.looping;
                 }
-                if values.looping && values.source_start >= values.loop_end {
+                if values.looping
+                    && (self.clip_follows_scope(clip) || values.source_start >= values.loop_end)
+                {
                     values.source_start = values.loop_start;
                 }
                 self.commit_midi_clip_loop(clip, values);
@@ -311,11 +297,9 @@ impl EditorView {
                 {
                     AudioEdit::Toggle(!active)
                 }
-                Some((start, end)) => AudioEdit::Resize(AudioViewResizeOperation::ScopeRange {
-                    start,
-                    end,
-                    looping: true,
-                }),
+                Some((start, end)) => {
+                    AudioEdit::Resize(self.audio_scope_operation(clip, start, end, true))
+                }
                 None => AudioEdit::Toggle(!active),
             };
             self.commit_audio_loop_edit(clip, edit);
@@ -387,7 +371,22 @@ impl EditorView {
         let Some(clip_item) = state.project.midi_clip(clip) else {
             return;
         };
-        let preview = match clip_item.with_scope_range(start, end, looping) {
+        let (operation, result) = if looping && self.clip_follows_scope(clip) {
+            (
+                hex_project::MidiViewResizeOperation::FollowScope { start, end },
+                clip_item.with_followed_scope(start, end),
+            )
+        } else {
+            (
+                hex_project::MidiViewResizeOperation::ScopeRange {
+                    start,
+                    end,
+                    looping,
+                },
+                clip_item.with_scope_range(start, end, looping),
+            )
+        };
+        let preview = match result {
             Ok(preview) => preview,
             Err(error) => {
                 self.error = Some(error.to_string().into());
@@ -395,11 +394,6 @@ impl EditorView {
             }
         };
         let displayed = SourceValues::from_clip(&preview);
-        let operation = hex_project::MidiViewResizeOperation::ScopeRange {
-            start,
-            end,
-            looping,
-        };
         self.commit_midi_clip_command(
             clip,
             displayed,
@@ -409,9 +403,27 @@ impl EditorView {
         );
     }
 
-    pub(super) fn commit_midi_clip_loop(&mut self, clip: ClipId, values: SourceValues) {
+    pub(super) fn commit_midi_clip_loop(&mut self, clip: ClipId, mut values: SourceValues) {
         if self.edit_pending() || self.audio_detail.clip_loop.pending.is_some() {
             return;
+        }
+        if values.looping
+            && self.clip_follows_scope(clip)
+            && let Some(state) = self.state.as_ref()
+            && let Some(current) = SourceValues::for_clip(&state.project, clip)
+            && (values.loop_start, values.loop_end, values.looping)
+                != (current.loop_start, current.loop_end, current.looping)
+        {
+            if state.project.midi_clip(clip).is_some() {
+                self.commit_midi_clip_scope_range(
+                    clip,
+                    hex_project::BeatTime::from_raw(values.loop_start),
+                    hex_project::BeatTime::from_raw(values.loop_end),
+                    true,
+                );
+                return;
+            }
+            values.source_start = values.loop_start;
         }
         let Some((command, edit, preview_clip)) = self.state.as_ref().and_then(|s| {
             let command = midi_source_controls::edit_command(&s.project, clip, values)?;
@@ -492,6 +504,14 @@ impl EditorView {
         clip: ClipId,
         operation: AudioViewResizeOperation,
     ) {
+        let operation = match operation {
+            AudioViewResizeOperation::ScopeRange {
+                start,
+                end,
+                looping,
+            } => self.audio_scope_operation(clip, start, end, looping),
+            operation => operation,
+        };
         self.commit_audio_loop_edit(clip, AudioEdit::Resize(operation));
     }
     fn commit_audio_loop_edit(&mut self, clip: ClipId, edit: AudioEdit) {
@@ -666,6 +686,11 @@ impl EditorView {
     pub(super) fn retire_pending_clip_loop(&mut self) -> bool {
         let retired = self.audio_detail.clip_loop.pending.take().is_some();
         if retired {
+            if let Some(state) = &self.state {
+                self.audio_detail
+                    .clip_loop
+                    .reconcile_follow(&state.project, false);
+            }
             self.service.retire_arrangement_play_start_audition();
         }
         retired
@@ -711,6 +736,11 @@ impl EditorView {
         if disposition != Disposition::Waiting
             && let Some(pending) = self.audio_detail.clip_loop.pending.take()
         {
+            if event.error.is_some() {
+                self.audio_detail
+                    .clip_loop
+                    .reconcile_follow(&event.state.project, event.project_replaced);
+            }
             self.service.retire_arrangement_play_start_audition();
             if disposition == Disposition::Terminal
                 && let Some(camera) = pending.start_camera
@@ -733,4 +763,27 @@ impl EditorView {
             pending.replayed = true;
         }
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(super) fn click_follow_scope(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut gpui::VisualTestContext,
+    surface: &'static str,
+    checked: bool,
+) {
+    let at = visual.debug_bounds(surface).unwrap().center();
+    visual.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    visual.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    visual.run_until_parked();
+    let item = visual
+        .debug_bounds("context-menu-item")
+        .expect("clip scope menu");
+    editor.read_with(visual, |v, _| {
+        let item = &v.interaction.context_menu.as_ref().unwrap().items[0];
+        assert_eq!(item.label, "follow scope bar");
+        assert_eq!(item.checked, checked);
+        assert!(!v.interaction.scope_follow.enabled());
+    });
+    visual.simulate_click(item.center(), gpui::Modifiers::default());
 }

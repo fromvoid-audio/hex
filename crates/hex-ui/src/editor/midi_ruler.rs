@@ -68,6 +68,7 @@ impl EditorView {
             play_start_region: arrangement
                 .is_some_and(|clip| !clip.looping() && clip.content_view().is_none()),
             arrangement_scope: arrangement.is_some(),
+            follow_scope: self.clip_follows_scope(clip),
             start: self.midi_editor.piano_beat_start,
             span: self.midi_editor.piano_beat_span.raw(),
             grid: self.midi_editor.snap_grid,
@@ -321,6 +322,15 @@ impl EditorView {
             Handle::ClipEnd => clip
                 .with_clip_end(hex_project::BeatTime::from_raw(g.preview.clip_end))
                 .ok(),
+            Handle::LoopStart | Handle::LoopEnd | Handle::LoopBody
+                if g.context.follow_scope && g.preview.looping =>
+            {
+                clip.with_followed_scope(
+                    hex_project::BeatTime::from_raw(g.preview.loop_start),
+                    hex_project::BeatTime::from_raw(g.preview.loop_end),
+                )
+                .ok()
+            }
             Handle::LoopStart | Handle::LoopEnd | Handle::LoopBody => clip
                 .with_scope_range(
                     hex_project::BeatTime::from_raw(g.preview.loop_start),

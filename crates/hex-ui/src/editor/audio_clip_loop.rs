@@ -324,11 +324,7 @@ impl EditorView {
                 clip,
                 state.project.tempo_map(),
                 asset.playback_frames(),
-                AudioViewResizeOperation::ScopeRange {
-                    start: g.preview.0,
-                    end: g.preview.1,
-                    looping: g.looping,
-                },
+                self.audio_scope_operation(g.clip, g.preview.0, g.preview.1, g.looping),
             )
         {
             return std::borrow::Cow::Owned(preview);
@@ -451,12 +447,36 @@ impl EditorView {
             .debug_selector(|| "audio-loop-ruler".into())
             .w_full()
             .track_focus(&self.audio_detail.focus)
+            .when(editable && root.content_view.is_none(), |ruler| {
+                ruler.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                        view.open_clip_scope_menu(
+                            id,
+                            generation,
+                            revision,
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+            })
             .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
                 if !hovered && view.audio_detail.clip_loop.clear_audio_hover() {
                     cx.notify();
                 }
             }));
-        let description=refusal.unwrap_or_else(||format!(shortcut!("clip scope · looping {} · drag scope bar or its ends · [/] sets start/end · w/l uses time selection · hold ", cmd, " to invert snap"),if looping {"on"} else {"off"}));
+        let description = refusal.unwrap_or_else(|| {
+            format!(
+                shortcut!(
+                    "clip scope · looping {} · drag scope bar or its ends · right-click to follow · [/] sets start/end · w/l uses time selection · hold ",
+                    cmd,
+                    " to invert snap"
+                ),
+                if looping { "on" } else { "off" }
+            )
+        });
         ruler = ruler.tooltip(move |_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::control("scope bar"),
@@ -506,6 +526,7 @@ impl EditorView {
                 b,
                 looping,
                 bar_hovered,
+                self.clip_follows_scope(id),
                 crate::editor::timeline_strip::ScopeMarkers::Audio,
             ));
             let order = if layout.prioritize_body {

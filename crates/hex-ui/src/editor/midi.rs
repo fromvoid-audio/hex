@@ -78,6 +78,17 @@ impl EditorView {
                 return;
             }
         };
+        if self.clip_follows_scope(clip_id)
+            && matches!(
+                field,
+                super::midi_source_controls::SourceField::LoopStart
+                    | super::midi_source_controls::SourceField::LoopEnd
+                    | super::midi_source_controls::SourceField::Looping
+            )
+        {
+            self.commit_midi_clip_loop(clip_id, changed);
+            return;
+        }
         let Some(command) = self.state.as_ref().and_then(|state| {
             super::midi_source_controls::edit_command(&state.project, clip_id, changed)
         }) else {

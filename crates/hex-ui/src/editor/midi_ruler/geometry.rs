@@ -18,6 +18,7 @@ pub(super) struct Context {
     // Arrangement clips align their unlooped scope bar with their Arrangement
     // bounds; Session clips retain source-local markers.
     pub(super) arrangement_scope: bool,
+    pub(super) follow_scope: bool,
     pub(super) start: i128,
     pub(super) span: u64,
     pub(super) grid: MidiGrid,
@@ -212,6 +213,15 @@ impl Gesture {
                 }
             }
         }
+        if self.context.follow_scope
+            && next.looping
+            && matches!(
+                self.handle,
+                Handle::LoopStart | Handle::LoopEnd | Handle::LoopBody
+            )
+        {
+            next.source_start = next.loop_start;
+        }
         let changed = next != self.preview;
         self.preview = next;
         changed
@@ -251,6 +261,7 @@ pub(super) fn test_context() -> Context {
         ),
         play_start_region: false,
         arrangement_scope: false,
+        follow_scope: false,
         start: 0,
         span: 4 * BeatTime::ONE.raw(),
         grid: MidiGrid::Sixteenth,

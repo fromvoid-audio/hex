@@ -91,6 +91,7 @@ pub(super) fn loop_range(
     end: f64,
     enabled: bool,
     hovered: bool,
+    following: bool,
     markers: ScopeMarkers,
 ) -> Option<Div> {
     if !start.is_finite() || !end.is_finite() || start >= end || end < 0.0 || start > 1.0 {
@@ -112,7 +113,8 @@ pub(super) fn loop_range(
     } else {
         2.0
     };
-    let fill = theme::scope_bar_fill(theme, enabled, hovered);
+    let active_theme = theme.active_theme();
+    let fill = theme::scope_bar_fill(active_theme, enabled, hovered);
     let mut rail = div()
         .debug_selector(|| "scope-range-fill".into())
         .absolute()
@@ -144,7 +146,34 @@ pub(super) fn loop_range(
             );
         }
     }
-    Some(rail)
+    Some(rail.when(following, |bar| {
+        let mut fill = rgb(active_theme.color(theme::PaletteRole::Secondary));
+        if hovered {
+            let mut highlight = rgb(active_theme.color(theme::PaletteRole::Text));
+            highlight.a = 0.28;
+            fill = fill.blend(highlight);
+        }
+        bar.bg(fill).when((0.0..1.0).contains(&start), |bar| {
+            bar.child(
+                div().absolute().inset_0().overflow_hidden().child(
+                    div()
+                        .debug_selector(|| "scope-follow-play".into())
+                        .absolute()
+                        .left(px(1.0))
+                        .top_0()
+                        .size(px(9.0))
+                        .child(
+                            gpui::svg()
+                                .path("icons/transport/play.svg")
+                                .size_full()
+                                .text_color(
+                                    rgb(active_theme.color(theme::PaletteRole::Background)),
+                                ),
+                        ),
+                ),
+            )
+        })
+    }))
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
@@ -163,8 +192,16 @@ mod tests {
         ] {
             for hovered in [false, true] {
                 assert!(
-                    loop_range(active_theme, start, end, true, hovered, ScopeMarkers::Audio)
-                        .is_none()
+                    loop_range(
+                        active_theme,
+                        start,
+                        end,
+                        true,
+                        hovered,
+                        false,
+                        ScopeMarkers::Audio
+                    )
+                    .is_none()
                 );
             }
         }

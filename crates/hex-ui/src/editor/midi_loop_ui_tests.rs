@@ -214,6 +214,148 @@ fn loop_endpoints_and_body_preview_then_ack_once_with_undo_redo_and_saved_repeat
     }
 }
 #[gpui::test]
+fn follow_scope_activates_a_dimmed_loop_and_releases_when_looping_stops(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let before = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        assert!(!p.midi_source(clip).unwrap().looping());
+        p.snapshot()
+    });
+    let follow = |visual: &mut VisualTestContext| {
+        crate::editor::clip_loop::click_follow_scope(&editor, visual, "midi-loop-ruler", false);
+        pump(&editor, visual);
+        assert!(visual.debug_bounds("scope-follow-play").is_some());
+        editor.read_with(visual, |v, _| {
+            assert!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .midi_source(clip)
+                    .unwrap()
+                    .looping()
+            )
+        });
+    };
+    follow(&mut visual);
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds("scope-follow-play").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+    });
+    follow(&mut visual);
+    for enabled in [false, true] {
+        let toggle = visual.debug_bounds("midi-loop-ruler-toggle").unwrap();
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        pump(&editor, &mut visual);
+        assert!(visual.debug_bounds("scope-follow-play").is_none());
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .midi_source(clip)
+                    .unwrap()
+                    .looping(),
+                enabled
+            )
+        });
+    }
+}
+
+#[gpui::test]
+fn follow_scope_pins_arrangement_midi_preview_and_source(cx: &mut TestAppContext) {
+    check_follow_scope_midi(cx, false);
+}
+
+#[gpui::test]
+fn follow_scope_pins_console_midi_preview_and_source(cx: &mut TestAppContext) {
+    check_follow_scope_midi(cx, true);
+}
+
+fn check_follow_scope_midi(cx: &mut TestAppContext, console: bool) {
+    let (mut visual, editor, _environment, arrangement) = fixture(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip: arrangement,
+                source_length: beat(4),
+                source_start: beat(2),
+                loop_start: beat(1),
+                loop_end: beat(3),
+                looping: true,
+                length: beat(12),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let clip = if console {
+        open_console_copy(&editor, &mut visual, arrangement)
+    } else {
+        arrangement
+    };
+    let follow = |visual: &mut VisualTestContext, checked| {
+        crate::editor::clip_loop::click_follow_scope(&editor, visual, "midi-loop-ruler", checked);
+        pump(&editor, visual);
+    };
+    follow(&mut visual, false);
+    let before = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.midi_source(clip).unwrap().source_start(), beat(1));
+        p.snapshot()
+    });
+    assert!(visual.debug_bounds("scope-follow-play").is_some());
+    for locked in [true, false] {
+        if !locked {
+            follow(&mut visual, true);
+            assert!(visual.debug_bounds("scope-follow-play").is_none());
+        }
+        let down = at(&mut visual, 0.5);
+        let up = at(&mut visual, if console { 0.0 } else { 0.25 });
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(up, Some(MouseButton::Left), Modifiers::default());
+        let target = if locked { beat(0) } else { beat(1) };
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.midi_display_play_start(), Some(target.raw()));
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        });
+        visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            let source = p.midi_source(clip).unwrap();
+            assert_eq!(
+                (
+                    source.loop_start(),
+                    source.loop_end(),
+                    source.source_start()
+                ),
+                (beat(0), beat(2), target)
+            );
+            if console {
+                assert_eq!(p.midi_clip(arrangement).unwrap().source_start(), beat(2));
+            } else {
+                let item = p.midi_clip(clip).unwrap();
+                assert_eq!(item.arrangement_length(), beat(12));
+                assert_eq!(
+                    item.source_playback()
+                        .unwrap()
+                        .source_phase_at_elapsed(BeatTime::ZERO),
+                    Some(target)
+                );
+            }
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
+        });
+    }
+}
+
+#[gpui::test]
 fn midi_scope_passes_play_start_and_moves_the_marker_before_release(cx: &mut TestAppContext) {
     check_midi_scope_pass(cx, false);
 }

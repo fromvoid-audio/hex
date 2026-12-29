@@ -1,7 +1,7 @@
 //! Clip-local scope-bar view. Shares the source ruler's single immutable
 //! capture/preview/edit owner; no transport, source-growth or Arrangement loop API.
 //! Disabled loops retain editable bounds. Edge drags preserve the opposite edge;
-//! body drags preserve length, constrained by the existing source and playback start.
+//! body drags preserve length and may carry Play Start to the new beginning.
 use super::*;
 
 fn x_at(start: i128, span: u64, bounds: CanvasBounds, beat: u64) -> Option<f32> {
@@ -148,7 +148,7 @@ impl EditorView {
         );
         let description = format!(
             shortcut!(
-                "clip scope · looping {} · {} · drag either end or move scope bar · [/] sets start/end · hold ",
+                "clip scope · looping {} · {} · drag either end or move scope bar · right-click to follow · [/] sets start/end · hold ",
                 cmd,
                 " to invert snapping"
             ),
@@ -177,6 +177,27 @@ impl EditorView {
         let brace = super::super::timeline_strip::loop_surface(active_theme)
             .id("midi-loop-ruler")
             .debug_selector(|| "midi-loop-ruler".into())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    if let Some(context) = rendered
+                        && view
+                            .state
+                            .as_ref()
+                            .and_then(|s| s.project.midi_clip(context.clip))
+                            .is_none_or(|clip| clip.content_view().is_none())
+                    {
+                        view.open_clip_scope_menu(
+                            context.clip,
+                            context.generation,
+                            context.revision,
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }
+                }),
+            )
             .h_full()
             .flex_1()
             .min_w_0()
@@ -196,6 +217,8 @@ impl EditorView {
                 ((i128::from(values.loop_end) - start) as f64) / span.max(1) as f64,
                 values.looping,
                 bar_hovered,
+                self.detail_clip_id()
+                    .is_some_and(|clip| self.clip_follows_scope(clip)),
                 crate::editor::timeline_strip::ScopeMarkers::Midi,
             ))
             .track_focus(&self.midi_editor.focus)

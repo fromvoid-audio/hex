@@ -452,6 +452,9 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|previous| previous.revision != revision)
         {
+            self.audio_detail
+                .clip_loop
+                .reconcile_follow(&event_state.project, event.project_replaced);
             self.device_panel.resident_preview = None;
             self.audio_pub.resident_tuning_preview = None;
             self.invalidate_prepared_seek();

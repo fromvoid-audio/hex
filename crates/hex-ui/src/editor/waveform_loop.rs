@@ -75,6 +75,18 @@ pub(super) fn loop_waveform_view(
                     looping: edit.is_view_looping(request.preview.looping()),
                 }
             }),
+            // A first scope edit on a plain clip may pin the first read
+            // instead of retaining the introduction before the loop.
+            request
+                .preview
+                .audio_edit()
+                .filter(|edit| {
+                    edit.is_view_looping(request.preview.looping()) && edit.repeat_lead_in.is_none()
+                })
+                .map(|edit| {
+                    let (start, end) = edit.loop_bounds();
+                    AudioViewResizeOperation::FollowScope { start, end }
+                }),
             request
                 .preview
                 .audio_edit()
@@ -230,6 +242,7 @@ mod marker_tests {
             AudioViewResizeOperation::Slide { ticks: 2 },
             AudioViewResizeOperation::PlayStart { position: 2 },
             AudioViewResizeOperation::ClipEnd { position: 6 },
+            AudioViewResizeOperation::FollowScope { start: 2, end: 6 },
             AudioViewResizeOperation::ScopeRange {
                 start: 2,
                 end: 6,
@@ -299,6 +312,19 @@ mod marker_tests {
                             .max,
                         0.0
                     );
+                }
+                AudioViewResizeOperation::FollowScope { .. } => {
+                    assert_eq!(preview.duration(), 8);
+                    for offset in [0, 4] {
+                        let frame = preview.start() + offset;
+                        assert_eq!(
+                            projection
+                                .peaks_with_detail(&waveform, frame..frame + 1, 0)
+                                .unwrap()[0]
+                                .max,
+                            0.2
+                        );
+                    }
                 }
                 AudioViewResizeOperation::ScopeRange { .. } => {
                     // ScopeRange preserves play_start = 0 via repeat_lead_in = 2, so
