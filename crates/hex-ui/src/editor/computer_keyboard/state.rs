@@ -11,6 +11,15 @@ pub(in crate::editor) struct HeldKey {
     pub velocity: u8,
 }
 
+/// The active input is retired on failure. Keep the attempted source separate
+/// so cleanup cannot look like the user picked a new instrument.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct KeyboardAttempt {
+    pub target: (u64, u64, hex_project::TrackId),
+    pub output: Option<u64>,
+    pub audio_revision: Option<u64>,
+}
+
 pub(in crate::editor) struct ComputerKeyboard {
     pub enabled: bool,
     /// Record borrowed the note keys. An explicit M press takes precedence.
@@ -34,6 +43,7 @@ pub(in crate::editor) struct ComputerKeyboard {
     pub published_audio_revision: Option<u64>,
     pub prepared: bool,
     pub suspended: bool,
+    pub(super) last_attempt: Option<KeyboardAttempt>,
     pub hardware_retry_blocked: bool,
 }
 
@@ -55,6 +65,7 @@ impl Default for ComputerKeyboard {
             published_audio_revision: None,
             prepared: false,
             suspended: false,
+            last_attempt: None,
             hardware_retry_blocked: false,
         }
     }
