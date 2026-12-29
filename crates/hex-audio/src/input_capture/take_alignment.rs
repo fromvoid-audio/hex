@@ -8,12 +8,15 @@ use super::{
     ClockOverlapError, InputTake, InputTakeEnd, OutputWindow, SharedClock, timeline_overlap,
 };
 use crate::sample_recording::{End, OutputClockIndex, OutputClockIndexError};
-use std::fmt;
+use std::{fmt, ops::Range};
 
-/// A contiguous rendered-timeline candidate, not project-edit authority.
+/// The last nonempty pass of a complete recording on the rendered timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CandidatePlacement {
     pub timeline_start: u64,
+    /// Earlier frames kept behind the clip's left trim.
+    pub source_offset: u64,
+    /// Total frames in the full take, including earlier passes.
     pub frames: u64,
 }
 
@@ -73,7 +76,7 @@ pub fn align_complete_take(
     take: &InputTake,
     output: &OutputClockIndex,
 ) -> Result<CandidatePlacement, TakeAlignmentError> {
-    align_take(shared, take, output, 0)
+    align_take(shared, take, output, 0, None)
 }
 
 /// Match input against delivered content after the applied graph's Main delay.
@@ -84,6 +87,21 @@ pub fn align_audible_take(
     shared: SharedClock,
     take: &InputTake,
     output: &OutputClockIndex,
+) -> Result<CandidatePlacement, TakeAlignmentError> {
+    align_audible_take_in_loop(shared, take, output, None)
+}
+
+fn wraps(region: Option<&Range<u64>>, end: u64, start: u64) -> bool {
+    region.is_some_and(|r| r.start < r.end && r.end == end && r.start == start)
+}
+
+/// Validate the entire output clock, but move the clip trim only at a seam
+/// actually covered by the latency-aligned input.
+pub(super) fn align_audible_take_in_loop(
+    shared: SharedClock,
+    take: &InputTake,
+    output: &OutputClockIndex,
+    region: Option<&Range<u64>>,
 ) -> Result<CandidatePlacement, TakeAlignmentError> {
     if output.source_binding().is_none() {
         return Err(TakeAlignmentError::UnboundOutput);
@@ -106,7 +124,9 @@ pub fn align_audible_take(
         let mut timeline_end = previous.map(|(_, _, end)| end);
         for span in packet.timing {
             if span.take_start != position
-                || timeline_end.is_some_and(|end| end != span.timeline_start)
+                || timeline_end.is_some_and(|end| {
+                    end != span.timeline_start && !wraps(region, end, span.timeline_start)
+                })
             {
                 return Err(TakeAlignmentError::TimelineDiscontinuity);
             }
@@ -143,6 +163,7 @@ pub fn align_audible_take(
         take,
         output,
         delay.ok_or(TakeAlignmentError::MissingCoverage)?,
+        region,
     )
 }
 
@@ -151,6 +172,7 @@ fn align_take(
     take: &InputTake,
     output: &OutputClockIndex,
     graph_delay: u32,
+    region: Option<&Range<u64>>,
 ) -> Result<CandidatePlacement, TakeAlignmentError> {
     if !matches!(take.end, InputTakeEnd::Stopped) || take.frames == 0 || take.open_error.is_some() {
         return Err(TakeAlignmentError::InputNotStopped);
@@ -236,6 +258,7 @@ fn align_take(
     };
     let mut window = windows.next()?;
     let mut timeline_start = None;
+    let mut source_offset = 0;
     let mut expected_timeline = 0_u64;
     for original in &take.timing {
         let mut input = *original;
@@ -260,11 +283,12 @@ fn align_take(
             if overlap.take_start != input.take_start {
                 return Err(TakeAlignmentError::MissingCoverage);
             }
-            if timeline_start.is_none() {
+            if timeline_start.is_none() || wraps(region, expected_timeline, overlap.timeline_start)
+            {
                 timeline_start = Some(overlap.timeline_start);
+                source_offset = overlap.take_start;
                 expected_timeline = overlap.timeline_start;
-            }
-            if overlap.timeline_start != expected_timeline {
+            } else if overlap.timeline_start != expected_timeline {
                 return Err(TakeAlignmentError::TimelineDiscontinuity);
             }
             expected_timeline = expected_timeline
@@ -286,6 +310,7 @@ fn align_take(
     }
     Ok(CandidatePlacement {
         timeline_start: timeline_start.ok_or(TakeAlignmentError::MissingCoverage)?,
+        source_offset,
         frames: take.frames,
     })
 }
@@ -397,6 +422,85 @@ mod tests {
     }
 
     #[test]
+    fn audible_loop_uses_the_last_pass_inside_the_input_window() {
+        let source = crate::prepared::AppliedAudioSource {
+            context: hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 2,
+            },
+            audio_revision: 3,
+            output_identity: 4,
+        };
+        let (mut control, _callback) = crate::sample_recording::channel(RATE);
+        let reader = control.start_bound(source).unwrap();
+        let mut index = OutputClockIndex::new(&reader);
+        let mut clock = OutputClock {
+            playback: StreamInstant::new(10, 0),
+            offset_frames: 0,
+            graph_latency_frames: Some(288),
+            origin: crate::sample_recording::OutputClockOrigin::for_backend(
+                cpal::default_host().id().name(),
+            ),
+        };
+        // One wrap inside a packet and a second one at the packet boundary.
+        index
+            .test_push(96, &[span(0, 32, 1_032), span(32, 96, 1_000)], clock)
+            .unwrap();
+        clock.offset_frames = 96;
+        index.test_push(64, &[span(0, 64, 1_000)], clock).unwrap();
+        let complete = completed(index);
+        let take = input(vec![segment(0, 100, 0, 304)], 100);
+        let align = |take: &InputTake, region: Range<u64>| {
+            align_audible_take_in_loop(SharedClock, take, &complete, Some(&region))
+        };
+        let placement = align(&take, 1_000..1_064).unwrap();
+        assert_eq!(
+            (
+                placement.timeline_start,
+                placement.source_offset,
+                placement.frames
+            ),
+            (1_000, 80, 100)
+        );
+        // A seam that follows the captured input must not reset its trim.
+        let first = input(vec![segment(0, 16, 0, 304)], 16);
+        let placement = align(&first, 1_000..1_064).unwrap();
+        assert_eq!(
+            (placement.timeline_start, placement.source_offset),
+            (1_048, 0)
+        );
+        for wrong in [999..1_064, 1_000..1_065] {
+            assert_eq!(
+                align(&take, wrong),
+                Err(TakeAlignmentError::TimelineDiscontinuity)
+            );
+        }
+        assert_eq!(
+            align_audible_take(SharedClock, &take, &complete),
+            Err(TakeAlignmentError::TimelineDiscontinuity)
+        );
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let outcome = crate::input_capture::CoordinatedOutcome::Completed {
+                path: take.path.clone(),
+                input: take,
+                output: complete,
+            };
+            let aligned = outcome
+                .arrangement_take_with_loop(source, Some(1_000..1_064))
+                .unwrap();
+            assert_eq!(
+                (
+                    aligned.timeline_start,
+                    aligned.source_offset,
+                    aligned.frames
+                ),
+                (1_000, 80, 100)
+            );
+        }
+    }
+
+    #[test]
     fn audible_alignment_accounts_for_graph_delay_and_refuses_discontinuities() {
         let source = crate::prepared::AppliedAudioSource {
             context: hex_engine::AudioSourceContext {
@@ -422,6 +526,7 @@ mod tests {
             align_audible_take(SharedClock, &take, &complete),
             Ok(CandidatePlacement {
                 timeline_start: 4_800,
+                source_offset: 0,
                 frames: 32
             })
         );
@@ -473,6 +578,7 @@ mod tests {
             align_audible_take(SharedClock, &zero_take, &completed(zero)),
             Ok(CandidatePlacement {
                 timeline_start: 4_800,
+                source_offset: 0,
                 frames: 32
             })
         );
@@ -498,6 +604,7 @@ mod tests {
             align_complete_take(SharedClock, &take, &completed(index)),
             Ok(CandidatePlacement {
                 timeline_start: 200,
+                source_offset: 0,
                 frames: 128
             })
         );
@@ -512,6 +619,7 @@ mod tests {
             align_complete_take(SharedClock, &take, &completed(index)),
             Ok(CandidatePlacement {
                 timeline_start: 201,
+                source_offset: 0,
                 frames: 63
             })
         );
@@ -619,6 +727,7 @@ mod tests {
             ),
             Ok(CandidatePlacement {
                 timeline_start: 0,
+                source_offset: 0,
                 frames: u64::from(COUNT)
             })
         );

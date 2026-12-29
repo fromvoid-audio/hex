@@ -280,6 +280,7 @@ fn output_clock_index_keeps_confirmed_packets_gaps_and_terminal() {
     assert_eq!(
         crate::input_capture::align_complete_take(crate::input_capture::SharedClock, &take, &index),
         Ok(crate::input_capture::CandidatePlacement {
+            source_offset: 0,
             timeline_start: span.timeline_start,
             frames: 128
         })

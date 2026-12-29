@@ -628,7 +628,14 @@ impl EditorView {
             );
             return;
         }
-        let take = match outcome.arrangement_take(binding.source) {
+        let region = self
+            .state
+            .as_ref()
+            .filter(|state| state.revision == binding.context.revision)
+            .and_then(|state| state.project.loop_region())
+            .filter(|r| r.enabled())
+            .map(|r| r.start()..r.end());
+        let take = match outcome.arrangement_take_with_loop(binding.source, region) {
             Ok(take) => take,
             Err(error) => {
                 let path = match &outcome {
@@ -646,7 +653,12 @@ impl EditorView {
                 return;
             }
         };
-        self.commit_or_defer_audio_take(binding, take.path.to_owned(), take.timeline_start, 0);
+        self.commit_or_defer_audio_take(
+            binding,
+            take.path.to_owned(),
+            take.timeline_start,
+            take.source_offset,
+        );
     }
 
     pub(super) fn commit_or_defer_audio_take(
