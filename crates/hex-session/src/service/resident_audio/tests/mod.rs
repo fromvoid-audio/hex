@@ -40,6 +40,7 @@ struct Observed {
     scene_frames: AtomicUsize,
     hold_next_device_preview: Mutex<Option<HeldPreview>>,
     pending_switch_polls: Mutex<Option<(u64, usize)>>,
+    retained_observation_polls: AtomicUsize,
     accepted: Mutex<Vec<(u64, thread::ThreadId)>>,
     next_submission: Mutex<Option<(u64, u64)>>,
     refuse: AtomicBool,
@@ -207,6 +208,14 @@ impl WorkerAudioSink for OfflineSink {
         }
         readiness
     }
+    fn resident_observation_available(&mut self) -> bool {
+        self.observed
+            .retained_observation_polls
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
+                remaining.checked_sub(1)
+            })
+            .is_err()
+    }
     fn source_page_retry_predecessor(
         &mut self,
         failed: ResidentGraphSubmission,
@@ -283,6 +292,18 @@ impl WorkerAudioSink for OfflineSink {
             playback.native_parameter_input_target(),
             observation.native_parameter_input_target(),
         );
+        if self
+            .observed
+            .retained_observation_polls
+            .load(Ordering::Acquire)
+            != 0
+        {
+            return Err(Box::new(ResidentPublicationRefusal {
+                kind: ResidentPublicationFailure::Other,
+                playback,
+                error: "audio observation retirement is waiting for capacity".into(),
+            }));
+        }
         if metadata.device_preview.is_some()
             && self
                 .observed
@@ -2855,6 +2876,15 @@ fn resident_eq_drag(
 
 #[test]
 fn pending_solo_preserves_eq_creation_until_its_final_drag_position() {
+    check_eq_release_after_solo(false);
+}
+
+#[test]
+fn eq_release_after_solo_waits_for_retained_observations() {
+    check_eq_release_after_solo(true);
+}
+
+fn check_eq_release_after_solo(release_immediately: bool) {
     use crate::device_gesture::{EqNodeCreationSnapshot, GestureKey, GestureRequest};
     use hex_devices::eq::{Node, NodeId};
 
@@ -2910,14 +2940,21 @@ fn pending_solo_preserves_eq_creation_until_its_final_drag_position() {
         solo.device_preview.unwrap().identity.canonical_revision,
         solo.state.revision
     );
-    submit(Request::device_gesture(GestureRequest::ChangeEqCreation {
-        key,
-        sequence: 2,
-        snapshot: snapshot(1200.0),
-    }));
+    if release_immediately {
+        // The editor still holds the old audible view, the switch and its rebased preview.
+        observed
+            .retained_observation_polls
+            .store(2, Ordering::Release);
+    } else {
+        submit(Request::device_gesture(GestureRequest::ChangeEqCreation {
+            key,
+            sequence: 2,
+            snapshot: snapshot(1200.0),
+        }));
+    }
     let release = submit(Request::device_gesture(GestureRequest::CommitEqCreation {
         key,
-        sequence: 3,
+        sequence: if release_immediately { 2 } else { 3 },
         snapshot: snapshot(1200.0),
     }));
     assert!(release.state.project.track(track).unwrap().soloed());
@@ -2928,6 +2965,28 @@ fn pending_solo_preserves_eq_creation_until_its_final_drag_position() {
     assert_eq!(
         eq.node(NodeId::new(next_id).unwrap()).unwrap().frequency_hz,
         1200.0
+    );
+    assert_eq!(release.state.revision, solo.state.revision + 1);
+    assert!(release.device_preview.is_none());
+    let history = |request| {
+        service.submit(request).unwrap();
+        let event = service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert!(event.state.project.track(track).unwrap().soloed());
+        event
+    };
+    let undo = history(Request::Undo);
+    assert_eq!(
+        undo.state.project.device(device).unwrap().state(),
+        entry.state()
+    );
+    let redo = history(Request::Redo);
+    assert_eq!(
+        redo.state.project.device(device).unwrap().state(),
+        release.state.project.device(device).unwrap().state()
     );
 }
 

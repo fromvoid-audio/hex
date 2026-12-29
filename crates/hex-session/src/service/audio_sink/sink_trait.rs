@@ -564,6 +564,12 @@ pub trait WorkerAudioSink: Send {
     fn resident_publication_readiness(&mut self) -> ResidentPublicationReadiness {
         ResidentPublicationReadiness::NoOutput
     }
+    /// Worker-side backpressure for a fresh observation. The callback may have
+    /// applied a graph while consumers still hold all the preceding views.
+    /// This reserves nothing. Admission must check capacity again.
+    fn resident_observation_available(&mut self) -> bool {
+        true
+    }
     /// Observe the exact Main device and source in a settled Stop interval for
     /// stopped power or replacement history.
     /// This grants no custody; publication must revalidate the complete witness.
