@@ -2581,3 +2581,178 @@ fn send_controller_note(sink: &hex_midi::Sink, timestamp_ns: u64, pitch: u8, pre
         event,
     });
 }
+
+#[gpui::test]
+fn computer_keyboard_toggle_preserves_the_active_midi_take(cx: &mut gpui::TestAppContext) {
+    record_typed_notes(cx, Typing::ToggleDuringNote);
+}
+
+#[gpui::test]
+fn computer_keyboard_follows_record_before_arm_and_restores_shortcuts(
+    cx: &mut gpui::TestAppContext,
+) {
+    record_typed_notes(cx, Typing::Automatic);
+}
+
+#[gpui::test]
+fn computer_keyboard_can_join_after_recording_prepares_without_typing(
+    cx: &mut gpui::TestAppContext,
+) {
+    record_typed_notes(cx, Typing::JoinAfterPreparation);
+}
+
+enum Typing {
+    Automatic,
+    ToggleDuringNote,
+    JoinAfterPreparation,
+}
+
+fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
+    use hex_project::{TrackCommand, TrackDeviceSlot};
+    let mut fixture =
+        crate::editor::worker_ui_fixture::open_with_setup(cx, false, true, None, false, |edit| {
+            edit(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Instrument,
+                        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
+                    )
+                    .unwrap(),
+                }
+                .into(),
+            );
+        });
+    let editor = fixture.editor.clone();
+    let handle = fixture.handle;
+    let key = |cx: &mut gpui::TestAppContext, name: &str, down: bool| {
+        let keystroke = gpui::Keystroke::parse(name).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        if down {
+            visual.simulate_event(gpui::KeyDownEvent {
+                keystroke,
+                is_held: false,
+            });
+        } else {
+            visual.simulate_event(gpui::KeyUpEvent { keystroke });
+        }
+    };
+    let deadline = crate::test_wait::hang_deadline();
+    let mut tick = |cx: &mut gpui::TestAppContext| {
+        let mut output = [[0.0; 2]; 128];
+        fixture
+            .backend
+            .render_direct(&mut output, &mut [0.0; 256])
+            .unwrap();
+        editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
+            assert!(std::time::Instant::now() < deadline, "{}", view.status);
+        });
+        std::thread::yield_now();
+        output.iter().flatten().any(|sample| sample.abs() > 0.0001)
+    };
+    let track = editor.update(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.selected_track = Some(track);
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.recording.mode.set_midi_record(true);
+        view.recording.mode.set_automation_record(false);
+        view.recording.computer_keyboard.enabled = matches!(typing, Typing::ToggleDuringNote);
+        view.toggle_play();
+        track
+    });
+    while !editor.read_with(cx, |view, _| {
+        view.audio_status()
+            .unwrap()
+            .playing
+            .load(std::sync::atomic::Ordering::Acquire)
+    }) {
+        tick(cx);
+    }
+    editor.update(cx, |view, _| {
+        view.toggle_normal_record();
+        view.toggle_track_arm(track, view.project_generation, false);
+    });
+    if matches!(typing, Typing::JoinAfterPreparation) {
+        while !editor.read_with(cx, |view, _| view.midi_editor.recorder.preparing()) {
+            tick(cx);
+        }
+        key(cx, "m", true);
+        key(cx, "m", false);
+        assert!(editor.read_with(cx, |view, _| !view.recording.computer_keyboard.enabled));
+    }
+    while !editor.read_with(cx, |view, _| {
+        view.live_midi_recording_preview_for_track(track).is_some()
+    }) {
+        tick(cx);
+    }
+    let input = editor.read_with(cx, |view, _| {
+        view.recording.computer_keyboard.input.clone().unwrap()
+    });
+    if matches!(typing, Typing::JoinAfterPreparation) {
+        key(cx, "m", true);
+        key(cx, "m", false);
+    }
+    key(cx, "s", true);
+    let mut heard = false;
+    for _ in 0..4 {
+        heard |= tick(cx);
+    }
+    assert!(heard, "note must be audible during recording");
+    if matches!(typing, Typing::ToggleDuringNote) {
+        key(cx, "m", true);
+        key(cx, "m", false);
+        key(cx, "s", false);
+        tick(cx);
+        assert!(
+            !input.is_cancelled(),
+            "turning off typing must not cancel the MIDI recorder's input"
+        );
+        key(cx, "m", true);
+        key(cx, "m", false);
+    } else {
+        key(cx, "s", false);
+        tick(cx);
+    }
+    key(cx, "d", true);
+    for _ in 0..4 {
+        tick(cx);
+    }
+    key(cx, "d", false);
+    tick(cx);
+    editor.update(cx, |view, _| {
+        let notes: Vec<_> = view
+            .live_midi_recording_preview_for_track(track)
+            .unwrap()
+            .notes()
+            .collect();
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!((notes[0].2, notes[1].2), (62, 64));
+        for (start, end, _, held) in notes {
+            assert!(!held);
+            assert_eq!(end - start, 512);
+        }
+        view.stop();
+    });
+    while editor.read_with(cx, |view, _| view.midi_editor.recorder.blocks_edits()) {
+        tick(cx);
+    }
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.recording.computer_keyboard.enabled,
+            !matches!(typing, Typing::Automatic)
+        );
+        let track = view.state.as_ref().unwrap().project.track(track).unwrap();
+        let notes: Vec<_> = track
+            .midi_clips()
+            .iter()
+            .flat_map(|clip| clip.notes())
+            .map(|n| n.pitch())
+            .collect();
+        assert_eq!(notes, [62, 64]);
+    });
+    fixture.finish(cx);
+}

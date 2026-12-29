@@ -181,13 +181,6 @@ impl EditorView {
                 Some("finish pending edits and use resident playback before recording midi".into());
             return;
         }
-        if !self.recording.computer_keyboard.enabled && !self.controller_wants_live_notes() {
-            self.error = Some(
-                "enable the computer midi keyboard or configure a hardware input before recording"
-                    .into(),
-            );
-            return;
-        }
         let Some(state) = self.state.as_ref() else {
             return;
         };
@@ -322,6 +315,11 @@ impl EditorView {
             .as_ref()
             .and_then(|audio| audio.control.output_identity());
         self.midi_editor.recorder.mode = Mode::Preparing;
+        let keyboard = &mut self.recording.computer_keyboard;
+        if !keyboard.enabled {
+            keyboard.enabled = true;
+            keyboard.enabled_for_take = true;
+        }
         self.midi_editor.audition.clear();
         self.midi_editor.recorder.prepared_audio_revision = self.monitored_midi_revision();
         if self.midi_editor.recorder.prepared_audio_revision.is_none() {

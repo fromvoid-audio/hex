@@ -87,7 +87,22 @@ impl super::EditorView {
             cx.notify();
             return;
         }
-        if self.controller_wants_live_notes() {
+        self.switch_note_keys();
+        self.recording.computer_keyboard.suspended = false;
+        if !self.midi_editor.step.enabled || !self.midi_editor.focus.is_focused(window) {
+            self.focus.focus(window);
+        }
+        self.tick_computer_keyboard();
+        cx.notify();
+    }
+
+    fn switch_note_keys(&mut self) {
+        // The take uses this same input for its ordered event stream. M should
+        // release the typing keys without revoking the recorder or controller.
+        if self.controller_wants_live_notes()
+            || self.midi_editor.recorder.capture_active_on_audio()
+            || self.recording.audio.capture_active_on_audio()
+        {
             if let Some(input) = &self.recording.computer_keyboard.input {
                 input.clear_keys_on_control();
             }
@@ -96,12 +111,6 @@ impl super::EditorView {
             self.cancel_computer_keyboard();
         }
         self.recording.computer_keyboard.toggle();
-        self.recording.computer_keyboard.suspended = false;
-        if !self.midi_editor.step.enabled || !self.midi_editor.focus.is_focused(window) {
-            self.focus.focus(window);
-        }
-        self.tick_computer_keyboard();
-        cx.notify();
     }
 
     pub(super) fn worker_owns_keyboard_publication(&self) -> bool {
@@ -159,6 +168,12 @@ impl super::EditorView {
     }
 
     pub(super) fn tick_computer_keyboard(&mut self) -> bool {
+        if self.recording.computer_keyboard.enabled_for_take
+            && !self.midi_editor.recorder.capture_active_on_audio()
+        {
+            self.switch_note_keys();
+            return true;
+        }
         // A faulted output cannot install a replacement. Let the outstanding
         // receipt drain and keep the user's input choices for recovery.
         if self.has_output_fault() {
@@ -194,6 +209,12 @@ impl super::EditorView {
         self.tick_computer_keyboard_with_policy(self.worker_owns_keyboard_publication())
     }
 
+    pub(super) fn needs_computer_keyboard_input(&self) -> bool {
+        // M may turn typing off while the recorder's input is still being prepared.
+        (self.recording.computer_keyboard.enabled || self.midi_editor.recorder.preparing())
+            && !self.recording.computer_keyboard.suspended
+    }
+
     fn tick_computer_keyboard_with_policy(&mut self, worker_owned: bool) -> bool {
         let target = self.state.as_ref().and_then(|state| {
             self.live_midi_target_track(&state.project)
@@ -202,8 +223,7 @@ impl super::EditorView {
         if target != self.recording.computer_keyboard.target {
             self.recording.computer_keyboard.hardware_retry_blocked = false;
         }
-        let want_computer =
-            self.recording.computer_keyboard.enabled && !self.recording.computer_keyboard.suspended;
+        let want_computer = self.needs_computer_keyboard_input();
         let want_controller = self.controller_wants_live_notes()
             && !self.recording.computer_keyboard.hardware_retry_blocked;
         if !want_computer && !want_controller {

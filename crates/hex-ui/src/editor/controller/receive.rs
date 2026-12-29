@@ -343,8 +343,7 @@ impl EditorView {
             let note_audition =
                 self.midi_audition_preparation_matches(request_id, event.state.revision);
             let current = note_audition
-                || (((self.recording.computer_keyboard.enabled
-                    && !self.recording.computer_keyboard.suspended)
+                || ((self.needs_computer_keyboard_input()
                     || (self.controller_wants_live_notes()
                         && !self.recording.computer_keyboard.hardware_retry_blocked))
                     && request_id == self.recording.computer_keyboard.request_id

@@ -39,8 +39,6 @@ struct CaptureAttemptKey {
     step_enabled: bool,
     worker_owned: bool,
     monitor_retiring: bool,
-    keyboard_enabled: bool,
-    controller_live: bool,
 }
 
 pub(super) struct RecordMode {
@@ -638,22 +636,11 @@ impl EditorView {
         };
 
         let record_midi = midi.is_some() || attempt_key.arm == CaptureArm::Session;
-        if record_midi {
-            if attempt_key.step_enabled || !attempt_key.worker_owned {
-                self.error = Some(
-                    "finish pending edits and use resident playback before recording midi".into(),
-                );
-                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
-                return true;
-            }
-            if !attempt_key.keyboard_enabled && !attempt_key.controller_live {
-                self.error = Some(
-                        "enable the computer midi keyboard or configure a hardware input before recording"
-                            .into(),
-                    );
-                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
-                return true;
-            }
+        if record_midi && (attempt_key.step_enabled || !attempt_key.worker_owned) {
+            self.error =
+                Some("finish pending edits and use resident playback before recording midi".into());
+            self.recording.mode.blocked_capture_attempt = Some(attempt_key);
+            return true;
         }
         if let Some(destination) = audio {
             if !super::audio_recording::NATIVE_RECORDING_SUPPORTED {
@@ -783,8 +770,6 @@ impl EditorView {
                 arm,
                 CaptureArm::Single(_, TrackRecordKind::Audio) | CaptureArm::Paired { .. }
             ) && self.recording.audio.waiting_for_monitor_retirement(),
-            keyboard_enabled: midi && self.recording.computer_keyboard.enabled,
-            controller_live: midi && self.controller_wants_live_notes(),
         })
     }
 

@@ -13,6 +13,8 @@ pub(in crate::editor) struct HeldKey {
 
 pub(in crate::editor) struct ComputerKeyboard {
     pub enabled: bool,
+    /// Record borrowed the note keys. An explicit M press takes precedence.
+    pub enabled_for_take: bool,
     /// MIDI 60 is middle C, displayed as c3.
     pub base_pitch: u8,
     pub velocity: u8,
@@ -39,6 +41,7 @@ impl Default for ComputerKeyboard {
     fn default() -> Self {
         Self {
             enabled: false,
+            enabled_for_take: false,
             base_pitch: 60,
             velocity: 100,
             held: [None; NOTE_KEYS.len()],
@@ -101,6 +104,7 @@ impl ComputerKeyboard {
     }
 
     pub fn toggle(&mut self) {
+        self.enabled_for_take = false;
         self.enabled = !self.enabled;
         if !self.enabled {
             self.release_all();
