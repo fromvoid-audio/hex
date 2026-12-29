@@ -3430,6 +3430,57 @@ fn scene_metronome_capture_selects_custom_and_survives_switching_sounds(cx: &mut
 }
 
 #[gpui::test]
+fn metronome_sound_and_pattern_follow_each_saved_project(cx: &mut TestAppContext) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    use hex_engine::playback::{MetronomePattern, MetronomeSound};
+    let (files, handle, editor, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let pattern = MetronomePattern::new(3, 11, 0x8511, 0x4264);
+    let first = files.root().join("pattern.hex");
+    let second = files.root().join("click.hex");
+    for (path, sound) in [
+        (&first, MetronomeSound::Pattern(pattern)),
+        (&second, MetronomeSound::Click),
+    ] {
+        editor.update(&mut visual, |view, _| {
+            view.choose_metronome_sound(sound);
+            assert!(view.enqueue(Request::SaveNew(path.clone())));
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error)
+        });
+    }
+    for (path, sound) in [
+        (first, MetronomeSound::Pattern(pattern)),
+        (second, MetronomeSound::Click),
+    ] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Open(path)))
+        });
+        pump(&editor, &mut visual);
+        editor.update_in(&mut visual, |view, window, cx| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.audio_pub.metronome_settings.sound, sound);
+            assert_eq!(
+                view.interaction.metronome_pattern.last_applied,
+                if sound == MetronomeSound::Click {
+                    MetronomePattern::default()
+                } else {
+                    pattern
+                }
+            );
+            view.open_metronome_menu(window.mouse_position(), window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(menu.items[if sound == MetronomeSound::Click { 1 } else { 5 }].checked);
+            view.dismiss_context_menu(window, cx);
+            assert!(!view.metronome_enabled());
+        });
+    }
+}
+
+#[gpui::test]
 fn scene_metronome_follows_the_saved_document_and_never_leaks_into_another(
     cx: &mut TestAppContext,
 ) {
@@ -3445,6 +3496,7 @@ fn scene_metronome_follows_the_saved_document_and_never_leaks_into_another(
         let section = &state.project.arrangement_sections()[0];
         let (revision, id, name) = (state.revision, section.id(), section.name().to_owned());
         view.audio_pub.metronome_settings = MetronomeSettings::new(MetronomeSound::Click, 275);
+        assert!(view.save_metronome_settings(view.audio_pub.metronome_settings));
         view.set_scene_metronome(
             view.project_generation,
             revision,
@@ -3511,7 +3563,17 @@ fn scene_metronome_follows_the_saved_document_and_never_leaks_into_another(
             assert!(view.error.is_none(), "{:?}", view.error);
             let settings = view.audio_pub.metronome_settings;
             assert_eq!(settings.sound == MetronomeSound::Custom, custom);
-            assert_eq!(settings.volume_percent(), 275);
+            assert_eq!(settings.volume_percent(), if available { 275 } else { 100 });
+            assert_eq!(
+                settings.sound,
+                if custom {
+                    MetronomeSound::Custom
+                } else if available {
+                    MetronomeSound::Click
+                } else {
+                    MetronomeSound::Wood
+                }
+            );
             view.open_metronome_menu(window.mouse_position(), window, cx);
             let item = &view.interaction.context_menu.as_ref().unwrap().items[3];
             assert_eq!(dispatch::context_item_enabled(item), available);

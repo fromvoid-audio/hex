@@ -3207,8 +3207,13 @@ fn metronome_presets_survive_new_editors_and_recall_only_into_the_draft(cx: &mut
             assert_eq!(settings(&visual).volume_percent(), initial.volume_percent());
         }
         assert!(visual.debug_bounds("metronome-pattern").is_none());
+        crate::editor::loop_selection_ui_test::pump(&editor, &mut visual);
         editor.update(&mut visual, |v, _| {
-            assert!(!v.state().unwrap().unsaved);
+            assert_eq!(v.state().unwrap().unsaved, !first);
+            assert_eq!(
+                v.state().unwrap().project.metronome_settings(),
+                v.audio_status().unwrap().metronome_settings()
+            );
             assert!(!v.metronome_enabled() && !v.metronome_pending());
             v.audio.take().unwrap().control.close();
         });
@@ -3306,9 +3311,14 @@ fn metronome_pattern_modal_edits_both_rows_without_changing_transport(cx: &mut T
         settings(&visual).sound,
         MetronomeSound::Pattern(MetronomePattern::new(1, 16, 0, 0x8000))
     );
+    crate::editor::loop_selection_ui_test::pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(!v.metronome_enabled() && !v.metronome_pending());
-        assert!(!v.state().unwrap().unsaved);
+        assert!(v.state().unwrap().unsaved);
+        assert_eq!(
+            v.state().unwrap().project.metronome_settings(),
+            v.audio_status().unwrap().metronome_settings()
+        );
     });
 }
 
@@ -3367,6 +3377,7 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
     assert_eq!(fill(&mut visual), quieter);
     visual.simulate_keystrokes("escape");
     assert!(visual.debug_bounds("context-menu-panel").is_none());
+    crate::editor::loop_selection_ui_test::pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let settings = view.audio_status().unwrap().metronome_settings();
         assert_eq!(
@@ -3376,7 +3387,8 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
         assert!(settings.volume_percent() < 100);
         assert!(!view.metronome_pending());
         assert!(!view.metronome_enabled());
-        assert!(!view.state().unwrap().unsaved);
+        assert!(view.state().unwrap().unsaved);
+        assert_eq!(view.state().unwrap().project.metronome_settings(), settings);
     });
     open(&mut visual);
     let loudest = slider.center() - point(px(0.0), px(900.0));
@@ -3387,6 +3399,7 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
     visual.simulate_keystrokes("escape");
     open(&mut visual);
     assert!((fill(&mut visual) - slider.size.width).abs() <= px(1.0));
+    crate::editor::loop_selection_ui_test::pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         let settings = view.audio_status().unwrap().metronome_settings();
         assert_eq!(settings.volume_percent(), 400);
@@ -3395,7 +3408,8 @@ fn metronome_secondary_click_edits_volume_and_sound_without_toggling(cx: &mut Te
             hex_engine::playback::MetronomeSound::KickHat
         );
         assert!(!view.metronome_enabled());
-        assert!(!view.state().unwrap().unsaved);
+        assert!(view.state().unwrap().unsaved);
+        assert_eq!(view.state().unwrap().project.metronome_settings(), settings);
     });
 }
 

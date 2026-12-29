@@ -14,7 +14,7 @@ use super::dto::{
     SceneRecallDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
-use super::scene_metronome::SceneMetronomeDto;
+use super::scene_metronome::{MetronomeSettingsDto, SceneMetronomeDto};
 use super::{SliceSeq, invalid};
 use crate::{
     CAPABILITY_MANIFEST_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES, Project, StorageError,
@@ -57,6 +57,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .iter()
             .map(super::groove::GrooveDto::from)
             .collect(),
+        metronome_settings: MetronomeSettingsDto::from_model(project.metronome_settings()),
         scene_metronome: project
             .scene_metronome()
             .map(SceneMetronomeDto::from_model)
@@ -455,6 +456,10 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         (mark_types, ranges, body.next_id, false)
     };
 
+    let scene_metronome = body
+        .scene_metronome
+        .map(SceneMetronomeDto::into_model)
+        .transpose()?;
     let snapshot = Snapshot {
         aliases: body.aliases.into_snapshot()?,
         native_sources,
@@ -598,10 +603,11 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         groove_pool: super::groove::restore(body.groove_pool)?
             .with_links(body.groove_links)
             .map_err(invalid)?,
-        scene_metronome: body
-            .scene_metronome
-            .map(SceneMetronomeDto::into_model)
-            .transpose()?,
+        metronome_settings: MetronomeSettingsDto::restore(
+            body.metronome_settings,
+            scene_metronome.as_ref(),
+        )?,
+        scene_metronome,
         loop_region: body
             .loop_region
             .map(hex_project::LoopRegion::try_from)

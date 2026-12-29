@@ -11,7 +11,7 @@ use super::devices::{
     read_sidechains, read_track_io,
 };
 use super::groove::{GrooveDto, read_links, read_pool};
-use super::scene_metronome::SceneMetronomeDto;
+use super::scene_metronome::{MetronomeSettingsDto, SceneMetronomeDto};
 use super::{SliceSeq, bounded, required_option};
 use crate::StorageError;
 use hex_project::{
@@ -140,6 +140,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) target_gain_db: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) automation_write_style: Option<AutomationWriteStyleDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) metronome_settings: Option<MetronomeSettingsDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) scene_metronome: Option<SceneMetronomeDto<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -814,6 +816,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) target_gain_db: Option<f32>,
     #[serde(default)]
     pub(super) automation_write_style: Option<AutomationWriteStyleDto>,
+    #[serde(default)]
+    pub(super) metronome_settings: Option<MetronomeSettingsDto>,
     #[serde(default, borrow)]
     pub(super) scene_metronome: Option<SceneMetronomeDto<'a>>,
     #[serde(default, deserialize_with = "read_pool")]

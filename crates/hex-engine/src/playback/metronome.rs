@@ -13,9 +13,9 @@ use hex_project::{BeatTime, LoopRegion, MeterMap};
 
 mod scene;
 mod sounds;
+pub use hex_project::{MetronomePattern, MetronomeSettings, MetronomeSound};
 pub use scene::MetronomeLoop;
 use sounds::{Hit, Sounds};
-pub use sounds::{MetronomePattern, MetronomeSettings, MetronomeSound};
 
 /// One native output quantum. The device splits larger buffers before rendering.
 pub const METRONOME_BLOCK_FRAMES: usize = 256;
@@ -297,7 +297,7 @@ impl Metronome {
                 if at >= output.len() as u64 {
                     break;
                 }
-                if let Some(hit) = sound.hit(index) {
+                if let Some(hit) = sounds::hit(sound, index) {
                     let at = at as usize;
                     self.mix_tail(&mut output[offset..at]);
                     offset = at;

@@ -155,8 +155,36 @@ impl Editor {
         if self.project.scene_metronome() == Some(&scene) {
             return false;
         }
-        self.update_preference(|project| project.scene_metronome = Some(scene.clone()));
+        self.update_preference(|project| {
+            if scene.selected() {
+                project.metronome_settings.sound = crate::MetronomeSound::Custom;
+            } else if project.metronome_settings.sound == crate::MetronomeSound::Custom {
+                project.metronome_settings.sound = crate::MetronomeSound::Wood;
+            }
+            project.scene_metronome = Some(scene.clone());
+        });
         true
+    }
+
+    /// Commit the sound and level together without disturbing Undo or Redo.
+    pub fn set_metronome_settings(
+        &mut self,
+        settings: crate::MetronomeSettings,
+    ) -> Result<bool, crate::Invalid> {
+        if self.project.metronome_settings == settings {
+            return Ok(false);
+        }
+        let custom = settings.sound == crate::MetronomeSound::Custom;
+        if custom && self.project.scene_metronome.is_none() {
+            return Err(crate::Invalid("set a metronome scene first"));
+        }
+        self.update_preference(|project| {
+            project.metronome_settings = settings;
+            if let Some(scene) = &mut project.scene_metronome {
+                *scene = scene.with_selected(custom);
+            }
+        });
+        Ok(true)
     }
 
     fn update_preference(&mut self, apply: impl Fn(&mut Project)) {

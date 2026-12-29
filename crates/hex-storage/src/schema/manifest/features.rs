@@ -743,6 +743,19 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::device_modulation::contains_math,
     ),
     SchemaFeature::manifest(
+        "metronome_settings",
+        crate::METRONOME_SETTINGS_SCHEMA_VERSION,
+        "older schema cannot save metronome settings",
+        |project| {
+            super::scene_metronome::MetronomeSettingsDto::from_model(project.metronome_settings())
+                .is_some()
+        },
+        ManifestGate::Dto {
+            refusal: "schemas before 194 cannot carry metronome settings",
+            present: |project| project.metronome_settings.is_some(),
+        },
+    ),
+    SchemaFeature::manifest(
         "midi_expression",
         crate::MIDI_EXPRESSION_SCHEMA_VERSION,
         "older schema cannot save midi cc or mpe expression",

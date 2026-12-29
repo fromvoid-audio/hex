@@ -507,6 +507,7 @@ pub(super) fn same_shell(
         target_gain_db,
         automation_write_style,
         groove_pool,
+        metronome_settings,
         scene_metronome,
         main_devices,
         main_out_device_count,
@@ -594,6 +595,7 @@ pub(super) fn same_shell(
         || target_gain_db != &b.target_gain_db
         || automation_write_style != &b.automation_write_style
         || groove_pool != &b.groove_pool
+        || metronome_settings != &b.metronome_settings
         || scene_metronome != &b.scene_metronome
         || main_devices != &b.main_devices
         || main_out_device_count != &b.main_out_device_count

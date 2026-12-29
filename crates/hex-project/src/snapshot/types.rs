@@ -80,6 +80,7 @@ pub struct Snapshot {
     pub target_gain_db: Option<f32>,
     pub automation_write_style: crate::AutomationWriteStyle,
     pub groove_pool: crate::GroovePool,
+    pub metronome_settings: crate::MetronomeSettings,
     pub scene_metronome: Option<crate::SceneMetronome>,
     pub main_devices: Vec<DeviceSnapshot>,
     pub tempo_points: Vec<TempoPoint>,

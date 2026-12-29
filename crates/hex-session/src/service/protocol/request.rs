@@ -739,6 +739,11 @@ pub enum Request {
         project_generation: u64,
         path: PathBuf,
     },
+    /// Persist the listening choice without changing audio or edit history.
+    SetMetronomeSettings {
+        project_generation: u64,
+        settings: hex_project::MetronomeSettings,
+    },
     /// Store the independent scene print and whether the custom sound is selected.
     SetSceneMetronome {
         project_generation: u64,

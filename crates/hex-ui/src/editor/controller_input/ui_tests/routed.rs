@@ -217,6 +217,30 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         })
     };
     if looping {
+        let settings =
+            hex_project::MetronomeSettings::new(hex_project::MetronomeSound::KickHat, 65);
+        let revision = editor.update(cx, |view, _| {
+            assert!(
+                view.enqueue(hex_session::service::Request::SetMetronomeSettings {
+                    project_generation: view.project_generation,
+                    settings,
+                }),
+                "{:?}",
+                view.error
+            );
+            view.state.as_ref().unwrap().revision
+        });
+        while editor.read_with(cx, |view, _| {
+            view.worker_requests_pending != 0 || !view.pending_requests.is_empty()
+        }) {
+            tick(cx);
+        }
+        editor.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(state.project.metronome_settings(), settings);
+            assert_eq!(state.revision, revision);
+            assert!(view.recording.audio.capture_active_on_audio());
+        });
         // Cross a real wrap before playing, then leave room for the entire gate.
         for _ in 0..64 {
             tick(cx);
