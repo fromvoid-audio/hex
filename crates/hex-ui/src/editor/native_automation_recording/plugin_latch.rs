@@ -28,7 +28,7 @@ pub(super) struct PluginLatch {
     pub(super) scope: DeviceAutomationTakeScope,
     pub(super) origin: PluginParameterOrigin,
     pub(super) latest: Value,
-    applied: Value,
+    applied: Option<Value>,
     cancelled: bool,
     phase: Phase,
     flight: Option<(u64, Sent)>,
@@ -42,7 +42,7 @@ impl PluginLatch {
         Some(match self.phase {
             Phase::Retry(value) => (Sent::Change(value), Action::ChangePluginLatch(value)),
             Phase::New => (Sent::Begin, Action::BeginPluginLatch(self.origin)),
-            Phase::Live if self.applied != self.latest => (
+            Phase::Live if self.applied != Some(self.latest) => (
                 Sent::Change(self.latest),
                 Action::ChangePluginLatch(self.latest),
             ),
@@ -54,6 +54,21 @@ impl PluginLatch {
     }
 }
 impl Recorder {
+    #[cfg(feature = "ui-test-support")]
+    pub(in crate::editor) fn acknowledged_plugin_latches(&self) -> Vec<(u64, u32, f64)> {
+        self.plugins
+            .iter()
+            .filter(|p| p.phase == Phase::Live && p.flight.is_none() && p.applied == Some(p.latest))
+            .map(|p| {
+                (
+                    p.origin.device.value(),
+                    p.origin.parameter,
+                    p.latest.normalized(),
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn plugin_previews(
         &self,
     ) -> impl Iterator<Item = (DeviceAutomationTakeScope, f64, &preview::History)> {
@@ -114,7 +129,7 @@ impl Recorder {
             (_, None | Some(Progress::Pending | Progress::Backpressured)) => {}
             (Sent::Begin, Some(Progress::Started)) => p.phase = Phase::Live,
             (Sent::Change(value), Some(Progress::Appended)) => {
-                p.applied = value;
+                p.applied = Some(value);
                 p.phase = Phase::Live;
             }
             (_, Some(Progress::Sealing)) => p.phase = Phase::Sealing,
@@ -141,11 +156,57 @@ impl Recorder {
     }
 }
 impl EditorView {
+    /// An original editor releases the SDK touch independently of transport.
+    /// Keep a worker hold until the same pass boundary as a host knob.
+    pub(in crate::editor) fn latch_original_editor(
+        &mut self,
+        input: &hex_editor_backend::PluginEditorInput,
+    ) -> Result<bool, &'static str> {
+        let Some(value) = input.value else {
+            return Ok(false);
+        };
+        let recorder = &self.recording.native_automation;
+        if recorder.has_deferred()
+            || recorder.plugin_take.is_some()
+            || input.query.output_identity != input.binding.root
+            || input.query.context.project_generation != input.source.context.project_generation
+            || !input.row.editable
+            || input.row.automation_class.is_none()
+            || self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.device(input.query.device))
+                .and_then(|device| hex_session::service::vst3_automation_class(device.state()))
+                != input.row.automation_class
+        {
+            return Ok(false);
+        }
+        let origin = PluginParameterOrigin {
+            context: input.source.context,
+            device: input.query.device,
+            parameter: input.row.id,
+            page_first: input.row.page_first,
+            metadata_revision: input.row.metadata_revision,
+            initial: Value::new(input.row.normalized)?,
+        };
+        self.queue_plugin_latch(origin, input.binding, None, value)
+    }
+
     pub(in crate::editor) fn plugin_latch_event(
         &mut self,
         origin: PluginParameterOrigin,
         binding: ForeignProcessorBinding,
         phase: NumericEventPhase,
+        value: Value,
+    ) -> Result<bool, &'static str> {
+        self.queue_plugin_latch(origin, binding, Some(phase), value)
+    }
+
+    fn queue_plugin_latch(
+        &mut self,
+        origin: PluginParameterOrigin,
+        binding: ForeignProcessorBinding,
+        knob_phase: Option<NumericEventPhase>,
         value: Value,
     ) -> Result<bool, &'static str> {
         if self.device_writes_live_automation(origin.device)
@@ -178,7 +239,7 @@ impl EditorView {
         {
             return Err("finish the current automation take first");
         }
-        if phase == NumericEventPhase::Cancel {
+        if knob_phase == Some(NumericEventPhase::Cancel) {
             if let Some(lane) = rec.plugins.iter_mut().find(|p| {
                 p.origin.device == origin.device
                     && p.origin.parameter == origin.parameter
@@ -188,7 +249,7 @@ impl EditorView {
             }
             return Ok(true);
         }
-        if phase == NumericEventPhase::Begin {
+        if knob_phase == Some(NumericEventPhase::Begin) {
             return Ok(true);
         }
         let class = self
@@ -205,7 +266,7 @@ impl EditorView {
         });
         if let Some(lane) = rec.plugins.iter_mut().find(|p| p.scope.target == target) {
             lane.latest = value;
-        } else if value != origin.initial {
+        } else if knob_phase.is_none() || value != origin.initial {
             if rec.latch_count() >= hex_engine::MAX_CONCURRENT_NATIVE_OVERRIDES as u64 {
                 return Err("automation latch limit reached");
             }
@@ -229,7 +290,9 @@ impl EditorView {
                 scope,
                 origin,
                 latest: value,
-                applied: origin.initial,
+                // The SDK may already have updated the inventory to the
+                // performed value. The host still needs its first PCM hold.
+                applied: knob_phase.map(|_| origin.initial),
                 cancelled: false,
                 phase: Phase::New,
                 flight: None,
@@ -328,7 +391,7 @@ fn stop_drains_backpressured_delivery_then_the_last_motion_before_release() {
         scope,
         origin,
         latest,
-        applied: origin.initial,
+        applied: Some(origin.initial),
         cancelled: false,
         phase: Phase::Live,
         flight: Some((1, Sent::Change(pending))),

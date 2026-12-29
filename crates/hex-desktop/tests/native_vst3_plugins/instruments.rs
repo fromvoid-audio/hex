@@ -4120,6 +4120,27 @@ fn verify_instrument_takeover(
         {
             continue;
         }
+        let mut points = vec![AutomationPoint {
+            beat: BeatTime::ZERO,
+            value: AutomationValue::new(value).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        }];
+        if id == 7 && case == "session_latch" {
+            // Keep the first four blocks flat to calibrate the output level.
+            // A held recording must then mask the moving read envelope.
+            points.extend([
+                AutomationPoint {
+                    beat: BeatTime::from_ratio(1, 16).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                    ..points[0]
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_ratio(1, 2).unwrap(),
+                    value: AutomationValue::new(0.125).unwrap(),
+                    ..points[0]
+                },
+            ]);
+        }
         let event = super::automation::edit_with_running_callback(
             h,
             Request::DeviceAutomation {
@@ -4129,11 +4150,7 @@ fn verify_instrument_takeover(
                 device,
                 target: DeviceAutomationTarget::Vst3 { parameter: id },
                 vst3_class: Some(class),
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
+                points,
             },
         );
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -4397,6 +4414,9 @@ fn verify_instrument_takeover(
                 Progress::Started
             );
             assert_eq!(take(h, 7, change(0.75)), Progress::Appended);
+            for _ in 0..4 {
+                assert!((peak(h) - baseline * 3.0).abs() < 0.0001);
+            }
             let other = query_parameter(h, 13, 11);
             assert_eq!(
                 take(h, 11, Action::BeginPluginLatch(other)),

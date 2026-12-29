@@ -93,15 +93,10 @@ impl EditorView {
         }
         let Some(input) = input else {
             self.error = Some("vst3 editor recording queue full · recording interrupted".into());
+            self.recording.native_automation.finish_plugins();
             self.finish_editor_input(true);
             return true;
         };
-        let recorder = &self.recording.native_automation;
-        if recorder.has_deferred_or_busy()
-            && !recorder.captures_editor_parameter(input.query.device, input.row.id)
-        {
-            return false;
-        }
         if self
             .audio_status()
             .and_then(|status| status.native_effect_source())
@@ -110,6 +105,23 @@ impl EditorView {
             || input.source.context.project_generation != self.project_generation
         {
             return false;
+        }
+        let recorder = &self.recording.native_automation;
+        if !recorder.captures_editor_parameter(input.query.device, input.row.id) {
+            if self.device_writes_live_automation(input.query.device)
+                == Some(hex_project::AutomationMode::Latch)
+            {
+                return match self.latch_original_editor(input) {
+                    Ok(changed) => changed,
+                    Err(reason) => {
+                        self.error = Some(reason.into());
+                        true
+                    }
+                };
+            }
+            if recorder.has_deferred_or_busy() {
+                return false;
+            }
         }
         self.record_editor_input(input)
     }

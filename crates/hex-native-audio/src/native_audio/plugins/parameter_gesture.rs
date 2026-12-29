@@ -402,7 +402,7 @@ impl Plugins {
             let row = inventory
                 .rows
                 .iter()
-                .find(|row| observed_row_matches_origin(row, origin))
+                .find(|row| observed_row_matches_origin(row, origin, input.records_touch()))
                 .ok_or_else(|| refused("vst3 parameter metadata changed · refresh the list"))?;
             let source = self
                 .sources
@@ -495,6 +495,7 @@ impl Plugins {
                     class,
                     origin,
                     steps,
+                    input.records_touch(),
                 )?;
                 self.sources
                     .iter_mut()
