@@ -105,6 +105,7 @@ impl TrackAssembly {
                 instrument_latency: _,
                 instrument_runtime_latency: _,
                 midi_source_index: _,
+                midi_destination_kind: _,
                 instrument_meter,
                 mutable_instrument: _,
                 mutable_looping_source: _,
@@ -469,6 +470,7 @@ impl TrackAssembly {
                     mutable_instrument,
                     mutable_looping_source,
                     midi_source_index,
+                    midi_destination_kind: _,
                 } = t;
                 if (!sampler.present() && (instrument.is_some() || *mutable_instrument))
                     || instrument_state.is_some()

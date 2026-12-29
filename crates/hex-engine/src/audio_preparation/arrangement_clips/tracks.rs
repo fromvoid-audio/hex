@@ -678,6 +678,7 @@ impl TrackAssembly {
                     instrument_latency: None,
                     instrument_runtime_latency: None,
                     midi_source_index: None,
+                    midi_destination_kind: hex_project::TrackKind::Ordinary,
                     instrument_meter: meter,
                     mutable_instrument: false,
                     mutable_looping_source: false,

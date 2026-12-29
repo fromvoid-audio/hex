@@ -3,6 +3,7 @@ use super::*;
 use crate::Invalid;
 use hex_lattice::foreign::ForeignNoteKind::{Off, On, PolyPressure};
 use hex_project::{BeatTime, Editor, Project};
+mod drum_pads;
 mod held_move_clock;
 
 const VST3: DeviceTypeId = DeviceTypeId::from_static("hex.vst3");
