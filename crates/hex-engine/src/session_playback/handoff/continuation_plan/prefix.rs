@@ -125,6 +125,7 @@ pub(in crate::session_playback::handoff) struct MutableCutQuery<'a> {
     pub(in crate::session_playback::handoff) track_index: usize,
     pub(in crate::session_playback::handoff) track_id: TrackId,
     pub(in crate::session_playback::handoff) owner: RouteOwner,
+    pub(in crate::session_playback::handoff) unchanged_gates: bool,
     pub(in crate::session_playback::handoff) arrangement_cut: ArrangementQueryCut,
 }
 
@@ -150,6 +151,7 @@ impl SessionPlayback {
             track_index,
             track_id,
             owner,
+            unchanged_gates,
             arrangement_cut,
         } = query;
         let mut candidates = [None; crate::mutable_instrument::MAX_MUTABLE_SPANS_PER_QUERY];
@@ -168,53 +170,61 @@ impl SessionPlayback {
                 let mut overflow = false;
                 let mut arithmetic_failure = false;
                 let wrapped_loop_start = arrangement_cut.wrapped_loop_start;
-                track
-                    .for_each_mutable_midi_span(frame, end, |span| {
-                        // A pre-loop gate that ended before loop_start is not
-                        // chased on later passes. It may still be releasing in
-                        // the old runtime; preserve that owned tail, but do not
-                        // manufacture a candidate note onset for the new graph.
-                        if wrapped_loop_start.is_some_and(|loop_start| {
-                            span.start < loop_start && span.gate_end <= loop_start
-                        }) {
-                            return;
-                        }
-                        let Some(elapsed) = span.end.checked_sub(frame) else {
-                            arithmetic_failure = true;
-                            return;
-                        };
-                        let Some(end_frame) =
-                            previous.clocks.performance_frame.checked_add(elapsed)
-                        else {
-                            arithmetic_failure = true;
-                            return;
-                        };
-                        let Some(slot) = candidates.get_mut(count) else {
-                            overflow = true;
-                            return;
-                        };
-                        *slot = Some(MutableCandidateSpan {
-                            signature:
-                                crate::mutable_instrument::MutableOccurrenceSignature::from_parts(
-                                    crate::mutable_instrument::MutableOccurrenceKey::new(
-                                        track_id,
-                                        span.clip,
-                                        span.note,
-                                        span.iteration,
-                                        arrangement_cut.loop_pass,
-                                    ),
-                                    span.onset_beat,
-                                    span.gate_end_beat,
-                                    span.pitch,
-                                    span.channel,
-                                    span.velocity,
+                let collect = |span: &crate::midi_compile::CompiledNoteSpan| {
+                    // A pre-loop gate that ended before loop_start is not
+                    // chased on later passes. It may still be releasing in
+                    // the old runtime; preserve that owned tail, but do not
+                    // manufacture a candidate note onset for the new graph.
+                    if wrapped_loop_start.is_some_and(|loop_start| {
+                        span.start < loop_start && span.gate_end <= loop_start
+                    }) {
+                        return;
+                    }
+                    let Some(elapsed) = span.end.checked_sub(frame) else {
+                        arithmetic_failure = true;
+                        return;
+                    };
+                    let Some(end_frame) = previous.clocks.performance_frame.checked_add(elapsed)
+                    else {
+                        arithmetic_failure = true;
+                        return;
+                    };
+                    let Some(slot) = candidates.get_mut(count) else {
+                        overflow = true;
+                        return;
+                    };
+                    *slot = Some(MutableCandidateSpan {
+                        signature:
+                            crate::mutable_instrument::MutableOccurrenceSignature::from_parts(
+                                crate::mutable_instrument::MutableOccurrenceKey::new(
+                                    track_id,
+                                    span.clip,
+                                    span.note,
+                                    span.iteration,
+                                    arrangement_cut.loop_pass,
                                 ),
-                            source_frame: span.start,
-                            end_frame,
-                        });
-                        count += 1;
-                    })
-                    .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+                                span.onset_beat,
+                                span.gate_end_beat,
+                                span.pitch,
+                                span.channel,
+                                span.velocity,
+                            ),
+                        source_frame: span.start,
+                        end_frame,
+                    });
+                    count += 1;
+                };
+                // With identical MIDI and timing, released notes belong to the
+                // old runtime. Its actual tails transfer separately. Counting
+                // each possible tail as a new onset can fill the cut buffer
+                // with finished hits. An edited prefix still needs the full
+                // query to reconcile gates shortened to before this cut.
+                if unchanged_gates {
+                    track.visit_mutable_playback_spans(frame, end, None, None, collect)
+                } else {
+                    track.for_each_mutable_midi_span(frame, end, collect)
+                }
+                .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
                 if arithmetic_failure {
                     return Err(SessionPlaybackError::ArithmeticOverflow);
                 }
