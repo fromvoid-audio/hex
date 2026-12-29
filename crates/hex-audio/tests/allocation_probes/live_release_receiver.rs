@@ -1,7 +1,10 @@
 //! Terminal live-input retirement and fresh instrument power-on through
 //! prepared callback publication, with independent wet and dry references.
 use allocation_counter::measure;
-use hex_audio::prepared;
+use hex_audio::{
+    audio_diagnostics::{AudioDiagnosticKind, AudioDiagnosticsFlags},
+    prepared,
+};
 use hex_devices::SineTable;
 use hex_engine::{
     PreparedRevision,
@@ -456,14 +459,31 @@ fn sampler_replacement_during_playback() {
     // The last swap happens inside a held gate, then exactly at the attack
     // of beat two. Both runs have already wrapped the transport once.
     for cut in [30_720, 37_007] {
-        replace_after_loop(cut);
+        check_replacements(ReplacementCut::Wrapped(cut));
     }
 }
 
-fn replace_after_loop(cut: u64) {
+#[test]
+fn sampler_swaps_while_playing_and_paused_late_in_a_pattern() {
+    check_replacements(ReplacementCut::Late);
+}
+
+enum ReplacementCut {
+    Wrapped(u64),
+    Late,
+}
+
+fn check_replacements(cut: ReplacementCut) {
     use hex_project::{DeviceCommand, MidiCommand, Tempo, TrackCommand};
     use std::sync::atomic::Ordering::Acquire;
     const RATE: u32 = 44_100;
+    // The short run compresses the four-note pattern and wraps once.
+    // The late run uses actual sixteenths at 143 bpm on a one-beat repeat.
+    let (steps_per_beat, beats, replacement_frames) = match cut {
+        ReplacementCut::Wrapped(_) => (128, 4, 65_536),
+        ReplacementCut::Late => (4, 287, 18_124),
+    };
+    let length = BeatTime::from_quarters(beats).unwrap();
     let budget = hex_engine::AudioStorageLedgerReservation {
         data_rows: 512,
         handle_rows: 256,
@@ -506,7 +526,7 @@ fn replace_after_loop(cut: u64) {
         .execute(Command::from(MidiCommand::PlaceMidiClip {
             track: other,
             start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
+            length,
         }))
         .unwrap()
     else {
@@ -516,7 +536,7 @@ fn replace_after_loop(cut: u64) {
         .execute(Command::from(MidiCommand::AddMidiNote {
             clip: other_clip,
             start: BeatTime::ZERO,
-            duration: BeatTime::from_quarters(4).unwrap(),
+            duration: length,
             pitch: 67,
             channel: 0,
             velocity: 48,
@@ -524,7 +544,11 @@ fn replace_after_loop(cut: u64) {
         .unwrap();
     let mut samples = Vec::new();
     for i in 0..7 {
-        let frames = if i == 6 { 65536 } else { 320 + i * 8 };
+        let frames = if i == 6 {
+            replacement_frames
+        } else {
+            320 + i * 8
+        };
         let Created::Asset(asset) = editor
             .execute(Command::from(DeviceCommand::ImportDeviceAsset {
                 path: format!("memory/replace-{i}.wav").into(),
@@ -553,11 +577,12 @@ fn replace_after_loop(cut: u64) {
             .unwrap();
         samples.push((asset, frames));
     }
-    let state = |i: usize, voices| {
+    let state = |i: usize, voices, pitch| {
         let (asset, frames) = samples[i];
         let mut sampler =
             hex_devices::sampler::state::SamplerState::for_first_load(frames).unwrap();
         sampler.voices = voices;
+        sampler.transpose_semitones = pitch;
         sampler
             .to_native()
             .unwrap()
@@ -570,7 +595,7 @@ fn replace_after_loop(cut: u64) {
     editor
         .execute(Command::from(DeviceCommand::InsertInstrument {
             track,
-            state: state(0, 16),
+            state: state(0, 16, 0.0),
         }))
         .unwrap();
     let device = editor
@@ -584,20 +609,19 @@ fn replace_after_loop(cut: u64) {
         .execute(Command::from(MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
-            length: BeatTime::from_ratio(1, 32).unwrap(),
+            length: BeatTime::from_ratio(4, steps_per_beat).unwrap(),
         }))
         .unwrap()
     else {
         panic!("clip")
     };
-    // Compress the four-note pattern so over 192 possible release tails
-    // overlap by the swap. Only one authored gate is ever held.
+    // Over 192 possible release tails overlap, but only one gate is held.
     for i in 0..4 {
         editor
             .execute(Command::from(MidiCommand::AddMidiNote {
                 clip,
-                start: BeatTime::from_ratio(i, 128).unwrap(),
-                duration: BeatTime::from_ratio(1, 128).unwrap(),
+                start: BeatTime::from_ratio(i, steps_per_beat).unwrap(),
+                duration: BeatTime::from_ratio(1, steps_per_beat).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
@@ -607,19 +631,34 @@ fn replace_after_loop(cut: u64) {
     editor
         .execute(Command::from(MidiCommand::ResizeMidiClipView {
             clip,
-            operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd {
-                beat: BeatTime::from_quarters(4).unwrap(),
-            },
+            operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { beat: length },
         }))
         .unwrap();
     let input = Arc::new(ComputerKeyboardInput::default());
-    editor
-        .execute(Command::from(TrackCommand::SetLoopRegion {
-            start: 0,
-            end: 7 * 88 * 128 - cut,
-            enabled: true,
-        }))
-        .unwrap();
+    let publish = |client: &mut prepared::Control, editor: &Editor| {
+        let (revision, resources) = prepare(editor.project(), &store);
+        let mut playback =
+            Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap();
+        playback
+            .prepare_computer_keyboard(editor.project(), track, Arc::clone(&input))
+            .unwrap();
+        client
+            .publish_with_policy_and_context_generation(
+                playback,
+                prepared::PublicationPolicy::InheritRuntime,
+                19,
+            )
+            .unwrap()
+    };
+    if let ReplacementCut::Wrapped(cut) = cut {
+        editor
+            .execute(Command::from(TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 7 * 88 * 128 - cut,
+                enabled: true,
+            }))
+            .unwrap();
+    }
     let (mut client, mut callback) = prepared::channel(RATE).unwrap();
     client
         .configure_device_resource_publication_on_control(budget)
@@ -642,25 +681,20 @@ fn replace_after_loop(cut: u64) {
             editor
                 .execute(Command::from(DeviceCommand::ReplaceDeviceState {
                     device,
-                    state: state(sample, voices),
+                    state: state(sample, voices, 0.0),
                 }))
                 .unwrap();
         }
-        let (revision, resources) = prepare(editor.project(), &store);
-        let mut playback =
-            Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap();
-        playback
-            .prepare_computer_keyboard(editor.project(), track, Arc::clone(&input))
-            .unwrap();
-        let publication = client
-            .publish_with_policy_and_context_generation(
-                playback,
-                prepared::PublicationPolicy::InheritRuntime,
-                19,
-            )
-            .unwrap();
+        let publication = publish(&mut client, &editor);
         if n == 0 {
-            client.command(PlaybackCommand::Play).unwrap();
+            client
+                .command(match cut {
+                    ReplacementCut::Wrapped(_) => PlaybackCommand::Play,
+                    ReplacementCut::Late => {
+                        PlaybackCommand::PlayFrom(901_000 - (7 * 88 + 32) * 128)
+                    }
+                })
+                .unwrap();
         }
         for j in 0..if n == 7 { 32 } else { 88 } {
             zero(measure(|| {
@@ -669,7 +703,9 @@ fn replace_after_loop(cut: u64) {
                     .render(&mut block)
                     .unwrap_or_else(|e| panic!("swap {n} block {j}: {e:?}"));
             }));
-            if n == 7 {
+            if n == 7
+                && let ReplacementCut::Wrapped(cut) = cut
+            {
                 let elapsed = (j + 1) * 128;
                 assert_eq!(client.status.position.load(Acquire), cut + elapsed);
                 assert_eq!(
@@ -691,6 +727,73 @@ fn replace_after_loop(cut: u64) {
         assert_eq!(client.status.rejected_revision(), None, "swap {n}");
         client.reclaim();
     }
+    if matches!(cut, ReplacementCut::Late) {
+        assert_eq!(client.status.position.load(Acquire), 901_000);
+        assert!(block.iter().any(|f| f[0] - f[1] < -0.01));
+        assert!(block.iter().any(|f| f[1].abs() > 0.001));
+    }
+
+    // A late pitch edit during playback and then two swaps after pausing
+    // must all install on the first callback without moving the paused cursor.
+    client.set_audio_diagnostics(AudioDiagnosticsFlags::ALL);
+    let mut render_block = || {
+        zero(measure(|| {
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+        }));
+    };
+    for (sample, pitch, playing) in [
+        (6, -23.075, true),
+        (6, -16.828125, false),
+        (5, 0.0, false),
+        (6, -23.075, false),
+    ] {
+        if !playing && client.status.playing.load(Acquire) {
+            if matches!(cut, ReplacementCut::Late) {
+                client
+                    .command(PlaybackCommand::PlayFrom(1_603_318 - 128))
+                    .unwrap();
+                render_block();
+            }
+            client.command(PlaybackCommand::Pause).unwrap();
+            render_block();
+        }
+        let position = client.status.position.load(Acquire);
+        assert_eq!(client.status.playing.load(Acquire), playing);
+        editor
+            .execute(Command::from(DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(sample, 1, pitch),
+            }))
+            .unwrap();
+        let publication = publish(&mut client, &editor);
+        render_block();
+        while let Some(event) = client.take_audio_diagnostic() {
+            if let AudioDiagnosticKind::PublicationWaiting { reason } = event.kind {
+                panic!("sample {sample} pitch {pitch} at {position}: {reason:?}");
+            }
+        }
+        assert_eq!(
+            client.status.applied_revision.load(Acquire),
+            publication,
+            "sample {sample} pitch {pitch} at {position}"
+        );
+        assert_eq!(client.status.playing.load(Acquire), playing);
+        assert_eq!(
+            client.status.position.load(Acquire),
+            position + if playing { 128 } else { 0 }
+        );
+        if !playing && matches!(cut, ReplacementCut::Late) {
+            assert_eq!(position, 1_603_318);
+        }
+        client.reclaim();
+    }
+    client.command(PlaybackCommand::Play).unwrap();
+    for _ in 0..40 {
+        render_block();
+    }
+    assert!(client.status.playing.load(Acquire));
+    assert!(block.iter().any(|f| f[0] - f[1] < -0.01));
     client.request_shutdown();
     callback.begin_block();
     client.reclaim();

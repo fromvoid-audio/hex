@@ -52,6 +52,7 @@ pub(super) enum OnsetPlan {
 
 pub(in super::super) struct MutableChasePlan {
     pub(super) onsets: [OnsetPlan; MAX_TRACKS],
+    pub(super) unchanged_gates: [bool; MAX_TRACKS],
     pub(in super::super) newly_authored_notes: [bool; MAX_TRACKS],
     /// This plan skips the chase of a live note edit. If a later stage refuses,
     /// the edit still needs the restart that the chase refusal would select.
@@ -64,6 +65,7 @@ impl MutableChasePlan {
     pub(in super::super) fn empty() -> Self {
         Self {
             onsets: [OnsetPlan::Check; MAX_TRACKS],
+            unchanged_gates: [false; MAX_TRACKS],
             newly_authored_notes: [false; MAX_TRACKS],
             skips_note_chase: false,
             pending_shared_chase: None,
@@ -253,6 +255,7 @@ impl SessionPlayback {
         // Complete ordinary predecessor evidence distinguishes installation from a MIDI/history
         // edit. This one-shot eligibility is not runtime continuity or an occurrence proof.
         out.onsets.fill(OnsetPlan::Check);
+        out.unchanged_gates.fill(false);
         let newly_authored_notes = &mut out.newly_authored_notes;
         newly_authored_notes.fill(false);
         let mut unmute_changes = None;
@@ -445,7 +448,10 @@ impl SessionPlayback {
                 });
             let rendered_input =
                 rendered_receiver && matches!(candidate_owner, RouteOwner::Arrangement);
-            let unchanged_input = rendered_input && same_midi();
+            let unchanged_gates =
+                stable_route && matches!(candidate_owner, RouteOwner::Arrangement) && same_midi();
+            out.unchanged_gates[new_index] = unchanged_gates;
+            let unchanged_input = rendered_input && unchanged_gates;
             if unchanged_input
                 && previous.clocks.playing
                 && !cut_arrangement_mutable_gates
@@ -468,6 +474,7 @@ impl SessionPlayback {
                     track_index: new_index,
                     track_id: new_route.id,
                     owner: candidate_owner,
+                    unchanged_gates,
                     arrangement_cut: arrangement_query_cut,
                 },
                 previous,
