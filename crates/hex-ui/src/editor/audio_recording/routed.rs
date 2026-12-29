@@ -32,6 +32,7 @@ pub(super) struct RoutedTake {
     binding: Binding,
     job: TakeWriteJob,
     region: Option<LoopRegion>,
+    input_offset: u64,
     started: bool,
     stopping: bool,
     invalidated: bool,
@@ -62,9 +63,9 @@ impl RoutedTake {
 // The writer appends every cycle to one file. Only a jump from the
 // captured loop end to its start begins a new visible pass. Tempo splits
 // within a pass are contiguous and must not move its left trim.
-fn placement(take: &Take, region: Option<LoopRegion>) -> Option<(u64, u64)> {
+fn placement(take: &Take, region: Option<LoopRegion>, input_offset: u64) -> Option<(u64, u64)> {
     let mut start = take.timing.first()?.timeline_start;
-    let mut offset = 0;
+    let mut offset = input_offset;
     let mut next = 0;
     let mut timeline = start;
     for span in take.timing.iter() {
@@ -79,13 +80,17 @@ fn placement(take: &Take, region: Option<LoopRegion>) -> Option<(u64, u64)> {
             {
                 return None;
             }
-            start = region.start();
-            offset = next;
+            // Don't move the trim until the new cycle actually reaches the tap.
+            let seam = next.checked_add(input_offset)?;
+            if seam < take.frames {
+                start = region.start();
+                offset = seam;
+            }
         }
         timeline = span.timeline_start.checked_add(span.take_end - next)?;
         next = span.take_end;
     }
-    (next == take.frames && next != 0).then_some((start, offset))
+    (next == take.frames && offset < next).then_some((start, offset))
 }
 
 fn completed(
@@ -93,6 +98,7 @@ fn completed(
     destination: TrackId,
     invalidated: bool,
     region: Option<LoopRegion>,
+    input_offset: u64,
 ) -> Result<(PathBuf, u64, u64), String> {
     let batch = result.map_err(|error| match error {
         TakeWriteError::Storage(message) => message,
@@ -113,7 +119,12 @@ fn completed(
     if batch.end != End::Stopped {
         return Err(failed("routed audio recording interrupted"));
     }
-    let (timeline_start, source_offset) = placement(take, region)
+    if input_offset >= take.frames && input_offset != 0 {
+        return Err(failed(
+            "recording ended before the instrument delay elapsed",
+        ));
+    }
+    let (timeline_start, source_offset) = placement(take, region, input_offset)
         .ok_or_else(|| failed("recorded audio needs a continuous arrangement range"))?;
     Ok((take.path.clone(), timeline_start, source_offset))
 }
@@ -132,7 +143,7 @@ impl EditorView {
             self.error = Some("recording clock unavailable".into());
             return;
         };
-        let reader = match audio.control.start_bound_input_recording(
+        let mut reader = match audio.control.start_bound_input_recording(
             binding.source,
             OutputCaptureId::Track(binding.track),
             inputs,
@@ -143,6 +154,22 @@ impl EditorView {
                 return;
             }
         };
+        let mut input_offset = 0;
+        if let [(OutputCaptureId::Track(source), _)] = inputs
+            && self.midi_editor.recorder.target_track() == Some(*source)
+            && let Some(observation) = self
+                .audio_pub
+                .audible_playback
+                .as_ref()
+                .filter(|candidate| {
+                    candidate.audio_revision == binding.source.audio_revision
+                        && candidate.project_generation == binding.context.project_generation
+                })
+                .and_then(|candidate| candidate.observation.as_deref())
+        {
+            input_offset =
+                reader.align_live_instrument(observation, OutputCaptureId::Track(*source));
+        }
         let name = format!("track-take-{}-{}", stamp.as_nanos(), std::process::id());
         let job = match spawn_take_writer(
             reader,
@@ -158,6 +185,7 @@ impl EditorView {
         self.recording.audio.stage = Stage::Routed(RoutedTake {
             binding,
             job,
+            input_offset,
             region: self
                 .state
                 .as_ref()
@@ -204,7 +232,13 @@ impl EditorView {
             Err(TryRecvError::Disconnected) => {
                 Err("track recording ended without a result".to_owned())
             }
-            Ok(result) => completed(result, binding.track, take.invalidated, take.region),
+            Ok(result) => completed(
+                result,
+                binding.track,
+                take.invalidated,
+                take.region,
+                take.input_offset,
+            ),
         };
         if let Some(audio) = audio {
             audio.control.reclaim_sample_recording();
@@ -232,6 +266,7 @@ mod tests {
 
     #[test]
     fn only_a_complete_clock_and_exact_loop_seam_can_move_the_take_trim() {
+        let raw_placement = |take: &Take, region| placement(take, region, 0);
         let map = hex_engine::PreparedTempoMap::prepare(
             Project::new(44_100).unwrap().tempo_map().clone(),
             44_100,
@@ -257,23 +292,27 @@ mod tests {
         let first = span(0, 146_364, 1_664);
         let last = span(146_364, 151_552, 0);
         let take = audio(&[span(0, 100, 1_664), span(100, 146_364, 1_764), last]);
-        assert_eq!(placement(&take, Some(region)), Some((0, 146_364)));
-        assert_eq!(placement(&take, None), None);
+        assert_eq!(raw_placement(&take, Some(region)), Some((0, 146_364)));
+        assert_eq!(placement(&take, Some(region), 1024), Some((0, 147_388)));
+        // A wrap exactly at the delayed end has no audible samples yet.
+        assert_eq!(placement(&take, Some(region), 5188), Some((1664, 5188)));
+        assert_eq!(placement(&take, Some(region), take.frames), None);
+        assert_eq!(raw_placement(&take, None), None);
         assert_eq!(
-            placement(&take, LoopRegion::new(0, 148_028, false).ok()),
+            raw_placement(&take, LoopRegion::new(0, 148_028, false).ok()),
             None
         );
         assert_eq!(
-            placement(&audio(&[first, span(146_364, 151_552, 1)]), Some(region)),
+            raw_placement(&audio(&[first, span(146_364, 151_552, 1)]), Some(region)),
             None
         );
         assert_eq!(
-            placement(&audio(&[first, span(146_365, 151_552, 0)]), Some(region)),
+            raw_placement(&audio(&[first, span(146_365, 151_552, 0)]), Some(region)),
             None
         );
-        assert_eq!(placement(&audio(&[first]), Some(region)), None);
+        assert_eq!(raw_placement(&audio(&[first]), Some(region)), None);
         assert_eq!(
-            placement(&audio(&[span(0, 151_552, 10)]), None),
+            raw_placement(&audio(&[span(0, 151_552, 10)]), None),
             Some((10, 0))
         );
     }

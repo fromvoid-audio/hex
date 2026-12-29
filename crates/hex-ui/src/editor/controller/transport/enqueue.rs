@@ -23,7 +23,8 @@ fn is_device_control(request: &Request) -> bool {
 
 impl EditorView {
     pub(in crate::editor) fn enqueue(&mut self, request: Request) -> bool {
-        if matches!(request, Request::Undo | Request::Redo) {
+        let history = matches!(request, Request::Undo | Request::Redo);
+        if history {
             self.cancel_midi_audition();
         }
         // Freeze import policy once, before this request can enter either queue.
@@ -47,6 +48,9 @@ impl EditorView {
                 }
         );
         let admitted = self.enqueue_with_clip_scope(request, false);
+        if admitted && history {
+            self.recording.controller_input.wait_for_history = true;
+        }
         if admitted && replaces_sample {
             self.browser.marked_sample = None;
             self.browser.marked_window = None;
@@ -357,8 +361,14 @@ impl EditorView {
             );
             return false;
         }
+        // A drained WAV waits for this specific MIDI commit. The live audio
+        // source must stay pinned until its own recording has ended.
+        let paired_midi_commit = own_midi_request
+            && matches!(&request, Request::CommitMidiTake { .. })
+            && !self.recording.audio.capture_active_on_audio();
         if self.recording.audio.blocks_edits()
             && !audio_lifecycle_restore
+            && !paired_midi_commit
             && !concurrent_automation_request
         {
             self.error = Some("finish the audio recording before another project action".into());

@@ -479,6 +479,9 @@ impl EditorView {
         }
     }
     pub(in crate::editor) fn tick_controller_input(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.worker_requests_pending == 0 && self.pending_requests.is_empty() {
+            self.recording.controller_input.wait_for_history = false;
+        }
         if self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::VerifiedStreaming {
             if !self.recording.controller_input.blocked_for_streaming {
                 let active = self.recording.controller_input.has_selected_ports()
@@ -648,10 +651,13 @@ impl EditorView {
                 // Keyboard polling retires non-reusable roots during a gesture.
                 // Rebuilding here would race cancellation on the next tick and
                 // queue the old revision behind the gesture's commit.
-                // A just-finished audio take is about to advance the project
-                // revision. Reconnect against the imported project.
+                // Stop can retire the keyboard while the WAV drains or a MIDI
+                // commit is pending. Reconnect against the resulting project.
                 if self.device_gesture_pending()
+                    || self.recording.audio.blocks_edits()
                     || self.recording.audio.pending_commit_path.is_some()
+                    || (self.midi_editor.recorder.blocks_edits()
+                        && !self.midi_editor.recorder.preparing())
                 {
                     return changed || had_active;
                 }
@@ -685,6 +691,12 @@ impl EditorView {
                     return true;
                 }
                 input.cancel();
+            }
+            // An Undo or Redo just after Stop can still advance the revision
+            // before the worker sees this request. Reuse an existing connection
+            // above, but prepare a new one only against the settled revision.
+            if self.recording.controller_input.wait_for_history {
+                return changed || had_active;
             }
             let input = Arc::new(LiveExpressionInput::new(generation, track, instrument));
             if !self.enqueue(hex_session::service::Request::PrepareLiveExpression {

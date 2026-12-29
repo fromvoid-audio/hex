@@ -70,6 +70,7 @@ pub(super) struct ControllerInput {
     connected: bool,
     connecting: bool,
     expression_prepared: bool,
+    pub(super) wait_for_history: bool,
     expression_revision: Option<u64>,
     note_only: bool,
     note_only_state: Option<hex_lattice_contract::NativeDeviceState>,

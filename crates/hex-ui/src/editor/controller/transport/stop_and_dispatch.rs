@@ -227,6 +227,8 @@ impl EditorView {
         self.recording.mode.end_record_attempt();
         self.interaction.escape_stop_armed = false;
         if self.finish_audio_recording_before_stop() {
+            // End both takes at the transport gesture, before the WAV drains.
+            self.finish_midi_recording();
             return;
         }
         self.recording.native_automation.finish_plugins();

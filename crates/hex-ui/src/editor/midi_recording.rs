@@ -40,6 +40,8 @@ pub(super) struct Recorder {
     output_identity: Option<u64>,
     prepared_audio_revision: Option<u64>,
     binding: Option<Arc<MidiTakeBinding>>,
+    /// Begin the paired take only once the keyboard and its output are ready.
+    pub(super) paired_audio: Option<hex_project::TrackId>,
     generation: u64,
     revision: u64,
     input: Option<Arc<hex_live_input::ComputerKeyboardInput>>,
@@ -50,7 +52,7 @@ pub(super) struct Recorder {
     author_order: Option<Arc<hex_session::midi_recording::MidiAuthorOrder>>,
     expressions: Option<Arc<[RecordedNoteExpression]>>,
     stop_frame: Option<u64>,
-    commit_deferred_for_restore: bool,
+    commit_deferred: bool,
     last_live_preview_frame: Option<u64>,
 }
 
@@ -88,7 +90,7 @@ impl Recorder {
         matches!(
             self.mode,
             Mode::Preparing | Mode::Capturing | Mode::Finishing | Mode::Committing
-        ) || (self.mode == Mode::Ready && self.commit_deferred_for_restore)
+        ) || (self.mode == Mode::Ready && self.commit_deferred)
     }
     pub(super) fn accepts_commit(&self, id: u64) -> bool {
         self.mode == Mode::Ready && self.pending_commit == Some(id)
@@ -103,7 +105,7 @@ impl Recorder {
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn set_test_ready_deferred(&mut self) {
         self.mode = Mode::Ready;
-        self.commit_deferred_for_restore = true;
+        self.commit_deferred = true;
     }
     pub(super) fn target_track(&self) -> Option<hex_project::TrackId> {
         self.binding.as_ref().map(|binding| binding.track())

@@ -122,6 +122,13 @@ impl EditorView {
             match self.arm_prepared_midi_take() {
                 Ok(changed) => {
                     if changed {
+                        if let Some(track) = self.midi_editor.recorder.paired_audio {
+                            self.start_paired_audio_recording(track);
+                            if !self.recording.audio.capture_active_on_audio() {
+                                self.finish_midi_recording();
+                                self.disarm_normal_record();
+                            }
+                        }
                         return true;
                     }
                 }
@@ -133,14 +140,15 @@ impl EditorView {
             }
         }
         if self.midi_editor.recorder.mode == Mode::Ready
-            && self.midi_editor.recorder.commit_deferred_for_restore
+            && self.midi_editor.recorder.commit_deferred
             && self.midi_editor.recorder.pending_commit.is_none()
+            && !self.recording.audio.capture_active_on_audio()
             && self.audio_pub.stopped_playback_restore.is_none()
             && self.audio_pub.recovery.generation().is_none()
             && !self.recording.native_automation.has_deferred_or_busy()
             && !self.has_output_fault_requiring_recovery()
         {
-            self.midi_editor.recorder.commit_deferred_for_restore = false;
+            self.midi_editor.recorder.commit_deferred = false;
             self.commit_midi_take();
             return true;
         }
