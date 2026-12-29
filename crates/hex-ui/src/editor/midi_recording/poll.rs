@@ -150,6 +150,7 @@ impl EditorView {
         if self.midi_editor.recorder.mode == Mode::Ready
             && self.midi_editor.recorder.commit_deferred
             && self.midi_editor.recorder.pending_commit.is_none()
+            && self.device_panel.pending_plugin_effect.is_none()
             && !self.recording.audio.capture_active_on_audio()
             && self.audio_pub.stopped_playback_restore.is_none()
             && self.audio_pub.recovery.generation().is_none()

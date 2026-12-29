@@ -50,7 +50,11 @@ impl EditorView {
             }
             NativeDeviceDragSource::Preset { .. } => Err("drop the preset in arrangement"),
             NativeDeviceDragSource::PluginEffect(ref selection) => {
-                let target = self.check_device_append_target(track, cx)?;
+                let target = self.check_device_append_target(
+                    track,
+                    selection.role() == hex_plugin_catalog::PluginRole::Effect,
+                    cx,
+                )?;
                 if self.device_panel.pending_plugin_effect.is_some() {
                     return Err("wait for the pending vst3 insertion");
                 }
@@ -69,7 +73,7 @@ impl EditorView {
                 class: NativeDeviceClass::Instrument,
                 type_id,
             } => {
-                self.check_device_append_target(track, cx)?;
+                self.check_device_append_target(track, false, cx)?;
                 Ok(Some(Request::DropNativeDevice {
                     project_generation: generation,
                     revision: drag.revision,
@@ -98,7 +102,7 @@ impl EditorView {
         copy: bool,
         cx: &App,
     ) -> Result<Request, &'static str> {
-        self.check_device_append_target(track, cx)?;
+        self.check_device_append_target(track, false, cx)?;
         if copy {
             return self.duplicate_device_drag_request(
                 drag,
@@ -136,12 +140,13 @@ impl EditorView {
         Some(device.id())
     }
 
-    pub(super) fn check_device_append_target(
+    fn check_device_append_target(
         &self,
         track: TrackId,
+        effect: bool,
         cx: &App,
     ) -> Result<&hex_project::Track, &'static str> {
-        self.check_device_append_ready(cx)?;
+        self.check_device_drop_ready(effect, cx)?;
         self.state
             .as_ref()
             .and_then(|state| state.project.track(track))
@@ -149,6 +154,15 @@ impl EditorView {
     }
 
     pub(super) fn check_device_append_ready(&self, cx: &App) -> Result<(), &'static str> {
+        self.check_device_drop_ready(false, cx)
+    }
+
+    fn check_device_drop_ready(&self, effect: bool, cx: &App) -> Result<(), &'static str> {
+        let recording_blocked = if effect {
+            self.recording_blocks_device_controls()
+        } else {
+            self.any_recording_blocks_edits()
+        };
         let recording_plugin = self
             .device_panel
             .gesture
@@ -166,7 +180,7 @@ impl EditorView {
             || self.tracks.gain_controls.has_pending_draft(cx)
             || self.gain_numeric_editing(cx)
             || self.tracks.gain_lane.draft.is_some()
-            || (self.any_recording_blocks_edits() && !latch)
+            || (recording_blocked && !latch)
         {
             return Err("finish pending edits before dropping a device");
         }
@@ -180,7 +194,8 @@ impl EditorView {
         type_id: hex_lattice_contract::DeviceTypeId,
         cx: &App,
     ) -> Result<Request, &'static str> {
-        let target = self.check_device_append_target(track, cx)?;
+        let target =
+            self.check_device_append_target(track, class == NativeDeviceClass::Effect, cx)?;
         if class == NativeDeviceClass::Instrument {
             if self.own_instrument(track).is_some() {
                 return Err(
