@@ -1,6 +1,99 @@
 use super::*;
 
 #[gpui::test]
+fn origin_snap_tracks_the_destination_and_commits_the_gap_preview(cx: &mut TestAppContext) {
+    use super::super::drag::ClipDropDestination;
+    for (project, source, target, clip) in [audio_project(), midi_project()] {
+        let mut history = Editor::new(project, 8).unwrap();
+        let midi = history.project().midi_clip(clip).is_some();
+        let start = BeatTime::from_raw(BeatTime::ONE.raw() + BeatTime::ONE.raw() / 3 + 137);
+        history
+            .execute(if midi {
+                hex_project::MidiCommand::MoveMidiClip {
+                    clip,
+                    track: source,
+                    start,
+                }
+                .into()
+            } else {
+                hex_project::ClipCommand::MoveClip {
+                    clip,
+                    track: source,
+                    start: 15_137,
+                }
+                .into()
+            })
+            .unwrap();
+        let before = history.project().clone();
+        let preview = if midi {
+            let (_, notes) =
+                hex_engine::compile::project_with_midi_preview(&before, &Default::default())
+                    .unwrap();
+            Arc::new(notes)
+        } else {
+            Arc::default()
+        };
+        let (handle, editor) = editor_window(cx, before.clone(), preview);
+        editor.update(cx, |view, cx| {
+            view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Quarter;
+            cx.notify();
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (_, other) = drag_source_to_target(cx, &mut visual, &editor, clip, 1, 3.);
+        let on_lane = |original: bool| {
+            editor.read_with(cx, |view, _| {
+                let drag = view.interaction.active_clip_drag.as_ref().unwrap();
+                assert_eq!(
+                    drag.preview.get().unwrap().position == drag.position,
+                    original
+                );
+            })
+        };
+        on_lane(true);
+        let lane = visual
+            .debug_bounds(selector(format!("arrangement-lane-{}", source.value())))
+            .unwrap();
+        visual.simulate_mouse_move(
+            point(other.x, lane.center().y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        on_lane(false);
+        let gap = point(other.x, lane.bottom());
+        visual.simulate_mouse_move(gap, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            let drag = view.interaction.active_clip_drag.as_ref().unwrap();
+            let Some(ClipDropDestination::NewTrack {
+                before_track,
+                position,
+                ..
+            }) = drag.destination.get()
+            else {
+                panic!("expected an insertion preview");
+            };
+            assert_eq!(before_track, Some(target));
+            assert_eq!(position, drag.position);
+        });
+        visual.simulate_mouse_up(gap, MouseButton::Left, Modifiers::default());
+        let command = editor.read_with(cx, |view, _| {
+            view.test_probes.last_enqueued_edit.clone().unwrap()
+        });
+        history.execute(command).unwrap();
+        let inserted = &history.project().tracks()[1];
+        assert_ne!(inserted.id(), target);
+        if midi {
+            assert_eq!(inserted.midi_clips()[0].start(), start);
+        } else {
+            assert_eq!(inserted.clips()[0].start(), 15_137);
+        }
+        assert!(history.undo());
+        assert_eq!(history.project().tracks(), before.tracks());
+    }
+}
+
+#[gpui::test]
 fn new_track_clip_release_keeps_preview_until_worker_accepts_or_refuses(cx: &mut TestAppContext) {
     use hex_session::service::Request;
     for midi in [false, true] {

@@ -988,7 +988,7 @@ impl Default for OriginProbe {
 
 impl OriginProbe {
     fn preserves_origin(self) -> bool {
-        !self.bypass && self.dx.abs() < 0.5
+        !self.bypass && !self.grid.is_off() && self.dx.abs() <= 4.0
     }
 }
 
@@ -2580,6 +2580,15 @@ fn rendered_move_survives_same_revision_worker_work(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn midi_origin_capture_is_beat_exact_at_both_edges(cx: &mut TestAppContext) {
+    assert_midi_origin_capture(cx, 0.);
+}
+
+#[gpui::test]
+fn midi_origin_capture_is_beat_exact_after_drift(cx: &mut TestAppContext) {
+    assert_midi_origin_capture(cx, -3.);
+}
+
+fn assert_midi_origin_capture(cx: &mut TestAppContext, dx: f32) {
     for grab in [1.0 / 3.0, 5.0 / 6.0] {
         assert_drag_handoff_at_grab(
             cx,
@@ -2589,7 +2598,7 @@ fn midi_origin_capture_is_beat_exact_at_both_edges(cx: &mut TestAppContext) {
             false,
             Some(grab),
             Some(OriginProbe {
-                dx: 0.,
+                dx,
                 ..Default::default()
             }),
         );
