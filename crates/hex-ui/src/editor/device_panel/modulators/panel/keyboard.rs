@@ -4,42 +4,6 @@ use super::source_controls::PanelRowCtx;
 use note_snapshot_capture::note_name;
 use theme::PaletteRole;
 
-// Keep the mapping latch scoped to the mounted keyboard. The housing also
-// closes when its chain changes, or the modulator strip is folded away.
-#[derive(gpui::IntoElement)]
-struct Keyboard {
-    keys: Div,
-    editor: gpui::WeakEntity<EditorView>,
-    owner: (DeviceId, ModulationSourceId),
-}
-impl gpui::RenderOnce for Keyboard {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            keys,
-            editor,
-            owner,
-        } = self;
-        window.use_keyed_state(
-            ("snapshot-board", owner.1.value()),
-            cx,
-            |_, cx: &mut Context<()>| {
-                cx.on_release(move |_, cx| {
-                    cx.defer(move |cx| {
-                        let _ = editor.update(cx, |v, cx| {
-                            if v.device_panel.note_snapshot_mapping == Some(owner) {
-                                v.device_panel.note_snapshot_mapping = None;
-                                cx.notify();
-                            }
-                        });
-                    });
-                })
-                .detach();
-            },
-        );
-        keys
-    }
-}
-
 pub(super) fn controls(
     ctx: &PanelRowCtx<'_>,
     view: &EditorView,
@@ -175,10 +139,11 @@ pub(super) fn controls(
         .w(px(98.))
         .flex_shrink_0()
         .child(header)
-        .child(Keyboard {
-            owner,
-            keys,
+        .child(super::MappingControls {
+            scope: super::MappingScope::SnapshotKeys(ctx.device_id, source.id),
+            content: keys,
             editor: cx.entity().downgrade(),
+            generation,
         });
     if let Some(pitch) = selected {
         let mut tools = div().flex().items_center().flex_wrap().gap(px(2.));
