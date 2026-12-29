@@ -116,6 +116,7 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         (NativeDeviceClass::Effect, Some("hex.kiln")) => kiln_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.overdrive")) => overdrive_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.rattle")) => rattle_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.alloy")) => alloy_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.shifter")) => shifter_panel::FRAME_WIDTH,
         (NativeDeviceClass::MidiProcessor, _)
             if midi_processors::frame_width(type_id).is_some() =>

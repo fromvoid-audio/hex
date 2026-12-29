@@ -1122,6 +1122,19 @@ sweeping comb and notch effects. in **phaser**, the line marks the center and th
 - **lfo rate, amount, shape** and **phase**: the sweep.
 - **dry/wet**.
 
+## alloy
+
+![the alloy device.](devices/hex.alloy.png){.device}
+
+put **alloy** after a short sound and turn up **mix** to hear the body ring. start with a rim hit, choose **string**, then move **hit** and **listen** to bring out different overtones. longer **decay** gives those overtones time to separate.
+
+- choose a bar, mallet, string, membrane, plate, pipe or tube. **light**, **standard** and **fine** use four, eight and sixteen modes per channel. the two rows of marks show the spacing of the modes relative to the first body's pitch.
+- adjust **material**, **bright**, **shape** and **spread** to change the tone. on a pipe or tube, **radius** takes the place of material. on a pipe, increasing shape opens the far end.
+- raise **couple** to let a second body ring in sympathy. set **interval** in semitones. try seven for a fifth. **width** and **detune** separate the two channels.
+- set **tune** directly or put alloy after a midi instrument and choose **last** or **low** to follow a held key. releasing one key lets another take over. **damp** shortens the tail on the last release. **coarse** and **fine** offset the note and **bend** sets the channel pitch bend range.
+- **motion** sets how far the pitch swings. choose a wave and a free rate or turn on **sync** and select a division. **offset** shifts both channels and **phase** shifts the right channel. **spin** separates their rates in free mode.
+- turn on **filter** to isolate a band with **center** and **band**. add **bleed** for more of the original attack. **gain** trims the wet sound and **limit** lights when the stereo limiter catches a peak. turning **mix** down stops new excitation while the existing tail rings out.
+
 ## shifter
 
 ![the shifter device.](devices/hex.shifter.png){.device}
