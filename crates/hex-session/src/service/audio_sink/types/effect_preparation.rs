@@ -280,6 +280,7 @@ impl<'a> ResidentEffectPreparation<'a> {
         match destination {
             PluginEffectDestination::Instrument(_)
             | PluginEffectDestination::ReplaceInstrument { .. }
+            | PluginEffectDestination::NewDrumPad { .. }
             | PluginEffectDestination::NewTrack { .. } => false,
             PluginEffectDestination::Track(track_id)
             | PluginEffectDestination::TrackOut(track_id)

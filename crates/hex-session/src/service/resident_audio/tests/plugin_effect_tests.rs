@@ -199,6 +199,53 @@ fn invalid_plugin_metadata_and_stale_context_never_reach_native_preparation() {
 }
 
 #[test]
+fn cancelling_pad_preparation_never_installs_a_placeholder_track() {
+    let (service, observed, _) = service();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        hex_lattice_contract::DRUM_RACK_TYPE_ID,
+    )
+    .unwrap();
+    let key = hex_engine::drum_rack_drop::full_grid(&state)
+        .unwrap()
+        .remove(0);
+    service
+        .submit(Request::Edit(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            }
+            .into(),
+        ))
+        .unwrap();
+    let kit = receive(&service);
+    let project = &kit.state.project;
+    let mut request = insertion(&kit.state);
+    request.destination = PluginEffectDestination::NewDrumPad {
+        rack: project.tracks()[0].id(),
+        receive_note: key.receive_note,
+        play_note: key.play_note,
+        track_identity: project.next_identity(),
+    };
+    let control = Arc::clone(&request.control);
+    service
+        .submit(Request::InsertPluginEffect(request))
+        .unwrap();
+    let pending = receive(&service);
+    assert_eq!(observed.plugin_preparations.load(Ordering::Acquire), 1);
+    assert!(pending.plugin_effect_complete.is_empty());
+    assert_eq!(pending.state.project, kit.state.project);
+    assert!(control.cancel());
+    let cancelled = receive(&service);
+    assert_eq!(cancelled.plugin_effect_complete.len(), 1);
+    assert!(!cancelled.plugin_effect_complete[0].accepted);
+    assert_eq!(cancelled.state.project, kit.state.project);
+    assert_eq!(cancelled.state.revision, kit.state.revision);
+}
+
+#[test]
 fn stale_vst3_drop_placement_never_starts_native_preparation() {
     let (service, observed, _) = service();
     service

@@ -446,10 +446,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 let accepted = matches!(committed, Ok(Some(_)));
                                 match committed {
                                     Ok(Some((new, snapshot))) => {
-                                        if !matches!(
-                                            pending.insertion.destination,
-                                            PluginEffectDestination::NewTrack { .. }
-                                        ) {
+                                        if !pending.insertion.destination.creates_track() {
                                             ctx.outcome.canonical.created = Some(new);
                                         }
                                         ctx.worker.doc.unsaved = true;
