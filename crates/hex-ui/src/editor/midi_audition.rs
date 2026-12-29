@@ -84,11 +84,15 @@ impl Intent {
             }
             Origin::DrumPad(device) => {
                 view.device_panel.active
-                    && view.selected_track == Some(self.track)
                     && view.state.as_ref().is_some_and(|s| {
+                        let Some(target) = s.project.track(self.track) else {
+                            return false;
+                        };
+                        let rack = target.drum_rack().unwrap_or(self.track);
                         s.revision == self.revision
+                            && view.selected_track == Some(rack)
                             && s.project
-                                .track(self.track)
+                                .track(rack)
                                 .and_then(hex_project::Track::instrument)
                                 .is_some_and(|d| d.id() == device && !d.bypassed())
                     })
@@ -505,17 +509,33 @@ impl EditorView {
 
     pub(super) fn audition_drum_pad(
         &mut self,
-        track: TrackId,
+        rack: TrackId,
         device: hex_project::DeviceId,
         pitch: u8,
+        embedded_audible: bool,
     ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        // The rack stays selected. Embedded pads still receive the original key,
+        // while a mixer channel uses the same mapping as authored notes.
+        let (track, pitch) = if let Some(channel) = state.project.drum_pad_track(rack, pitch) {
+            let Some(play_note) = channel.kind().routed_pitch(pitch) else {
+                return;
+            };
+            if channel.muted() || !self.track_has_enabled_instrument(channel.id()) {
+                return;
+            }
+            (channel.id(), play_note)
+        } else if embedded_audible {
+            (rack, pitch)
+        } else {
+            return;
+        };
         if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
             self.error = Some("pad preview requires resident audio".into());
             return;
         }
-        let Some(state) = self.state.as_ref() else {
-            return;
-        };
         let mut notes = [(0, 0); MAX_NOTE_AUDITION_NOTES];
         notes[0] = (pitch, 110);
         self.midi_editor.audition.clear();
