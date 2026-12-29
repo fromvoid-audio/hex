@@ -904,6 +904,24 @@ fn timing_only_recording_keeps_live_input_out_of_capture() {
 }
 
 #[test]
+fn silent_insert_hold_does_not_excuse_missing_or_overlapping_project_audio() {
+    for prefix in [6, 8] {
+        let (mut control, mut callback) = channel(44_100);
+        let mut reader = control.start(1, &[], true).unwrap();
+        assert!(reader.ready());
+        callback.begin(16);
+        let (layout, stage) = callback.observation().unwrap();
+        stage.observe(layout, ProjectSignal::Master, 0, &[[0.25; 2]; 8][..prefix]);
+        callback.observe_insert_hold(7, 16);
+        callback.finish(true);
+        assert_eq!(
+            reader.drain(|_, _, _| panic!("invalid audio reached the writer")),
+            Some(End::InvalidBlock)
+        );
+    }
+}
+
+#[test]
 fn unavailable_timing_observer_cannot_publish_a_bound_packet() {
     let source = prepared::AppliedAudioSource {
         context: hex_engine::AudioSourceContext {

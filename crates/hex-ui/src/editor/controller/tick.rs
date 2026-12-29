@@ -136,7 +136,7 @@ impl EditorView {
         if !follows_refresh {
             visible_change |= self.tick_project_spectrum(cx);
         }
-        visible_change |= self.tick_sample_recorder();
+        visible_change |= self.tick_sample_recorder(cx);
         visible_change |= self.tick_reference_player(cx);
         visible_change |= self.retire_stale_spectrum_target();
         visible_change |= self.retire_stale_processor_audition_target();

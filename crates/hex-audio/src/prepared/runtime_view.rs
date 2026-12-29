@@ -236,7 +236,6 @@ impl RuntimeRef<'_> {
         self.status().is_some_and(|s| s.playing)
     }
     /// The current graph has finished its de-click and holds the musical cut.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn device_insert_held(&self) -> bool {
         match self {
             Self::Ordinary(playback) => playback.device_insert_held(),

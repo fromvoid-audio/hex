@@ -120,6 +120,38 @@ pub fn install_action_diagnostics(cx: &mut App, enabled: bool) {
     cx.global_mut::<SessionDiagnostics>().action_observer = observer;
 }
 
+pub(crate) fn record_sample_take_result(
+    cx: &App,
+    output: u64,
+    result: &Result<hex_audio::sample_recording::Takes, String>,
+) {
+    let Some(Ok(handle)) = cx.try_global::<SessionDiagnostics>().map(|d| &d.handle) else {
+        return;
+    };
+    // Report the recoverable length once. Track names and file paths stay local to the panel.
+    let detail = match result {
+        Ok(batch)
+            if batch.end == hex_audio::sample_recording::End::Stopped
+                && batch.write_error.is_none() =>
+        {
+            return;
+        }
+        Ok(batch) => format!(
+            "reason={:?} sources={} frames={} write_error={:?}",
+            batch.end,
+            batch.takes.len(),
+            batch.takes.first().map_or(0, |take| take.frames),
+            batch.write_error.as_ref().map(std::io::Error::kind)
+        ),
+        Err(_) => "reason=writer_failed".into(),
+    };
+    let _ = handle.record_typed(
+        Level::Error,
+        Category::Audio,
+        &format!("audio_diag v=1 stage=sample_take_interrupted output={output} {detail}"),
+    );
+}
+
 pub(crate) fn record_plugin_scan(cx: &App, status: &str) {
     if let Some(Ok(handle)) = cx.try_global::<SessionDiagnostics>().map(|d| &d.handle) {
         let _ = handle.record_typed(
