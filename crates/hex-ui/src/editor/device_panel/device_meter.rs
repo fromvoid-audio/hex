@@ -541,6 +541,21 @@ fn sample_levels(
             });
         }
     }
+    if type_id == hex_devices::bond::TYPE_ID {
+        let dynamics = source.map_or_else(Default::default, hex_engine::DeviceMeter::take_dynamics);
+        if let Some(display) = scope.read(cx).bond.clone() {
+            display.update(cx, |meter, cx| {
+                if meter.record(
+                    Instant::now(),
+                    playing && has_source,
+                    dynamics,
+                    peaks.output,
+                ) {
+                    cx.notify();
+                }
+            });
+        }
+    }
     let scope_input = if type_id == hex_devices::drum_bus::TYPE_ID {
         source.map_or(0., |meter| meter.take_dynamics().post_input_peak)
     } else {
@@ -570,6 +585,26 @@ fn sample_levels(
         output.update(cx, |meter, cx| meter.sync(type_id, state.levels, cx));
     }
     (state.levels, state.held, state.tooltip_peaks)
+}
+
+pub(super) fn bond_view(
+    view: &EditorView,
+    id: DeviceId,
+    cx: &mut Context<EditorView>,
+) -> Option<Entity<bond_panel::Meter>> {
+    let scope = view
+        .device_panel
+        .meter_views
+        .get(&id)?
+        .read(cx)
+        .scope
+        .clone();
+    Some(scope.update(cx, |scope, cx| {
+        scope
+            .bond
+            .get_or_insert_with(|| cx.new(|_| bond_panel::Meter::default()))
+            .clone()
+    }))
 }
 
 /// Keep the inline band overlay independent of the output history inspector.

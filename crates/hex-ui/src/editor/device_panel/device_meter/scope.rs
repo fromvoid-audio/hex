@@ -14,6 +14,7 @@ pub(super) struct Scope {
     available: bool,
     start: Option<Instant>,
     peaks: [[f32; 2]; N],
+    pub(super) bond: Option<Entity<bond_panel::Meter>>,
     pub(super) bands: Option<Entity<multiband_panel::meters::Meters>>,
 }
 
@@ -26,6 +27,7 @@ impl Scope {
             start: None,
             peaks: [[0.; 2]; N],
             bands: None,
+            bond: None,
         }
     }
 

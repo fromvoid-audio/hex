@@ -39,6 +39,7 @@ mod wavetable_panel;
 pub(super) use drum_panel::pump as pump_pad_gesture;
 pub(in crate::editor) use drum_panel::sample::PendingDrumSampler;
 mod alloy_panel;
+mod bond_panel;
 mod kiln_panel;
 mod midi_processors;
 mod multiband_panel;
