@@ -568,10 +568,10 @@ mod tests {
             } else {
                 assert!(!caps.has_sidechain_input(), "{id:?} has no sidechain");
             }
-            if id == shifter::SHIFTER_TYPE_ID {
+            if id == shifter::SHIFTER_TYPE_ID || id == alloy::TYPE_ID {
                 assert!(
                     caps.is_midi_controlled_audio_effect(),
-                    "shifter must expose optional MIDI control input"
+                    "{id:?} must expose optional MIDI control input"
                 );
             } else {
                 assert!(

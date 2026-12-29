@@ -35,6 +35,10 @@ pub trait InlineRuntimeState: NativeProcessorRuntime + Copy + 'static {
     /// the audio callback.
     type BlockScratch: Default + Send + 'static;
 
+    fn note_input(_scratch: &mut Self::BlockScratch) -> Option<&mut hex_lattice::EffectNoteInput> {
+        None
+    }
+
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
         *self = *source;
@@ -116,7 +120,6 @@ macro_rules! impl_default_inline_runtime_state {
 }
 
 impl_default_inline_runtime_state!(
-    crate::alloy::AlloyRuntime,
     crate::declick::DeclickRuntime,
     crate::clipper::ClipperRuntime,
     crate::drum_bus::DrumBusRuntime,
@@ -283,6 +286,10 @@ fn rollback_controls_slow<R: InlineRuntimeState>(rt: &mut InlineOwnedRuntime<R>)
 }
 
 impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
+    fn note_input(&mut self) -> Option<&mut hex_lattice::EffectNoteInput> {
+        R::note_input(&mut self.scratch)
+    }
+
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
         Some(std::mem::size_of::<Self>())
     }
@@ -401,6 +408,9 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     }
 
     fn rollback_block(&mut self) {
+        if let Some(notes) = self.note_input() {
+            notes.clear();
+        }
         if self.dirty == DIRTY_CLEAN || self.is_direct_commit() {
             return;
         }
@@ -430,6 +440,9 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     }
 
     fn reset(&mut self) {
+        if let Some(notes) = self.note_input() {
+            notes.clear();
+        }
         self.committed.reset();
         self.speculative = self.committed;
         self.dirty &= MODE_DIRECT_COMMIT;

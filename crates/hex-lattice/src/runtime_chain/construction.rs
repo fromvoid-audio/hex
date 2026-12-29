@@ -20,6 +20,7 @@ impl NativeRuntimeChain {
         Self {
             entries: Vec::new(),
             has_containers: false,
+            has_note_input: false,
             stateful_count: 0,
             declared_pair_bytes: 0,
             direct_commit: false,
@@ -446,7 +447,15 @@ impl NativeRuntimeChain {
             );
             has_containers = true;
         }
+        let has_note_input = entries.iter_mut().any(|entry| {
+            if let RuntimeOwnership::Owned(provider) = &mut entry.runtime {
+                provider.note_input().is_some()
+            } else {
+                false
+            }
+        });
         Ok(Self {
+            has_note_input,
             has_containers,
             entries,
             stateful_count,

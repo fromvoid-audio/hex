@@ -427,6 +427,12 @@ impl SessionPlayback {
                                         &mut self.native_input.live_native_input,
                                     ),
                                 )?;
+                                self.source_effects.stage_effect_notes(
+                                    index,
+                                    &mut self.device_chains[index],
+                                    &self.analytic_state.mutable_events,
+                                    generator.len(),
+                                )?;
                             }
                         }
                         for release in &self.scratch.releases {
@@ -480,6 +486,12 @@ impl SessionPlayback {
                                         pending: None,
                                     },
                                     &mut generator,
+                                )?;
+                                self.source_effects.stage_effect_notes(
+                                    index,
+                                    &mut self.device_chains[index],
+                                    &self.analytic_state.mutable_events,
+                                    generator.len(),
                                 )?;
                             } else if let Some(runtime) = self.mutable_instruments[index]
                                 .as_mut()
@@ -547,6 +559,12 @@ impl SessionPlayback {
                                         None,
                                     )
                                     .map_err(|error| error.render_error())?;
+                                self.source_effects.stage_effect_notes(
+                                    index,
+                                    &mut self.device_chains[index],
+                                    &self.analytic_state.mutable_events,
+                                    generator.len(),
+                                )?;
                             }
                         }
                         if let Some(keyboard) =

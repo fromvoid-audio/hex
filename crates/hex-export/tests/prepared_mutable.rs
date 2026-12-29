@@ -400,6 +400,24 @@ fn prepared_hybrid_with_state_at_rate(
     state: NativeDeviceState,
     rate: u32,
 ) -> (Arc<PreparedRevision>, AssetId) {
+    prepared_with_suffix(
+        transport_loop,
+        session_loop,
+        arrangement_loop,
+        state,
+        rate,
+        gain_state(0.5),
+    )
+}
+
+fn prepared_with_suffix(
+    transport_loop: bool,
+    session_loop: bool,
+    arrangement_loop: bool,
+    state: NativeDeviceState,
+    rate: u32,
+    suffix_state: NativeDeviceState,
+) -> (Arc<PreparedRevision>, AssetId) {
     let mut editor = Editor::new(Project::new(rate).expect("project"), 8).expect("editor");
     let track = match editor
         .execute(Command::from(
@@ -482,7 +500,7 @@ fn prepared_hybrid_with_state_at_rate(
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: gain_state(0.5),
+            state: suffix_state,
         }))
         .expect("suffix effect")
     {
@@ -1028,4 +1046,62 @@ fn arrangement_bounce_keeps_a_late_one_channel_echo_across_quiet_noise() {
         right.abs() > 0.0001,
         "late right-channel echo survives the long quiet gap"
     );
+}
+
+#[test]
+fn routed_notes_drive_alloy_across_live_and_export_block_boundaries() {
+    use hex_devices::alloy::{self, Resonator, parameter};
+    let mut state = hex_engine::default_native_device_state(alloy::TYPE_ID).unwrap();
+    for (id, value) in [
+        (parameter::TRACKING, ParameterValue::Choice(1)),
+        (parameter::DAMPING, ParameterValue::Float(1.)),
+        (parameter::TRANSPOSE, ParameterValue::Float(12.)),
+    ] {
+        state = hex_engine::patch_native_device_parameter(&state, id, value).unwrap();
+    }
+    let settings = alloy::decode(&state).unwrap();
+    let (revision, _) = prepared_with_suffix(false, false, false, mutable_state(), RATE, state);
+    let mut session = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    session.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut live = [[0.; 2]; 320];
+    for window in live.chunks_mut(63) {
+        session.render(window).unwrap();
+    }
+    let dir = TestDir::new();
+    let path = dir.0.join("notes.wav");
+    hex_export::render_prepared_new(&path, revision, 0, 320).unwrap();
+    let pcm = pcm16(&fs::read(path).unwrap()[44..]);
+    let mut oracle = Resonator::new(RATE);
+    for (i, frame) in live.iter().enumerate() {
+        let age = i as f32;
+        let level = LEVEL * ((258. - age) / 4.).clamp(0., 1.);
+        if i == 0 {
+            oracle.event(
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 100,
+                },
+                &settings,
+            );
+        }
+        if i == 255 {
+            oracle.event(
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                },
+                &settings,
+            );
+        }
+        let expected = oracle.tick([age / 1024. + level, -age / 2048. + level], settings, 2.);
+        for ch in 0..2 {
+            assert!(
+                (frame[ch] - expected[ch]).abs() < 1e-5,
+                "frame {i} channel {ch}, got {frame:?}, wanted {expected:?}"
+            );
+            assert_near(pcm[i * 2 + ch], expected[ch]);
+        }
+    }
 }

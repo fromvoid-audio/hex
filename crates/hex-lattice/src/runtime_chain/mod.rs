@@ -271,6 +271,7 @@ impl RuntimeEntry {
 /// device owner/id/type/rate independently of the provider's DSP layout version.
 pub struct NativeRuntimeChain {
     has_containers: bool,
+    has_note_input: bool,
     pub(crate) entries: Vec<RuntimeEntry>,
     pub(crate) stateful_count: usize,
     pub(crate) declared_pair_bytes: usize,

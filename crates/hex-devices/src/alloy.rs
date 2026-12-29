@@ -220,6 +220,16 @@ impl Resonator {
     /// independent of pitch tracking and only closes the last sounding key.
     pub fn event(&mut self, event: hex_lattice::NativeInstrumentEvent, p: &Settings) {
         use hex_lattice::NativeInstrumentEvent::*;
+        let event = match event {
+            Expression {
+                frame_offset,
+                expression: hex_lattice::NativeInstrumentExpression::PitchBend(value),
+            } => PitchBend {
+                frame_offset,
+                value,
+            },
+            other => other,
+        };
         if !matches!(
             event,
             NoteOn { .. }

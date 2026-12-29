@@ -388,6 +388,14 @@ impl SessionPlayback {
                 render_output,
                 None,
             )?;
+            if self.mutable_instruments[index].is_some() {
+                self.source_effects.stage_effect_notes(
+                    index,
+                    &mut self.device_chains[index],
+                    &self.analytic_state.mutable_events,
+                    render_output.len(),
+                )?;
+            }
             track.apply_instrument_output_gain(render_output);
             if self.telemetry.device_metering {
                 track.instrument_meter.observe_output(render_output);
