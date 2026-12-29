@@ -34,7 +34,8 @@ pub(super) const TRACK_HEADER_HEIGHT: f32 = 28.0;
 const GROUP_BAND_HEIGHT: f32 = 1.0;
 const SCENE_HEADER_WIDTH: f32 = 110.0;
 
-/// The proposed column has no cell, mixer, or drop actions until preparation ends.
+/// Preserve alignment without adding cell or drop actions for a proposed
+/// device or for the scene area above a mixer-only pad strip.
 pub(super) fn pending_device_column(theme: impl theme::ThemeSource, width: f32) -> Div {
     let active_theme = theme.active_theme();
     div()

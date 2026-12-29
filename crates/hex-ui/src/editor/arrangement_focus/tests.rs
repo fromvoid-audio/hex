@@ -58,6 +58,237 @@ fn replace(visual: &mut VisualTestContext, editor: &Entity<EditorView>, project:
     visual.run_until_parked();
 }
 
+fn add_rack(f: &mut Fixture, rack: TrackId) {
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    f.model
+        .execute(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: rack,
+                state: registry
+                    .default_state(hex_lattice_contract::DeviceTypeId::from_static(
+                        "hex.rack.drum",
+                    ))
+                    .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap();
+}
+
+fn add_pads(f: &mut Fixture, rack: TrackId) -> [TrackId; 2] {
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    [36, 42].map(|receive_note| {
+        let Created::Track(track) = f
+            .model
+            .execute(
+                hex_project::TrackCommand::InsertDrumPad {
+                    rack,
+                    receive_note,
+                    play_note: 60,
+                    name: format!("pad {receive_note}"),
+                    state: registry
+                        .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
+                        .unwrap(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("pad channel")
+        };
+        track
+    })
+}
+
+#[test]
+fn pad_strips_follow_the_rack_tag_and_group_fold_without_changing_scene_counts() {
+    use hex_project::{TrackCommand, TrackSelectionIds, TrackTag};
+    let mut f = model();
+    let rack = f.tracks[0];
+    let Created::Track(group) = f
+        .model
+        .execute(
+            TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[rack]).unwrap(),
+                name: "rhythm".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let tag = TrackTag::new("rhythm").unwrap();
+    f.model
+        .execute(
+            TrackCommand::SetTrackTags {
+                track: rack,
+                tags: vec![tag.clone()],
+            }
+            .into(),
+        )
+        .unwrap();
+    add_rack(&mut f, rack);
+    let pads = add_pads(&mut f, rack);
+    let project = f.model.project();
+    let ids = |indices: &[usize]| {
+        indices
+            .iter()
+            .map(|&i| project.tracks()[i].id())
+            .collect::<Vec<_>>()
+    };
+    let mut projection = visibility::Projection::default();
+    projection.set_tag_filter(Some(tag));
+    projection.enabled = true;
+    projection.rebuild(0, 0, project, &[f.sections[0]], &[rack]);
+    assert_eq!(
+        ids(&projection.console_indices),
+        [group, rack, pads[0], pads[1]]
+    );
+    assert_eq!(ids(&projection.indices), [group, rack]);
+    assert_eq!(projection.group_track_counts(group), Some((1, 1)));
+    assert!(!projection.hidden_after(*projection.indices.last().unwrap()));
+    projection.toggle_fold(group);
+    projection.rebuild(0, 0, project, &[f.sections[0]], &[rack]);
+    assert_eq!(ids(&projection.console_indices), [group]);
+    assert_eq!(ids(&projection.indices), [group]);
+    assert_eq!(projection.group_track_counts(group), Some((1, 1)));
+}
+
+#[gpui::test]
+fn drum_pad_strips_leave_one_arrangement_lane_and_no_launch_cells(cx: &mut TestAppContext) {
+    use hex_project::{ClipCommand, TrackCommand};
+    let (mut visual, editor, mut f) = open(cx);
+    visual.simulate_resize(size(px(1800.), px(900.)));
+    let rack = f.tracks[0];
+    add_rack(&mut f, rack);
+    let Created::Scene(scene) = f
+        .model
+        .execute(
+            ClipCommand::AddScene {
+                name: "intro".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    replace(&mut visual, &editor, f.model.project().clone());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.timeline_nav
+                .arrangement_focus
+                .projection
+                .console_indices
+                .len(),
+            f.tracks.len()
+        );
+    });
+    let pads = add_pads(&mut f, rack);
+    replace(&mut visual, &editor, f.model.project().clone());
+    editor.update(&mut visual, |view, cx| {
+        let rows: Vec<_> = view
+            .arrangement_track_indices()
+            .iter()
+            .map(|&i| f.model.project().tracks()[i].id())
+            .collect();
+        assert_eq!(rows, f.tracks);
+        assert!(view.arrangement_track_visible(rack));
+        assert!(pads.iter().all(|&id| !view.arrangement_track_visible(id)));
+        view.set_mode(crate::editor::EditorMode::Session);
+        view.browser.open = false;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let cell = |track: TrackId| selector(&format!("console-cell-{}", track.value()), scene.value());
+    assert!(visual.debug_bounds(cell(rack)).is_some());
+    for pad in pads {
+        let strip = visual
+            .debug_bounds(selector("console-mixer-column", pad.value()))
+            .unwrap();
+        let header = visual
+            .debug_bounds(selector("session-track", pad.value()))
+            .unwrap();
+        assert_eq!(strip.left(), header.left());
+        for control in [
+            "console-track-gain",
+            "console-track-mute",
+            "console-track-solo",
+        ] {
+            assert!(
+                visual
+                    .debug_bounds(selector(control, pad.value()))
+                    .is_some(),
+                "{control}"
+            );
+        }
+        assert!(visual.debug_bounds(cell(pad)).is_none());
+        assert!(
+            visual
+                .debug_bounds(selector("console-append-track", pad.value()))
+                .is_none()
+        );
+    }
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_session_cell(rack, scene);
+            view.navigate_session(
+                crate::editor::session_navigation::Direction::Right,
+                window,
+                cx,
+            );
+            assert_eq!(view.session_grid.selected_cell, Some((f.tracks[1], scene)));
+        })
+    });
+    editor.update(&mut visual, |view, cx| {
+        view.select_session_cell(pads[0], scene);
+        assert_eq!(view.session_grid.selected_cell, Some((f.tracks[1], scene)));
+        view.select_lane_track(pads[0]);
+        view.set_mode(crate::editor::EditorMode::Arrangement);
+        assert_eq!(view.selected_track, Some(rack));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-track-header", rack.value()))
+            .is_some()
+    );
+    for id in pads {
+        assert!(
+            visual
+                .debug_bounds(selector("arrangement-track-header", id.value()))
+                .is_none()
+        );
+    }
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(crate::editor::EditorMode::Session);
+        cx.notify();
+    });
+    f.model
+        .execute(TrackCommand::RemoveTrack(pads[0]).into())
+        .unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    assert!(
+        visual
+            .debug_bounds(selector("console-mixer-column", pads[0].value()))
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("console-mixer-column", pads[1].value()))
+            .is_some()
+    );
+    assert!(f.model.undo());
+    replace(&mut visual, &editor, f.model.project().clone());
+    assert!(
+        visual
+            .debug_bounds(selector("console-mixer-column", pads[0].value()))
+            .is_some()
+    );
+}
+
 // This fixture selects Q's driving section IDs; Shift alone selects time.
 fn select_section(visual: &mut VisualTestContext, index: u64, toggle_membership: bool) {
     let bounds = visual

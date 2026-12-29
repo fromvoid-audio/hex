@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Cleanup is project-wide, independent of mixer mute, focus and selection.
 /// Group deletion would expand to the entire subtree, including active children.
+/// A pad has no clips by design. Only its rack can be considered for cleanup.
 fn track_cleanup_candidates(project: &Project) -> Vec<TrackId> {
     use hex_project::SessionCellContent;
     let active_session: BTreeSet<_> = project
@@ -32,6 +33,7 @@ fn track_cleanup_candidates(project: &Project) -> Vec<TrackId> {
     let mut live_sources = BTreeSet::new();
     for track in project.tracks() {
         if track.is_group()
+            || track.is_drum_pad()
             || active_session.contains(&track.id())
             || track.clips().iter().any(|clip| clip.active())
             || track.midi_clips().iter().any(|clip| clip.active())

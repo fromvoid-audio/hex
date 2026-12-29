@@ -72,6 +72,10 @@ impl EditorView {
             else {
                 continue;
             };
+            if track.is_drum_pad() {
+                row = row.child(pending_device_column(active_theme, column_width));
+                continue;
+            }
             let track_id = track.id();
             let content = self
                 .session_grid

@@ -96,7 +96,11 @@ pub(crate) struct Projection {
     pub(crate) ranges: Rc<[(u64, u64)]>,
     pub(crate) tints: Rc<[FocusedSectionTint]>,
     pub(crate) indices: Vec<usize>,
+    /// Full Console strip order, including loaded pad channels.
     pub(crate) console_indices: Vec<usize>,
+    /// Tracks with clip slots, also the baseline for section gaps in Arrangement.
+    pub(crate) launch_indices: Vec<usize>,
+    has_drum_pads: bool,
     pub(crate) tracks: BTreeSet<TrackId>,
     /// Tracks passing section/tag filters before group folding hides descendants.
     unfolded_tracks: BTreeSet<TrackId>,
@@ -151,7 +155,7 @@ impl Projection {
         let Ok(row) = self.indices.binary_search(&index) else {
             return false;
         };
-        let Ok(base_row) = self.console_indices.binary_search(&index) else {
+        let Ok(base_row) = self.launch_indices.binary_search(&index) else {
             return false;
         };
         row.checked_sub(1)
@@ -159,7 +163,7 @@ impl Projection {
             .map_or(base_row > 0, |previous| {
                 base_row
                     .checked_sub(1)
-                    .and_then(|prev_base| self.console_indices.get(prev_base))
+                    .and_then(|prev_base| self.launch_indices.get(prev_base))
                     != Some(previous)
             })
     }
@@ -167,13 +171,10 @@ impl Projection {
     pub(super) fn hidden_after(&self, index: usize) -> bool {
         self.section_markers_active()
             && self.indices.last() == Some(&index)
-            && self
-                .console_indices
-                .last()
-                .is_some_and(|&last| index < last)
+            && self.launch_indices.last().is_some_and(|&last| index < last)
     }
     pub(crate) fn all_tracks_hidden(&self) -> bool {
-        self.section_markers_active() && !self.console_indices.is_empty() && self.indices.is_empty()
+        self.section_markers_active() && !self.launch_indices.is_empty() && self.indices.is_empty()
     }
 
     pub(crate) fn tag_filter(&self) -> Option<&TrackTag> {
@@ -193,10 +194,14 @@ impl Projection {
         self.fold_revision
     }
     pub(crate) fn filtering(&self) -> bool {
-        self.tag.is_some() || !self.ranges.is_empty() || !self.folded.is_empty()
+        self.has_drum_pads
+            || self.tag.is_some()
+            || !self.ranges.is_empty()
+            || !self.folded.is_empty()
     }
     pub(crate) fn passes_content_filter(&self, id: TrackId) -> bool {
-        (self.tag.is_none() && self.ranges.is_empty()) || self.unfolded_tracks.contains(&id)
+        (!self.has_drum_pads && self.tag.is_none() && self.ranges.is_empty())
+            || self.unfolded_tracks.contains(&id)
     }
     /// Returns `(visible, total)` non-group descendant track counts for a group.
     pub(crate) fn group_track_counts(&self, id: TrackId) -> Option<(usize, usize)> {
@@ -403,6 +408,8 @@ impl Projection {
         self.ranges = ranges;
         self.indices.clear();
         self.console_indices.clear();
+        self.launch_indices.clear();
+        self.has_drum_pads = project.tracks().iter().any(Track::is_drum_pad);
         self.tracks.clear();
         self.unfolded_tracks.clear();
         self.group_track_counts.clear();
@@ -414,7 +421,7 @@ impl Projection {
         if !self.ranges.is_empty() {
             let mut strict_direct = BTreeSet::new();
             for track in project.tracks() {
-                if self.tag.as_ref().is_some_and(|tag| !track.has_tag(tag)) {
+                if track.is_drum_pad() || self.tag.as_ref().is_some_and(|tag| !track.has_tag(tag)) {
                     continue;
                 }
                 if armed.contains(&track.id())
@@ -474,6 +481,17 @@ impl Projection {
                 ancestors.pop();
             }
             let hidden = ancestors.last().is_some_and(|(_, hidden)| *hidden);
+            if let Some(rack) = track.drum_rack() {
+                // A pad has a mixer strip but its clips belong to the rack.
+                if !hidden
+                    && tagged
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&rack) || ids.contains(&track.id()))
+                {
+                    self.console_indices.push(index);
+                }
+                continue;
+            }
             if track.is_group() {
                 self.group_track_counts.entry(track.id()).or_insert((0, 0));
                 if ancestors.len() < hex_project::MAX_GROUP_DEPTH {
@@ -484,7 +502,10 @@ impl Projection {
                 .as_ref()
                 .is_none_or(|visible| visible.contains(&track.id()));
             let passes_section = self.ranges.is_empty() || visible.contains(&track.id());
-            if (!self.ranges.is_empty() || self.tag.is_some()) && passes_tag && passes_section {
+            if (self.has_drum_pads || !self.ranges.is_empty() || self.tag.is_some())
+                && passes_tag
+                && passes_section
+            {
                 self.unfolded_tracks.insert(track.id());
             }
             if !track.is_group() && !ancestors.is_empty() {
@@ -504,6 +525,7 @@ impl Projection {
                 continue;
             }
             self.console_indices.push(index);
+            self.launch_indices.push(index);
             if !passes_section {
                 continue;
             }

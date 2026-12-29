@@ -602,6 +602,67 @@ fn option_x_prefers_a_selected_clip_owner_over_an_old_cursor_and_protects_main(
     });
 }
 
+#[test]
+fn track_cleanup_keeps_mixer_only_pads_of_a_playing_rack() {
+    use hex_project::{BeatTime, Created, Editor, MidiCommand, TrackCommand, TrackDeviceSlot};
+    let mut model = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+    let instruments = hex_devices::native_instrument_registry().unwrap();
+    let Created::Track(rack) = model
+        .execute(
+            TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                slot: TrackDeviceSlot::Instrument,
+                before_track: None,
+                state: instruments
+                    .default_state(hex_lattice_contract::DeviceTypeId::from_static(
+                        "hex.rack.drum",
+                    ))
+                    .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("rack")
+    };
+    model
+        .execute(
+            TrackCommand::InsertDrumPad {
+                rack,
+                receive_note: 36,
+                play_note: 60,
+                name: "kick".into(),
+                state: instruments
+                    .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
+                    .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap();
+    model
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track: rack,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }
+            .into(),
+        )
+        .unwrap();
+    let Created::Track(empty) = model
+        .execute(
+            TrackCommand::AddTrack {
+                name: "empty".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("empty")
+    };
+    assert_eq!(track_cleanup_candidates(model.project()), [empty]);
+}
+
 #[gpui::test]
 fn track_cleanup_confirms_all_views_and_undo_restores_every_track(cx: &mut TestAppContext) {
     use hex_project::{BeatTime, ClipCommand, MidiCommand, TrackCommand, TrackSelectionIds};
