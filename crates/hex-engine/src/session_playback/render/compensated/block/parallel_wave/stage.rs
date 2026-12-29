@@ -177,6 +177,12 @@ impl SessionPlayback {
                     generator,
                     None,
                 )?;
+                self.source_effects.stage_effect_notes(
+                    index,
+                    &mut self.device_chains[index],
+                    &self.analytic_state.mutable_events,
+                    generator.len(),
+                )?;
             }
             for release in &self.scratch.releases[first_release..release_end] {
                 let remaining = release.end_frame().saturating_sub(ctx.performance_frame);

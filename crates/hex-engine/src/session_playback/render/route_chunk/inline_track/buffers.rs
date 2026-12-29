@@ -217,6 +217,14 @@ impl SessionPlayback {
                 &mut self.native_input.live_native_input,
             ),
         )?;
+        if self.mutable_instruments[index].is_some() {
+            self.source_effects.stage_effect_notes(
+                index,
+                &mut self.device_chains[index],
+                &self.analytic_state.mutable_events,
+                generator.len(),
+            )?;
+        }
         if let Some(keyboard) = self
             .live_input
             .computer_keyboard

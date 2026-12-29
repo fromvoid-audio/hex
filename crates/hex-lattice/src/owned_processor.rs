@@ -89,6 +89,11 @@ pub trait PreparedOwnedProcessorRuntime: Send + Sync {
 /// an explicit immutable-base fallback, never an error.
 /// Host render failure invokes rollback after all earlier speculative segments.
 pub trait OwnedProcessorRuntime: Any + Send {
+    /// Optional per-segment input, owned and charged by the effect. The host
+    /// fills it after the track's MIDI processors and before processing audio.
+    fn note_input(&mut self) -> Option<&mut crate::EffectNoteInput> {
+        None
+    }
     /// Owned-transaction counterpart of the borrowed native auxiliary entry.
     /// The provider honors the supplied bypass/automation semantics and never
     /// retains any borrowed input; unsupported providers refuse explicitly.

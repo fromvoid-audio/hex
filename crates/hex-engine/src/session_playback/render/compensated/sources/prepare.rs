@@ -294,6 +294,9 @@ impl SessionPlayback {
         let output = &mut self.scratch.resident_sources[index][..prep.window.frames];
         if let Some(arrangement_loop_pass) = prep.window.mutable_loop_pass
             && prep.batch_analytic
+            // A pre-rendered window loses the per-segment note stream.
+            && !self.device_chains[index].has_note_input()
+            && !self.source_effects.receives_notes(index)
             && track.clips.is_empty()
             && track.receives_source_audio()
             && track.midi_source_index.is_none()

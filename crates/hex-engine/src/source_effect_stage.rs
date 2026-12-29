@@ -353,6 +353,39 @@ impl SourceEffectStages {
             .is_some_and(|stage| stage.chain.needs_zero_input_render())
     }
 
+    pub(crate) fn receives_notes(&self, index: usize) -> bool {
+        self.chains
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some_and(|s| s.chain.has_note_input())
+    }
+
+    /// The receiver's generator and track suffix hear the same post-processor
+    /// events. Copy before the shared scratch is reused for tails or other tracks.
+    pub(crate) fn stage_effect_notes(
+        &mut self,
+        index: usize,
+        track: &mut NativeRuntimeChain,
+        events: &[hex_lattice::NativeInstrumentEvent],
+        frames: usize,
+    ) -> Result<(), crate::SessionPlaybackError> {
+        const {
+            assert!(
+                crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY
+                    <= hex_lattice::EffectNoteInput::CAPACITY
+            )
+        }
+        if let Some(stage) = self.chains.get_mut(index).and_then(Option::as_mut) {
+            stage
+                .chain
+                .stage_note_events(events, frames)
+                .map_err(|_| crate::SessionPlaybackError::MutableInstrumentEvents)?;
+        }
+        track
+            .stage_note_events(events, frames)
+            .map_err(|_| crate::SessionPlaybackError::MutableInstrumentEvents)
+    }
+
     pub(crate) fn has_chain(&self, index: usize) -> bool {
         self.chains.get(index).is_some_and(Option::is_some)
     }

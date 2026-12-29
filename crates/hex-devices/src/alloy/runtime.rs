@@ -19,6 +19,7 @@ pub struct AlloyRuntime {
     smoothing: f32,
     body: Resonator,
     meter: Option<DynamicsMeter>,
+    receiving_notes: bool,
 }
 
 impl AlloyRuntime {
@@ -30,6 +31,7 @@ impl AlloyRuntime {
             smoothing: 1. - (-1. / (0.003 * base.sample_rate as f32)).exp(),
             body: Resonator::new(base.sample_rate),
             meter: None,
+            receiving_notes: false,
         }
     }
 
@@ -56,10 +58,22 @@ impl AlloyRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         index: usize,
         bypassed: bool,
+        notes: Option<&[hex_lattice::NativeInstrumentEvent]>,
     ) {
         let target = self.controls.effective();
         if self.current != target {
             self.smooth(target);
+        }
+        if let Some(notes) = notes {
+            self.receiving_notes = true;
+            for &event in notes {
+                self.body.event(event, &self.current);
+            }
+        } else if self.receiving_notes {
+            self.body.keys = super::Keys::default();
+            self.body.update = 0;
+            self.body.last = None;
+            self.receiving_notes = false;
         }
         let tempo = if self.current.lfo_sync {
             clock
@@ -85,9 +99,18 @@ impl AlloyRuntime {
         frames: &mut [StereoFrame],
         clock: Option<&dyn NativeInstrumentClock>,
         bypassed: bool,
+        mut input: Option<&mut hex_lattice::EffectNoteInput>,
     ) {
         for (i, frame) in frames.iter_mut().enumerate() {
-            self.sample(frame, clock, i, bypassed);
+            self.sample(
+                frame,
+                clock,
+                i,
+                bypassed,
+                input
+                    .as_deref_mut()
+                    .and_then(hex_lattice::EffectNoteInput::next_frame),
+            );
         }
     }
 
@@ -97,6 +120,17 @@ impl AlloyRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         automation: &dyn NativeParameterAutomation,
         bypassed: bool,
+    ) -> Result<(), DeviceContractError> {
+        self.automated_input(frames, clock, automation, bypassed, None)
+    }
+
+    fn automated_input(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        bypassed: bool,
+        mut input: Option<&mut hex_lattice::EffectNoteInput>,
     ) -> Result<(), DeviceContractError> {
         if frames.is_empty() {
             return Ok(());
@@ -111,7 +145,15 @@ impl AlloyRuntime {
             {
                 self.controls.install(pending);
             }
-            self.sample(frame, clock, i, bypassed);
+            self.sample(
+                frame,
+                clock,
+                i,
+                bypassed,
+                input
+                    .as_deref_mut()
+                    .and_then(hex_lattice::EffectNoteInput::next_frame),
+            );
         }
         Ok(())
     }
@@ -123,10 +165,10 @@ impl NativeProcessorRuntime for AlloyRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(with_clock automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn DeviceResources) {
-        self.process(frames, None, false);
+        self.process(frames, None, false, None);
     }
     fn process_bypassed_block(&mut self, frames: &mut [StereoFrame], _: &dyn DeviceResources) {
-        self.process(frames, None, true);
+        self.process(frames, None, true, None);
     }
     fn process_block_with_clock(
         &mut self,
@@ -134,7 +176,7 @@ impl NativeProcessorRuntime for AlloyRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         _: &dyn DeviceResources,
     ) {
-        self.process(frames, clock, false);
+        self.process(frames, clock, false, None);
     }
     fn process_bypassed_block_with_clock(
         &mut self,
@@ -142,7 +184,7 @@ impl NativeProcessorRuntime for AlloyRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         _: &dyn DeviceResources,
     ) {
-        self.process(frames, clock, true);
+        self.process(frames, clock, true, None);
     }
     fn reset(&mut self) {
         *self = Self::new(self.base);
@@ -164,6 +206,7 @@ impl NativeProcessorRuntime for AlloyRuntime {
         else {
             return;
         };
+        self.receiving_notes = old.receiving_notes;
         self.body = old.body;
         self.current = old.current;
         if self.base.admitted == old.base.admitted && self.base.admitted.iter().any(|&a| a) {
@@ -179,5 +222,64 @@ impl NativeProcessorRuntime for AlloyRuntime {
     }
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+impl crate::inline_owned::InlineRuntimeState for AlloyRuntime {
+    type BlockScratch = hex_lattice::EffectNoteInput;
+
+    fn note_input(input: &mut Self::BlockScratch) -> Option<&mut Self::BlockScratch> {
+        Some(input)
+    }
+
+    fn process_block_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _: &dyn DeviceResources,
+        input: &mut Self::BlockScratch,
+    ) {
+        self.process(frames, None, false, Some(input));
+    }
+
+    fn process_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        _: &dyn DeviceResources,
+        input: &mut Self::BlockScratch,
+    ) {
+        self.process(frames, clock, false, Some(input));
+    }
+
+    fn process_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        _: &dyn DeviceResources,
+        input: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.automated_input(frames, clock, automation, false, Some(input))
+    }
+
+    fn process_bypassed_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        _: &dyn DeviceResources,
+        input: &mut Self::BlockScratch,
+    ) {
+        self.process(frames, clock, true, Some(input));
+    }
+
+    fn process_bypassed_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        _: &dyn DeviceResources,
+        input: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.automated_input(frames, clock, automation, true, Some(input))
     }
 }

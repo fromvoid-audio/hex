@@ -406,6 +406,12 @@ impl SessionPlayback {
                         },
                         frames,
                     )?;
+                    self.source_effects.stage_effect_notes(
+                        index,
+                        &mut self.device_chains[index],
+                        &self.analytic_state.mutable_events,
+                        frames.len(),
+                    )?;
                 } else if let Some(runtime) = self.mutable_instruments[index]
                     .as_mut()
                     .filter(|runtime| runtime.is_source_owner())
@@ -468,6 +474,12 @@ impl SessionPlayback {
                             None,
                         )
                         .map_err(|error| error.render_error())?;
+                    self.source_effects.stage_effect_notes(
+                        index,
+                        &mut self.device_chains[index],
+                        &self.analytic_state.mutable_events,
+                        frames.len(),
+                    )?;
                 }
                 if let Some(keyboard) =
                     self.live_input

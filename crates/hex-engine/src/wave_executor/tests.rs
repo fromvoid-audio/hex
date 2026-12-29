@@ -689,3 +689,140 @@ fn wave_uniform_clock_delta_and_stage_queries_match_full_window() {
         }
     }
 }
+
+#[test]
+fn routed_effect_notes_survive_worker_transfer_splits_and_rollback() {
+    use hex_devices::alloy::{self, Resonator, parameter};
+    use hex_lattice::{
+        NativeInstrumentEvent::*, NativeInstrumentExpression, PreparedRuntimeInstance,
+        ProcessorChainOwner,
+    };
+    use hex_lattice_contract::ParameterValue;
+    let state = crate::default_native_device_state(alloy::TYPE_ID).unwrap();
+    let state = crate::patch_native_device_parameter(
+        &state,
+        parameter::TRACKING,
+        ParameterValue::Choice(2),
+    )
+    .unwrap();
+    let settings = alloy::decode(&state).unwrap();
+    let device = hex_devices::native_registry()
+        .unwrap()
+        .prepare_runtime_device(
+            &state,
+            &hex_lattice::DevicePreparationContext {
+                sample_rate: 48000,
+                tuning: &hex_lattice::TuningTable::default(),
+                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            },
+        )
+        .unwrap();
+    let mut chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        owner: ProcessorChainOwner::Track(1),
+        device_id: 1,
+        device_type: alloy::TYPE_ID,
+        sample_rate: 48000,
+        configuration: Some(std::sync::Arc::new(state)),
+        matrix: device.matrix,
+        bypassed: false,
+        definition: device.processor,
+        meter: Default::default(),
+        automation: Default::default(),
+        modulation: None,
+    }])
+    .unwrap();
+    assert!(chain.has_note_input());
+    let events = [
+        NoteOn {
+            frame_offset: 3,
+            occurrence_id: 1,
+            pitch: 52,
+            velocity: 100,
+        },
+        NoteOn {
+            frame_offset: 3,
+            occurrence_id: 2,
+            pitch: 70,
+            velocity: 100,
+        },
+        Expression {
+            frame_offset: 18,
+            expression: NativeInstrumentExpression::PitchBend(8191),
+        },
+        NoteOff {
+            frame_offset: 30,
+            occurrence_id: 1,
+        },
+        NoteOff {
+            frame_offset: 46,
+            occurrence_id: 2,
+        },
+    ];
+    let audio = [[0.2, -0.05]; 64];
+    let mut oracle = Resonator::new(48000);
+    let mut expected = audio;
+    for (i, pair) in expected.iter_mut().enumerate() {
+        for &event in events.iter().filter(|e| e.frame_offset() == i) {
+            oracle.event(event, &settings);
+        }
+        *pair = oracle.tick(*pair, settings, 2.);
+    }
+    assert!(chain.stage_note_events(&events, 46).is_err());
+    assert!(
+        chain
+            .stage_note_events(&[events[3], events[1]], 64)
+            .is_err()
+    );
+    chain.begin_block();
+    chain.stage_note_events(&events, 64).unwrap();
+    let mut interrupted = audio;
+    chain.process_block(&mut interrupted[..19]).unwrap();
+    chain.rollback_block();
+    // Discard the failed output along with its speculative history.
+    interrupted = audio;
+    chain.begin_block();
+    chain.stage_note_events(&events, 64).unwrap();
+    chain.process_block(&mut interrupted[..17]).unwrap();
+    let mut executor = SerialWaveExecutor::new(1);
+    executor.prepare_clock().unwrap();
+    let slot = executor
+        .push_task(
+            &audio[17..],
+            WaveSlotSpec {
+                owner_index: 0,
+                chain,
+                frame_offset: 17,
+                stage_start: 0,
+                stage_end: 1,
+                compensated: false,
+                stage_arrivals: &[],
+            },
+        )
+        .ok()
+        .unwrap();
+    executor.execute_staged();
+    let (_, mut chain, err) = executor.reclaim_task(slot, &mut interrupted[17..]);
+    assert!(err.is_none());
+    executor.finish_wave();
+    chain.commit_block();
+    assert_eq!(interrupted, expected);
+    // Disconnecting the route returns to manual tuning while retaining the tail.
+    chain.begin_block();
+    let mut disconnected = audio;
+    chain.process_block(&mut disconnected).unwrap();
+    chain.commit_block();
+    let mut manual = settings;
+    manual.tracking = 0;
+    // Disconnect is a sample-accurate event. Recenter immediately instead
+    // of waiting for the ordinary 16-sample control refresh.
+    oracle.event(
+        PitchBend {
+            frame_offset: 0,
+            value: 0,
+        },
+        &manual,
+    );
+    for pair in disconnected {
+        assert_eq!(pair, oracle.tick(audio[0], manual, 2.));
+    }
+}

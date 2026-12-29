@@ -232,6 +232,7 @@ impl NativeRuntimeChain {
             direct_commit: _,
             direct_has_hooks: _,
             has_containers: _,
+            has_note_input: _,
         } = self;
         NativeRuntimeStorage { chain: self }
     }

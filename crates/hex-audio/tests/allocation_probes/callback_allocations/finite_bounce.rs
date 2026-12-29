@@ -5,6 +5,15 @@ use super::*;
 #[test]
 fn finite_mutable_source_bounce_render_blocks_are_allocation_and_deallocation_free()
 -> Result<(), Box<dyn Error>> {
+    probe_bounce(false)
+}
+
+#[test]
+fn midi_controlled_alloy_does_not_allocate_on_source_loops() -> Result<(), Box<dyn Error>> {
+    probe_bounce(true)
+}
+
+fn probe_bounce(alloy: bool) -> Result<(), Box<dyn Error>> {
     let definition = MutableFixtureDefinition;
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions)?;
@@ -59,6 +68,19 @@ fn finite_mutable_source_bounce_render_blocks_are_allocation_and_deallocation_fr
             state: hex_lattice_contract::NativeDeviceState::new(MUTABLE_FIXTURE_TYPE, 1, vec![1])?,
         },
     ))?;
+    if alloy {
+        let state = hex_engine::default_native_device_state(hex_devices::alloy::TYPE_ID)?;
+        let state = hex_engine::patch_native_device_parameter(
+            &state,
+            hex_devices::alloy::parameter::TRACKING,
+            hex_lattice_contract::ParameterValue::Choice(1),
+        )?;
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))?;
+    }
     let revision = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
         editor.project(),
         &BTreeMap::new(),

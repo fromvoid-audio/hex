@@ -292,6 +292,12 @@ impl SessionPlayback {
                         },
                         generator,
                     )?;
+                    self.source_effects.stage_effect_notes(
+                        index,
+                        &mut self.device_chains[index],
+                        &self.analytic_state.mutable_events,
+                        generator.len(),
+                    )?;
                 }
             } else if has_source_owner
                 && let Some(runtime) = self.mutable_instruments[index]
@@ -356,6 +362,12 @@ impl SessionPlayback {
                         None,
                     )
                     .map_err(|error| error.render_error())?;
+                self.source_effects.stage_effect_notes(
+                    index,
+                    &mut self.device_chains[index],
+                    &self.analytic_state.mutable_events,
+                    generator.len(),
+                )?;
             }
 
             let is_pm_dest = self
@@ -426,6 +438,12 @@ impl SessionPlayback {
                         &mut self.native_input.native_parameter_state,
                         &mut self.native_input.live_native_input,
                     ),
+                )?;
+                self.source_effects.stage_effect_notes(
+                    index,
+                    &mut self.device_chains[index],
+                    &self.analytic_state.mutable_events,
+                    generator.len(),
                 )?;
             }
 

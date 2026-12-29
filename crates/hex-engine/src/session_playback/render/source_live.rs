@@ -67,6 +67,8 @@ pub(super) fn render_source_live_input(
         parameter_values,
         pending,
     } = input;
+    // A disconnected receiver must not borrow the previous track's events.
+    events.clear();
     if source.is_some() && output.len() > 256 {
         return Err(SessionPlaybackError::InvalidCommand);
     }

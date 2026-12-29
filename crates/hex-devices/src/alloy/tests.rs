@@ -265,6 +265,14 @@ fn definition() -> &'static dyn hex_lattice::NativeDeviceDefinition {
 }
 
 #[test]
+fn registered_effect_accepts_track_notes() {
+    assert_eq!(
+        definition().ports(),
+        hex_lattice_contract::MIDI_CONTROLLED_STEREO_EFFECT_PORTS
+    );
+}
+
+#[test]
 fn bypass_advances_the_same_resonance_and_handoff_keeps_it_while_gain_changes() {
     use hex_lattice::PreparedNativeProcessor;
     let def = definition();

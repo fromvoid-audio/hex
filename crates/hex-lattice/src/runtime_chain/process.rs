@@ -4,6 +4,36 @@ use super::*;
 mod entry;
 
 impl NativeRuntimeChain {
+    pub fn has_note_input(&self) -> bool {
+        self.has_note_input
+    }
+
+    /// Replace the upcoming segment on a receiver before its effect stages
+    /// run. Resubmit on retry. An empty segment keeps held notes alive.
+    pub fn stage_note_events(
+        &mut self,
+        events: &[crate::NativeInstrumentEvent],
+        frames: usize,
+    ) -> Result<(), DeviceContractError> {
+        if !self.has_note_input {
+            return Ok(());
+        }
+        if events.len() > crate::EffectNoteInput::CAPACITY
+            || events.last().is_some_and(|e| e.frame_offset() >= frames)
+            || !events.is_sorted_by_key(|e| e.frame_offset())
+        {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        for entry in &mut self.entries {
+            if let RuntimeOwnership::Owned(provider) = &mut entry.runtime
+                && let Some(input) = provider.note_input()
+            {
+                input.stage(events, frames);
+            }
+        }
+        Ok(())
+    }
+
     /// Arm only the rotating owner's effects. Reuse the device timers.
     pub fn begin_track_work(&mut self) {
         for entry in &mut self.entries {

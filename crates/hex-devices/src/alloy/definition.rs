@@ -29,6 +29,9 @@ impl NativeDeviceMetadata for AlloyDefinition {
     fn display_name(&self) -> Option<&'static str> {
         Some("alloy")
     }
+    fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
+        hex_lattice_contract::MIDI_CONTROLLED_STEREO_EFFECT_PORTS
+    }
     fn state_version(&self) -> u32 {
         VERSION
     }
