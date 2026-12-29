@@ -32,7 +32,7 @@ pub struct OutputClockPacket<'a> {
 pub struct OutputClockIndex {
     state: Arc<AtomicU8>,
     rate: u32,
-    source: Option<crate::prepared::AppliedAudioSource>,
+    binding: Option<super::BoundSource>,
     packets: Vec<Packet>,
     spans: Vec<TimingSpan>,
     terminal: Option<End>,
@@ -73,7 +73,7 @@ impl OutputClockIndex {
         Self {
             state: Arc::clone(&reader.state),
             rate: reader.rate,
-            source: reader.source_binding(),
+            binding: reader.bound_source(),
             packets: Vec::new(),
             spans: Vec::new(),
             terminal: None,
@@ -84,9 +84,9 @@ impl OutputClockIndex {
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
-    /// A requested source, checked against the callback's actual source for each block.
+    /// Same current source as the bound reader, including confirmed loop switches.
     pub fn source_binding(&self) -> Option<crate::prepared::AppliedAudioSource> {
-        self.source
+        self.binding.as_ref()?.current()
     }
     pub fn len(&self) -> usize {
         self.packets.len()

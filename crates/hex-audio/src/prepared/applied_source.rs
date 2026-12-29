@@ -9,7 +9,7 @@ pub struct AppliedAudioSource {
     pub output_identity: u64,
 }
 #[derive(Default)]
-pub(super) struct AppliedSourceStatus {
+pub(crate) struct AppliedSourceStatus {
     sequence: AtomicU64,
     root: AtomicU64,
     generation: AtomicU64,
@@ -17,7 +17,7 @@ pub(super) struct AppliedSourceStatus {
     audio: AtomicU64,
 }
 impl AppliedSourceStatus {
-    pub(super) fn publish(&self, source: Option<AppliedAudioSource>) {
+    pub(crate) fn publish(&self, source: Option<AppliedAudioSource>) {
         self.publish_between(source, || {});
     }
     fn publish_between(&self, source: Option<AppliedAudioSource>, observe: impl FnOnce()) {
@@ -45,7 +45,7 @@ impl AppliedSourceStatus {
             .store(source.map_or(0, |s| s.audio_revision), SeqCst);
         self.sequence.store(before.wrapping_add(2), SeqCst);
     }
-    pub(super) fn read(&self) -> Option<AppliedAudioSource> {
+    pub(crate) fn read(&self) -> Option<AppliedAudioSource> {
         for _ in 0..3 {
             let before = self.sequence.load(SeqCst);
             if before & 1 != 0 {
