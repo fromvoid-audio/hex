@@ -1,4 +1,4 @@
-//! The saved loop follows editor receipts. The take source follows audio installs.
+//! The saved loop and effect chain follow editor receipts. The take source follows audio installs.
 //! They can arrive in either order, and Stop can close the file between them.
 use super::{Binding, EditorView, Recorder, Stage};
 use hex_audio::{
@@ -24,7 +24,7 @@ impl TakeClock {
 }
 
 impl Binding {
-    fn loop_successor(&self, source: AppliedAudioSource) -> bool {
+    fn recording_successor(&self, source: AppliedAudioSource) -> bool {
         self.source.context.editor_revision.checked_add(1) == Some(self.context.revision)
             && source.output_identity == self.source.output_identity
             && source.context.project_generation == self.context.project_generation
@@ -59,12 +59,18 @@ impl Stage {
 
 impl Recorder {
     pub(in crate::editor) fn permits_loop_toggle(&self) -> bool {
+        self.clock
+            .as_ref()
+            .is_some_and(|clock| clock.region.is_some())
+            && self.can_follow_source_change()
+    }
+
+    pub(in crate::editor) fn can_follow_source_change(&self) -> bool {
         let Some(binding) = self.stage.running() else {
             return false;
         };
         self.clock.as_ref().is_some_and(|clock| {
-            clock.region.is_some()
-                && clock.output.current() == Some(binding.source)
+            clock.output.current() == Some(binding.source)
                 && binding.context.revision == binding.source.context.editor_revision
         })
     }
@@ -91,6 +97,50 @@ impl Recorder {
         }
     }
 
+    // The effect proposal matched the editor's exact control. Only a
+    // completed install on this output can advance the active take. The
+    // callback also moves the recorder's own source on a continuous handoff.
+    pub(in crate::editor) fn effect_installed(
+        &mut self,
+        submission: hex_session::service::ResidentGraphSubmission,
+    ) {
+        let running = self.stage.running().is_some();
+        let (Some(binding), Some(clock)) = (self.stage.binding_mut(), self.clock.as_ref()) else {
+            return;
+        };
+        let next = AppliedAudioSource {
+            context: submission.context,
+            output_identity: submission.output_identity,
+            audio_revision: submission.audio_revision,
+        };
+        let mut successor = *binding;
+        successor.context.revision = next.context.editor_revision;
+        if binding.context.revision != binding.source.context.editor_revision
+            || !successor.recording_successor(next)
+        {
+            return;
+        }
+        match clock.output.current() {
+            Some(source) if source == next => successor.source = next,
+            // A Stop that won the race sealed the file under the old source.
+            Some(source) if !running && source == binding.source => {}
+            _ => return,
+        }
+        *binding = successor;
+    }
+
+    pub(super) fn refresh_pending_waveform(&mut self) -> bool {
+        let Some(binding) = self.stage.running() else {
+            return false;
+        };
+        let wave = match &self.stage {
+            Stage::Capturing { job, .. } => job.waveform(),
+            Stage::Routed(take) => take.waveform(),
+            _ => None,
+        };
+        wave.is_some_and(|peaks| self.show_preview(binding, peaks))
+    }
+
     fn follow_loop_output(&mut self, applied: Option<AppliedAudioSource>) -> bool {
         let (Some(binding), Some(clock)) = (self.stage.binding_mut(), self.clock.as_ref()) else {
             return false;
@@ -107,7 +157,7 @@ impl Recorder {
             // thread. Its sealed packets still belong to the previous source.
             return false;
         }
-        if !binding.loop_successor(source) {
+        if !binding.recording_successor(source) {
             return false;
         }
         if applied == Some(old) || applied.is_none() {
@@ -121,9 +171,9 @@ impl Recorder {
 }
 
 impl EditorView {
-    // A Stop delivered before a pending loop install seals the old reader.
+    // A Stop delivered before a pending install seals the old reader.
     // Its final packet is valid only for this exact edit and a clean writer Stop.
-    pub(super) fn stopped_before_loop(&self, binding: Binding) -> bool {
+    pub(super) fn stopped_before_edit(&self, binding: Binding) -> bool {
         self.record_target_matches(binding)
             && self
                 .recording
@@ -135,16 +185,14 @@ impl EditorView {
             && self
                 .audio_status()
                 .and_then(|status| status.recording_source())
-                .is_some_and(|applied| binding.loop_successor(applied))
+                .is_some_and(|applied| binding.recording_successor(applied))
     }
 
-    // Defer only UI polling. The output, writer and Stop request remain live.
-    pub(super) fn awaiting_take_loop(&mut self) -> bool {
+    // Defer finalization while the installed source can still change.
+    // The writer, waveform preview and Stop request remain live.
+    pub(super) fn awaiting_take_edit(&mut self) -> bool {
         if self.recording.audio.clock.is_none() {
             return false;
-        }
-        if self.pending_recording_loop_toggle() {
-            return true;
         }
         let Some(status) = self.audio_status() else {
             return false;
@@ -158,6 +206,10 @@ impl EditorView {
                 .load(std::sync::atomic::Ordering::Acquire)
         {
             return false;
+        }
+        if self.pending_recording_loop_toggle() || self.device_panel.pending_plugin_effect.is_some()
+        {
+            return true;
         }
         let applied = status.recording_source();
         self.recording.audio.follow_loop_output(applied)

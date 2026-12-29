@@ -1042,7 +1042,7 @@ struct Sink {
     held: Arc<Mutex<Option<EditorAudioEvent>>>,
     publication_gate: Arc<Mutex<()>>,
     consume_next_inherited_candidate: Option<Arc<AtomicBool>>,
-    observe_recording_loop: Arc<AtomicBool>,
+    observe_recording_source: Arc<AtomicBool>,
     reject_next_fresh: Arc<AtomicBool>,
     seek_faults: Arc<SeekFaults>,
     cancel_next_fresh: Arc<AtomicBool>,
@@ -1064,13 +1064,13 @@ pub(in crate::editor) fn worker_fixture_sink(
     section_wait_observed: Option<Arc<AtomicU64>>,
     paused_monitor_enabled: bool,
 ) -> (Box<dyn WorkerAudioSink>, Arc<AtomicBool>) {
-    let observe_recording_loop = Arc::new(AtomicBool::new(false));
+    let observe_recording_source = Arc::new(AtomicBool::new(false));
     (
         Box::new(Sink {
             output,
             events,
             audition_ready,
-            observe_recording_loop: observe_recording_loop.clone(),
+            observe_recording_source: observe_recording_source.clone(),
             hold: Arc::new(AtomicBool::new(false)),
             held: Arc::new(Mutex::new(None)),
             publication_gate,
@@ -1084,7 +1084,7 @@ pub(in crate::editor) fn worker_fixture_sink(
             paused_monitor_enabled,
             paused_monitor: None,
         }),
-        observe_recording_loop,
+        observe_recording_source,
     )
 }
 
@@ -1545,12 +1545,78 @@ fn a_changed_output_route_restarts_audio_once_its_guards_allow(cx: &mut gpui::Te
     drop(backend);
     output.publication.close();
 }
+
+// The editor receives the same callback outcome as an ordinary device
+// insertion. Do not treat successful publication as a successful install.
+#[derive(Debug)]
+struct FixtureInsertReceipt {
+    submission: hex_session::service::ResidentGraphSubmission,
+    receipt: hex_audio::prepared::CancellablePublicationReceipt,
+}
+
+impl hex_session::service::DeviceInsertAudioReceipt for FixtureInsertReceipt {
+    fn submission(&self) -> hex_session::service::ResidentGraphSubmission {
+        self.submission
+    }
+
+    fn state(&self) -> hex_session::service::DeviceInsertAudioState {
+        use hex_audio::prepared::PublicationReceiptState as Receipt;
+        use hex_session::service::DeviceInsertAudioState as State;
+        match self.receipt.state() {
+            Receipt::Pending => State::Pending,
+            Receipt::Applying => State::Applying,
+            Receipt::Installed => State::Installed,
+            Receipt::Cancelled => State::Cancelled,
+            Receipt::Expired => State::Expired,
+            Receipt::Refused(reason) => State::Refused(reason),
+            Receipt::OutputClosed => State::OutputClosed,
+        }
+    }
+
+    fn cancel(&self) -> bool {
+        self.receipt.cancel() == hex_audio::prepared::FreshRuntimeCancellationResult::Cancelled
+    }
+}
+
 impl WorkerAudioSink for Sink {
+    fn publish_resident_transition(
+        &mut self,
+        request: hex_session::service::ResidentPublicationRequest<'_>,
+        admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        if request.playback.contains_streamed_sources()
+            || (request.inputs.device_insert_control.is_some() && !self.confirms_device_inserts())
+        {
+            return Err(Box::new(ResidentPublicationRefusal {
+                kind: hex_session::service::ResidentPublicationFailure::Other,
+                playback: request.playback,
+                error: "fixture requires resident playback and an enabled insert receipt".into(),
+            }));
+        }
+        self.publish_resident(request, admit)
+    }
+
+    fn confirms_device_inserts(&self) -> bool {
+        self.observe_recording_source.load(Acquire)
+    }
+
+    fn device_insert_receipt(
+        &mut self,
+        submission: hex_session::service::ResidentGraphSubmission,
+    ) -> Option<Box<dyn hex_session::service::DeviceInsertAudioReceipt>> {
+        let control = self.output.publication.control()?;
+        let receipt = control.fresh_runtime_receipt(submission.audio_revision)?;
+        assert_eq!(submission.output_identity, receipt.output_identity());
+        Some(Box::new(FixtureInsertReceipt {
+            submission,
+            receipt,
+        }))
+    }
     fn resident_runtime_loop(
         &mut self,
         _: hex_engine::AudioSourceContext,
     ) -> Result<Option<hex_session::service::ResidentRuntimeLoop>, String> {
-        if !self.observe_recording_loop.load(Acquire) {
+        if !self.observe_recording_source.load(Acquire) {
             return Ok(None);
         }
         // This fixture opts in only with a canonical ordinary graph, never a
@@ -1796,6 +1862,7 @@ impl WorkerAudioSink for Sink {
             observation,
             metadata,
             policy,
+            inputs,
             ..
         } = request;
         if let ResidentPublicationPolicy::FreshIfUnchanged(fence) = policy
@@ -1890,7 +1957,21 @@ impl WorkerAudioSink for Sink {
         let current = self.resident_runtime_loop(metadata.context).unwrap();
         let control = self.output.publication.control().unwrap();
         let output_identity = control.output_identity().unwrap();
+        let mut insert_deadline = None;
         let policy = match policy {
+            ResidentPublicationPolicy::DeviceInsert {
+                predecessor: expected,
+                confirmation: None,
+                stopped_fence: None,
+                preparation_deadline,
+                ..
+            } if current == Some(expected) => {
+                insert_deadline = Some(preparation_deadline);
+                PublicationPolicy::DeviceInsert {
+                    predecessor: control.status.recording_source().unwrap(),
+                    fence: control.capture_fresh_runtime_fence().unwrap(),
+                }
+            }
             ResidentPublicationPolicy::InheritRuntimeAt(expected) if current == Some(expected) => {
                 PublicationPolicy::InheritRuntime
             }
@@ -1969,7 +2050,27 @@ impl WorkerAudioSink for Sink {
                 }));
             }
         };
-        let revision = if self.section_wait_observed.is_some() {
+        let revision = if let Some(deadline) = insert_deadline {
+            control.publish_device_insert_with_receipt_on_control(
+                playback,
+                policy,
+                metadata.context,
+                deadline,
+                |receipt| {
+                    if let Some(operation) = inputs.device_insert_control {
+                        operation.bind_device_insert_receipt(Box::new(FixtureInsertReceipt {
+                            submission: hex_session::service::ResidentGraphSubmission {
+                                context: metadata.context,
+                                audio_revision: receipt.revision(),
+                                output_identity,
+                            },
+                            receipt: receipt.clone(),
+                        }));
+                    }
+                },
+                |view| admit(&[view, DeviceResourceAdmission::default(), DeviceResourceAdmission::default()]),
+            )
+        } else if self.section_wait_observed.is_some() {
             control.publish_with_admission_and_source_on_control(
                 playback,
                 policy,
@@ -2235,7 +2336,7 @@ fn second_limiter_while_playing_applies_without_stopping(cx: &mut gpui::TestAppC
             held: Arc::clone(&held),
             publication_gate: Arc::default(),
             consume_next_inherited_candidate: None,
-            observe_recording_loop: Arc::default(),
+            observe_recording_source: Arc::default(),
             reject_next_fresh: Arc::clone(&reject_next_fresh),
             seek_faults: Arc::default(),
             cancel_next_fresh: Arc::clone(&cancel_next_fresh),
@@ -2522,7 +2623,7 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
             held: held.clone(),
             publication_gate: Arc::default(),
             consume_next_inherited_candidate: None,
-            observe_recording_loop: Arc::default(),
+            observe_recording_source: Arc::default(),
             reject_next_fresh: Arc::new(AtomicBool::new(false)),
             seek_faults: Arc::clone(&seek_faults),
             cancel_next_fresh: Arc::new(AtomicBool::new(false)),

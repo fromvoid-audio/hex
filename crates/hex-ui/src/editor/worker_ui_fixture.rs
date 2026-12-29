@@ -23,7 +23,7 @@ pub(super) struct WorkerUiFixture {
     pub backend: hex_audio::worker_fixture::HeadlessBackend,
     consume_next_inherited_candidate: Arc<AtomicBool>,
     pub section_wait_observed: Option<Arc<AtomicU64>>,
-    pub observe_recording_loop: Arc<AtomicBool>,
+    pub observe_recording_source: Arc<AtomicBool>,
     cleanup_app: Option<AsyncApp>,
     _serial: MutexGuard<'static, ()>,
 }
@@ -247,7 +247,7 @@ pub(super) fn open_with_setup(
     let (events, receiver) = sync_channel(64);
     let publication_gate = Arc::new(std::sync::Mutex::new(()));
     let consume_next_inherited_candidate = Arc::new(AtomicBool::new(false));
-    let (sink, observe_recording_loop) = super::recovery::tests::worker_fixture_sink(
+    let (sink, observe_recording_source) = super::recovery::tests::worker_fixture_sink(
         output,
         events,
         audition_ready,
@@ -291,7 +291,7 @@ pub(super) fn open_with_setup(
         backend,
         publication_gate,
         consume_next_inherited_candidate,
-        observe_recording_loop,
+        observe_recording_source,
         section_wait_observed,
         cleanup_app: Some(cx.to_async()),
         _serial: serial,

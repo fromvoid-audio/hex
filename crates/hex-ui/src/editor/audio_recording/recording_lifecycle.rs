@@ -270,8 +270,8 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_audio_recording(&mut self) -> bool {
-        if self.awaiting_take_loop() {
-            return false;
+        if self.awaiting_take_edit() {
+            return self.recording.audio.refresh_pending_waveform();
         }
         let changed = self.advance_audio_recording();
         if matches!(self.recording.audio.stage, Stage::Idle) {

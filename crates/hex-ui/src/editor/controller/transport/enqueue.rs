@@ -389,8 +389,9 @@ impl EditorView {
         }
         let loop_toggle = matches!(&request, Request::Edit(command)
             if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
+        let effect_insert = is_track_effect_insert(&request);
         let live_midi_control = (self.midi_editor.recorder.permits_device_controls()
-            && (is_device_control(&request) || is_track_effect_insert(&request)))
+            && (is_device_control(&request) || effect_insert))
             || (loop_toggle && self.midi_editor.recorder.permits_loop_toggle());
         if self.midi_editor.recorder.blocks_edits()
             && !live_midi_control
@@ -411,8 +412,10 @@ impl EditorView {
         let live_audio_loop = loop_toggle
             && self.pending_loop_matches(&request)
             && self.recording.audio.permits_loop_toggle();
+        let live_audio_insert = effect_insert && self.recording.audio.can_follow_source_change();
         if self.recording.audio.blocks_edits()
             && !live_audio_loop
+            && !live_audio_insert
             && !audio_lifecycle_restore
             && !paired_midi_commit
             && !concurrent_automation_request

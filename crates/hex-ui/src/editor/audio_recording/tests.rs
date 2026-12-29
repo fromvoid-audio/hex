@@ -173,7 +173,7 @@ fn monitored_fixture(
     let mut fixture =
         super::super::worker_ui_fixture::open_with_section_support(cx, commands, false, true);
     fixture
-        .observe_recording_loop
+        .observe_recording_source
         .store(looping, std::sync::atomic::Ordering::Release);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| {
@@ -1387,7 +1387,7 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
     let mut last_pass = (u64::from(start) + 256 - 128 - 1) % 96 + 1;
     if matches!(mode, TakeLoop::Switch) {
         fixture
-            .observe_recording_loop
+            .observe_recording_source
             .store(true, std::sync::atomic::Ordering::Release);
         editor.update(cx, |view, _| {
             assert!(!view.enqueue(Request::Edit(TrackCommand::ClearLoopRegion.into())));

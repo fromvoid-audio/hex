@@ -159,7 +159,12 @@ impl EditorView {
 
     fn check_device_drop_ready(&self, effect: bool, cx: &App) -> Result<(), &'static str> {
         let recording_blocked = if effect {
-            self.recording_blocks_device_controls()
+            (self.recording.audio.blocks_edits()
+                && !self.recording.audio.can_follow_source_change())
+                || self.recording.gain.blocks_edits()
+                || self.recording.native_automation.has_deferred_or_busy()
+                || (self.midi_editor.recorder.blocks_edits()
+                    && !self.midi_editor.recorder.permits_device_controls())
         } else {
             self.any_recording_blocks_edits()
         };
