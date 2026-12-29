@@ -480,6 +480,9 @@ impl WorkerAudioSink for ObservedSink {
     ) -> hex_session::service::ResidentPublicationReadiness {
         self.inner.resident_publication_readiness()
     }
+    fn resident_observation_available(&mut self) -> bool {
+        self.inner.resident_observation_available()
+    }
     fn resident_admission(
         &self,
     ) -> [hex_engine::native_device_resources::DeviceResourceAdmission<'_>; 3] {
@@ -2615,6 +2618,7 @@ fn resident_same_context_submissions_keep_tags_and_refuse_before_enqueue_when_ev
             .unwrap()
             .reclaim();
     }
+    assert!(!sink.resident_observation_available());
     let incoming =
         Arc::new(hex_engine::PreparedPlaybackObservation::prepare_on_control(&prepared).unwrap());
     let refused = sink
@@ -2635,6 +2639,7 @@ fn resident_same_context_submissions_keep_tags_and_refuse_before_enqueue_when_ev
         .unwrap_err();
     assert!(refused.error.contains("observation retirement is waiting"));
     drop(held_views.pop());
+    assert!(sink.resident_observation_available());
     assert!(matches!(
         sink.publish_resident_graph(
             resident::ResidentGraphPublication {

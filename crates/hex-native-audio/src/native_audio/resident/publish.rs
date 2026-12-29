@@ -14,6 +14,18 @@ pub(in crate::native_audio) struct ResidentGraphPublication<'a> {
 }
 
 impl NativeAudioSink {
+    fn observation_delivery_pending(&self) -> bool {
+        self.events.pending_observation.is_some()
+            || self.events.pending_status_observation.is_some()
+    }
+
+    pub(in super::super) fn fresh_observation_available(&mut self) -> bool {
+        self.flush_events();
+        self.reap_resident_control_owners();
+        !self.observation_delivery_pending()
+            && self.resident.observations.iter().any(Option::is_none)
+    }
+
     /// Retry native Work contention with the exact returned graph. Once the
     /// caller's admission hook wins, later source intent cannot cancel that
     /// owned work; actual enqueue/refusal still determines its terminal.
@@ -248,10 +260,7 @@ impl NativeAudioSink {
         // A document replacement uses either a private output or offline
         // retention. Observations of the previous endpoint do not gate that
         // admission; a refusal leaves the previous document canonical.
-        if !replacing_document
-            && (self.events.pending_observation.is_some()
-                || self.events.pending_status_observation.is_some())
-        {
+        if !replacing_document && self.observation_delivery_pending() {
             return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,

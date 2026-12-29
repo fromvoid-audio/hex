@@ -1,7 +1,7 @@
 //! Bounded worker-side ordering behind an already-admitted graph publication.
-//! The callback does not wake this worker; it polls scalar observations. The
-//! parked request keeps its FIFO place, and later requests stay in the existing
-//! bounded channel. No graph or audio resource is held here.
+//! The worker polls the control owner without involving the callback. A parked
+//! request keeps its FIFO place, and later requests stay in the existing bounded
+//! channel. No graph or audio resource is held here.
 use super::{QueuedRequest, ResidentPublicationReadiness, ResidentRuntimeLoop};
 use std::time::{Duration, Instant};
 
@@ -87,6 +87,7 @@ impl Wait {
     pub(super) fn begin(
         mut request: QueuedRequest,
         readiness: ResidentPublicationReadiness,
+        observation_busy: bool,
     ) -> Step {
         let (output, submission, busy) = match readiness {
             ResidentPublicationReadiness::NoOutput => return Step::Ready(request),
@@ -109,7 +110,7 @@ impl Wait {
             } => (submission.output_identity, None, publication_in_flight),
         };
         let waited = request.publication_waited && dispatches_after_failed_wait(&request);
-        if !busy || waited {
+        if waited || !(busy || observation_busy) {
             return Step::Ready(request);
         }
         request.publication_waited = true;
@@ -120,10 +121,16 @@ impl Wait {
             started: Instant::now(),
         })
     }
+
+    pub(super) fn request(&self) -> &super::Request {
+        &self.request.request
+    }
+
     pub(super) fn poll(
         mut self,
         readiness: ResidentPublicationReadiness,
         document_intent: u64,
+        observation_busy: bool,
     ) -> Step {
         let failure = if self.request.document_intent != document_intent {
             Some("edit cancelled · project changed")
@@ -139,7 +146,7 @@ impl Wait {
                     publication_in_flight,
                     ..
                 } if output_identity == self.output && self.submission.is_none() => {
-                    if publication_in_flight {
+                    if publication_in_flight || observation_busy {
                         return Step::Waiting(self);
                     }
                     None
@@ -156,7 +163,7 @@ impl Wait {
                 } if submission.output_identity == self.output
                     && self.submission.is_none_or(|tag| tag == submission) =>
                 {
-                    if publication_in_flight {
+                    if publication_in_flight || observation_busy {
                         return Step::Waiting(self);
                     }
                     None
@@ -174,7 +181,7 @@ impl Wait {
                                 super::Request::EditArrangementSection { command, .. }
                                     if command.requires_section_publication()))) =>
                 {
-                    if publication_in_flight {
+                    if publication_in_flight || observation_busy {
                         return Step::Waiting(self);
                     }
                     None
@@ -241,7 +248,7 @@ mod tests {
             &request
         ));
         let queued = QueuedRequest::continuation(request, &AtomicU64::new(9));
-        let Step::Waiting(wait) = Wait::begin(queued, pending()) else {
+        let Step::Waiting(wait) = Wait::begin(queued, pending(), false) else {
             panic!("busy")
         };
         let refused = |publication_in_flight| ResidentPublicationReadiness::Refused {
@@ -249,24 +256,24 @@ mod tests {
             applied_revision: 2,
             publication_in_flight,
         };
-        let Step::Waiting(wait) = wait.poll(refused(true), 9) else {
+        let Step::Waiting(wait) = wait.poll(refused(true), 9, false) else {
             panic!("still busy")
         };
-        let Step::Ready(request) = wait.poll(refused(false), 9) else {
+        let Step::Ready(request) = wait.poll(refused(false), 9, false) else {
             panic!("terminal")
         };
         assert_eq!(request.publication_wait_failure, None);
     }
     fn wait() -> Wait {
         let request = QueuedRequest::continuation(Request::Undo, &AtomicU64::new(9));
-        match Wait::begin(request, pending()) {
+        match Wait::begin(request, pending(), false) {
             Step::Waiting(wait) => wait,
             Step::Ready(_) => panic!("pending publication must park"),
         }
     }
     #[test]
     fn waits_for_the_exact_application_and_reservation_release() {
-        let wait = match wait().poll(pending(), 9) {
+        let wait = match wait().poll(pending(), 9, false) {
             Step::Waiting(wait) => wait,
             Step::Ready(_) => panic!("still pending"),
         };
@@ -276,6 +283,7 @@ mod tests {
                 publication_in_flight: true,
             },
             9,
+            false,
         ) {
             Step::Waiting(wait) => wait,
             Step::Ready(_) => panic!("reservation still held"),
@@ -286,6 +294,7 @@ mod tests {
                 publication_in_flight: false,
             },
             9,
+            false,
         ) {
             Step::Ready(request) => request,
             Step::Waiting(_) => panic!("ready"),
@@ -305,7 +314,7 @@ mod tests {
             (wait(), pending(), 10),
         ];
         for (wait, readiness, intent) in cases {
-            let request = match wait.poll(readiness, intent) {
+            let request = match wait.poll(readiness, intent, false) {
                 Step::Ready(request) => request,
                 Step::Waiting(_) => panic!("must refuse"),
             };
@@ -313,7 +322,7 @@ mod tests {
         }
         let mut expired = wait();
         expired.started = Instant::now() - DEADLINE;
-        let request = match expired.poll(pending(), 9) {
+        let request = match expired.poll(pending(), 9, false) {
             Step::Ready(request) => request,
             Step::Waiting(_) => panic!("deadline"),
         };
@@ -323,6 +332,40 @@ mod tests {
                 .unwrap()
                 .contains("timed out")
         );
+    }
+
+    #[test]
+    fn retained_observations_cannot_extend_the_wait_or_mask_a_replaced_output() {
+        use crate::device_gesture::{GestureKey, GestureRequest};
+        let applied = ResidentPublicationReadiness::Applied {
+            submission: tag(),
+            publication_in_flight: false,
+        };
+        let park = || {
+            let request = Request::device_gesture(GestureRequest::Cancel {
+                key: GestureKey {
+                    generation: 0,
+                    token: 1,
+                },
+            });
+            let queued = QueuedRequest::continuation(request, &AtomicU64::new(9));
+            let Step::Waiting(wait) = Wait::begin(queued, applied, true) else {
+                panic!("editor still holds the previous views");
+            };
+            wait
+        };
+        let mut expired = park();
+        expired.started = Instant::now() - DEADLINE;
+        for result in [
+            expired.poll(applied, 9, true),
+            park().poll(ResidentPublicationReadiness::NoOutput, 9, true),
+            park().poll(applied, 10, true),
+        ] {
+            let Step::Ready(request) = result else {
+                panic!("wait must end")
+            };
+            assert!(request.publication_wait_failure.is_some());
+        }
     }
 
     #[test]
@@ -353,16 +396,19 @@ mod tests {
                 &commits
             ));
             let queued = QueuedRequest::continuation(commits, &AtomicU64::new(9));
-            let Step::Waiting(mut wait) = Wait::begin(queued, pending()) else {
+            let Step::Waiting(mut wait) = Wait::begin(queued, pending(), false) else {
                 panic!("busy")
             };
             wait.started = Instant::now() - DEADLINE;
-            let Step::Ready(request) = wait.poll(pending(), 9) else {
+            let Step::Ready(request) = wait.poll(pending(), 9, false) else {
                 panic!("deadline")
             };
             assert_eq!(request.publication_wait_failure, None);
             // It waits once, so a stalled callback cannot hold up later requests.
-            assert!(matches!(Wait::begin(request, pending()), Step::Ready(_)));
+            assert!(matches!(
+                Wait::begin(request, pending(), false),
+                Step::Ready(_)
+            ));
         }
     }
 

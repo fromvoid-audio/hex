@@ -264,6 +264,10 @@ impl WorkerAudioSink for NativeAudioSink {
         NativeAudioSink::resident_publication_readiness(self)
     }
 
+    fn resident_observation_available(&mut self) -> bool {
+        self.fresh_observation_available()
+    }
+
     fn capture_plugin_states(
         &mut self,
         input: hex_session::service::PluginStateCaptureInput<'_>,
