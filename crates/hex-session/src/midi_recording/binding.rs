@@ -514,6 +514,11 @@ impl MidiTakeBinding {
                 MidiTakeTarget::ExistingSession { .. } => {
                     project.loop_region().is_some_and(|region| region.enabled())
                 }
+                // Open-ended track takes follow transport on/off changes.
+                // A fixed clip pass keeps its exact original timing contract.
+                _ if self.is_open_ended() => {
+                    project.loop_region().map(|r| (r.start(), r.end())) != self.loop_bounds()
+                }
                 _ => project.loop_region() != self.loop_region,
             }
         {
