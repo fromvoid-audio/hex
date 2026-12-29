@@ -179,6 +179,7 @@ impl EditorView {
             _ => None,
         };
         let recording = track.is_some_and(|id| self.is_track_armed(id));
+        let locked = track.is_some_and(|id| self.recording.mode.arm_locked(generation, id));
         let can_record = self.audio_pub.document_audio_mode
             == hex_session::DocumentAudioMode::Resident
             && track
@@ -187,6 +188,9 @@ impl EditorView {
         let (glyph, background, text) = if sampling {
             let cyan = theme::element_colors(active_theme, hex_project::ElementColor::Cyan);
             ("◉", cyan.accent, cyan.accent_text)
+        } else if locked {
+            let amber = theme::element_colors(active_theme, hex_project::ElementColor::Amber);
+            ("●", amber.accent, amber.accent_text)
         } else if recording {
             (
                 "●",
@@ -203,13 +207,28 @@ impl EditorView {
             (_, false, true, _) => shortcut!(option, "+click to disarm sampling"),
             (_, false, false, _) => shortcut!(option, "+click to arm for sampling"),
             (_, _, true, _) => {
-                shortcut!("arm for recording · ", option, "+click to disarm sampling")
+                shortcut!(
+                    "arm for recording · shift+click to lock · ",
+                    option,
+                    "+click to disarm sampling"
+                )
+            }
+            (_, _, _, true) if locked => {
+                shortcut!(
+                    "record arm locked · click to disarm · shift+click to unlock · ",
+                    option,
+                    "+click to arm for sampling"
+                )
             }
             (_, _, _, true) => {
-                shortcut!("disarm recording · ", option, "+click to arm for sampling")
+                shortcut!(
+                    "disarm recording · shift+click to lock · ",
+                    option,
+                    "+click to arm for sampling"
+                )
             }
             _ => shortcut!(
-                "arm for recording · ",
+                "arm for recording · shift+click to lock · ",
                 cmd,
                 "+click to arm multiple · ",
                 option,
@@ -249,7 +268,11 @@ impl EditorView {
         self.sync_sample_arm_context();
         if let Arm::Output(OutputCaptureId::Track(track)) = arm {
             if !modifiers.alt {
-                self.toggle_track_arm(track, generation, modifiers.secondary());
+                if modifiers.shift {
+                    self.toggle_track_arm_lock(track, generation);
+                } else {
+                    self.toggle_track_arm(track, generation, modifiers.secondary());
+                }
                 if self.is_track_armed(track) {
                     self.device_panel
                         .sample_recorder
@@ -993,6 +1016,59 @@ mod tests {
                 Some("sample take writer · sample take writer exited")
             );
         });
+    }
+
+    #[gpui::test]
+    fn shift_arm_survives_stop_and_unlocks_in_the_other_view(cx: &mut TestAppContext) {
+        let (project, track, other, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+        let selector = |key: &str, id: hex_project::TrackId| -> &'static str {
+            Box::leak(format!("{key}-{}", id.value()).into_boxed_str())
+        };
+        let header = selector("track-audio-arm", track);
+        let console = selector("console-track-arm", track);
+        let second = selector("track-audio-arm", other);
+        let click = |visual: &mut VisualTestContext, key, mods| {
+            let center = visual.debug_bounds(key).unwrap().center();
+            visual.simulate_click(center, mods);
+            visual.simulate_mouse_move(gpui::point(px(0.), px(0.)), None, Modifiers::default());
+            visual.run_until_parked();
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let locked = rgb(theme::element_colors(&visual, hex_project::ElementColor::Amber).accent);
+        let regular = rgb(theme::color_in(&visual, theme::PaletteRole::Recording));
+        assert_ne!(locked, regular);
+        click(&mut visual, header, shift);
+        assert_eq!(visual.rendered_background(header), Some(locked.into()));
+        click(&mut visual, second, Modifiers::secondary_key());
+        editor.update(&mut visual, |view, cx| {
+            view.stop_transport(false);
+            assert!(view.is_track_armed(track) && view.is_track_armed(other));
+            view.stop();
+            assert!(view.is_track_armed(track));
+            assert!(!view.is_track_armed(other));
+            view.mode = crate::editor::EditorMode::Session;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert_eq!(visual.rendered_background(console), Some(locked.into()));
+        click(&mut visual, console, shift);
+        assert_eq!(visual.rendered_background(console), Some(regular.into()));
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.is_track_armed(track));
+            view.stop();
+            assert!(!view.is_track_armed(track));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        click(&mut visual, console, shift);
+        click(&mut visual, console, Modifiers::default());
+        editor.read_with(&visual, |view, _| assert!(!view.is_track_armed(track)));
     }
 
     #[gpui::test]

@@ -354,6 +354,9 @@ impl EditorView {
                 })
             });
         self.finish_midi_recording();
+        if stop_output {
+            self.release_unlocked_arms();
+        }
         // A healthy stopped output can be renewing its VST3 epochs after
         // Stop or staging its first graph after restart. In either case a
         // priority Stop would revoke the fresh endpoints. Keep the transport
