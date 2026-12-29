@@ -101,7 +101,7 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 30] = [
     &utility::UTILITY_DEFINITION,
     &eq::EQ_DEFINITION,
     &eq_three::EQ_THREE_DEFINITION,
@@ -122,6 +122,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 29] = 
     &overdrive::OVERDRIVE_DEFINITION,
     &delay::DEFINITION,
     &rattle::RATTLE_DEFINITION,
+    &alloy::DEFINITION,
     &redux::REDUX_DEFINITION,
     &erosion::EROSION_DEFINITION,
     &shifter::SHIFTER_DEFINITION,
@@ -763,6 +764,7 @@ mod tests {
             phaser_flanger::PHASER_FLANGER_TYPE_ID,
             redux::REDUX_TYPE_ID,
             erosion::EROSION_TYPE_ID,
+            alloy::TYPE_ID,
             kiln::KILN_TYPE_ID,
         ];
         for id in admitted {

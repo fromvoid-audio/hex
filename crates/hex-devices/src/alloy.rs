@@ -5,14 +5,22 @@ use hex_dsp::SvfSection;
 use hex_lattice::StereoFrame;
 use std::f64::consts::{PI, TAU};
 
+mod definition;
 mod modes;
 mod pitch;
+mod runtime;
+mod state;
 #[cfg(test)]
 mod tests;
 
+pub use definition::{AlloyDefinition, DEFINITION, PreparedAlloy};
 use modes::Bank;
 pub use modes::partial_ratio;
 use pitch::Keys;
+pub use runtime::AlloyRuntime;
+pub use state::{decode, parameter};
+pub const TYPE_ID: hex_lattice_contract::DeviceTypeId =
+    hex_lattice_contract::DeviceTypeId::from_static("hex.alloy");
 
 const MAX_DECAY: f64 = 10.0;
 /// Two maximum T60s followed by a hard reset of recursive state.

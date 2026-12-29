@@ -371,6 +371,7 @@ fn source_provider_mapping_supported(state: &NativeDeviceState, parameter: Param
         || id == hex_devices::eq::EQ_TYPE_ID
         || id == hex_devices::redux::REDUX_TYPE_ID
         || id == hex_devices::erosion::EROSION_TYPE_ID
+        || id == hex_devices::alloy::TYPE_ID
         || id == hex_devices::kiln::KILN_TYPE_ID
         || id == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID
             && matches!(
