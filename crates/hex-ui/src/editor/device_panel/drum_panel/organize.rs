@@ -33,7 +33,8 @@ pub(super) fn transfer(
     pad: &rack::DrumRackPadSummary,
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
-    tile.when(pad.occupied_type.is_some(), |tile| {
+    let occupied = pad.occupied_type.is_some();
+    tile.when(occupied, |tile| {
         tile.on_drag(
             PadDrag {
                 target,
@@ -55,8 +56,16 @@ pub(super) fn transfer(
             return;
         }
         if from.pad != target.pad {
-            target.apply(v, Ok(Edit::Transfer(from.pad, window.modifiers().alt)), cx);
-            if let Some(grid) = v.device_panel.drum_grids.get_mut(&target.device) {
+            let copy = window.modifiers().alt;
+            let edit = match (from.channel(v), target.channel(v)) {
+                (Some((track, _)), Some(_)) => Ok(Edit::TransferChannel(track, copy)),
+                (Some((track, _)), None) if !occupied => Ok(Edit::TransferChannel(track, copy)),
+                (None, None) => Ok(Edit::Transfer(from.pad, copy)),
+                _ => Err("choose an empty pad to move between pad types"),
+            };
+            if target.apply_checked(v, edit, cx)
+                && let Some(grid) = v.device_panel.drum_grids.get_mut(&target.device)
+            {
                 grid.selection = 0;
             }
         }

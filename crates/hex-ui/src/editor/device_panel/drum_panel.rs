@@ -32,6 +32,7 @@ pub(super) struct Target {
 enum Edit {
     Rename(String),
     Transfer(NonZeroU64, bool),
+    TransferChannel(TrackId, bool),
     Group(u128, rack::PadGroupEdit),
     NewChannel {
         rack: TrackId,
@@ -85,6 +86,14 @@ fn command(
         }
         Edit::Rename(name) => rack::rename_pad(old, target.pad, &name),
         Edit::Transfer(from, copy) => rack::transfer_pad(old, from, target.pad, copy),
+        Edit::TransferChannel(track, copy) => {
+            return Ok(hex_project::TrackCommand::TransferDrumPad {
+                track,
+                receive_note: target.receive_note,
+                copy,
+            }
+            .into());
+        }
         Edit::Group(notes, change) => rack::edit_group(old, notes, change),
         Edit::Update(0, child) => rack::replace_pad(old, target.pad, Some(child), None),
         Edit::Update(slot, child) => rack::replace_effect(old, target.pad, slot, child),
@@ -356,7 +365,7 @@ impl Target {
                         && !view.persistence.close_prompt_open
                 })
                 .ok_or("drum rack changed · try again")?;
-            if !matches!(edit, Edit::Sample { .. })
+            if !matches!(edit, Edit::Sample { .. } | Edit::TransferChannel(..))
                 && let Some((track, _)) = self.channel(view)
             {
                 channel::edit_command(track, edit)
@@ -609,11 +618,7 @@ pub(super) fn render_body(
                     cx.notify();
                 }));
             let tile = drop_target(tile, slot, track, cx);
-            line = line.child(if channel {
-                tile
-            } else {
-                organize::transfer(tile, slot, pad, cx)
-            });
+            line = line.child(organize::transfer(tile, slot, pad, cx));
         }
         grid = grid.child(line);
     }
@@ -659,28 +664,28 @@ pub(super) fn render_body(
         }
         inspector = inspector.child(organize::controls(view, target, selected, mask, cx));
         let note = selected.play_note;
-        let mut actions = div().flex().items_center().gap(px(3.0));
-        if !selected_channel {
-            actions = actions
-                .child(button(
-                    cx,
-                    target,
-                    "−",
-                    Edit::Playback(note.saturating_sub(1), selected.muted),
-                ))
-                .child(
-                    div()
-                        .w(px(28.0))
-                        .text_center()
-                        .child(theme::text(note_name(note))),
-                )
-                .child(button(
-                    cx,
-                    target,
-                    "+",
-                    Edit::Playback((note + 1).min(127), selected.muted),
-                ));
-        }
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .child(button(
+                cx,
+                target,
+                "−",
+                Edit::Playback(note.saturating_sub(1), selected.muted),
+            ))
+            .child(
+                div()
+                    .w(px(28.0))
+                    .text_center()
+                    .child(theme::text(note_name(note))),
+            )
+            .child(button(
+                cx,
+                target,
+                "+",
+                Edit::Playback((note + 1).min(127), selected.muted),
+            ));
         inspector = inspector.child(
             actions
                 .child(button(
@@ -1244,6 +1249,64 @@ mod tests {
         owner(&visual, rack);
         assert!(visual.debug_bounds(marker).is_none());
         click(&mut visual, toggle);
+        owner(&visual, channel);
+        // The pad owns the instrument's children even when its editor is folded.
+        let drag_pad = |visual: &mut VisualTestContext, from: u8, to: u8, copy: bool| {
+            let mut center = |key| {
+                visual
+                    .debug_bounds(format!("drum-pad-{rack_id}-{key}").leak())
+                    .unwrap()
+                    .center()
+            };
+            let (start, end) = (center(from), center(to));
+            let mods = Modifiers {
+                alt: copy,
+                ..Default::default()
+            };
+            visual.simulate_mouse_down(start, gpui::MouseButton::Left, mods);
+            visual.simulate_mouse_move(
+                start + gpui::point(px(12.), px(0.)),
+                Some(gpui::MouseButton::Left),
+                mods,
+            );
+            visual.run_until_parked();
+            visual.simulate_mouse_move(end, Some(gpui::MouseButton::Left), mods);
+            visual.simulate_mouse_up(end, gpui::MouseButton::Left, mods);
+            pump_until(&editor, visual, |v| !v.edit_pending());
+            visual.run_until_parked();
+        };
+        drag_pad(&mut visual, 37, 39, true);
+        let copied = editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let p = &v.state.as_ref().unwrap().project;
+            let copy = p.drum_pad_track(rack, 39).expect("copied loaded pad");
+            let original = p.drum_pad_track(rack, 37).unwrap();
+            let child = |track: &hex_project::Track| {
+                &p.native_source(track.source_id().unwrap())
+                    .unwrap()
+                    .post_instrument_effects()[0]
+            };
+            assert_ne!(copy.instrument().unwrap().id(), instrument);
+            assert_eq!(child(copy).parent(), Some(copy.instrument().unwrap().id()));
+            assert_eq!(child(copy).state(), child(original).state());
+            assert_ne!(child(copy).id(), child(original).id());
+            assert_eq!(copy.color(), original.color());
+            copy.id()
+        });
+        owner(&visual, copied);
+        drag_pad(&mut visual, 39, 38, false);
+        editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.drum_pad_track(rack, 38).unwrap().id(), copied);
+            assert_eq!(p.drum_pad_track(rack, 39).unwrap().id(), second);
+        });
+        owner(&visual, copied);
+        for _ in 0..2 {
+            editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+            pump_until(&editor, &mut visual, |v| !v.edit_pending());
+            visual.run_until_parked();
+        }
+        click(&mut visual, format!("drum-pad-{rack_id}-37"));
         owner(&visual, channel);
         // Undo the effect, the other pad, then the active pad. The rack must
         // survive removal of the owner and resolve the restored channel on Redo.

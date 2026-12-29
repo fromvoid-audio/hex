@@ -281,6 +281,24 @@ impl Project {
             }
             TrackCommand::SetReferenceSlot { index, slot } => self.set_reference_slot(index, slot),
             TrackCommand::SetReferenceActiveSlot { slot } => self.set_reference_active_slot(slot),
+            TrackCommand::TransferDrumPad {
+                track,
+                receive_note,
+                copy,
+            } => self.transfer_drum_pad(track, receive_note, copy),
+            TrackCommand::SetDrumPadPlayNote { track, play_note } => {
+                if play_note > 127 {
+                    return Err(Invalid("drum pad notes must be within 0..127"));
+                }
+                let crate::TrackKind::DrumPad {
+                    play_note: note, ..
+                } = &mut self.track_mut(track)?.kind
+                else {
+                    return Err(Invalid("select a drum pad channel"));
+                };
+                *note = play_note;
+                Ok(Created::None)
+            }
             TrackCommand::InsertDrumPad {
                 rack,
                 receive_note,

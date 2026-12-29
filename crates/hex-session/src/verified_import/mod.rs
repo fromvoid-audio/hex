@@ -102,7 +102,9 @@ impl Session {
                         Some(ClipCommand::CreateSessionMidiClip { .. })
                     )
                 }),
-                TrackCommand::InsertDrumPad { .. } => true,
+                TrackCommand::InsertDrumPad { .. }
+                | TrackCommand::TransferDrumPad { .. }
+                | TrackCommand::SetDrumPadPlayNote { .. } => true,
                 TrackCommand::InsertTrackWithDevice { slot, .. }
                 | TrackCommand::InsertDefaultTrackWithDevice { slot, .. }
                 | TrackCommand::InsertDefaultTrackWithDeviceAndGain { slot, .. } => {

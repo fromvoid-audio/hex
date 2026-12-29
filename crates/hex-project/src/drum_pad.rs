@@ -143,6 +143,64 @@ impl Project {
         Ok(Created::Track(id))
     }
 
+    pub(crate) fn transfer_drum_pad(
+        &mut self,
+        track: TrackId,
+        to: u8,
+        copy: bool,
+    ) -> Result<Created, Invalid> {
+        let channel = self
+            .track(track)
+            .ok_or(Invalid("drum pad no longer exists"))?;
+        let rack = channel
+            .drum_rack()
+            .ok_or(Invalid("select a drum pad channel"))?;
+        let TrackKind::DrumPad {
+            receive_note: from, ..
+        } = channel.kind()
+        else {
+            return Err(Invalid("select a drum pad channel"));
+        };
+        if to > 127 || to == from {
+            return Err(Invalid("select a different drum pad key within 0..127"));
+        }
+        let other = self.drum_pad_track(rack, to).map(Track::id);
+        let created = if copy {
+            if other.is_some() {
+                return Err(Invalid(
+                    "copy to an empty pad or drag without option to swap",
+                ));
+            }
+            Created::Track(crate::track_clipboard::copy_drum_pad(self, track, to)?)
+        } else {
+            for (id, key) in [(Some(track), to), (other, from)] {
+                if let Some(id) = id
+                    && let TrackKind::DrumPad { receive_note, .. } = &mut self.track_mut(id)?.kind
+                {
+                    *receive_note = key;
+                }
+            }
+            Created::None
+        };
+        // Keep the rack's Console strips in key order without moving an
+        // unrelated lane or changing the identities of the moved sounds.
+        let first = self
+            .tracks
+            .iter()
+            .position(|t| t.id() == rack)
+            .ok_or(Invalid("drum rack track no longer exists"))?
+            + 1;
+        let count = self.tracks[first..]
+            .iter()
+            .take_while(|t| t.drum_rack() == Some(rack))
+            .count();
+        self.tracks[first..first + count].sort_unstable_by_key(|t| match t.kind() {
+            TrackKind::DrumPad { receive_note, .. } => receive_note,
+            _ => u8::MAX,
+        });
+        Ok(created)
+    }
+
     pub(crate) fn validate_drum_pad_channels(&self) -> Result<(), Invalid> {
         let mut keys = BTreeSet::new();
         for channel in self.tracks() {
@@ -248,6 +306,134 @@ mod tests {
                 .unwrap(),
         }
         .into()
+    }
+
+    #[test]
+    fn moving_and_copying_pad_trees_keeps_keys_routes_bypass_and_history() {
+        let (mut editor, rack) = fixture();
+        let Created::Track(track) = editor.execute(pad(rack, 42)).unwrap() else {
+            panic!("channel")
+        };
+        let instrument = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let mut append = |parent| {
+            let Created::Device(id) = editor
+                .execute(
+                    DeviceCommand::InsertNestedDevice {
+                        parent,
+                        state: NativeDeviceState::new(
+                            DeviceTypeId::from_static("hex.test.effect"),
+                            1,
+                            vec![4],
+                        )
+                        .unwrap(),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("nested device")
+            };
+            id
+        };
+        let effect = append(instrument);
+        let child = append(effect);
+        let last = append(instrument);
+        editor
+            .execute(
+                DeviceCommand::SetDeviceBypass {
+                    device: effect,
+                    bypassed: true,
+                }
+                .into(),
+            )
+            .unwrap();
+        editor
+            .execute(
+                TrackCommand::SetDrumPadPlayNote {
+                    track,
+                    play_note: 71,
+                }
+                .into(),
+            )
+            .unwrap();
+        let transfer = |receive_note, copy| {
+            Command::from(TrackCommand::TransferDrumPad {
+                track,
+                receive_note,
+                copy,
+            })
+        };
+        editor.execute(transfer(39, true)).unwrap();
+        let p = editor.project();
+        let copied = p.drum_pad_track(rack, 39).unwrap();
+        assert_eq!(copied.kind().routed_pitch(39), Some(71));
+        assert_eq!(p.midi_source_track(copied.id()), rack);
+        assert_eq!(copied.drum_rack(), Some(rack));
+        let root = copied.instrument().unwrap().id();
+        assert_ne!(root, instrument);
+        let chain = p
+            .native_source(copied.source_id().unwrap())
+            .unwrap()
+            .post_instrument_effects();
+        assert_eq!(chain.len(), 3);
+        assert_eq!(chain[0].parent(), Some(root));
+        assert_eq!(chain[1].parent(), Some(chain[0].id()));
+        assert_eq!(chain[2].parent(), Some(root));
+        assert!(chain[0].bypassed());
+        assert!(!chain[1].bypassed());
+        for (old, new) in [effect, child, last].into_iter().zip(chain) {
+            assert_ne!(old, new.id());
+            assert_eq!(p.device(old).unwrap().state(), new.state());
+        }
+        let duplicate = copied.id();
+        let original = p.clone();
+        for invalid in [
+            transfer(39, true),
+            transfer(42, false),
+            transfer(128, false),
+            TrackCommand::SetDrumPadPlayNote {
+                track: rack,
+                play_note: 36,
+            }
+            .into(),
+            TrackCommand::SetDrumPadPlayNote {
+                track,
+                play_note: 128,
+            }
+            .into(),
+        ] {
+            assert!(editor.execute(invalid).is_err());
+            assert_eq!(editor.project(), &original);
+        }
+        editor.execute(transfer(36, false)).unwrap();
+        assert_eq!(
+            editor.project().drum_pad_track(rack, 36).unwrap().id(),
+            track
+        );
+        assert!(editor.project().drum_pad_track(rack, 42).is_none());
+        editor.execute(transfer(39, false)).unwrap();
+        let p = editor.project();
+        assert_eq!(p.drum_pad_track(rack, 39).unwrap().id(), track);
+        assert_eq!(p.drum_pad_track(rack, 36).unwrap().id(), duplicate);
+        assert_eq!(p.device(child).unwrap().parent(), Some(effect));
+        assert_eq!(
+            p.tracks().iter().map(Track::id).collect::<Vec<_>>(),
+            [rack, duplicate, track]
+        );
+        assert_eq!(Project::from_snapshot(p.snapshot()).unwrap(), *p);
+        assert!(editor.undo() && editor.undo());
+        assert_eq!(editor.project(), &original);
+        assert!(editor.redo() && editor.redo());
+        assert_eq!(
+            editor.project().drum_pad_track(rack, 39).unwrap().id(),
+            track
+        );
     }
 
     #[test]

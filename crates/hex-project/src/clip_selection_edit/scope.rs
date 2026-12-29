@@ -391,6 +391,8 @@ impl Command {
                 | TrackCommand::RemoveMarkType(..)
                 | TrackCommand::InsertTrackWithDevice { .. }
                 | TrackCommand::InsertDrumPad { .. }
+                | TrackCommand::TransferDrumPad { .. }
+                | TrackCommand::SetDrumPadPlayNote { .. }
                 | TrackCommand::InsertDefaultTrackWithDevice { .. }
                 | TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. }
                 | TrackCommand::FreezeTrack { .. }
