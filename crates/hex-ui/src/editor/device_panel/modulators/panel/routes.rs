@@ -87,7 +87,7 @@ pub(super) fn append_source_route_rows(
                         ))
                         .child(theme::text("depth"))
                 })
-                .child(depth_field(ctx, cx, key("depth"), route))
+                .child(depth_field(ctx, cx, key("depth"), route, view, view_data))
                 .children(
                     (!manual_button::uses_identity_range(source.state.type_id())
                         && source.state.type_id() != note_snapshots::TYPE_ID)
@@ -117,8 +117,31 @@ pub(super) fn depth_field(
     cx: &Context<EditorView>,
     key: String,
     route: &DeviceModulationRoute,
+    view: &EditorView,
+    data: Option<&NativeDeviceView>,
 ) -> AnyElement {
     let id = route.id;
+    if let Some((span, unit)) = depth_units(view, data, route.destination) {
+        return ctx.field(
+            cx,
+            key,
+            Domain::Excursion { span, unit },
+            f64::from(route.amount.get()) * span,
+            move |value| {
+                // A stored f32 fraction converted to display units and scrubbed
+                // back to center can miss zero by a rounding error.
+                let amount = (value / span).clamp(-1., 1.) as f32;
+                Edit::SetDepth(
+                    id,
+                    if amount.abs() < f32::EPSILON {
+                        0.
+                    } else {
+                        amount
+                    },
+                )
+            },
+        );
+    }
     ctx.field(
         cx,
         key,
@@ -126,6 +149,79 @@ pub(super) fn depth_field(
         f64::from(route.amount.get() * 100.0),
         move |v| Edit::SetDepth(id, (v / 100.0) as f32),
     )
+}
+
+/// Describe an excursion, not an absolute knob reading. Logarithmic controls
+/// have a constant ratio at every base, expressed as a number of octaves.
+fn depth_units(
+    view: &EditorView,
+    data: Option<&NativeDeviceView>,
+    destination: ModulationDestination,
+) -> Option<(f64, &'static str)> {
+    use hex_lattice_contract::{DeviceAutomationTarget as Target, HostGain};
+    match destination {
+        ModulationDestination::Device {
+            target: Target::HostInputGain | Target::HostOutputGain,
+            ..
+        }
+        | ModulationDestination::PeerDevice {
+            target: Target::HostInputGain | Target::HostOutputGain,
+            ..
+        } => Some((f64::from(HostGain::MAX_DB - HostGain::MIN_DB), "db")),
+        ModulationDestination::Device {
+            target: Target::Parameter(id),
+            ..
+        } => parameter_units(data?, id),
+        ModulationDestination::PeerDevice {
+            device,
+            target: Target::Parameter(id),
+            ..
+        } => {
+            let project = &view.state.as_ref()?.project;
+            let peer = project.device(device)?;
+            let class = match project.device_location(device)?.class {
+                hex_project::DeviceUnitClass::Instrument => {
+                    hex_engine::NativeDeviceClass::Instrument
+                }
+                hex_project::DeviceUnitClass::Effect => hex_engine::NativeDeviceClass::Effect,
+                hex_project::DeviceUnitClass::MidiProcessor => {
+                    hex_engine::NativeDeviceClass::MidiProcessor
+                }
+            };
+            let metadata = hex_engine::native_device_view_for_class(class, peer.state()).ok()?;
+            parameter_units(&metadata, id)
+        }
+        ModulationDestination::Modulator {
+            module_type: lfo::TYPE_ID,
+            parameter: lfo::RATE_PARAMETER,
+            ..
+        } => Some((4., "oct")),
+        _ => None,
+    }
+}
+
+fn parameter_units(
+    data: &NativeDeviceView,
+    id: hex_lattice_contract::ParameterId,
+) -> Option<(f64, &'static str)> {
+    use hex_lattice_contract::{ParameterKind, ParameterNormalization};
+    let row = data.parameters.iter().find(|p| p.descriptor.id == id)?;
+    let ParameterKind::Float { min, max, unit } = row.descriptor.kind else {
+        return None;
+    };
+    if max <= min
+        || row.descriptor.presentation
+            == hex_lattice_contract::ParameterPresentation::LinearAmplitudeDecibels
+    {
+        return None;
+    }
+    match row.semantics?.normalization {
+        ParameterNormalization::Linear => Some((f64::from(max) - f64::from(min), unit?)),
+        ParameterNormalization::PositiveLogarithmic if min > 0. => {
+            Some(((f64::from(max) / f64::from(min)).log2(), "oct"))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn route_destination_label(

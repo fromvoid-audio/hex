@@ -139,6 +139,26 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
             },
         ))
         .unwrap();
+    for level in [0., 0.5, 1.] {
+        let scaled = apply(editor.project(), device, Edit::Scale(sources[0].id, level)).unwrap();
+        let target = DeviceAutomationTarget::Parameter(GAIN);
+        let feedback = reach(
+            theme::ActiveTheme::default(),
+            &scaled,
+            &[],
+            target,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!((feedback.static_delta - 0.2 * level).abs() < 1e-5);
+        assert!((feedback.high - 0.4 * level).abs() < 1e-5);
+        let live = live::Signal::Target(target, 0.3, None)
+            .position(&scaled, None, |_, _| Some(0.5))
+            .unwrap();
+        assert!((live - 0.3 - 0.2 * level).abs() < 1e-5);
+    }
     let active_theme = theme::ActiveTheme::default();
     let bank = editor.project().device(device).unwrap().modulation();
     let eff = reach(

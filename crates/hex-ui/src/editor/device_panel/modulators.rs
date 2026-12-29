@@ -438,6 +438,7 @@ enum Edit {
     Reseed(ModulationSourceId),
     Map(MappingOutput, MappingTarget, f32),
     Remap(ModulationRouteId, MappingTarget),
+    Scale(ModulationSourceId, f32),
     SetDepth(ModulationRouteId, f32),
 
     Range(ModulationRouteId),

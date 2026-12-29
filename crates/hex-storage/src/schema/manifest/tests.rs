@@ -1967,6 +1967,7 @@ fn note_snapshot_editor() -> Editor {
     .unwrap();
     let modulation = hex_project::DeviceModulation::new(
         vec![hex_project::Modulator {
+            scale: Default::default(),
             id: source_id,
             color: hex_project::ElementColor::TRACK_CHOICES[0],
             enabled: true,
@@ -3852,6 +3853,7 @@ fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
     let mod_id = ModulationSourceId::new(next).unwrap();
     let sub_modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: mod_id,
             color: ElementColor::default(),
             enabled: true,
@@ -3899,6 +3901,7 @@ fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
     let midi_mod_id = ModulationSourceId::new(next).unwrap();
     let midi_modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: midi_mod_id,
             color: ElementColor::default(),
             enabled: true,
@@ -3950,6 +3953,35 @@ fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
     // Downgrading schema 161 to 160 while declaring extended_device_modulation must refuse.
     json["version"] = serde_json::json!(crate::REFERENCE_TRACK_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // A non-unity source level must never masquerade as an older project.
+    let bank = project.device(sub_id).unwrap().modulation();
+    let mut sources = bank.sources().to_vec();
+    sources[0].scale = hex_project::ModulationScale::new(0.375).unwrap();
+    let modulation = DeviceModulation::new(sources, bank.routes().to_vec()).unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: sub_id,
+            modulation,
+        }))
+        .unwrap();
+    let scaled = crate::encode(editor.project()).unwrap();
+    let mut wire: Value = serde_json::from_slice(&scaled).unwrap();
+    assert_eq!(wire["version"], crate::MODULATION_SCALE_SCHEMA_VERSION);
+    let dir = crate::test_temp::TempDir::new("source-scale-upgrade");
+    let path = dir.join("song.hex");
+    std::fs::write(&path, &encoded).unwrap();
+    let (unchanged, token) = crate::load_with_token(&path).unwrap();
+    assert!(!token.requires_schema_upgrade_for(&unchanged));
+    assert!(token.requires_save_confirmation(editor.project()).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), encoded);
+    assert_eq!(&crate::decode(&scaled).unwrap(), editor.project());
+    wire["version"] = crate::DRUM_PAD_CHANNELS_SCHEMA_VERSION.into();
+    assert!(crate::decode(&serde_json::to_vec(&wire).unwrap()).is_err());
+    assert!(editor.undo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), encoded);
+    assert!(editor.redo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), scaled);
 }
 
 #[test]
@@ -4024,6 +4056,7 @@ fn schema_162_daw_wide_modulation_roundtrip_and_version_gate() {
     };
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source_id,
             color: ElementColor::default(),
             enabled: true,

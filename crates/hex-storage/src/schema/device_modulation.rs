@@ -21,9 +21,20 @@ use hex_project::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Earlier projects and presets omitted the source level, leaving all route
+/// amounts at their authored strength.
+pub(super) fn unity() -> f32 {
+    1.
+}
+pub(super) fn is_unity(scale: &f32) -> bool {
+    *scale == 1.
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Source {
+    #[serde(default = "unity", skip_serializing_if = "is_unity")]
+    scale: f32,
     id: u64,
     #[serde(
         default,
@@ -223,6 +234,7 @@ impl BankDto {
             .iter()
             .map(|source| {
                 Ok(Source {
+                    scale: source.scale.get(),
                     id: source.id.value(),
                     color: colored.then(|| source.color.key().into()),
                     enabled: source.enabled,
@@ -316,6 +328,7 @@ impl BankDto {
                 .and_then(|state| state.with_output_gain_millidb(source.output_gain_millidb))
                 .map_err(|_| StorageError::Invalid("invalid modulator state"))?;
                 Ok(Modulator {
+                    scale: hex_project::ModulationScale::new(source.scale).map_err(invalid)?,
                     id: source_id(source.id)?,
                     color,
                     enabled: source.enabled,
@@ -438,6 +451,16 @@ pub(crate) fn contains_extended_device_modulation(project: &Project) -> bool {
             .any(|device| !device.modulation().is_empty())
     });
     has_extended_source || has_track_midi_mod
+}
+
+pub(crate) fn contains_scale(project: &Project) -> bool {
+    project.devices().any(|device| {
+        device
+            .modulation()
+            .sources()
+            .iter()
+            .any(|source| !is_unity(&source.scale.get()))
+    })
 }
 
 /// Schema 162 persists cross-device (`PeerDevice`) and mixer (`Mixer`) modulation routes.

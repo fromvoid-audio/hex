@@ -596,6 +596,7 @@ fn source_effect_binding_commits_only_after_its_terminal_and_survives_history() 
     let modulator = ModulationSourceId::new(next).unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: modulator,
             color: Default::default(),
             enabled: true,

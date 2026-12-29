@@ -586,6 +586,7 @@ fn saved_level_routes_compose_with_authored_curves_and_keep_phase_at_live_handof
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        scale: Default::default(),
         id: source,
         enabled: true,
         color: Default::default(),
@@ -889,6 +890,7 @@ fn check_saved_note_event_source(
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        scale: Default::default(),
         id: source,
         enabled: true,
         color: Default::default(),

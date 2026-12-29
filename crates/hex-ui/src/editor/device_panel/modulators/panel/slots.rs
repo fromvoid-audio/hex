@@ -126,7 +126,7 @@ pub(super) fn source_ring(
         .routes()
         .iter()
         .filter(|route| route.enabled && route.source == source_id)
-        .map(|route| display_route(*route, preview).amount.get())
+        .map(|route| bank.scaled_amount(&display_route(*route, preview)))
         .next()?;
     Some(hex_widgets::HostSlotModulationRing { base, delta, color })
 }

@@ -148,6 +148,7 @@ fn check_gate_routes(ids: &[ParameterId]) {
     let source = ModulationSourceId::new(next).unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: ElementColor::default(),
             enabled: true,

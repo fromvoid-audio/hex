@@ -214,6 +214,7 @@ fn modulate(next: &mut u64, destination: ModulationDestination) -> DeviceModulat
     *next += 2;
     DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: ElementColor::default(),
             enabled: true,

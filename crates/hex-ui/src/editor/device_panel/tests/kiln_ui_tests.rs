@@ -92,6 +92,7 @@ fn kiln_marks_a_hidden_mapping_at_its_default_value(cx: &mut TestAppContext) {
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: Default::default(),
             enabled: true,

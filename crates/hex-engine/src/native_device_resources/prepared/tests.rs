@@ -1703,6 +1703,7 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        scale: Default::default(),
         id: source,
         enabled: true,
         color: Default::default(),

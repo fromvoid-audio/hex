@@ -233,6 +233,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
                 device: root1,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        scale: Default::default(),
                         id: mod_source1,
                         color: ElementColor::Cyan,
                         enabled: true,

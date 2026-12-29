@@ -189,7 +189,7 @@ impl EffectModulation {
                 }
                 continue;
             };
-            let amount = route.amount.get();
+            let amount = bank.scaled_amount(route);
             let range = [route.range.start.get(), route.range.end.get()];
             if range != [-1.0, 1.0]
                 && bank.sources().iter().any(|slot| {

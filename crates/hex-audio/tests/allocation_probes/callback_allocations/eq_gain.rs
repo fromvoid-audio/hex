@@ -77,6 +77,7 @@ fn eq_gain_callback(with_modulation: bool) -> Result<(), Box<dyn Error>> {
         let source = ModulationSourceId::new(identity)?;
         let modulation = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source,
                 enabled: true,
                 color: Default::default(),

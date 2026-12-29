@@ -1394,6 +1394,7 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        scale: Default::default(),
                         id: source,
                         color: Default::default(),
                         enabled: true,

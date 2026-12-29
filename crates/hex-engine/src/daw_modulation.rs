@@ -401,13 +401,16 @@ impl PreparedDawModulation {
                             .push(RawPeerRoute {
                                 source_index,
                                 target,
-                                amount: route.amount.get(),
+                                amount: bank.scaled_amount(route),
                                 range,
                             });
                     }
                     ModulationDestination::Mixer(mixer_target) => {
-                        let contrib =
-                            ScalarContribution::prepare(source_index, route.amount.get(), range)?;
+                        let contrib = ScalarContribution::prepare(
+                            source_index,
+                            bank.scaled_amount(route),
+                            range,
+                        )?;
                         mixer_route_map
                             .entry(mixer_target)
                             .or_default()
@@ -1346,6 +1349,7 @@ mod tests {
         let route_id = ModulationRouteId::new(next + 1).unwrap();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
                 enabled: true,
@@ -1427,6 +1431,7 @@ mod tests {
         let source = ModulationSourceId::new(next).unwrap();
         let modulation = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source,
                 color: ElementColor::default(),
                 enabled: true,
@@ -1505,6 +1510,7 @@ mod tests {
         let source = ModulationSourceId::new(next).unwrap();
         let modulation = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source,
                 color: ElementColor::default(),
                 enabled: true,
@@ -1717,6 +1723,7 @@ mod tests {
             .collect();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
                 enabled: true,
@@ -1790,6 +1797,7 @@ mod tests {
         let source_id = ModulationSourceId::new(next).unwrap();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
                 enabled: true,
@@ -1874,6 +1882,7 @@ mod tests {
         let source_id = ModulationSourceId::new(next).unwrap();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
                 enabled: true,
@@ -1904,6 +1913,7 @@ mod tests {
         let adsr_id = ModulationSourceId::new(next).unwrap();
         let adsr_bank = DeviceModulation::new(
             vec![Modulator {
+                scale: Default::default(),
                 id: adsr_id,
                 color: ElementColor::default(),
                 enabled: true,

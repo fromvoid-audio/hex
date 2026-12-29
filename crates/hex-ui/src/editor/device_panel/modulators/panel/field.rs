@@ -7,6 +7,8 @@ use hex_widgets::NumericError;
 const LOG_OFFSET: f64 = 0.1;
 
 pub(super) enum Domain {
+    Scale,
+    Excursion { span: f64, unit: &'static str },
     Percent { signed: bool },
     Count(u32, u32),
     Division,
@@ -18,6 +20,14 @@ impl Domain {
     fn spec(&self, value: f64, maximum_hz: f64) -> Result<(NumericSpec, f64), NumericError> {
         let linear = NumericScale::Linear;
         let (spec, value) = match *self {
+            Self::Scale => (
+                NumericSpec::new(0., 1., 1., linear, 3, None::<&str>)?,
+                value,
+            ),
+            Self::Excursion { span, unit } => (
+                NumericSpec::new(-span, span, 0., NumericScale::Bipolar, 3, Some(unit))?,
+                value,
+            ),
             Self::Percent { signed } => {
                 let min = if signed { -100.0 } else { 0.0 };
                 (
@@ -160,7 +170,11 @@ impl<F: Fn(f64) -> Edit + 'static> RenderOnce for Field<F> {
                 initial,
                 style,
             )?;
-            let config = if matches!(domain, Domain::Percent { .. }) {
+            let config = if matches!(domain, Domain::Scale) {
+                config.with_value_drag_steps(0.01, 0.001)?
+            } else if let Domain::Excursion { span, .. } = domain {
+                config.with_value_drag_steps(span / 100., span / 1000.)?
+            } else if matches!(domain, Domain::Percent { .. }) {
                 config.with_value_drag_steps(1.0, 0.1)?
             } else {
                 config

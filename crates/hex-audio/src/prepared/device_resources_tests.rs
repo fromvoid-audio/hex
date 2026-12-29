@@ -1618,6 +1618,7 @@ fn sampler_gain_modulation_renders_through_ordinary_publication_without_allocati
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        scale: Default::default(),
         id: source,
         color: Default::default(),
         enabled: true,

@@ -248,7 +248,20 @@ pub(super) fn source_row(
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);
     row = append_lfo_and_follower_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_macro_and_composition_controls(ctx, view, cx, row, source, kind, &source_key);
-    append_random_controls(ctx, cx, row, source, kind, &source_key)
+    append_random_controls(ctx, cx, row, source, kind, &source_key).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .child(theme::text("scale"))
+            .child(ctx.field(
+                cx,
+                source_key("scale"),
+                Domain::Scale,
+                f64::from(source.scale.get()),
+                move |v| Edit::Scale(source_id, v as f32),
+            )),
+    )
 }
 
 fn append_button_and_counter_controls(

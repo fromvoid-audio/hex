@@ -62,6 +62,7 @@ fn vector_output_trim_refuses_legacy_and_input_routes() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    scale: Default::default(),
                     id: source,
                     color: Default::default(),
                     enabled: true,
@@ -143,6 +144,7 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    scale: Default::default(),
                     color: Default::default(),
                     id: source,
                     enabled: true,
@@ -204,6 +206,34 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
     if render_sealed(editor.project(), asset, &audio, &mut output) {
         compare(&output, utility_gain_ratio(1.0 / MAX_UTILITY_GAIN), -1.0);
     }
+
+    for depth in [0.25, 0., 1.] {
+        let bank = editor.project().device(device).unwrap().modulation();
+        let mut sources = bank.sources().to_vec();
+        sources[0].scale = hex_project::ModulationScale::new(depth).unwrap();
+        let (_, revision) = editor
+            .execute_prepared(
+                Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: DeviceModulation::new(sources, routes.clone()).unwrap(),
+                }),
+                prepare,
+            )
+            .unwrap();
+        let mut next = Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap();
+        next.try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
+            .unwrap();
+        next.render(&mut output).unwrap();
+        let gain = utility_gain_ratio(depth / MAX_UTILITY_GAIN);
+        let sign = if depth > 0.5 { -1. } else { 1. };
+        compare(&output, gain, sign);
+        if render_sealed(editor.project(), asset, &audio, &mut output) {
+            compare(&output, gain, sign);
+        }
+        let current = editor.project().device(device).unwrap();
+        assert_eq!(current.modulation().routes(), routes);
+        assert_eq!(current.state(), &base);
+    }
 }
 
 #[test]
@@ -244,6 +274,7 @@ fn saved_button_switches_signed_gain_after_live_handoff() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    scale: Default::default(),
                     color: Default::default(),
                     id: source,
                     enabled: true,
@@ -390,6 +421,7 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
     let next = editor.project().next_identity();
     let source_id = |offset| ModulationSourceId::new(next + offset).unwrap();
     let macro_slot = |offset, value| Modulator {
+        scale: Default::default(),
         color: Default::default(),
         id: source_id(offset),
         enabled: true,
@@ -400,6 +432,7 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
         macro_slot(3, 0.5),
         macro_slot(1, 0.25),
         Modulator {
+            scale: Default::default(),
             color: Default::default(),
             id: source_id(2),
             enabled: true,
@@ -524,12 +557,14 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
     let manual_id = ModulationSourceId::new(next).unwrap();
     let lfo_id = ModulationSourceId::new(next + 1).unwrap();
     let manual = Modulator {
+        scale: Default::default(),
         color: Default::default(),
         id: manual_id,
         enabled: true,
         state: macro_value::Settings { value: 0.25 }.encode().unwrap(),
     };
     let oscillator = |rate| Modulator {
+        scale: Default::default(),
         color: Default::default(),
         id: lfo_id,
         enabled: true,
@@ -695,6 +730,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
         enabled: true,
     });
     let macro_slot = |id, values| Modulator {
+        scale: Default::default(),
         color: Default::default(),
         id: ModulationSourceId::new(id).unwrap(),
         enabled: true,
@@ -707,6 +743,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
                 vec![
                     macro_slot(next, values),
                     Modulator {
+                        scale: Default::default(),
                         color: Default::default(),
                         id: upstream,
                         enabled: true,
@@ -911,6 +948,7 @@ fn check_saved_routed_source_from(
     let source = identity(0);
     let module_type = settings.type_id();
     let square = |offset, phase| Modulator {
+        scale: Default::default(),
         id: identity(offset),
         color: Default::default(),
         enabled: true,
@@ -923,6 +961,7 @@ fn check_saved_routed_source_from(
         .unwrap(),
     };
     let mut slots = vec![Modulator {
+        scale: Default::default(),
         id: source,
         color: Default::default(),
         enabled: true,
@@ -1068,6 +1107,7 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    scale: Default::default(),
                     id: source,
                     color: Default::default(),
                     enabled: true,
@@ -1185,6 +1225,7 @@ fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base(
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: Default::default(),
             enabled: true,
@@ -1374,6 +1415,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     let mod_id = ModulationSourceId::new(next).unwrap();
     let sub_mod = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: mod_id,
             color: hex_project::ElementColor::default(),
             enabled: true,
@@ -1405,6 +1447,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     let midi_mod_id = ModulationSourceId::new(next).unwrap();
     let midi_mod = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: midi_mod_id,
             color: hex_project::ElementColor::default(),
             enabled: true,
@@ -1552,6 +1595,7 @@ fn grain_echo_macro_changes_the_wet_balance_in_both_playback_graphs() {
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            scale: Default::default(),
             id: source,
             color: Default::default(),
             enabled: true,

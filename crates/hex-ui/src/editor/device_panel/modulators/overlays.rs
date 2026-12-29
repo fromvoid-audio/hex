@@ -414,13 +414,17 @@ pub(super) fn route_static_contribution(
     route: &DeviceModulationRoute,
 ) -> Option<f32> {
     let sample = static_source_output(source, route.output)?;
-    Some(route_contribution(sample, route))
+    Some(route_contribution(sample, route, source))
 }
 
 // Button routes are admitted only with the identity range.
-pub(super) fn route_contribution(sample: f32, route: &DeviceModulationRoute) -> f32 {
+pub(super) fn route_contribution(
+    sample: f32,
+    route: &DeviceModulationRoute,
+    source: &Modulator,
+) -> f32 {
     hex_engine::ModulationContribution::prepare(
-        route.amount.get(),
+        route.amount.get() * source.scale.get(),
         [route.range.start.get(), route.range.end.get()],
     )
     .map_or(0., |mapping| mapping.sample(sample) as f32)
@@ -545,8 +549,8 @@ fn combined_reach<'a>(
         ) || (source.state.type_id() == note_counter::TYPE_ID
             && note_counter::Settings::decode(&source.state)
                 .is_ok_and(|settings| !settings.bipolar));
-        let a = route_contribution(if unipolar { 0.0 } else { -1.0 }, &route);
-        let b = route_contribution(1.0, &route);
+        let a = route_contribution(if unipolar { 0.0 } else { -1.0 }, &route, source);
+        let b = route_contribution(1.0, &route, source);
         if selected.is_some_and(|s| s.owns(&route)) {
             focused = Some((a.min(b), a.max(b), accent));
         }

@@ -873,6 +873,7 @@ fn sampler_tabs_expose_all_v4_controls_and_modulator_targets(cx: &mut TestAppCon
             .unwrap();
         let bank = hex_project::DeviceModulation::new(
             vec![hex_project::Modulator {
+                scale: Default::default(),
                 id: source_id,
                 color: hex_project::ElementColor::ALL[0],
                 enabled: true,

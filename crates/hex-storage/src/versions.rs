@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = DRUM_PAD_CHANNELS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = MODULATION_SCALE_SCHEMA_VERSION;
+/// Schema 193 stores a non-unity source scale. Earlier banks omit this value
+/// and load with unity, preserving signed routes and their original sound.
+pub const MODULATION_SCALE_SCHEMA_VERSION: u32 = 193;
 /// Schema 192 adds the dedicated DrumPad track kind and its two keys. Older
 /// racks keep their embedded instruments, with no inferred track ownership.
 pub const DRUM_PAD_CHANNELS_SCHEMA_VERSION: u32 = 192;
