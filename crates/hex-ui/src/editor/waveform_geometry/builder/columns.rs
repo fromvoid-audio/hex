@@ -402,6 +402,7 @@ pub(in crate::editor) fn build_waveform_geometry(
             waveform,
             request,
             layout,
+            &stereo_peaks,
             &overrange,
             &overrange_input,
             SampleTraceStyle {

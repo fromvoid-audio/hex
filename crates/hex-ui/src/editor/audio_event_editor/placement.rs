@@ -17,7 +17,7 @@ pub(super) struct Preview {
     candidate: Clip,
     waveform_map: AudioEventPlacementPreview,
     source: Option<Source>,
-    transformed: Vec<waveform_preview::Preview>,
+    transformed: Vec<waveform_preview::Transformed>,
     origin_shift: i64,
     frame_shift: i128,
     grouped_start: Option<u64>,
@@ -292,14 +292,44 @@ impl Preview {
             musical,
         })
     }
-    pub(super) fn transformed_waveform(
-        &self,
-        event: AudioEvent,
-    ) -> Option<&waveform_preview::Preview> {
+    fn transformed_event(&self, event: AudioEvent) -> Option<&waveform_preview::Transformed> {
         let index = self.transformed.partition_point(|p| p.end <= event.start);
         self.transformed
             .get(index)
             .filter(|p| p.start <= event.start && event.end <= p.end)
+    }
+    pub(super) fn visible_waveform(
+        &self,
+        event: AudioEvent,
+        visible: std::ops::Range<u64>,
+        cache: Option<&crate::editor::waveform_detail_cache::WaveformDetailCache>,
+    ) -> Option<waveform_preview::Preview> {
+        self.transformed_event(event)?
+            .visible(event, visible, self.transformed.len(), cache)
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn transformed_waveform(
+        &self,
+        event: AudioEvent,
+    ) -> Option<waveform_preview::Preview> {
+        self.visible_waveform(event, event.start..event.end, None)
+    }
+
+    pub(super) fn slide_detail_span(
+        &self,
+        identity: hex_session::WaveformDetailIdentity,
+        window: SignedFrameViewport,
+    ) -> Option<(u64, u64)> {
+        let window = window.shifted(self.frame_shift)?;
+        let events = self.candidate.audio_edit()?.domain.events.as_deref()?;
+        let mut spans = events.events.iter().filter_map(|&event| {
+            let (a, b) = window.intersect(event.start, event.end)?;
+            self.transformed_event(event)?
+                .detail_span(identity, event, a..b)
+        });
+        let first = spans.next()?;
+        Some(spans.fold(first, |(a, b), (c, d)| (a.min(c), b.max(d))))
     }
     pub(super) fn origin_shift(&self) -> i64 {
         self.origin_shift

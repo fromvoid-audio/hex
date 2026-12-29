@@ -1,11 +1,12 @@
-//! Clipboard display snapshots contain bounded peaks, never retained PCM. Project
-//! edits still use canonical event coordinates; this only projects cached peaks
-//! into a pending paste's destination using the owning root-clock APIs.
+//! Clipboard snapshots contain only bounded peaks. Source slides instead hold
+//! the accepted media and project its visible reads through the candidate edit.
 use super::*;
 use crate::editor::waveform::{aggregate_peaks, aggregate_ranges, timeline_source_ranges_at};
+use crate::editor::waveform_detail_cache::WaveformDetailCache;
 use crate::editor::waveform_frame;
 use hex_project::TempoMap;
 use hex_session::{CachedWaveform, service::ViewState};
+use std::ops::Range;
 use std::sync::Arc;
 
 const MAX_BINS: usize = 4_096;
@@ -24,6 +25,7 @@ pub(super) struct Source {
     first: u64,
     frame_origin: u64,
 }
+#[derive(Clone)]
 pub(super) struct Preview {
     pub(super) waveform: Arc<CachedWaveform>,
     pub(super) frame_start: u64,
@@ -31,40 +33,187 @@ pub(super) struct Preview {
     pub(super) end: u64,
 }
 
-fn frame_read(
-    state: &ViewState,
-    child: &hex_project::Clip,
-    event: AudioEvent,
-    count: usize,
-    budget: &mut usize,
-) -> Option<CachedWaveform> {
-    let asset = state.waveforms.get(&child.asset())?;
-    let projection = waveform_frame::Projection::new(
-        &state.project,
-        child,
-        asset,
-        None,
-        None,
-        Some(event.gain),
-    )?;
-    let query = projection.query()?;
-    let read = waveform_frame::Read::Arrangement(&query);
-    let base = child.start().checked_add(event.source_start)?;
-    let boundary = bin_boundaries(event.length(), count);
-    let mut bins = Vec::with_capacity(count);
-    for i in 0..count {
-        let range = base.checked_add(boundary(i))?..base.checked_add(boundary(i + 1))?;
-        bins.push(waveform_frame::coarse(
-            &read,
-            asset,
-            projection.source_window_start(),
+// A slide keeps the accepted source alive until its receipt. Resolve just the
+// visible part at paint time, so panning or a newly loaded detail window can
+// refine the preview without reinterpreting a newer project's media.
+pub(super) struct Transformed {
+    pub(super) start: u64,
+    pub(super) end: u64,
+    source: TransformSource,
+}
+
+enum TransformSource {
+    Fixed(Arc<CachedWaveform>),
+    Direct(Box<FrameRead>),
+    Processed {
+        waveform: Arc<CachedWaveform>,
+        period: Option<usize>,
+        ticks: i64,
+    },
+}
+
+struct FrameRead {
+    waveform: Arc<CachedWaveform>,
+    projection: waveform_frame::Projection,
+    start: u64,
+    file: Option<hex_session::WaveformDetailIdentity>,
+}
+
+impl FrameRead {
+    fn new(state: &ViewState, child: &hex_project::Clip, event: AudioEvent) -> Option<Self> {
+        let waveform = state.waveforms.get(&child.asset())?;
+        let projection = waveform_frame::Projection::new(
+            &state.project,
+            child,
+            waveform,
             None,
-            range,
-            32,
-            budget,
-        )?);
+            None,
+            Some(event.gain),
+        )?;
+        let file = match state
+            .canonical_audio_source
+            .as_ref()
+            .and_then(|sources| sources.sources().get(&child.asset()))
+        {
+            Some(hex_session::AudioSourceBinding::VerifiedFile(file))
+                if !projection.has_exact_pcm() =>
+            {
+                Some(file.waveform_detail_identity())
+            }
+            _ => None,
+        };
+        Some(Self {
+            waveform: Arc::clone(waveform),
+            projection,
+            start: child.start(),
+            file,
+        })
     }
-    CachedWaveform::from_peaks(usize::try_from(event.length()).ok()?, bins).ok()
+
+    fn span(&self, event: AudioEvent, visible: Range<u64>) -> Option<(u64, u64)> {
+        let range = waveform_frame::event_source_window(event, visible)?;
+        let query = self.projection.query()?;
+        waveform_frame::read_source_span(
+            &waveform_frame::Read::Arrangement(&query),
+            self.start.checked_add(range.start)?..self.start.checked_add(range.end)?,
+        )
+    }
+
+    fn render(
+        &self,
+        event: AudioEvent,
+        count: usize,
+        budget: &mut usize,
+        cache: Option<&WaveformDetailCache>,
+    ) -> Option<CachedWaveform> {
+        let query = self.projection.query()?;
+        let read = waveform_frame::Read::Arrangement(&query);
+        let base = self.start.checked_add(event.source_start)?;
+        let detail = self.file.zip(cache).and_then(|(file, cache)| {
+            let (a, b) =
+                waveform_frame::read_source_span(&read, base..base.checked_add(event.length())?)?;
+            cache.lookup_covering(file, a, b)
+        });
+        let (window_start, waveform) = detail
+            .as_ref()
+            .map_or((0, &self.waveform), |(start, w)| (*start, w));
+        let boundary = bin_boundaries(event.length(), count);
+        let mut bins = Vec::with_capacity(count);
+        for i in 0..count {
+            let range = base.checked_add(boundary(i))?..base.checked_add(boundary(i + 1))?;
+            let mut peaks =
+                waveform_frame::coarse(&read, waveform, window_start, None, range, 32, budget)?;
+            if let Some(fade) = event.fade {
+                let position = event
+                    .source_start
+                    .checked_add(boundary(i).midpoint(boundary(i + 1)))?;
+                let gain = fade
+                    .shape()
+                    .gain_at(position.checked_sub(fade.source_start())?);
+                for peak in &mut peaks {
+                    peak.min *= gain;
+                    peak.max *= gain;
+                }
+            }
+            bins.push(peaks);
+        }
+        event_peaks(waveform, event, bins)
+    }
+}
+
+impl Transformed {
+    pub(super) fn detail_span(
+        &self,
+        identity: hex_session::WaveformDetailIdentity,
+        event: AudioEvent,
+        visible: Range<u64>,
+    ) -> Option<(u64, u64)> {
+        match &self.source {
+            TransformSource::Direct(read) if read.file == Some(identity) => {
+                read.span(event, visible)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn visible(
+        &self,
+        mut event: AudioEvent,
+        visible: Range<u64>,
+        target_count: usize,
+        cache: Option<&WaveformDetailCache>,
+    ) -> Option<Preview> {
+        if let TransformSource::Fixed(waveform) = &self.source {
+            return Some(Preview {
+                waveform: Arc::clone(waveform),
+                frame_start: self.start,
+                start: self.start,
+                end: self.end,
+            });
+        }
+        let source = waveform_frame::event_source_window(event, visible.clone())?;
+        event.source_start = source.start;
+        event.start = visible.start;
+        event.end = visible.end;
+        let count = usize::try_from(event.length())
+            .ok()?
+            .min(MAX_BINS.checked_div(target_count)?);
+        if count == 0 {
+            return None;
+        }
+        let waveform = match &self.source {
+            TransformSource::Direct(read) => {
+                let mut budget = waveform_frame::RANGE_BUDGET / target_count;
+                read.render(event, count, &mut budget, cache)?
+            }
+            TransformSource::Processed {
+                waveform,
+                period,
+                ticks,
+            } => processed_slide(waveform, *period, event, *ticks, count)?,
+            TransformSource::Fixed(_) => return None,
+        };
+        Some(Preview {
+            waveform: Arc::new(waveform),
+            frame_start: event.start,
+            start: event.start,
+            end: event.end,
+        })
+    }
+}
+
+fn event_peaks(
+    source: &CachedWaveform,
+    event: AudioEvent,
+    bins: Vec<[hex_session::CachedPeak; 2]>,
+) -> Option<CachedWaveform> {
+    let waveform = CachedWaveform::from_peaks(usize::try_from(event.length()).ok()?, bins).ok()?;
+    // The read, gain, and fade use the same positions and factors on both channels.
+    if source.has_identical_channels() {
+        waveform.with_identical_channels().ok()
+    } else {
+        Some(waveform)
+    }
 }
 
 /// The accepted child peaks cover its finite playback, which can end partway
@@ -128,18 +277,18 @@ fn processed_slide(
         }
         bins.push(peaks);
     }
-    CachedWaveform::from_peaks(usize::try_from(event.length()).ok()?, bins).ok()
+    event_peaks(source, event, bins)
 }
 
-/// Keep a bounded snapshot of the transformed reads for the drag and
-/// pending receipt. Untouched events still use the placement source map.
+/// Freeze the selected reads for the gesture and its receipt. Untouched
+/// events still use the placement source map.
 pub(super) fn transformed(
     clip: ClipId,
     root: &AudioClipEdit,
     state: &ViewState,
     operation: &AudioEventEdit,
     candidate: &hex_project::Clip,
-) -> Vec<Preview> {
+) -> Vec<Transformed> {
     if let AudioEventEdit::Transform(transform) = operation {
         let events = candidate.audio_events();
         let targeted = |e: &&AudioEvent| transform.targets(**e);
@@ -160,7 +309,7 @@ pub(super) fn transformed(
                 if count == 0 {
                     return None;
                 }
-                let waveform = if matches!(transform, AudioEventTransform::Stretch { .. }) {
+                let source = if matches!(transform, AudioEventTransform::Stretch { .. }) {
                     // Time stretching preserves the read window. Scale its accepted
                     // peak geometry until the worker publishes the processed samples.
                     let item = original_event(event.id)?;
@@ -173,38 +322,52 @@ pub(super) fn transformed(
                         count,
                         Capture::Forward,
                     )?;
-                    CachedWaveform::from_preview_peaks(
-                        held.waveform.source_frames(),
-                        frames,
-                        held.waveform.bins().to_vec(),
-                    )
-                    .ok()?
+                    TransformSource::Fixed(Arc::new(
+                        CachedWaveform::from_preview_peaks(
+                            held.waveform.source_frames(),
+                            frames,
+                            held.waveform.bins().to_vec(),
+                        )
+                        .ok()?,
+                    ))
                 } else {
                     let child = &events.retained_source(event.source)?.clip;
-                    frame_read(state, child, event, count, &mut budget).or_else(|| {
-                        let AudioEventTransform::Slide { ticks, .. } = transform else {
-                            return None;
-                        };
-                        let prepared = state.audio_clip_waveforms.get(&clip)?;
-                        // A slide can fork a shared source. Look up peaks by the
-                        // accepted event's ID before using the candidate's gate.
-                        let (source, period) = if let Some(sources) = &prepared.event_sources {
-                            let id = original_event(event.id)?.source;
-                            let source = sources.waveform(id)?;
-                            let period = original
-                                .as_ref()?
-                                .retained_source(id)
-                                .and_then(|root| source_period(root, source.source_frames()));
-                            (source, period)
-                        } else {
-                            (&prepared.event_source.as_ref()?.waveform, None)
-                        };
-                        processed_slide(source, period, event, *ticks, count)
-                    })?
+                    match (FrameRead::new(state, child, event), transform) {
+                        (Some(read), AudioEventTransform::Slide { .. }) => {
+                            TransformSource::Direct(Box::new(read))
+                        }
+                        (Some(read), _) => TransformSource::Fixed(Arc::new(read.render(
+                            event,
+                            count,
+                            &mut budget,
+                            None,
+                        )?)),
+                        (None, AudioEventTransform::Slide { ticks, .. }) => {
+                            let prepared = state.audio_clip_waveforms.get(&clip)?;
+                            // A slide can fork a shared source. Use the accepted ID
+                            // before applying the candidate event's gate.
+                            let (source, period) = if let Some(sources) = &prepared.event_sources {
+                                let id = original_event(event.id)?.source;
+                                let source = sources.waveform(id)?;
+                                let period = original
+                                    .as_ref()?
+                                    .retained_source(id)
+                                    .and_then(|root| source_period(root, source.source_frames()));
+                                (source, period)
+                            } else {
+                                (&prepared.event_source.as_ref()?.waveform, None)
+                            };
+                            TransformSource::Processed {
+                                waveform: Arc::clone(source),
+                                period,
+                                ticks: *ticks,
+                            }
+                        }
+                        (None, _) => return None,
+                    }
                 };
-                Some(Preview {
-                    waveform: Arc::new(waveform),
-                    frame_start: event.start,
+                Some(Transformed {
+                    source,
                     start: event.start,
                     end: event.end,
                 })
@@ -242,9 +405,8 @@ pub(super) fn transformed(
                 Source::capture_bins(clip, root, state, start, end, limit, Capture::Reverse)?;
             let first = source.frame_origin;
             let last = first.checked_add(source.waveform.source_frames() as u64)?;
-            Some(Preview {
-                waveform: source.waveform,
-                frame_start: first,
+            Some(Transformed {
+                source: TransformSource::Fixed(source.waveform),
                 start: first,
                 end: last,
             })
