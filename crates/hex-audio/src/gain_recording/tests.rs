@@ -704,6 +704,14 @@ fn mute_monitor_does_not_take_over_gain_gestures_or_their_receipts() {
         ..target()
     };
     control.monitor_mute(mute, true).unwrap();
+    let unrelated = Target {
+        audio_revision: mute.audio_revision + 1,
+        ..mute
+    };
+    assert_eq!(
+        control.monitor_mute(unrelated, false),
+        Err("mute monitoring source changed")
+    );
     assert!(control.target().is_none());
     control.begin(target(), 0.5).unwrap();
     control.monitor_mute(mute, false).unwrap();

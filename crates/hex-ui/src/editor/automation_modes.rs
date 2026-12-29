@@ -719,17 +719,23 @@ mod unit_tests {
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn latched_mute_and_bypass_commit_on_both_sides_of_a_loop_wrap(cx: &mut gpui::TestAppContext) {
-        check_latched_loop(cx, false);
+        check_latched_loop(cx, false, false);
     }
 
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn latched_switches_seal_during_a_preview_clock_gap(cx: &mut gpui::TestAppContext) {
-        check_latched_loop(cx, true);
+        check_latched_loop(cx, true, false);
     }
 
     #[cfg(feature = "ui-test-support")]
-    fn check_latched_loop(cx: &mut gpui::TestAppContext, clock_gap: bool) {
+    #[gpui::test]
+    fn latched_switches_follow_the_loop_toggle(cx: &mut gpui::TestAppContext) {
+        check_latched_loop(cx, false, true);
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    fn check_latched_loop(cx: &mut gpui::TestAppContext, clock_gap: bool, toggle: bool) {
         use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata};
         use hex_project::TrackCommand;
         use std::sync::atomic::Ordering::Release;
@@ -760,8 +766,13 @@ mod unit_tests {
             view.toggle_play();
         });
         let deadline = crate::test_wait::hang_deadline();
+        if toggle {
+            fixture.observe_recording_source.store(true, Release);
+        }
         let mut started = false;
         let mut flushed = false;
+        let mut switching = false;
+        let mut reversed = None;
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let done = editor.update(cx, |view, cx| {
@@ -785,7 +796,40 @@ mod unit_tests {
                     assert!(view.recording.console_automation.has_latched());
                     assert!(view.writing_track_automation(track));
                     started = true;
-                } else if started && !flushed && clock.arrangement_frame == 384 {
+                } else if started && !flushed && (clock.arrangement_frame == 384 || switching) {
+                    if toggle {
+                        if !switching {
+                            view.toggle_loop();
+                            switching = true;
+                            return false;
+                        }
+                        if view.pending_recording_loop_toggle()
+                            || clock.arrangement_frame <= 768
+                            || view.current_pass_clock().is_none()
+                        {
+                            return false;
+                        }
+                        assert!(
+                            !view
+                                .state
+                                .as_ref()
+                                .unwrap()
+                                .project
+                                .loop_region()
+                                .unwrap()
+                                .enabled()
+                        );
+                        if reversed.is_none() {
+                            view.toggle_mute(track);
+                            assert!(view.error.is_none(), "mute: {:?}", view.error);
+                            let device =
+                                view.state.as_ref().unwrap().project.main_devices()[0].id();
+                            view.toggle_device_bypass(device);
+                            assert!(view.error.is_none(), "bypass: {:?}", view.error);
+                            reversed = Some(clock.arrangement_frame);
+                            return false;
+                        }
+                    }
                     if clock_gap {
                         view.audio_status()
                             .unwrap()
@@ -824,16 +868,30 @@ mod unit_tests {
                 let bypass = project.main_devices()[0]
                     .automation_target(DeviceAutomationTarget::HostBypass)
                     .unwrap();
-                for (frame, value) in [
-                    (255, 0.0),
-                    (256, 1.0),
-                    (383, 1.0),
-                    (384, 0.0),
-                    (639, 0.0),
-                    (640, 1.0),
-                    (767, 1.0),
-                    (768, 0.0),
-                ] {
+                let points = if let Some(frame) = reversed {
+                    [
+                        (255, 0.0),
+                        (256, 1.0),
+                        (383, 1.0),
+                        (384, 1.0),
+                        (639, 1.0),
+                        (768, 1.0),
+                        (frame - 1, 1.0),
+                        (frame, 0.0),
+                    ]
+                } else {
+                    [
+                        (255, 0.0),
+                        (256, 1.0),
+                        (383, 1.0),
+                        (384, 0.0),
+                        (639, 0.0),
+                        (640, 1.0),
+                        (767, 1.0),
+                        (768, 0.0),
+                    ]
+                };
+                for (frame, value) in points {
                     let beat = project.tempo_map().frame_to_beat(frame).unwrap();
                     assert_eq!(lane.value_at(beat), Some(value), "mute at frame {frame}");
                     assert_eq!(

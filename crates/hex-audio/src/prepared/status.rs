@@ -22,6 +22,8 @@ pub struct Status {
     pub(super) project_spectrum: crate::spectrum_worker::ProjectSelectionMailbox,
     pub(super) applied_source: applied_source::AppliedSourceStatus,
     pub(super) recording_source: applied_source::AppliedSourceStatus,
+    pub(super) monitor_loop_start: AtomicU64,
+    pub(super) monitor_loop_end: AtomicU64,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) returned_ordinary_source: applied_source::AppliedSourceStatus,
     pub(super) render_fault_record: crate::render_fault::RenderFaultRecord,
@@ -414,6 +416,8 @@ impl Status {
             verified_streaming_mode: AtomicBool::new(false),
             applied_source: applied_source::AppliedSourceStatus::default(),
             recording_source: applied_source::AppliedSourceStatus::default(),
+            monitor_loop_start: AtomicU64::default(),
+            monitor_loop_end: AtomicU64::default(),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             returned_ordinary_source: applied_source::AppliedSourceStatus::default(),
             ordinary_native_revision: AtomicU64::new(0),

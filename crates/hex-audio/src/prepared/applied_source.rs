@@ -95,6 +95,29 @@ impl AppliedSourceStatus {
     }
 }
 impl Status {
+    // Only the callback extends this run of consecutive verified Loop installs.
+    // Other publications break the chain because audio revisions never repeat.
+    pub(super) fn note_monitor_loop(&self, before: u64, after: u64) {
+        if self.monitor_loop_end.load(Relaxed) != before {
+            self.monitor_loop_start.store(before, Relaxed);
+        }
+        self.monitor_loop_end.store(after, Release);
+    }
+
+    /// Keep monitor commands addressed to their original receipt key. The
+    /// callback still validates its own slot against the actual installation.
+    pub(crate) fn monitor_loop_source(
+        &self,
+        original: u64,
+        epoch: u64,
+    ) -> Option<AppliedAudioSource> {
+        let current = self.recording_source()?;
+        (self.monitor_loop_end.load(Acquire) == current.audio_revision
+            && (self.monitor_loop_start.load(Relaxed)..current.audio_revision).contains(&original)
+            && self.transport_epoch.load(Acquire) == epoch)
+            .then_some(current)
+    }
+
     /// Source for ordinary native restoration only. A second Stop can revoke
     /// the first successor after the callback returned the original graph.
     /// Its identity survives until the next installation, but never authorizes
@@ -271,6 +294,42 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn monitor_continuity_requires_a_chain_of_installed_toggles_in_one_transport() {
+        let status = Status::default();
+        status.transport_epoch.store(5, Release);
+        let installed = |audio_revision| {
+            let source = AppliedAudioSource {
+                context: hex_engine::AudioSourceContext {
+                    project_generation: 3,
+                    editor_revision: audio_revision + 2,
+                },
+                audio_revision,
+                output_identity: 10,
+            };
+            status.recording_source.publish(Some(source));
+            status.applied_revision.store(audio_revision, Release);
+            source
+        };
+        installed(9);
+        status.note_monitor_loop(9, 10);
+        assert_eq!(status.monitor_loop_source(9, 5), None);
+        let first = installed(10);
+        assert_eq!(status.monitor_loop_source(9, 5), Some(first));
+        status.note_monitor_loop(10, 12);
+        let second = installed(12);
+        for original in [9, 10] {
+            assert_eq!(status.monitor_loop_source(original, 5), Some(second));
+            assert_eq!(status.monitor_loop_source(original, 6), None);
+        }
+        installed(13);
+        assert_eq!(status.monitor_loop_source(9, 5), None);
+        status.note_monitor_loop(13, 14);
+        let last = installed(14);
+        assert_eq!(status.monitor_loop_source(10, 5), None);
+        assert_eq!(status.monitor_loop_source(13, 5), Some(last));
     }
 
     #[test]
