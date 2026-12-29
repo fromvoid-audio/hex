@@ -24,6 +24,7 @@ enum Mode {
     Ready,
     Touching,
     Finishing,
+    AwaitingLoop,
     Retained,
     Committing,
 }
@@ -46,6 +47,7 @@ pub(super) struct Recorder {
     generation: u64,
     revision: u64,
     audio_revision: Option<u64>,
+    output_identity: Option<u64>,
     serial: u64,
     target: Option<Target>,
     events: Vec<AppliedGain>,
@@ -64,6 +66,7 @@ impl Recorder {
         self.track = None;
         self.target = None;
         self.audio_revision = None;
+        self.output_identity = None;
         self.pending_gain = None;
         self.events.clear();
         self.sealed = None;
@@ -80,12 +83,23 @@ impl Recorder {
         self.writing_track().is_some()
             && self.switches.is_none()
             && self.target.is_some_and(|target| {
-                target.project_generation == generation && target.canonical_revision == revision
+                target.project_generation == generation && self.revision == revision
             })
     }
 
     pub(super) fn join_switches(&mut self, pass: AutomationPassCommit) {
         self.switches = Some(pass);
+    }
+
+    pub(in crate::editor) fn loop_installed(&mut self, generation: u64, revision: u64) {
+        // Only the FIFO completion of a saved on/off switch can advance the
+        // take's project. The callback keeps using the original receipt key.
+        if (self.writing_track().is_some() || self.mode == Mode::AwaitingLoop)
+            && self.generation == generation
+            && self.revision.checked_add(1) == Some(revision)
+        {
+            self.revision = revision;
+        }
     }
 
     pub(super) fn writing_track(&self) -> Option<TrackId> {
@@ -122,6 +136,30 @@ impl Recorder {
     }
 }
 impl EditorView {
+    pub(in crate::editor) fn mixer_can_toggle_loop(&self) -> bool {
+        let gain = &self.recording.gain;
+        let (Some(target), Some(state), Some(status)) =
+            (gain.target, self.state.as_ref(), self.audio_status())
+        else {
+            return false;
+        };
+        gain.writing_track().is_some()
+            && self.project_generation == gain.generation
+            && gain.revision == state.revision
+            && status.transport_epoch.load(Acquire) == target.transport_epoch
+            && status.playing.load(Acquire)
+            && status.recording_source().is_some_and(|source| {
+                Some(source.output_identity) == gain.output_identity
+                    && source.context.project_generation == gain.generation
+                    && source.context.editor_revision == gain.revision
+                    && if gain.revision == target.canonical_revision {
+                        source.audio_revision == target.audio_revision
+                    } else {
+                        source.audio_revision > target.audio_revision
+                    }
+            })
+    }
+
     fn toggle_gain_recording(&mut self, track: TrackId, cx: &mut Context<Self>) {
         if self.recording.gain.mode != Mode::Idle {
             self.cancel_gain_recording();
@@ -246,6 +284,7 @@ impl EditorView {
             Ok(()) => {
                 self.recording.gain.serial = serial;
                 self.recording.gain.target = Some(target);
+                self.recording.gain.output_identity = audio.control.output_identity();
                 self.recording.gain.mode = Mode::Touching;
                 self.recording.gain.cancelled = false;
                 self.show_recording_automation();
@@ -365,6 +404,7 @@ impl EditorView {
         self.recording.gain.generation = self.project_generation;
         self.recording.gain.revision = state.revision;
         self.recording.gain.audio_revision = Some(source.audio_revision);
+        self.recording.gain.output_identity = Some(source.output_identity);
         self.recording.gain.target = Some(target);
         self.recording.gain.gesture_target = Some(gesture);
         self.recording.gain.mode = Mode::Touching;
@@ -534,6 +574,9 @@ impl EditorView {
                 return true;
             }
             return retired_changed;
+        }
+        if self.recording.gain.mode == Mode::AwaitingLoop {
+            return self.finish_gain_loop_switch() || retired_changed;
         }
         if self.recording.gain.has_retained_take() {
             let ready_deferred = self

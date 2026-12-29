@@ -117,7 +117,8 @@ impl EditorView {
         let command = Command::from(hex_project::TrackCommand::ToggleLoopRegion);
         // Predict the toggle only when no earlier edit can change its input.
         // Keep the command relative to the worker's actual loop in either case.
-        let live_take = self.recording.audio.permits_loop_toggle()
+        let live_take = (self.recording.audio.permits_loop_toggle()
+            || self.mixer_can_toggle_loop())
             && self.interaction.pending_loop.is_none()
             && self.worker_requests_pending == 0
             && self.pending_requests.is_empty();
@@ -259,6 +260,9 @@ impl EditorView {
             self.recording
                 .audio
                 .loop_installed(pending.generation, state.revision, pending.region);
+            self.recording
+                .gain
+                .loop_installed(pending.generation, state.revision);
         }
         if pending.keyboard_target.is_some()
             && self.interaction.scope_selected

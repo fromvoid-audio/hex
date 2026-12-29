@@ -424,7 +424,10 @@ impl EditorView {
             self.error = Some("finish the audio recording before another project action".into());
             return false;
         }
+        let live_mixer_loop =
+            loop_toggle && self.pending_loop_matches(&request) && self.mixer_can_toggle_loop();
         if self.recording.gain.blocks_edits()
+            && !live_mixer_loop
             && !metronome_preference
             && !own_gain_take
             && !own_midi_request
