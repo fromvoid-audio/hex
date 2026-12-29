@@ -346,9 +346,9 @@ impl EditorView {
         }
     }
 
-    /// Resolve the live MIDI input target track: an active MIDI take's track
-    /// takes priority, then an armed instrument track (preferring the selected
-    /// track if armed), falling back to the selected track.
+    /// A MIDI take or armed instrument owns live notes. Selecting an armed
+    /// audio destination keeps its instrument input playable without arming
+    /// a second track or starting a MIDI take.
     pub(super) fn live_midi_target_track(&self, project: &Project) -> Option<TrackId> {
         if let Some(track) = self.midi_editor.recorder.target_track() {
             return Some(track);
@@ -367,6 +367,28 @@ impl EditorView {
         self.recording
             .mode
             .first_armed_instrument(self.project_generation, project)
+            .or_else(|| {
+                let destination = self
+                    .recording
+                    .audio
+                    .armed_track_for(self.project_generation)?;
+                if focus != Some(destination) && !self.recording.audio.capture_active_on_audio() {
+                    return None;
+                }
+                let mut instruments = super::track_io::audio_inputs(project, destination)
+                    .filter_map(|(source, _)| {
+                        let hex_project::RoutingOwner::Track(id) = source else {
+                            return None;
+                        };
+                        let track = project.track(id)?;
+                        (track.input_monitoring() != hex_project::InputMonitoring::Off
+                            && !track.instrument()?.bypassed())
+                        .then_some(id)
+                    });
+                // A mix of instruments has no implicit keyboard owner.
+                let first = instruments.next()?;
+                instruments.all(|id| id == first).then_some(first)
+            })
             .or(focus)
     }
 
@@ -639,6 +661,33 @@ impl EditorView {
                     self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
+                // The recorder pins the applied graph until Stop. Give a newly
+                // selected keyboard time to connect before pinning the graph,
+                // or its preparation would be refused as an edit during capture.
+                if let Some(destination) = target_track
+                    && let Some((generation, source, _)) = self.controller_target()
+                    && super::track_io::audio_inputs(&state.project, destination)
+                        .any(|(owner, _)| owner == hex_project::RoutingOwner::Track(source))
+                {
+                    let keys = &self.recording.computer_keyboard;
+                    let hardware =
+                        self.controller_wants_live_notes() && !keys.hardware_retry_blocked;
+                    if (hardware || (keys.enabled && !keys.suspended))
+                        && (!keys.prepared
+                            || !keys.target.is_some_and(|(owner, _, track)| {
+                                owner == generation && track == source
+                            })
+                            || (hardware && !self.controller_capture_ready())
+                            || self.audio_publication_pending())
+                    {
+                        let waiting = "preparing keyboard for track recording";
+                        if self.status != waiting {
+                            self.status = waiting.into();
+                            return true;
+                        }
+                        return false;
+                    }
+                }
                 if attempt_key.monitor_retiring {
                     self.error = Some("wait for software monitoring to finish stopping".into());
                     self.recording.mode.blocked_capture_attempt = Some(attempt_key);
@@ -874,6 +923,16 @@ mod tests {
             editor.update(cx, |view, _| {
                 view.toggle_track_arm(destination, view.project_generation, false);
                 let state = Arc::clone(view.state.as_ref().unwrap());
+                view.selected_track = Some(destination);
+                assert_eq!(
+                    view.live_midi_target_track(&state.project),
+                    Some(if source == instrument {
+                        instrument
+                    } else {
+                        destination
+                    }),
+                    "an audio arm should keep its instrument input playable"
+                );
                 for mode in [EditorMode::Arrangement, EditorMode::Session] {
                     view.mode = mode;
                     for midi in [false, true] {

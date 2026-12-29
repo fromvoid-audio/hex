@@ -426,19 +426,7 @@ impl ActiveView<'_> {
                 let observer: Option<&mut hex_engine::NodeSignalObserver<'_>> = shifted
                     .as_mut()
                     .map(|obs| obs as &mut hex_engine::NodeSignalObserver<'_>);
-                let project_selection = project.as_ref().map(|tap| (tap.tracks(), tap.returns()));
-                let mut observe_project = |signal, offset, frames: &[hex_engine::Frame]| {
-                    if let Some(project) = project.as_mut() {
-                        project.observe(signal, committed + offset, frames);
-                    }
-                };
-                let mut project_tap = project_selection.and_then(|(tracks, returns)| {
-                    hex_engine::ProjectOutputTap::with_returns(
-                        tracks,
-                        returns,
-                        &mut observe_project,
-                    )
-                });
+                let mut project_tap = project.as_deref_mut().map(|tap| tap.shifted(committed));
                 let rendered = self
                     .state
                     .runtime

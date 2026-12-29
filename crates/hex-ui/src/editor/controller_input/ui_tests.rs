@@ -1,6 +1,8 @@
 //! GPUI integration tests for controller input settings, menus, streaming guard, recording, and MPE.
 use super::*;
 
+mod routed;
+
 #[gpui::test]
 fn audio_refresh_waits_for_held_midi_and_audible_previews_only(cx: &mut gpui::TestAppContext) {
     let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);

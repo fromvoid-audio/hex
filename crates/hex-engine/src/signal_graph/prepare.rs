@@ -331,9 +331,17 @@ impl SignalGraph {
                 }
                 RoutingOwner::Main => return Err(Invalid("main cannot feed a track input")),
             };
+            // An input feed is a monitor path. Keep its delay line and
+            // upstream recording tap when the destination monitor is off.
             let send = Send {
                 target,
-                gain: feed.gain(),
+                gain: if project.tracks[target].input_monitoring()
+                    == hex_project::InputMonitoring::Off
+                {
+                    0.0
+                } else {
+                    feed.gain()
+                },
                 edge: builder.edge(from, to),
             };
             match source {

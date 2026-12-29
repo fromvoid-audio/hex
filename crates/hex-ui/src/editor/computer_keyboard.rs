@@ -301,6 +301,7 @@ impl super::EditorView {
         }
         if (self.midi_editor.recorder.blocks_edits() && !self.midi_editor.recorder.preparing())
             || self.recording.audio.blocks_edits()
+            || self.recording.audio.pending_commit_path.is_some()
             || self.recording.native_automation.has_deferred()
         {
             return false;
