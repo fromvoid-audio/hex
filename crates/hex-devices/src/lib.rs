@@ -102,7 +102,7 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 30] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 31] = [
     &utility::UTILITY_DEFINITION,
     &eq::EQ_DEFINITION,
     &eq_three::EQ_THREE_DEFINITION,
@@ -124,6 +124,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 30] = 
     &delay::DEFINITION,
     &rattle::RATTLE_DEFINITION,
     &alloy::DEFINITION,
+    &bond::DEFINITION,
     &redux::REDUX_DEFINITION,
     &erosion::EROSION_DEFINITION,
     &shifter::SHIFTER_DEFINITION,
@@ -564,7 +565,10 @@ mod tests {
             assert_eq!(caps.main_audio_input_channels, 2);
             assert_eq!(caps.main_audio_output_channels, 2);
             let id = def.type_id();
-            if id == compressor::COMPRESSOR_TYPE_ID || id == gate::GATE_TYPE_ID {
+            if id == compressor::COMPRESSOR_TYPE_ID
+                || id == gate::GATE_TYPE_ID
+                || id == bond::TYPE_ID
+            {
                 assert!(caps.has_sidechain_input(), "{id:?} must expose sidechain");
             } else {
                 assert!(!caps.has_sidechain_input(), "{id:?} has no sidechain");
@@ -766,6 +770,7 @@ mod tests {
             redux::REDUX_TYPE_ID,
             erosion::EROSION_TYPE_ID,
             alloy::TYPE_ID,
+            bond::TYPE_ID,
             kiln::KILN_TYPE_ID,
         ];
         for id in admitted {

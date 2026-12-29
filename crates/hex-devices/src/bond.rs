@@ -1,6 +1,12 @@
 //! Bond is a stereo-linked feed-forward bus compressor. Settings use dB,
 //! Hz and linear mix amounts. Time and ratio switches are zero-based.
+mod definition;
+mod runtime;
+mod state;
+pub use definition::{BondDefinition, DEFINITION, PreparedBond};
 use hex_lattice::StereoFrame;
+pub use runtime::BondRuntime;
+pub use state::{decode, parameter};
 pub const TYPE_ID: hex_lattice_contract::DeviceTypeId =
     hex_lattice_contract::DeviceTypeId::from_static("hex.bond");
 
@@ -188,10 +194,14 @@ impl Bus {
     /// Construct on control. Changing oversampling also changes the declared
     /// dry delay and requires a newly prepared processor.
     pub fn new(rate: u32, oversample: bool) -> Self {
+        Self::with_kernel(rate, oversample.then(Kernel::shared_blackman))
+    }
+
+    fn with_kernel(rate: u32, kernel: Option<&'static Kernel>) -> Self {
         Self {
-            rate: if oversample { rate * 2 } else { rate },
+            rate: if kernel.is_some() { rate * 2 } else { rate },
             key_tail: rate * KEY_TAIL_SECONDS,
-            kernel: oversample.then(Kernel::shared_blackman),
+            kernel,
             program: [Filter::new(); 2],
             key: [Filter::new(); 2],
             eq: SidechainEq::default(),

@@ -236,3 +236,112 @@ fn filter_audition_and_resampling_tails_have_a_finite_bound() {
         assert_eq!(bus.tick([0.; 2], None, p, 2.).output, [0.; 2]);
     }
 }
+
+fn definition() -> &'static dyn hex_lattice::NativeDeviceDefinition {
+    crate::native_registry()
+        .unwrap()
+        .definition(TYPE_ID)
+        .expect("Bond in the native effect picker")
+}
+
+#[test]
+fn registered_effect_accepts_a_stereo_sidechain() {
+    let def = definition();
+    assert_eq!(
+        def.auxiliary_input(),
+        hex_lattice_contract::AuxiliaryInput::Stereo
+    );
+    assert_eq!(def.descriptors().len(), 18);
+}
+
+use hex_lattice::{EMPTY_DEVICE_RESOURCES, PreparedNativeProcessor, StereoAuxiliaryBlock};
+
+#[test]
+fn routed_runtime_matches_the_bus_and_meter_across_bypass_reset_and_history_changes() {
+    for oversample in [false, true] {
+        let p = Settings {
+            external: true,
+            oversample,
+            threshold: -12.,
+            attack: 0,
+            makeup: 24.,
+            soft: true,
+            ..Default::default()
+        };
+        let state = state::encode(p).unwrap();
+        assert_eq!(decode(&state).unwrap(), p);
+        assert!(BondDefinition::prepare_owned(&state, 48000, &[parameter::OVERSAMPLE]).is_err());
+        let prepared =
+            BondDefinition::prepare_owned(&state, 48000, &[parameter::THRESHOLD]).unwrap();
+        assert_eq!(
+            prepared.algorithmic_latency_frames(),
+            Some(if oversample { 11 } else { 0 })
+        );
+        assert_eq!(prepared.supports_latency_aligned_bypass(), oversample);
+        assert_eq!(prepared.supports_smoothed_bypass(), !oversample);
+        let mut wet = prepared.create_runtime();
+        let mut dry = prepared.create_runtime();
+        let mut oracle = Bus::new(48000, oversample);
+        let input = [[0.4, -0.01]; 129];
+        let key = [[0., 1.]; 129];
+        let mut output = input;
+        let mut untouched = input;
+        wet.process_block_with_auxiliary(
+            StereoAuxiliaryBlock::new(&mut output, Some(&key), &mut [], 129).unwrap(),
+            None,
+            None,
+            false,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+        dry.process_block_with_auxiliary(
+            StereoAuxiliaryBlock::new(&mut untouched, Some(&key), &mut [], 129).unwrap(),
+            None,
+            None,
+            true,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+        assert_eq!(untouched, input, "host aligns the dry signal");
+        assert!(dry.take_dynamics_meter().is_none());
+        let mut peak = 0f32;
+        for i in 0..129 {
+            let sample = oracle.tick(input[i], Some(key[i]), p, 2.);
+            assert_eq!(output[i], sample.output);
+            peak = peak.max(sample.reduction_db);
+        }
+        let meter = wet.take_dynamics_meter().unwrap();
+        assert!(meter.clipped && peak > 8.9);
+        assert_eq!(meter.reduction_db, [peak; 2]);
+        assert_eq!(meter.post_input_peak, 0.4);
+        assert!(wet.take_dynamics_meter().is_none());
+        let mut next = prepared.create_runtime();
+        assert!(next.can_copy_history_from(wet.as_ref()));
+        next.copy_history_from(wet.as_ref());
+        let mut a = input;
+        let mut b = input;
+        let mut c = input;
+        wet.process_block(&mut a, &EMPTY_DEVICE_RESOURCES);
+        dry.process_block(&mut b, &EMPTY_DEVICE_RESOURCES);
+        next.process_block(&mut c, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(a, b);
+        assert_eq!(a, c);
+        next.reset();
+        let mut silent = [[0.; 2]; 31];
+        next.process_block(&mut silent, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(silent, [[0.; 2]; 31]);
+        let changed = state::encode(Settings {
+            oversample: !oversample,
+            ..p
+        })
+        .unwrap();
+        assert!(
+            !next.can_copy_history_from(
+                BondDefinition::prepare_owned(&changed, 48000, &[])
+                    .unwrap()
+                    .create_runtime()
+                    .as_ref()
+            )
+        );
+    }
+}

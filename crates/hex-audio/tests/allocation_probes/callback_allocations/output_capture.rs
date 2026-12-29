@@ -792,9 +792,22 @@ fn automated_alloy_callback_publication_and_late_failure_retry_are_allocation_fr
         .map_err(|_| "alloy allocation probe panicked")?
         .map_err(Into::into)
 }
+#[test]
+fn automated_bond_callback_publication_and_late_failure_retry_are_allocation_free()
+-> Result<(), Box<dyn Error>> {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            run_automated_native_allocation_probe(AutomatedFamily::Bond).map_err(|e| e.to_string())
+        })?
+        .join()
+        .map_err(|_| "bond allocation probe panicked")?
+        .map_err(Into::into)
+}
 #[derive(Clone, Copy)]
 enum AutomatedFamily {
     Alloy,
+    Bond,
     Utility,
     Saturator,
     AutoPan,
@@ -862,6 +875,10 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
                     (4, 0.3, 0.7),
                     (8, 0.25, 0.75),
                 ],
+            ),
+            AutomatedFamily::Bond => (
+                Some(hex_devices::bond::DEFINITION.default_state()?),
+                &[(1, 0.2, 0.9), (6, 0.9, 0.15), (7, 0.3, 0.4), (8, 0.35, 0.9)],
             ),
             AutomatedFamily::Alloy => (
                 Some(hex_devices::alloy::DEFINITION.default_state()?),

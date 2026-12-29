@@ -529,3 +529,120 @@ fn controlled_range_export_reconstructs_stateful_main_history_from_zero() {
         assert_eq!(control.progress().total_frames, 192);
     }
 }
+
+#[test]
+fn bond_reopens_with_an_inaudible_key_and_exports_automated_compensated_playback() {
+    use hex_devices::bond::{LATENCY_FRAMES, TYPE_ID, parameter};
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+        DeviceCommand, RoutingCommand,
+    };
+    let mut f = fixture(false);
+    let asset = f.editor.project().track(f.track).unwrap().clips()[0].asset();
+    f.media
+        .insert(asset, Audio::new(48000, vec![[0.125, 0.]; 320]).unwrap());
+    let Created::Imported {
+        track: key, asset, ..
+    } = f
+        .editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "key".into(),
+                path: "key.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 320,
+                playback_frames: 320,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("key")
+    };
+    f.media
+        .insert(asset, Audio::new(48000, vec![[0., 0.9]; 320]).unwrap());
+    f.editor
+        .execute(Command::from(RoutingCommand::SetTrackOutput {
+            track: key,
+            destination: hex_project::TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+    let mut state = hex_engine::default_native_device_state(TYPE_ID).unwrap();
+    for (id, value) in [
+        (parameter::EXTERNAL, ParameterValue::Bool(true)),
+        (parameter::ATTACK, ParameterValue::Choice(0)),
+        (parameter::OVERSAMPLE, ParameterValue::Bool(true)),
+    ] {
+        state = hex_engine::patch_native_device_parameter(&state, id, value).unwrap();
+    }
+    let Created::Device(device) = f
+        .editor
+        .execute(Command::from(DeviceCommand::InsertDevice {
+            track: f.track,
+            before: None,
+            state,
+        }))
+        .unwrap()
+    else {
+        panic!("bond")
+    };
+    let read = |f: &Fixture, size: usize| {
+        let revision = prepared(f);
+        let delay = MAIN_SATURATOR_LATENCY + LATENCY_FRAMES as usize;
+        assert_eq!(revision.arrangement().main_latency_frames() as usize, delay);
+        let mut session = SessionPlayback::new(revision).unwrap();
+        session.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut pcm = vec![[0.; 2]; 320 + delay];
+        for chunk in pcm.chunks_mut(size) {
+            session.render(chunk).unwrap();
+        }
+        pcm.split_off(delay)
+    };
+    let unkeyed = read(&f, 63);
+    f.editor
+        .execute(Command::from(RoutingCommand::SetSidechain {
+            device,
+            source: Some(key),
+        }))
+        .unwrap();
+    let keyed = read(&f, 31);
+    assert!(keyed[100][0] > 0. && keyed[100][0] < unkeyed[100][0] * 0.6);
+    assert!(keyed.iter().all(|pair| pair[1].abs() < 1e-6));
+    f.editor
+        .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: parameter::MIX,
+            points: vec![
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.1).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_raw(1 << 24),
+                    value: AutomationValue::new(1.).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        }))
+        .unwrap();
+    let automated = read(&f, 17);
+    assert_ne!(automated, keyed);
+    let reopened = hex_storage::decode(&hex_storage::encode(f.editor.project()).unwrap()).unwrap();
+    assert_eq!(reopened.snapshot(), f.editor.project().snapshot());
+    f.editor = Editor::new(reopened, 8).unwrap();
+    assert_eq!(read(&f, 128), automated);
+    let dir = Directory::new();
+    let path = dir.0.join("bond.wav");
+    hex_export::render_prepared_new(&path, prepared(&f), 0, 320).unwrap();
+    assert_pcm(&path, &automated);
+    f.editor
+        .execute(Command::from(DeviceCommand::SetDeviceBypass {
+            device,
+            bypassed: true,
+        }))
+        .unwrap();
+    let bypassed = read(&f, 47);
+    assert!(bypassed[290][0] > keyed[290][0] * 1.6);
+    assert!(bypassed.iter().all(|pair| pair[1].abs() < 1e-6));
+}

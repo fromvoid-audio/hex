@@ -168,6 +168,19 @@ impl ChainCustody {
                         OwnedShared::<hex_devices::alloy::PreparedAlloy>::declared_parts(),
                     )?),
                 )
+            } else if state.type_id() == hex_devices::bond::TYPE_ID {
+                let migrated = hex_devices::bond::DEFINITION
+                    .migrate_state(state)
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                hex_devices::bond::BondDefinition::prepare_owned(&migrated, rate, &[])
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                largest_copy = largest_copy.max(migrated.payload().len());
+                (
+                    migrated.payload().len(),
+                    Some(parts(
+                        OwnedShared::<hex_devices::bond::PreparedBond>::declared_parts(),
+                    )?),
+                )
             } else if state.type_id() == hex_devices::erosion::EROSION_TYPE_ID {
                 let migrated = hex_devices::erosion::EROSION_DEFINITION
                     .migrate_state(state)
