@@ -74,10 +74,23 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
     pub fn returns(&self) -> &'a [ReturnId] {
         self.returns
     }
+    /// Borrow every observer for one part of a physical callback. Both the
+    /// signal and its timeline must use the same callback-relative offset.
+    pub fn shifted(&mut self, offset: usize) -> ProjectOutputTap<'_, 'observer> {
+        ProjectOutputTap {
+            tracks: self.tracks,
+            returns: self.returns,
+            observer: &mut *self.observer,
+            timing: self.timing.as_deref_mut(),
+            timing_only: self.timing_only,
+            part_offset: self.part_offset.saturating_add(offset),
+        }
+    }
+
     /// Forward a speculative borrowed span through a chunk-offset adapter.
     pub fn observe(&mut self, signal: ProjectSignal, offset: usize, frames: &[Frame]) {
         if !self.timing_only || signal == ProjectSignal::Unavailable {
-            (self.observer)(signal, offset, frames);
+            (self.observer)(signal, self.part_offset.saturating_add(offset), frames);
         }
     }
     pub fn new(

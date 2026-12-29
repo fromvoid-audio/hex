@@ -1501,6 +1501,43 @@ fn return_to_track_inputs_follow_combined_topology_with_zero_and_positive_latenc
 }
 
 #[test]
+fn disabling_input_monitoring_removes_only_the_monitored_copy_of_a_routed_track() {
+    use hex_project::{InputMonitoring, RoutingCommand, RoutingOwner};
+    let mut f = fixture(&[&[], &[]], 17);
+    let [source, destination] = [f.tracks[0], f.tracks[1]];
+    f.editor
+        .execute(
+            RoutingCommand::AssignTrackAudioInput {
+                destination,
+                source: Some(RoutingOwner::Track(source)),
+            }
+            .into(),
+        )
+        .unwrap();
+    // Two independent clips, plus the first track monitored through the second.
+    for (mode, copies) in [
+        (InputMonitoring::Auto, 3.0),
+        (InputMonitoring::Off, 2.0),
+        (InputMonitoring::Auto, 3.0),
+    ] {
+        f.editor
+            .execute(
+                RoutingCommand::SetTrackInputMonitoring {
+                    track: destination,
+                    mode,
+                }
+                .into(),
+            )
+            .unwrap();
+        let actual = session(prepare(&f).unwrap(), 17, 7);
+        for (frame, sample) in actual.iter().zip(&f.samples) {
+            assert_eq!(*frame, [sample[0] * copies, sample[1] * copies], "{mode:?}");
+        }
+        assert_eq!(f.editor.project().audio_feeds().len(), 1);
+    }
+}
+
+#[test]
 fn audio_feed_gain_only_handoff_preserves_pending_samples_and_updates_new_source_gain() {
     let mut f = fixture(&[&[3], &[7]], 17);
     f.editor

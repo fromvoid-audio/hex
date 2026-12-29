@@ -179,6 +179,40 @@ fn playback_refuses_project_capture_with_live_input_before_advancing() {
 }
 
 #[test]
+fn nested_recording_windows_keep_the_same_offsets_for_audio_and_timing() {
+    let f = fixture(&[&[]], 128);
+    let mut live = Playback::try_from_prepared_with_session(prepare(&f).unwrap()).unwrap();
+    live.apply(PlaybackCommand::Play);
+    let mut spans = Vec::new();
+    let mut master = Vec::new();
+    let mut timing = |offset, start, frames, _: &crate::PreparedTempoMap| {
+        spans.push((offset, start, frames));
+    };
+    let mut observe = |signal, offset, frames: &[Frame]| {
+        if signal == crate::ProjectSignal::Master {
+            master.push((offset, frames.len()));
+        }
+    };
+    let mut tap = crate::ProjectOutputTap::new(&[], &mut observe)
+        .unwrap()
+        .with_timing(&mut timing);
+    for offset in [0, 32] {
+        let mut outer = tap.shifted(11);
+        let mut part = outer.shifted(offset);
+        live.render_with_foreign_processors(
+            &mut [[0.0; 2]; 32],
+            None,
+            None,
+            Some(&mut part),
+            &mut hex_lattice::foreign::RefuseForeign,
+        )
+        .unwrap();
+    }
+    assert_eq!(spans, [(11, 0, 32), (43, 32, 32)]);
+    assert_eq!(master, [(11, 32), (43, 32)]);
+}
+
+#[test]
 fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
     for fading in [false, true] {
         let f = fixture(&[&[7]], 1024);
@@ -206,6 +240,9 @@ fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
             }
         };
         let mut tap = crate::ProjectOutputTap::timing_only(&mut timing, &mut no_pcm);
+        let mut shifted = tap.shifted(29);
+        assert!(shifted.is_timing_only());
+        shifted.observe(crate::ProjectSignal::Master, 0, &[[0.5; 2]]);
         tap.observe(crate::ProjectSignal::Master, 0, &[[0.5; 2]]);
         let mut output = [[0.0; 2]; 512];
         live.render_with_live_track_audio(

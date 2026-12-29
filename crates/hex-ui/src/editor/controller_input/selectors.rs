@@ -648,7 +648,11 @@ impl EditorView {
                 // Keyboard polling retires non-reusable roots during a gesture.
                 // Rebuilding here would race cancellation on the next tick and
                 // queue the old revision behind the gesture's commit.
-                if self.device_gesture_pending() {
+                // A just-finished audio take is about to advance the project
+                // revision. Reconnect against the imported project.
+                if self.device_gesture_pending()
+                    || self.recording.audio.pending_commit_path.is_some()
+                {
                     return changed || had_active;
                 }
                 // Wait for any in-flight resident audio publication (including
