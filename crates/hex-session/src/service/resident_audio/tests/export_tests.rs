@@ -324,6 +324,122 @@ fn ordinary_export_scope_budget_and_failed_dispatch_refuse_without_publishing() 
 }
 
 #[test]
+fn nested_pad_copies_recall_independent_devices_and_power() {
+    use hex_engine::NativeDeviceClass::{Effect, Instrument};
+    use hex_project::{DeviceCommand, TrackCommand, TrackDeviceSlot};
+    let files = sampler_export::tests::Files::new(false);
+    let s = service();
+    let state = |class, id| {
+        hex_engine::default_native_device_state_for_class(
+            class,
+            hex_lattice_contract::DeviceTypeId::from_static(id),
+        )
+        .unwrap()
+    };
+    let kit = run(
+        &s,
+        Request::Edit(
+            TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: state(Instrument, "hex.rack.drum"),
+            }
+            .into(),
+        ),
+    );
+    let rack = kit.state.project.tracks()[0].id();
+    let added = run(
+        &s,
+        Request::Edit(
+            TrackCommand::InsertDrumPad {
+                rack,
+                receive_note: 36,
+                play_note: 60,
+                name: "pulse".into(),
+                state: state(Instrument, "hex.instrument.operator"),
+            }
+            .into(),
+        ),
+    );
+    let pad = added.state.project.drum_pad_track(rack, 36).unwrap();
+    let root = pad.instrument().unwrap().id();
+    let append = |parent| {
+        let event = run(
+            &s,
+            Request::Edit(
+                DeviceCommand::InsertNestedDevice {
+                    parent,
+                    state: state(Effect, "hex.delay"),
+                }
+                .into(),
+            ),
+        );
+        let Some(Created::Device(id)) = event.created else {
+            panic!("child")
+        };
+        id
+    };
+    let fx = append(root);
+    let child = append(fx);
+    run(
+        &s,
+        Request::Edit(
+            DeviceCommand::SetDeviceBypass {
+                device: fx,
+                bypassed: true,
+            }
+            .into(),
+        ),
+    );
+    let copied = run(
+        &s,
+        Request::Edit(
+            TrackCommand::TransferDrumPad {
+                track: pad.id(),
+                receive_note: 44,
+                copy: true,
+            }
+            .into(),
+        ),
+    );
+    let p = &copied.state.project;
+    let second = p.drum_pad_track(rack, 44).unwrap();
+    let effects = p
+        .native_source(second.source_id().unwrap())
+        .unwrap()
+        .post_instrument_effects();
+    assert_eq!(effects.len(), 2);
+    assert_ne!(effects[1].id(), child);
+    assert_eq!(effects[1].parent(), Some(effects[0].id()));
+    assert!(effects[0].bypassed() && !effects[1].bypassed());
+    let changed = run(
+        &s,
+        Request::Edit(
+            DeviceCommand::SetDeviceBypass {
+                device: effects[0].id(),
+                bypassed: false,
+            }
+            .into(),
+        ),
+    );
+    let expected = &changed.state.project;
+    assert!(expected.device(fx).unwrap().bypassed());
+    assert!(!expected.device(effects[0].id()).unwrap().bypassed());
+    let path = files.source().with_file_name("nested-kit.hex");
+    assert!(run(&s, Request::SaveNew(path.clone())).save_complete);
+    let fresh = service();
+    let recalled = run(&fresh, Request::Open(path));
+    assert!(recalled.open_complete);
+    assert_eq!(recalled.state.project.tracks(), expected.tracks());
+    assert_eq!(
+        recalled.state.project.native_sources(),
+        expected.native_sources()
+    );
+    assert_eq!(recalled.state.project.midi_routes(), expected.midi_routes());
+}
+
+#[test]
 fn drum_rack_sample_load_keeps_the_rack_and_undo_restores_the_empty_pad() {
     let files = sampler_export::tests::Files::new(true);
     let s = service();

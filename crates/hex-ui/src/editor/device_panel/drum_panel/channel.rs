@@ -141,6 +141,7 @@ pub(super) fn edit_command(track: TrackId, edit: Edit) -> Result<Command, &'stat
     let command = match edit {
         Edit::Clear => TrackCommand::RemoveTrack(track),
         Edit::Rename(name) => TrackCommand::RenameTrack { track, name },
+        Edit::Playback(play_note, _) => TrackCommand::SetDrumPadPlayNote { track, play_note },
         Edit::Group(_, rack::PadGroupEdit::Mute(muted)) => TrackCommand::Mute { track, muted },
         Edit::Group(_, rack::PadGroupEdit::Solo(_)) => TrackCommand::ToggleSolo {
             track,

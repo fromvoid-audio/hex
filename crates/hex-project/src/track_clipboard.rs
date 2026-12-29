@@ -321,6 +321,29 @@ fn check_capacity(project: &Project, clipboard: &TrackClipboard) -> Result<(), I
     Ok(())
 }
 
+/// Retarget the key before validating the copy, so there is never a
+/// collision with the original. Normal paste owns the full device remap.
+pub(crate) fn copy_drum_pad(
+    project: &mut Project,
+    track: TrackId,
+    key: u8,
+) -> Result<TrackId, Invalid> {
+    let selection = TrackSelectionIds::new(&[track])?;
+    let destination = project.track_destination_after_selection(&selection)?;
+    let mut clipboard = project.capture_tracks(&selection, false)?;
+    let [pad] = clipboard.tracks.as_mut_slice() else {
+        return Err(Invalid("select one drum pad channel"));
+    };
+    let crate::TrackKind::DrumPad { receive_note, .. } = &mut pad.kind else {
+        return Err(Invalid("select a drum pad channel"));
+    };
+    *receive_note = key;
+    let Created::Tracks { first, .. } = paste(project, &clipboard, destination)? else {
+        return Err(Invalid("could not copy drum pad channel"));
+    };
+    Ok(first)
+}
+
 pub(crate) fn paste(
     project: &mut Project,
     clipboard: &TrackClipboard,
@@ -394,6 +417,13 @@ pub(crate) fn paste(
             .and_then(|parent| remap.get(&parent).copied())
             .or(destination.parent_group);
         track.output_destination = match track.output_destination {
+            // A pad's rack owns its audio return. A whole-kit copy gets
+            // the new rack, a single local pad copy keeps its existing one.
+            crate::TrackOutputDestination::Track(target)
+                if track.is_drum_pad() && clipboard.transfer.is_none() =>
+            {
+                crate::TrackOutputDestination::Track(mapped(target))
+            }
             crate::TrackOutputDestination::Track(target) => remap
                 .get(&target)
                 .copied()

@@ -93,6 +93,17 @@ pub enum TrackCommand {
         name: String,
         state: hex_lattice_contract::NativeDeviceState,
     },
+    /// Move to another key on the same rack, swapping if occupied. A copy
+    /// requires an empty destination and owns new source and device IDs.
+    TransferDrumPad {
+        track: TrackId,
+        receive_note: u8,
+        copy: bool,
+    },
+    SetDrumPadPlayNote {
+        track: TrackId,
+        play_note: u8,
+    },
     /// Like `InsertTrackWithDevice`, with an automatic name: `device_name` for an
     /// instrument slot, otherwise the model-owned default name.
     InsertDefaultTrackWithDevice {
