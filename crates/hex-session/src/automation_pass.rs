@@ -469,6 +469,22 @@ impl AutomationPassCoordinator {
                 mode_downgrade: None,
             });
         }
+        // Unlike Stop, this operation also changes the owner's Write mode.
+        // Reaching the old end linearly is not evidence that a pass completed.
+        if end.loop_pass == 0
+            || project
+                .loop_region()
+                .is_none_or(|region| region.start() != end.content_frame)
+            || self.lanes.values().any(|lane| {
+                lane.mode == AutomationMode::Write
+                    && lane
+                        .events
+                        .first()
+                        .is_some_and(|first| first.clock.loop_pass >= end.loop_pass)
+            })
+        {
+            return Err("write pass did not finish at a recorded loop boundary");
+        }
         self.seal_lanes(project, end, mode_downgrade, |_, lane| {
             lane.mode == AutomationMode::Write
         })
@@ -956,37 +972,12 @@ fn build_device_touch_spans(
         return Ok(Vec::new());
     }
     let first = events[0];
-    let loop_region = project
-        .loop_region()
-        .filter(|region| region.enabled() && first.clock.content_frame < region.end());
-    let advance_pos = |delta: u64| -> Result<(u64, u64), &'static str> {
-        let Some(region) = loop_region else {
-            return Ok((
-                first
-                    .clock
-                    .content_frame
-                    .checked_add(delta)
-                    .ok_or("device take frame overflow")?,
-                first.clock.loop_pass,
-            ));
-        };
-        if first.clock.content_frame >= region.end() {
-            return Err("device take loop origin is invalid");
-        }
-        let initial = region.end() - first.clock.content_frame;
-        if delta < initial {
-            return Ok((first.clock.content_frame + delta, first.clock.loop_pass));
-        }
-        let remaining = delta - initial;
-        let width = region.end() - region.start();
-        let pass = first
-            .clock
-            .loop_pass
-            .checked_add(1)
-            .and_then(|n| n.checked_add(remaining / width))
-            .ok_or("device take loop pass exhausted")?;
-        Ok((region.start() + remaining % width, pass))
-    };
+    let passes = crate::recorded_passes::RecordedPasses::new(
+        first.clock.content_frame,
+        first.clock.loop_pass,
+        end.loop_pass,
+        project.loop_region(),
+    )?;
 
     for event in events {
         if event.clock.performance_frame < first.clock.performance_frame
@@ -994,34 +985,21 @@ fn build_device_touch_spans(
         {
             return Err("device take events are outside the take interval");
         }
-        if advance_pos(event.clock.performance_frame - first.clock.performance_frame)?
+        if passes.position(event.clock.performance_frame - first.clock.performance_frame)?
             != (event.clock.content_frame, event.clock.loop_pass)
         {
             return Err("device take transport history is discontinuous");
         }
         let _ = AutomationValue::new(event.value).map_err(|error| error.0)?;
     }
-    if advance_pos(end.performance_frame - first.clock.performance_frame)?
+    if passes.position(end.performance_frame - first.clock.performance_frame)?
         != (end.content_frame, end.loop_pass)
     {
         return Err("device take release history is discontinuous");
     }
 
     let duration = end.performance_frame - first.clock.performance_frame;
-    let pieces = if let Some(region) = loop_region {
-        let initial = region.end() - first.clock.content_frame;
-        if duration <= initial {
-            1usize
-        } else {
-            let width = region.end() - region.start();
-            let count = 1_u64
-                .checked_add((duration - initial - 1) / width + 1)
-                .ok_or("device take loop count overflow")?;
-            usize::try_from(count).map_err(|_| "device take loop count overflow")?
-        }
-    } else {
-        1usize
-    };
+    let pieces = passes.pieces(end.content_frame)?;
     if pieces > MAX_DEVICE_AUTOMATION_TOUCH_SPANS {
         return Err("device take exceeds bounded loop span capacity");
     }
@@ -1050,9 +1028,9 @@ fn build_device_touch_spans(
 
     // Keep the lead-in before the loop and the last visit to each loop frame.
     // Consume skipped events below so their held value carries into the tail.
-    let overwritten = loop_region.and_then(|region| {
+    let overwritten = passes.wrapped_region().and_then(|region| {
         let lead = region.start().saturating_sub(first.clock.content_frame);
-        let keep = region.end() - region.start();
+        let keep = region.end().max(end.content_frame) - region.start();
         let skip_to = duration.saturating_sub(keep);
         (lead < skip_to).then(|| (cursor + lead)..(cursor + skip_to))
     });
@@ -1062,14 +1040,12 @@ fn build_device_touch_spans(
         {
             cursor = skip.end;
         }
-        let (start_frame, _) = advance_pos(cursor - first.clock.performance_frame)?;
+        let (start_frame, pass) = passes.position(cursor - first.clock.performance_frame)?;
         let limit = overwritten
             .as_ref()
             .filter(|skip| cursor < skip.start)
             .map_or(end.performance_frame, |skip| skip.start);
-        let until = loop_region.map_or(limit - cursor, |region| {
-            (region.end() - start_frame).min(limit - cursor)
-        });
+        let until = passes.span_length(start_frame, pass, limit - cursor);
         let finish = cursor
             .checked_add(until)
             .ok_or("device take frame overflow")?;
@@ -1347,6 +1323,75 @@ mod tests {
             (511, 0.0),
             (512, 1.0),
             (767, 1.0),
+        ] {
+            let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+            assert_eq!(
+                lane.value_at(beat).map(|v| v.get()),
+                Some(expected),
+                "frame {frame}"
+            );
+        }
+        assert!(session.editor.undo());
+        assert_eq!(session.project().snapshot(), original);
+    }
+
+    #[test]
+    fn device_latch_continues_after_loop_is_disabled() {
+        let (mut session, _, _, _, _, _, device) = setup_session();
+        session
+            .editor
+            .execute(Command::from(TrackCommand::SetLoopRegion {
+                start: 256,
+                end: 768,
+                enabled: false,
+            }))
+            .unwrap();
+        let original = session.project().snapshot();
+        let key = AutomationPassLaneKey::NativeDevice {
+            device,
+            target: DeviceAutomationTarget::HostBypass,
+        };
+        let mut pass = AutomationPassCoordinator::new();
+        let event = |sequence, content_frame, loop_pass, value| AutomationPassEvent {
+            sequence,
+            clock: AutomationPassClock {
+                performance_frame: content_frame + 512 * loop_pass,
+                content_frame,
+                loop_pass,
+            },
+            value,
+        };
+        pass.begin_lane_with_mode(
+            session.project(),
+            test_provenance(48_000),
+            key,
+            event(1, 128, 0, 1.0),
+            AutomationMode::Latch,
+        )
+        .unwrap();
+        pass.record_event(key, event(2, 512, 1, 0.0)).unwrap();
+        pass.record_event(key, event(3, 832, 2, 1.0)).unwrap();
+        let take = pass
+            .flush_all(
+                session.project(),
+                event(4, 960, 2, 1.0).clock,
+                WriteEndBehavior::StayInWrite,
+            )
+            .unwrap();
+        session.commit_automation_pass(take, None).unwrap();
+        let project = session.project();
+        let lane = project.main_devices()[0]
+            .automation_target(DeviceAutomationTarget::HostBypass)
+            .unwrap();
+        for (frame, expected) in [
+            (128, 1.0),
+            (255, 1.0),
+            (256, 0.0),
+            (767, 0.0),
+            (768, 0.0),
+            (831, 0.0),
+            (832, 1.0),
+            (959, 1.0),
         ] {
             let beat = project.tempo_map().frame_to_beat(frame).unwrap();
             assert_eq!(
