@@ -31,7 +31,6 @@ use std::{
 };
 
 const GAIN_STEP_MILLIDB: i32 = 1_000;
-const MIN_VIEW_FRAMES: u64 = 256;
 // Keep automatic recovery when a missing file returns without decoding on every editor tick.
 const LOAD_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -42,32 +41,6 @@ struct LoadedReferenceKey {
     path: PathBuf,
     output_identity: Option<u64>,
     sample_rate: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum WaveformDragKind {
-    Pending {
-        anchor: u64,
-        anchor_x: f32,
-    },
-    DrawLoop {
-        anchor: u64,
-    },
-    ResizeLeft {
-        anchor: u64,
-        start: u64,
-        end: u64,
-    },
-    ResizeRight {
-        anchor: u64,
-        start: u64,
-        end: u64,
-    },
-    SlideLoop {
-        anchor: u64,
-        orig_start: u64,
-        orig_end: u64,
-    },
 }
 
 pub(in crate::editor) struct ReferencePlayerState {
@@ -103,8 +76,7 @@ pub(in crate::editor) struct ReferencePlayerState {
     snapshot: Option<Snapshot>,
     error: Option<String>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pan_anchor: Option<(Pixels, u64)>,
-    drag: Option<WaveformDragKind>,
+    gestures: super::waveform_player::Gestures,
 }
 
 impl Default for ReferencePlayerState {
@@ -142,8 +114,7 @@ impl Default for ReferencePlayerState {
             snapshot: None,
             error: None,
             bounds: Rc::new(Cell::new(None)),
-            pan_anchor: None,
-            drag: None,
+            gestures: Default::default(),
         }
     }
 }
@@ -274,8 +245,7 @@ impl ReferencePlayerState {
         self.snapshot = None;
         self.monitor_reference = false;
         self.compare_spectrum = false;
-        self.pan_anchor = None;
-        self.drag = None;
+        self.gestures = Default::default();
     }
 }
 
@@ -595,7 +565,7 @@ impl EditorView {
         self.set_reference_loop_range(enabled, start, end);
         // Rematch the final range once, not the whole selection on every pointer event.
         if self.device_panel.reference_player.volume_match_active
-            && self.device_panel.reference_player.drag.is_none()
+            && self.device_panel.reference_player.gestures.drag.is_none()
         {
             let _ = self.apply_reference_lufs_match(cx);
         }

@@ -413,7 +413,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
             let rp = &view.device_panel.reference_player;
             assert_eq!(rp.view_end - rp.view_start, 256);
             assert_eq!(rp.view_start, expected);
-            assert!(rp.pan_anchor.is_none());
+            assert!(rp.gestures.pan_anchor.is_none());
             assert_eq!((rp.loop_start, rp.loop_end), (8_000, 24_000));
         });
     }
@@ -423,7 +423,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         let rp = &view.device_panel.reference_player;
-        assert!(rp.drag.is_none());
+        assert!(rp.gestures.drag.is_none());
         assert_eq!(rp.loop_start, 8_000);
         assert!(rp.loop_end.abs_diff(rp.view_end) <= 1);
     });
@@ -441,7 +441,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         editor.read_with(&visual, |view, _| {
             let rp = &view.device_panel.reference_player;
             assert_eq!(rp.view_start, expected);
-            assert!(rp.pan_anchor.is_none());
+            assert!(rp.gestures.pan_anchor.is_none());
         });
     }
 
@@ -1170,6 +1170,19 @@ fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut 
     assert_eq!(status(&visual), (true, false, 1200));
     click(&mut visual, "reference-waveform");
     assert_eq!(status(&visual), (true, true, 2400));
+    // The lower grip moves the entire loop without modifiers or a seek.
+    click(&mut visual, "reference-play-toggle");
+    let bottom = |x: f32| gpui::point(at(x).x, wave.bottom() - px(2.));
+    visual.simulate_mouse_down(bottom(0.5), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(bottom(0.75), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(bottom(0.75), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert_eq!((rp.loop_start, rp.loop_end), (2400, 4800));
+        assert!(rp.gestures.drag.is_none());
+    });
+    assert!(!status(&visual).0);
     fixture.finish(cx);
 }
 
@@ -1258,14 +1271,16 @@ fn replacing_reference_retires_the_previous_loop_drag_and_monitor(cx: &mut TestA
                 view.apply_reference_loop(true, 12_000, 36_000, cx);
                 let rp = &mut view.device_panel.reference_player;
                 assert!(rp.monitor_reference);
-                rp.drag = Some(WaveformDragKind::SlideLoop {
+                rp.gestures.drag = Some(crate::editor::waveform_player::Drag::Slide {
                     anchor: 24_000,
-                    orig_start: 12_000,
-                    orig_end: 36_000,
+                    range: crate::editor::waveform_player::Range {
+                        start: 12_000,
+                        end: 36_000,
+                    },
                 });
             } else {
                 let rp = &view.device_panel.reference_player;
-                assert!(rp.drag.is_none());
+                assert!(rp.gestures.drag.is_none());
                 assert!(!rp.monitor_reference);
                 assert!(!rp.loop_enabled);
                 view.toggle_reference_audition(cx);

@@ -22,7 +22,7 @@ mod excerpt;
 #[cfg(feature = "ui-test-support")]
 pub(super) mod layout_fixture;
 mod panel;
-mod selection;
+use super::waveform_player as selection;
 mod waveform;
 
 // A single take from every supported source must remain reachable.
