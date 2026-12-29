@@ -1,13 +1,8 @@
 //! Interactive zoomable waveform canvas with click-to-play, drag-to-loop,
 //! draggable loop edges, 4 stored cue/loop markers, and live playhead.
 use super::*;
-use gpui::{
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, ScrollDelta, ScrollWheelEvent, canvas,
-    fill, point, size,
-};
-
-const EDGE_HIT_PX: f32 = 8.0;
-const DRAG_THRESHOLD_PX: f32 = 4.0;
+use crate::editor::waveform_player::{self, Action, EDGE_HIT_PX, Input, Mode, Range, Timeline};
+use gpui::{canvas, fill, point, size};
 
 impl ReferencePlayerState {
     /// An enabled, open-ended loop extends through the final playback frame.
@@ -32,198 +27,57 @@ impl EditorView {
         if rp.total_frames == 0 {
             return;
         }
-        let span = rp.view_end.saturating_sub(rp.view_start).max(1);
-        let target_span = if zoom_in {
-            (span / 2).max(MIN_VIEW_FRAMES.min(rp.total_frames))
-        } else {
-            (span.saturating_mul(2)).min(rp.total_frames)
+        let view = Range {
+            start: rp.view_start,
+            end: rp.view_end,
         };
-        let center = anchor_frame.unwrap_or_else(|| rp.view_start + span / 2);
-        let frac = (center.saturating_sub(rp.view_start)) as f64 / span as f64;
-        let new_start = center
-            .saturating_sub((target_span as f64 * frac).round() as u64)
-            .min(rp.total_frames.saturating_sub(target_span));
-        rp.view_start = new_start;
-        rp.view_end = (new_start + target_span).min(rp.total_frames);
+        let next = view.zoom_at(
+            anchor_frame.unwrap_or_else(|| view.start + view.frames() / 2),
+            rp.total_frames,
+            zoom_in,
+            256,
+        );
+        (rp.view_start, rp.view_end) = (next.start, next.end);
         cx.notify();
     }
 
-    fn reference_pan(&mut self, origin: u64, delta_fraction: f64, cx: &mut Context<Self>) {
+    fn reference_input(&mut self, input: Input<'_>, cx: &mut Context<Self>) {
         let rp = &mut self.device_panel.reference_player;
-        if rp.total_frames == 0 {
-            return;
-        }
-        let span = rp.view_end.saturating_sub(rp.view_start);
-        if span >= rp.total_frames {
-            return;
-        }
-        let shift = (span as f64 * delta_fraction).round() as i64;
-        let next_start = origin
-            .saturating_add_signed(shift)
-            .min(rp.total_frames - span);
-        rp.view_start = next_start;
-        rp.view_end = next_start + span;
-        cx.notify();
-    }
-
-    fn drag_reference_pan(&mut self, x: Pixels, release: bool, cx: &mut Context<Self>) {
-        let rp = &mut self.device_panel.reference_player;
-        let Some((anchor, origin)) = rp.pan_anchor else {
+        let Some(bounds) = rp.bounds.get() else {
             return;
         };
-        if release {
-            rp.pan_anchor = None;
-        }
-        if let Some(bounds) = rp.bounds.get()
-            && bounds.size.width > px(1.0)
-        {
-            self.reference_pan(origin, f64::from((anchor - x) / bounds.size.width), cx);
-        }
-    }
-
-    fn pointer_to_reference_frame(&self, position: Point<Pixels>) -> Option<u64> {
-        let bounds = self.device_panel.reference_player.bounds.get()?;
-        let width = f32::from(bounds.size.width);
-        if width <= 1.0 {
-            return None;
-        }
-        let rp = &self.device_panel.reference_player;
-        let span = rp.view_end.saturating_sub(rp.view_start);
-        if span == 0 {
-            return None;
-        }
-        let local_x = (f32::from(position.x - bounds.left()) / width).clamp(0.0, 1.0);
-        Some(rp.view_start + (span as f64 * f64::from(local_x)).round() as u64)
-    }
-
-    fn reference_frame_to_x(&self, frame: u64, bounds: Bounds<Pixels>) -> f32 {
-        let rp = &self.device_panel.reference_player;
-        let span = rp.view_end.saturating_sub(rp.view_start).max(1);
-        let frac = (frame as f64 - rp.view_start as f64) / span as f64;
-        f32::from(bounds.left()) + f32::from(bounds.size.width) * frac as f32
-    }
-
-    fn reference_waveform_mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let Some(bounds) = self.device_panel.reference_player.bounds.get() else {
-            return;
+        let timeline = Timeline {
+            bounds,
+            frames: rp.total_frames,
+            view: Range {
+                start: rp.view_start,
+                end: rp.view_end,
+            },
+            region: rp.loop_region().map(|(start, end)| Range { start, end }),
+            mode: Mode::Reference,
         };
-        let Some(frame) = self.pointer_to_reference_frame(event.position) else {
-            return;
-        };
-        let rp = &self.device_panel.reference_player;
-        let px_x = f32::from(event.position.x);
-        if let Some((start, end)) = rp.loop_region() {
-            let distance = |edge| {
-                if (rp.view_start..=rp.view_end).contains(&edge) {
-                    (px_x - self.reference_frame_to_x(edge, bounds)).abs()
-                } else {
-                    f32::INFINITY
-                }
-            };
-            let left = distance(start);
-            let right = distance(end);
-            let drag = if left.min(right) <= EDGE_HIT_PX {
-                // Pick the nearer edge even when a short loop's hit zones overlap.
-                if left <= right {
-                    Some(WaveformDragKind::ResizeLeft {
-                        anchor: frame,
-                        start,
-                        end,
-                    })
-                } else {
-                    Some(WaveformDragKind::ResizeRight {
-                        anchor: frame,
-                        start,
-                        end,
-                    })
-                }
-            } else if event.modifiers.shift && (start..=end).contains(&frame) {
-                Some(WaveformDragKind::SlideLoop {
-                    anchor: frame,
-                    orig_start: start,
-                    orig_end: end,
-                })
-            } else {
-                None
-            };
-            if let Some(drag) = drag {
-                self.device_panel.reference_player.drag = Some(drag);
+        match rp.gestures.update(timeline, input, |frame, _| frame) {
+            Some(Action::View(range)) => {
+                (rp.view_start, rp.view_end) = (range.start, range.end);
                 cx.notify();
-                return;
             }
-        }
-        self.device_panel.reference_player.drag = Some(WaveformDragKind::Pending {
-            anchor: frame,
-            anchor_x: px_x,
-        });
-        cx.notify();
-    }
-
-    fn update_reference_drag(
-        &mut self,
-        position: Point<Pixels>,
-        release: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let rp = &mut self.device_panel.reference_player;
-        let Some(drag) = rp.drag else { return };
-        let total = rp.total_frames;
-        if release {
-            rp.drag = None;
-            cx.notify();
-        }
-        let Some(frame) = self.pointer_to_reference_frame(position) else {
-            return;
-        };
-        let (start, end) = match drag {
-            WaveformDragKind::Pending { anchor_x, .. }
-                if (f32::from(position.x) - anchor_x).abs() < DRAG_THRESHOLD_PX =>
-            {
-                if release && self.reference_seek_to(frame, cx) {
+            Some(Action::Seek(frame)) => {
+                if self.reference_seek_to(frame, cx) {
                     self.set_reference_audition(true, cx);
                 }
-                return;
             }
-            WaveformDragKind::Pending { anchor, .. } | WaveformDragKind::DrawLoop { anchor } => {
-                if !release {
-                    self.device_panel.reference_player.drag =
-                        Some(WaveformDragKind::DrawLoop { anchor });
+            Some(Action::Region {
+                range,
+                drawing,
+                release,
+            }) => {
+                let enabled = drawing || rp.loop_enabled;
+                self.apply_reference_loop(enabled, range.start, range.end, cx);
+                if drawing && release {
+                    self.reference_seek_to(range.start, cx);
                 }
-                (anchor.min(frame), anchor.max(frame))
             }
-            WaveformDragKind::ResizeLeft { anchor, start, end } => (
-                start
-                    .saturating_add_signed(frame as i64 - anchor as i64)
-                    .min(end - 1),
-                end,
-            ),
-            WaveformDragKind::ResizeRight { anchor, start, end } => (
-                start,
-                end.saturating_add_signed(frame as i64 - anchor as i64)
-                    .clamp(start + 1, total),
-            ),
-            WaveformDragKind::SlideLoop {
-                anchor,
-                orig_start,
-                orig_end,
-            } => {
-                let len = orig_end - orig_start;
-                let start = orig_start
-                    .saturating_add_signed(frame as i64 - anchor as i64)
-                    .min(total - len);
-                (start, start + len)
-            }
-        };
-        if start < end {
-            let drawing = matches!(
-                drag,
-                WaveformDragKind::Pending { .. } | WaveformDragKind::DrawLoop { .. }
-            );
-            let enabled = drawing || self.device_panel.reference_player.loop_enabled;
-            self.apply_reference_loop(enabled, start, end, cx);
-            if release && drawing {
-                self.reference_seek_to(start, cx);
-            }
+            None => {}
         }
     }
 
@@ -325,6 +179,19 @@ impl EditorView {
                     );
                 }
 
+                if let Some((start, end)) = region {
+                    let left = frame_x(start).max(f32::from(bounds.left()));
+                    let right = frame_x(end).min(f32::from(bounds.right()));
+                    if right - left >= 2. * EDGE_HIT_PX + 10. {
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(px((left + right) * 0.5 - 5.), bounds.bottom() - px(4.)),
+                                size(px(10.), px(3.)),
+                            ),
+                            rgb(region_color),
+                        ));
+                    }
+                }
                 // Stored cue/loop slot markers (1..4).
                 for (index, slot) in slots.iter().enumerate() {
                     let Some((start, _, _)) = *slot else {
@@ -392,7 +259,7 @@ impl EditorView {
             None
         };
 
-        div()
+        let body = div()
             .id("reference-waveform")
             .debug_selector(|| "reference-waveform".into())
             .flex_1()
@@ -447,89 +314,11 @@ impl EditorView {
                             )
                     }),
             )
-            .children(status_overlay)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if view.device_panel.reference_player.pan_anchor.is_none() {
-                        view.reference_waveform_mouse_down(event, cx);
-                    }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|view, event: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let rp = &mut view.device_panel.reference_player;
-                    if rp.drag.is_none() {
-                        rp.pan_anchor = Some((event.position.x, rp.view_start));
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|view, event: &MouseUpEvent, _, cx| {
-                    view.drag_reference_pan(event.position.x, true, cx);
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Middle,
-                cx.listener(|view, event: &MouseUpEvent, _, cx| {
-                    view.drag_reference_pan(event.position.x, true, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Middle) {
-                    view.drag_reference_pan(event.position.x, false, cx);
-                }
-                if event.pressed_button == Some(MouseButton::Left)
-                    && view.device_panel.reference_player.drag.is_some()
-                {
-                    view.update_reference_drag(event.position, false, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, event: &MouseUpEvent, _, cx| {
-                    if view.device_panel.reference_player.drag.is_some() {
-                        cx.stop_propagation();
-                        view.update_reference_drag(event.position, true, cx);
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|view, event: &MouseUpEvent, _, cx| {
-                    view.update_reference_drag(event.position, true, cx);
-                }),
-            )
-            .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
-                cx.stop_propagation();
-                if view.device_panel.reference_player.pan_anchor.is_some() {
-                    return;
-                }
-                let (dx, dy) = match event.delta {
-                    ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
-                    ScrollDelta::Lines(l) => (l.x * 16.0, l.y * 16.0),
-                };
-                if event.modifiers.shift || dx.abs() > dy.abs() {
-                    let delta = if dx.abs() > dy.abs() { -dx } else { -dy };
-                    view.reference_pan(
-                        view.device_panel.reference_player.view_start,
-                        f64::from(delta) / 240.0,
-                        cx,
-                    );
-                } else if dy.abs() > 0.5 {
-                    let anchor = view.pointer_to_reference_frame(event.position);
-                    view.reference_zoom(dy > 0.0, anchor, cx);
-                }
-            }))
+            .children(status_overlay);
+        waveform_player::bind(body, cx, Self::reference_input)
     }
 }
 
-/// Resolve one signed range per display pixel. At sample zoom use the original
-/// stereo traces, with no interpolation of precomputed overview peaks.
 fn paint_reference_waveform(
     window: &mut gpui::Window,
     bounds: Bounds<Pixels>,

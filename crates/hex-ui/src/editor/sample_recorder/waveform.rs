@@ -1,10 +1,12 @@
 //! View and gesture state for auditioning an immutable take.
 
 use super::{EditorView, Row, button, selection::Range};
+use crate::editor::waveform_player::{
+    self, Action, Gestures, Input, Mode, Timeline, frame_at, x_at,
+};
 use crate::theme;
 use gpui::{
-    Bounds, Context, Div, Modifiers, MouseButton, Pixels, Point, canvas, div, fill, point,
-    prelude::*, px, rgb, size,
+    Bounds, Context, Div, MouseButton, Pixels, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use hex_audio::{
     sample_preview::{Phase, Snapshot},
@@ -37,7 +39,9 @@ pub(super) struct Waveform {
     pub(super) range: Range,
     view: Range,
     guides: OnceCell<Rc<[u64]>>,
-    gesture: Option<Gesture>,
+    gestures: Gestures,
+    playing_range: Range,
+    playing_repeat: bool,
     pub(super) excerpt: super::excerpt::ExcerptState,
     snap: bool,
     repeat: bool,
@@ -62,7 +66,9 @@ impl Waveform {
             range,
             view: range,
             guides: OnceCell::new(),
-            gesture: None,
+            gestures: Default::default(),
+            playing_range: range,
+            playing_repeat: false,
             excerpt: Default::default(),
             snap: false,
             repeat: true,
@@ -116,21 +122,6 @@ impl Drop for Waveform {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel_audition.store(true, Ordering::Relaxed);
     }
-}
-
-#[derive(Clone, Copy)]
-struct Gesture {
-    kind: Edge,
-    anchor: u64,
-    original: Range,
-    snap_step: Option<f64>,
-}
-#[derive(Clone, Copy)]
-enum Edge {
-    Draw,
-    Left,
-    Right,
-    Slide,
 }
 
 impl EditorView {
@@ -196,17 +187,16 @@ impl EditorView {
             .as_ref()
             .and_then(|wave| wave.preview_snapshot(self.audio.as_ref()))
             .is_some_and(|p| matches!(p.phase, Phase::Preparing | Phase::Playing));
-        self.stop_take_preview();
         if active {
+            self.stop_take_preview();
             cx.notify();
-            return;
+        } else if let Some(wave) = self.device_panel.sample_recorder.waveform.as_ref() {
+            self.start_take_playback(wave.range, wave.repeat, cx);
         }
-        if self.device_panel.sample_recorder.audition_job {
-            self.device_panel.sample_recorder.error =
-                Some("previous take audition is still preparing".into());
-            cx.notify();
-            return;
-        }
+    }
+
+    fn start_take_playback(&mut self, range: Range, repeat: bool, cx: &mut Context<Self>) {
+        self.stop_take_preview();
         self.device_panel.sample_recorder.error = None;
         let Some(wave) = self.device_panel.sample_recorder.waveform.as_mut() else {
             return;
@@ -230,12 +220,34 @@ impl EditorView {
         };
         let _ = audio.control.preview_set_gain(1.0);
         wave.preview = Some((output, generation));
-        // The single-job guard above prevents resetting a live worker's flag.
+        wave.playing_range = range;
+        wave.playing_repeat = repeat;
+        // A new click supersedes any queued request. Let the cancelled decoder
+        // finish before resetting its flag and starting the newest one.
+        if !self.device_panel.sample_recorder.audition_job {
+            self.decode_take_preview(cx);
+        }
+        cx.notify();
+    }
+
+    fn decode_take_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(wave) = self.device_panel.sample_recorder.waveform.as_ref() else {
+            return;
+        };
+        let Some((output, generation)) = wave.preview else {
+            return;
+        };
+        let Some(audio) = self.audio.as_ref() else {
+            return;
+        };
+        if wave.preview_snapshot(Some(audio)).is_none() {
+            return;
+        }
         let cancel = Arc::clone(&wave.cancel_audition);
         cancel.store(false, Ordering::Relaxed);
         self.device_panel.sample_recorder.audition_job = true;
         let rate = audio.sample_rate;
-        let (take, range, repeat) = (wave.take.clone(), wave.range, wave.repeat);
+        let (take, range, repeat) = (wave.take.clone(), wave.playing_range, wave.playing_repeat);
         let this = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let pcm = cx
@@ -257,8 +269,11 @@ impl EditorView {
                 let Some(audio) = view.audio.as_mut() else {
                     return;
                 };
-                if wave.preview != Some((output, generation))
-                    || audio.control.output_identity() != Some(output)
+                if wave.preview != Some((output, generation)) {
+                    view.decode_take_preview(cx);
+                    return;
+                }
+                if audio.control.output_identity() != Some(output)
                     || audio
                         .control
                         .preview_snapshot()
@@ -294,30 +309,20 @@ impl EditorView {
         changed && self.device_panel.sample_recorder.visible
     }
 
-    fn take_drag_start(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
-        self.stop_take_preview();
+    fn take_input(&mut self, input: Input<'_>, cx: &mut Context<Self>) {
         let Some(wave) = self.device_panel.sample_recorder.waveform.as_mut() else {
             return;
         };
         let Some(bounds) = wave.bounds.get() else {
             return;
         };
-        let at = frame_at(wave.view, bounds, position);
-        let near = |frame| {
-            frame >= wave.view.start
-                && frame <= wave.view.end
-                && (x_at(wave.view, bounds, frame) - position.x).abs() <= px(5.0)
-        };
-        let inside = at >= wave.range.start && at < wave.range.end;
-        let slide_handle = inside && position.y >= bounds.bottom() - px(6.0);
-        let kind = if near(wave.range.start) {
-            Edge::Left
-        } else if near(wave.range.end) {
-            Edge::Right
-        } else if slide_handle || (modifiers.alt && inside) {
-            Edge::Slide
-        } else {
-            Edge::Draw
+        let frames = wave.take.frames;
+        let timeline = Timeline {
+            bounds,
+            frames,
+            view: wave.view,
+            region: Some(wave.range),
+            mode: Mode::Take,
         };
         let snap_step = wave
             .snap
@@ -335,80 +340,47 @@ impl EditorView {
                 )
             })
             .flatten();
-        wave.gesture = Some(Gesture {
-            kind,
-            anchor: at,
-            original: wave.range,
-            snap_step,
-        });
-        self.take_drag_move(position, modifiers);
-    }
-
-    fn take_drag_move(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
-        let Some(wave) = self.device_panel.sample_recorder.waveform.as_mut() else {
-            return;
-        };
-        let Some(gesture) = wave.gesture else { return };
-        let Some(bounds) = wave.bounds.get() else {
-            return;
-        };
-        let frames = wave.take.frames;
-        let raw = frame_at(wave.view, bounds, position);
-        let original = gesture.original;
-        let (root, step) = if modifiers.alt {
-            match gesture.kind {
-                Edge::Left => (original.start, Some(original.frames() as f64)),
-                Edge::Right => (original.end, Some(original.frames() as f64)),
-                _ => (original.start, None),
-            }
-        } else if modifiers.shift {
-            (original.start, None)
-        } else {
-            (original.start, gesture.snap_step)
-        };
-        let snap = |frame: u64| {
-            if !modifiers.alt
-                && !modifiers.shift
-                && wave.snap
+        let action = wave.gestures.update(timeline, input, |frame, root| {
+            if wave.snap
                 && let Some(recorded) = super::beat_guides::snap(&wave.take.timing, frame)
             {
                 return recorded;
             }
-            let Some(step) = step else { return frame };
+            let Some(step) = snap_step else {
+                return frame;
+            };
             let offset = (frame as f64 - root as f64) / step;
-            let candidate = root as f64 + offset.round() * step;
-            if modifiers.alt && !(0.0..=frames as f64).contains(&candidate) {
-                return root;
+            (root as f64 + offset.round() * step)
+                .clamp(0., frames as f64)
+                .round() as u64
+        });
+        match action {
+            Some(Action::View(view)) => wave.set_view(view),
+            Some(Action::Seek(start)) => {
+                self.start_take_playback(Range { start, end: frames }, false, cx)
             }
-            candidate.clamp(0.0, frames as f64).round() as u64
-        };
-        let at = snap(raw);
-        wave.range = match gesture.kind {
-            Edge::Draw => Range::between(snap(gesture.anchor), at, frames),
-            Edge::Left if modifiers.alt && at >= original.end => original,
-            Edge::Right if modifiers.alt && at <= original.start => original,
-            Edge::Left => Range::between(at.min(original.end - 1), original.end, frames),
-            Edge::Right => Range::between(original.start, at.max(original.start + 1), frames),
-            Edge::Slide => original.slide(gesture.anchor, raw, frames, modifiers.alt),
-        };
-    }
-
-    fn take_drag_finish(
-        &mut self,
-        position: Point<Pixels>,
-        modifiers: Modifiers,
-        cx: &mut Context<Self>,
-    ) {
-        self.take_drag_move(position, modifiers);
-        if self
-            .device_panel
-            .sample_recorder
-            .waveform
-            .as_mut()
-            .is_some_and(|wave| wave.gesture.take().is_some())
-        {
-            self.prepare_take_excerpt(cx);
+            Some(Action::Region {
+                range,
+                drawing,
+                release,
+            }) => {
+                wave.range = range;
+                if release {
+                    let active = wave
+                        .preview_snapshot(self.audio.as_ref())
+                        .is_some_and(|p| matches!(p.phase, Phase::Preparing | Phase::Playing));
+                    if self.audio.is_some() && (drawing || active) {
+                        let repeat = wave.repeat;
+                        self.start_take_playback(range, repeat, cx);
+                    } else {
+                        self.stop_take_preview();
+                    }
+                    self.prepare_take_excerpt(cx);
+                }
+            }
+            None => return,
         }
+        cx.notify();
     }
 
     pub(super) fn selecting(&self) -> bool {
@@ -416,7 +388,7 @@ impl EditorView {
             .sample_recorder
             .waveform
             .as_ref()
-            .is_some_and(|wave| wave.gesture.is_some())
+            .is_some_and(|wave| wave.gestures.drag.is_some())
     }
 
     pub(super) fn take_waveform_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -500,9 +472,9 @@ impl EditorView {
         let playhead = preview
             .filter(|p| p.phase == Phase::Playing && p.frames > 0)
             .map(|p| {
-                range.start
-                    + (u128::from(range.frames()) * u128::from(p.frame) / u128::from(p.frames))
-                        as u64
+                wave.playing_range.start
+                    + (u128::from(wave.playing_range.frames()) * u128::from(p.frame)
+                        / u128::from(p.frames)) as u64
             });
         let controls = div()
             .flex()
@@ -581,49 +553,6 @@ impl EditorView {
             .relative()
             .overflow_hidden()
             .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    view.take_drag_start(event.position, event.modifiers);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left)
-                    && view
-                        .device_panel
-                        .sample_recorder
-                        .waveform
-                        .as_ref()
-                        .is_some_and(|wave| wave.gesture.is_some())
-                {
-                    view.take_drag_move(event.position, event.modifiers);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseUpEvent, _, cx| {
-                    view.take_drag_finish(event.position, event.modifiers, cx);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseUpEvent, _, cx| {
-                    if view
-                        .device_panel
-                        .sample_recorder
-                        .waveform
-                        .as_ref()
-                        .is_some_and(|wave| wave.gesture.is_some())
-                    {
-                        view.take_drag_finish(event.position, event.modifiers, cx);
-                        cx.notify();
-                    }
-                }),
-            )
             .child(wave_canvas(
                 wave.bounds.clone(),
                 wave.peaks.clone(),
@@ -633,6 +562,7 @@ impl EditorView {
                 playhead,
                 Some(guides),
             ));
+        let body = waveform_player::bind(body, cx, Self::take_input);
         let overview = div()
             .id("take-navigator")
             .h(px(12.0))
@@ -681,17 +611,6 @@ pub(super) fn take_source(take: &Take) -> TakeSource<'_> {
         frames: take.frames,
         sample_rate: take.sample_rate,
     }
-}
-
-fn frame_at(view: Range, bounds: Bounds<Pixels>, point: Point<Pixels>) -> u64 {
-    let fraction = (f64::from(f32::from(point.x - bounds.left()))
-        / f64::from(f32::from(bounds.size.width)))
-    .clamp(0.0, 1.0);
-    view.start + (fraction * view.frames() as f64).round() as u64
-}
-fn x_at(view: Range, bounds: Bounds<Pixels>, frame: u64) -> Pixels {
-    let fraction = (frame.clamp(view.start, view.end) - view.start) as f64 / view.frames() as f64;
-    bounds.left() + bounds.size.width * fraction as f32
 }
 
 // Bin i ends at floor((i + 1) * frames / bins). Skip every bin
@@ -805,7 +724,7 @@ fn wave_canvas(
 mod tests {
     use super::*;
     use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
     use hex_audio::sample_recording::Source;
 
     #[test]
@@ -842,7 +761,9 @@ mod tests {
             range: full,
             view: full,
             guides: OnceCell::new(),
-            gesture: None,
+            gestures: Default::default(),
+            playing_range: full,
+            playing_repeat: false,
             excerpt: Default::default(),
             snap: false,
             repeat: true,
@@ -931,7 +852,135 @@ mod tests {
                     end: 768
                 }
             );
-            assert!(wave.gesture.is_none());
+            assert!(wave.gestures.drag.is_none());
         });
+    }
+    #[gpui::test]
+    fn take_waveform_navigation_preserves_the_excerpt(cx: &mut TestAppContext) {
+        let (project, _, _, _) = audio_project();
+        let (handle, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        editor.update(&mut visual, |view, cx| {
+            let recorder = &mut view.device_panel.sample_recorder;
+            recorder.visible = true;
+            let mut wave = test_waveform();
+            wave.range = Range {
+                start: 128,
+                end: 640,
+            };
+            recorder.waveform = Some(wave);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let bounds = visual.debug_bounds("take-waveform").unwrap();
+        let at = |fraction: f32| {
+            point(
+                bounds.left() + bounds.size.width * fraction,
+                bounds.center().y,
+            )
+        };
+        let check = |visual: &VisualTestContext, start| {
+            editor.read_with(visual, |view, _| {
+                let wave = view.device_panel.sample_recorder.waveform.as_ref().unwrap();
+                assert_eq!(
+                    wave.view,
+                    Range {
+                        start,
+                        end: start + 512
+                    }
+                );
+                assert_eq!(
+                    wave.range,
+                    Range {
+                        start: 128,
+                        end: 640
+                    }
+                );
+                assert!(wave.preview.is_none() && wave.gestures.drag.is_none());
+            })
+        };
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: at(0.25),
+            delta: gpui::ScrollDelta::Lines(point(0., 1.)),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        check(&visual, 128);
+        for (to, start) in [(0.25, 256), (1.2, 0), (-1., 512)] {
+            visual.simulate_mouse_down(at(0.5), MouseButton::Middle, Modifiers::default());
+            visual.simulate_mouse_up(at(to), MouseButton::Middle, Modifiers::default());
+            visual.run_until_parked();
+            check(&visual, start);
+        }
+    }
+
+    #[gpui::test]
+    fn click_and_drag_a_take_play_the_requested_frames(cx: &mut TestAppContext) {
+        let files = crate::editor::external_audio_drop_ui_test::BatchFiles::new();
+        let wav = files.wav("steps.wav", 48_000, 1024);
+        let mut data = std::fs::read(&wav).unwrap();
+        data[44..44 + 512 * 2].fill(0);
+        std::fs::write(&wav, data).unwrap();
+        let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let editor = fixture.editor.clone();
+        editor.update(&mut visual, |view, cx| {
+            let recorder = &mut view.device_panel.sample_recorder;
+            recorder.visible = true;
+            let mut wave = test_waveform();
+            wave.take.path = wav;
+            recorder.waveform = Some(wave);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let bounds = visual.debug_bounds("take-waveform").unwrap();
+        let at = |fraction: f32| {
+            point(
+                bounds.left() + bounds.size.width * fraction,
+                bounds.center().y,
+            )
+        };
+        visual.simulate_click(at(0.5), Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let wave = view.device_panel.sample_recorder.waveform.as_ref().unwrap();
+            assert!(wave.preview.is_some(), "click must start take playback");
+            assert_eq!(wave.range, Range::full(1024));
+        });
+        let mut output = [[0.; 2]; 64];
+        fixture.backend.render(&mut output).unwrap();
+        assert!(output[63][0] > 0.1, "play from the non-silent half");
+        visual.simulate_mouse_down(at(0.25), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(at(0.75), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        for block in 0..10 {
+            fixture.backend.render(&mut output).unwrap();
+            assert_eq!(
+                output[63][0] > 0.1,
+                (4..8).contains(&block),
+                "loop block {block}"
+            );
+        }
+        let bottom = |fraction| point(at(fraction).x, bounds.bottom() - px(2.));
+        visual.simulate_mouse_down(bottom(0.5), MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(bottom(0.75), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let wave = view.device_panel.sample_recorder.waveform.as_ref().unwrap();
+            assert_eq!(
+                wave.range,
+                Range {
+                    start: 512,
+                    end: 1024
+                }
+            );
+        });
+        fixture.backend.render(&mut output).unwrap();
+        assert!(
+            output[63][0] > 0.1,
+            "active audition follows the moved range"
+        );
+        drop(visual);
+        fixture.finish(cx);
     }
 }
