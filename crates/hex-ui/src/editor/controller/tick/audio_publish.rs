@@ -331,10 +331,6 @@ impl EditorView {
                         .state
                         .as_ref()
                         .is_some_and(|state| state.revision == project.revision)
-                    && audio
-                        .control
-                        .status()
-                        .is_some_and(|status| status.playing.load(Acquire))
                     && let Some(output) = audio.control.output_identity()
                 {
                     self.audio_pub.latency_rebuild =

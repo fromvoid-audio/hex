@@ -35,6 +35,7 @@ impl EditorView {
                 || candidate.seek_request_id.is_some()
                 || candidate.device_preview_identity.is_some()
                 || candidate.tuning_preview_identity.is_some()
+                || candidate.clip_preview_identity.is_some()
                 || self
                     .state
                     .as_ref()
@@ -96,6 +97,40 @@ impl EditorView {
         match rebuild {
             LatencyRebuild::Unresolved { .. } => false,
             LatencyRebuild::Waiting { runtime_audio, .. } => {
+                let Some(playing) = self
+                    .audio_status()
+                    .map(|status| status.playing.load(Acquire))
+                else {
+                    return false;
+                };
+                let has_midi =
+                    self.state.as_ref().is_some_and(|state| {
+                        state.project.tracks().iter().any(|track| {
+                            track.instrument().is_some() || !track.midi_clips().is_empty()
+                        })
+                    });
+                // A MIDI edit cannot force a running restart. Hand its exact refusal
+                // to the same pause/restore path that queues a following device
+                // insertion. That path waits for held keys and bounds retries.
+                if runtime_audio.is_none()
+                    && (has_midi || !playing)
+                    && let Some(current) = self.audio_pub.audio_admission.current()
+                    && current.project == project
+                    && matches!(
+                        current.state,
+                        crate::editor::audio_admission::AdmissionState::Rejected(_)
+                    )
+                    && let Some(audio_revision) = current.audio_revision
+                {
+                    self.audio_pub.latency_rebuild = None;
+                    self.audio_pub.latency_waiting_notified = None;
+                    self.clear_latency_waiting();
+                    let reason = hex_engine::PlaybackHandoffRejection::LatencyLayoutChanged;
+                    if self.error.as_deref() == Some(reason.message()) {
+                        self.error = None;
+                    }
+                    return self.schedule_paused_republish(project, output, audio_revision, reason);
+                }
                 if self.edit_pending()
                     || self.persistence.opening_project
                     || self.persistence.close_prompt_open
@@ -103,7 +138,7 @@ impl EditorView {
                     || self.device_panel.gesture.snapshot().is_some()
                     || self.settings.tuning.client.snapshot().is_some()
                     || self.any_recording_blocks_edits()
-                    || self.recording.computer_keyboard.input.is_some()
+                    || self.live_notes_block_audio_refresh()
                     || !self.audio_pub.pending_audio_commands.is_empty()
                     || self.session_grid.pending_session_ticket.is_some()
                     || self.audio_pub.pending_seek_ticket.is_some()
@@ -112,14 +147,6 @@ impl EditorView {
                 {
                     return false;
                 }
-                let Some(playing) = self
-                    .audio
-                    .as_ref()
-                    .and_then(|audio| audio.control.status())
-                    .map(|status| status.playing.load(Acquire))
-                else {
-                    return false;
-                };
                 if runtime_audio.is_none()
                     && self.audio_pub.applied_project_revision == Some(project.revision)
                 {
@@ -149,13 +176,7 @@ impl EditorView {
                 // wait for Pause (republish/restore) or Stop (`stop` restores
                 // the current revision) instead of dropping notes. Say so once
                 // without hiding a newer action error (Pulse #3793).
-                if playing
-                    && self.state.as_ref().is_some_and(|state| {
-                        state.project.tracks().iter().any(|track| {
-                            track.instrument().is_some() || !track.midi_clips().is_empty()
-                        })
-                    })
-                {
+                if playing && has_midi {
                     let key = (project.generation, output);
                     if self.audio_pub.latency_waiting_notified == Some(key) {
                         return false;
