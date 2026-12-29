@@ -22,11 +22,13 @@ use hex_audio::{
     input_capture::{CoordinatedJob, PreparedTake, TakeSetupJob},
     input_devices::InputDeviceId,
     prepared::{AppliedAudioSource, input_monitor::MonitorStatus},
+    sample_recording::TakeWaveform,
 };
 use hex_session::import_batch_decode::AudioBatchContext;
 use paused_input::PausedInput;
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -105,8 +107,14 @@ struct PendingCommit {
     source_offset: u64,
 }
 
+struct Preview {
+    binding: Binding,
+    peaks: Arc<TakeWaveform>,
+}
+
 #[derive(Default)]
 pub(super) struct Recorder {
+    preview: Option<Preview>,
     stage: Stage,
     paused_input: PausedInput,
     record_after_monitor: Option<Binding>,
@@ -123,6 +131,30 @@ pub(super) struct Recorder {
     armed_track: Option<(u64, hex_project::TrackId)>,
 }
 impl Recorder {
+    fn show_preview(&mut self, binding: Binding, peaks: Arc<TakeWaveform>) -> bool {
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(&p.peaks, &peaks))
+        {
+            return false;
+        }
+        self.preview = Some(Preview { binding, peaks });
+        true
+    }
+
+    pub(super) fn live_waveform(
+        &self,
+        generation: u64,
+        track: hex_project::TrackId,
+    ) -> Option<&TakeWaveform> {
+        let preview = self.preview.as_ref()?;
+        (preview.binding.track == track
+            && preview.binding.context.project_generation == generation
+            && (self.blocks_edits() || self.pending_commit_path.is_some()))
+        .then_some(&preview.peaks)
+    }
+
     pub(super) fn capture_active_on_audio(&self) -> bool {
         !matches!(self.stage, Stage::Idle) || self.record_after_monitor.is_some()
     }

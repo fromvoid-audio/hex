@@ -464,7 +464,13 @@ impl EditorView {
                                     |_, _, _| (),
                                     move |bounds, (), window, cx| {
                                         if let Some(wave) = live {
-                                            paint_capture(&wave, view, bounds, window, cx);
+                                            super::super::waveform::paint_capture(
+                                                &wave,
+                                                view.start..view.end,
+                                                bounds,
+                                                window,
+                                                theme::ActiveTheme::get(cx),
+                                            );
                                             let x = x_at(view, bounds, frames)
                                                 .min(bounds.right() - px(1.0));
                                             let color = theme::ActiveTheme::get(cx)
@@ -700,35 +706,6 @@ fn visible_peaks(view: Range, frames: u64, bins: u64) -> std::ops::Range<u64> {
     first..last
 }
 
-fn paint_capture(
-    wave: &TakeWaveform,
-    view: Range,
-    bounds: Bounds<Pixels>,
-    window: &mut gpui::Window,
-    cx: &gpui::App,
-) {
-    let columns = f32::from(bounds.size.width).ceil() as u64;
-    let color = rgb(theme::ActiveTheme::get(cx).color(theme::PaletteRole::Text));
-    let center = bounds.center().y;
-    let half = bounds.size.height * 0.45;
-    for x in 0..columns {
-        let start = view.start + x * view.frames() / columns;
-        let end = view.start + ((x + 1) * view.frames()).div_ceil(columns);
-        let Some([low, high]) = wave.extrema(start..end) else {
-            break;
-        };
-        let top = center - half * high.clamp(-1.0, 1.0);
-        let bottom = center - half * low.clamp(-1.0, 1.0);
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.left() + px(x as f32), top),
-                size(px(1.0), (bottom - top).max(px(1.0))),
-            ),
-            color,
-        ));
-    }
-}
-
 fn wave_canvas(
     slot: Rc<Cell<Option<Bounds<Pixels>>>>,
     peaks: Option<Peaks>,
@@ -756,7 +733,13 @@ fn wave_canvas(
                 ));
             }
             if let Some(Peaks::Captured(peaks)) = &peaks {
-                paint_capture(peaks, view, bounds, window, cx);
+                super::super::waveform::paint_capture(
+                    peaks,
+                    view.start..view.end,
+                    bounds,
+                    window,
+                    active_theme,
+                );
             }
             if let Some(Peaks::File(peaks)) = &peaks {
                 let bins = peaks.len() as u64;
