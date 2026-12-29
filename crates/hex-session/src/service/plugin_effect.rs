@@ -114,6 +114,14 @@ pub enum PluginEffectDestination {
         track: hex_project::TrackId,
         instrument: hex_project::DeviceId,
     },
+    /// An empty key on the captured rack. The worker belongs to the new
+    /// Console channel, while the rack keeps the Arrangement lane.
+    NewDrumPad {
+        rack: hex_project::TrackId,
+        receive_note: u8,
+        play_note: u8,
+        track_identity: u64,
+    },
     NewTrack {
         before_track: Option<hex_project::TrackId>,
         slot: hex_project::TrackDeviceSlot,
@@ -158,7 +166,10 @@ impl PluginEffectDestination {
             Self::Main | Self::MainOut | Self::ReplaceMainEffect { .. } => {
                 Ok(project.main_devices())
             }
-            Self::Instrument(_) | Self::ReplaceInstrument { .. } | Self::NewTrack { .. } => {
+            Self::Instrument(_)
+            | Self::ReplaceInstrument { .. }
+            | Self::NewTrack { .. }
+            | Self::NewDrumPad { .. } => {
                 Err("effect destination requires an existing chain".into())
             }
         }
@@ -173,11 +184,16 @@ impl PluginEffectDestination {
         }
     }
 
+    pub fn creates_track(self) -> bool {
+        matches!(self, Self::NewTrack { .. } | Self::NewDrumPad { .. })
+    }
+
     pub fn is_instrument(self) -> bool {
         matches!(
             self,
             Self::Instrument(_)
                 | Self::ReplaceInstrument { .. }
+                | Self::NewDrumPad { .. }
                 | Self::NewTrack {
                     slot: hex_project::TrackDeviceSlot::Instrument,
                     ..
@@ -193,7 +209,7 @@ impl PluginEffectDestination {
             | Self::ReplaceInstrument { track: id, .. } => {
                 hex_engine::ProcessorChainOwner::Track(id.value())
             }
-            Self::NewTrack { track_identity, .. } => {
+            Self::NewTrack { track_identity, .. } | Self::NewDrumPad { track_identity, .. } => {
                 hex_engine::ProcessorChainOwner::Track(track_identity)
             }
             Self::Return(id)
@@ -341,21 +357,52 @@ impl PluginEffectInsertion {
         {
             return Err("select an effect destination for clap".into());
         }
-        if let PluginEffectDestination::NewTrack {
-            before_track,
-            gain,
-            track_identity,
-            ..
-        } = self.destination
+        if let PluginEffectDestination::NewTrack { track_identity, .. }
+        | PluginEffectDestination::NewDrumPad { track_identity, .. } = self.destination
         {
             if self.before.is_some()
-                || before_track.is_some_and(|track| project.track(track).is_none())
                 || track_identity != project.next_identity()
                 || project.tracks().len() >= hex_project::MAX_TRACKS
-                || !gain.is_finite()
-                || !(0.0..=2.0).contains(&gain)
             {
                 return Err("vst3 track insertion target is no longer available".into());
+            }
+            if let PluginEffectDestination::NewTrack {
+                before_track, gain, ..
+            } = self.destination
+                && (before_track.is_some_and(|track| project.track(track).is_none())
+                    || !gain.is_finite()
+                    || !(0.0..=2.0).contains(&gain))
+            {
+                return Err("vst3 track insertion target is no longer available".into());
+            }
+            if let PluginEffectDestination::NewDrumPad {
+                rack,
+                receive_note,
+                play_note,
+                ..
+            } = self.destination
+            {
+                let device = project
+                    .track(rack)
+                    .filter(|t| {
+                        t.kind() == hex_project::TrackKind::Ordinary
+                            && !t.is_frozen()
+                            && t.receives_source_audio()
+                    })
+                    .and_then(hex_project::Track::instrument)
+                    .filter(|d| d.state().type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID)
+                    .ok_or("drum rack is no longer available")?;
+                let pads = hex_engine::drum_rack_drop::full_grid(device.state())
+                    .map_err(|error| error.to_string())?;
+                if project.drum_pad_track(rack, receive_note).is_some()
+                    || !pads.iter().any(|pad| {
+                        pad.receive_note == receive_note
+                            && pad.play_note == play_note
+                            && pad.occupied_type.is_none()
+                    })
+                {
+                    return Err("pad changed · choose an empty drum pad".into());
+                }
             }
             let name = self.track_device_name.as_deref().unwrap_or("vst3");
             if name.trim().is_empty()
@@ -474,6 +521,21 @@ impl PluginEffectInsertion {
                     state,
                 })
             }
+            PluginEffectDestination::NewDrumPad {
+                rack,
+                receive_note,
+                play_note,
+                ..
+            } => Command::from(hex_project::TrackCommand::InsertDrumPad {
+                rack,
+                receive_note,
+                play_note,
+                state,
+                name: self
+                    .track_device_name
+                    .clone()
+                    .unwrap_or_else(|| "vst3".into()),
+            }),
             PluginEffectDestination::NewTrack {
                 before_track,
                 slot,
@@ -704,13 +766,10 @@ impl Pending {
         if !supported || session.project().next_identity() != self.next_identity {
             return Err("vst3 insertion requires its original supported audio context".into());
         }
-        // The new-track command allocates the track before its device.
+        // Both a new lane and a new pad allocate their track before its device.
         let device_id = self
             .next_identity
-            .checked_add(u64::from(matches!(
-                self.insertion.destination,
-                PluginEffectDestination::NewTrack { .. }
-            )))
+            .checked_add(u64::from(self.insertion.destination.creates_track()))
             .ok_or("project id space exhausted")?;
         if !self.rebased_predecessor_ready(sink)? {
             return Ok(PluginEffectPreparationState::Preparing);
@@ -791,6 +850,107 @@ mod tests {
         );
         request.selection = selection("");
         assert!(request.validate(context, &project).is_err());
+    }
+
+    #[test]
+    fn new_hosted_pad_reserves_the_channel_and_device_and_protects_the_rack() {
+        use hex_project::{Created, TrackCommand, TrackDeviceSlot};
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 10).unwrap();
+        let kit = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_lattice_contract::DRUM_RACK_TYPE_ID,
+        )
+        .unwrap();
+        let key = hex_engine::drum_rack_drop::full_grid(&kit)
+            .unwrap()
+            .into_iter()
+            .find(|pad| pad.receive_note == 36 && pad.occupied_type.is_none())
+            .unwrap();
+        let Created::Track(rack) = editor
+            .execute(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "kit".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: kit.clone(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("rack")
+        };
+        let context = hex_engine::AudioSourceContext {
+            project_generation: 2,
+            editor_revision: 1,
+        };
+        let next = editor.project().next_identity();
+        let destination = |track_identity, play_note| PluginEffectDestination::NewDrumPad {
+            rack,
+            receive_note: key.receive_note,
+            play_note,
+            track_identity,
+        };
+        let mut request = replacement_request(context, destination(next, key.play_note));
+        request.track_device_name = Some("glass".into());
+        assert!(request.destination.is_instrument());
+        assert_eq!(
+            request.destination.owner(),
+            hex_engine::ProcessorChainOwner::Track(next)
+        );
+        request.validate(context, editor.project()).unwrap();
+        let original = editor.project().snapshot();
+        for invalid in [
+            destination(next + 1, key.play_note),
+            destination(next, key.play_note ^ 1),
+        ] {
+            assert!(
+                replacement_request(context, invalid)
+                    .validate(context, editor.project())
+                    .is_err()
+            );
+        }
+        request.before = editor
+            .project()
+            .track(rack)
+            .unwrap()
+            .instrument()
+            .map(hex_project::Device::id);
+        assert!(request.validate(context, editor.project()).is_err());
+        request.before = None;
+        assert_eq!(editor.project().snapshot(), original);
+        let state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
+        let Created::Track(channel) = editor
+            .execute(request.command(state.clone()).unwrap())
+            .unwrap()
+        else {
+            panic!("pad")
+        };
+        let project = editor.project();
+        let pad = project.drum_pad_track(rack, key.receive_note).unwrap();
+        assert_eq!(pad.id(), channel);
+        assert_eq!(pad.id().value(), next);
+        assert_eq!(pad.name(), "glass");
+        assert_eq!(pad.instrument().unwrap().id().value(), next + 1);
+        assert_eq!(pad.instrument().unwrap().state(), &state);
+        assert_eq!(
+            project.track(rack).unwrap().instrument().unwrap().state(),
+            &kit
+        );
+        assert_eq!(project.midi_source_track(channel), rack);
+        request.destination = destination(project.next_identity(), key.play_note);
+        assert!(request.validate(context, project).is_err(), "occupied key");
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot().tracks, original.tracks);
+        assert!(editor.redo());
+        assert_eq!(
+            editor
+                .project()
+                .drum_pad_track(rack, key.receive_note)
+                .unwrap()
+                .id(),
+            channel
+        );
     }
 
     #[test]

@@ -118,12 +118,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
     let was_offered = pending.awaiting_confirmation();
     let plugin = pending.plugin.take();
     let publish_created = pending.publish_created
-        && plugin.as_ref().is_none_or(|plugin| {
-            !matches!(
-                plugin.insertion.destination,
-                PluginEffectDestination::NewTrack { .. }
-            )
-        });
+        && plugin
+            .as_ref()
+            .is_none_or(|plugin| !plugin.insertion.destination.creates_track());
     ctx.outcome.request_complete = plugin.is_none();
     let proposal = pending.proposal_control.take();
     ctx.outcome
