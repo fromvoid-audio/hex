@@ -325,6 +325,19 @@ fn assert_monitor_reusable(
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut TestAppContext) {
+    check_input_preview(cx, false);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn replacing_a_project_retires_its_input_preview_before_the_writer_finishes(
+    cx: &mut TestAppContext,
+) {
+    check_input_preview(cx, true);
+}
+
+#[cfg(target_os = "macos")]
+fn check_input_preview(cx: &mut TestAppContext, invalidate: bool) {
     let (mut fixture, observer, path) = monitored_fixture(cx);
     let editor = fixture.editor.clone();
     for _ in 0..4 {
@@ -336,6 +349,9 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
     let deadline = crate::test_wait::hang_deadline();
     // Continue output history while the editor withholds its permit.
     let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
+    // The fixture starts playback 64 frames before its timestamped output,
+    // then schedules capture 64 frames into the final 1,536 frames of history.
+    let expected_start = u64::from(offset - 1536 + 64 + 64);
     editor.update(cx, |view, _| {
         assert_eq!(
             view.audio
@@ -390,7 +406,59 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
     }
     assert!(observer.started());
     assert!(heard, "monitored input did not reach output");
-    editor.update(cx, |view, _| view.toggle_audio_recording());
+    loop {
+        let visible = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+            assert!(
+                view.recording
+                    .audio
+                    .live_waveform(view.project_generation + 1, track)
+                    .is_none()
+            );
+            let Some(wave) = view
+                .recording
+                .audio
+                .live_waveform(view.project_generation, track)
+            else {
+                return false;
+            };
+            assert_eq!(wave.timeline_start(), Some(expected_start));
+            assert_eq!(wave.extrema(0..wave.frames()), Some([0.25, 0.25]));
+            wave.frames() == 1024
+        });
+        if visible {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hardware input is missing from the armed lane before Stop"
+        );
+        std::thread::yield_now();
+    }
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.mode = EditorMode::Arrangement;
+        view.viewport = Some(crate::editor::Viewport {
+            start: expected_start.saturating_sub(32),
+            length: 1536,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual
+        .debug_bounds("live-audio-recording-waveform")
+        .expect("input waveform painted during capture");
+    drop(visual);
+    editor.update(cx, |view, _| {
+        if invalidate {
+            view.project_generation += 1;
+            view.tick_audio_recording();
+            assert!(view.recording.audio.preview.is_none());
+        } else {
+            view.toggle_audio_recording();
+        }
+    });
     loop {
         fixture
             .backend
@@ -415,7 +483,17 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
     assert_fixture_take(&path);
     assert_monitor_reusable(&mut fixture, cx);
     editor.read_with(cx, |view, _| {
-        assert!(view.error.is_none(), "{:?}", view.error)
+        if invalidate {
+            assert!(view.recording.audio.preview.is_none());
+            assert!(view.persistence.audio_batch.is_none());
+            assert!(
+                view.error
+                    .as_ref()
+                    .is_some_and(|e| e.contains("project changed"))
+            );
+        } else {
+            assert!(view.error.is_none(), "{:?}", view.error);
+        }
     });
     fixture.finish(cx);
     std::fs::remove_file(path).unwrap();

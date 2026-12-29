@@ -1,12 +1,16 @@
 //! Nonblocking control job handle and phased off-callback worker for
 //! coordinating input capture writing with confirmed output timing.
 
+use super::preview::Preview;
 use super::types::{CoordinatedFailure, CoordinatedOutcome, PrerollOrder, Timeouts};
 use crate::input_capture::{
-    InputCapture, InputEnd, InputPhase, InputStop, InputTake, InputTakeEnd, timeline_overlap,
-    write_input_take,
+    InputCapture, InputEnd, InputPhase, InputStop, InputTake, InputTakeEnd,
+    take::{PreviewSender, write_input_take_with_preview},
+    timeline_overlap,
 };
-use crate::sample_recording::{End, OutputClockIndex, Reader};
+use crate::sample_recording::{
+    End, LiveWaveform, OutputClockIndex, OutputClockOrigin, Reader, TakeWaveform,
+};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -26,7 +30,9 @@ pub(super) const POLL: Duration = Duration::from_millis(1);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[derive(Clone)]
 struct CoordinatorSignals {
+    preview: LiveWaveform,
     ready: Arc<AtomicU8>,
     start_permitted: Arc<AtomicBool>,
     wake: Arc<crate::WakeSignal>,
@@ -42,6 +48,11 @@ pub struct CoordinatedJob {
 }
 
 impl CoordinatedJob {
+    /// Latest input peaks covered by confirmed, latency-aligned playback.
+    pub fn waveform(&self) -> Option<Arc<TakeWaveform>> {
+        self.signals.preview.snapshot()
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -104,7 +115,7 @@ pub fn spawn_coordinated_take_gated(
         path,
         PREPARE_TIMEOUT,
         STOP_TIMEOUT,
-        write_input_take,
+        write_input_take_with_preview,
         false,
     )
 }
@@ -122,7 +133,7 @@ pub(super) fn spawn_with_timeouts(
         path,
         prepare_timeout,
         stop_timeout,
-        write_input_take,
+        write_input_take_with_preview,
     )
 }
 
@@ -132,7 +143,9 @@ pub(super) fn spawn_with_writer(
     path: PathBuf,
     prepare_timeout: Duration,
     stop_timeout: Duration,
-    writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
+    writer: impl FnOnce(InputCapture, &Path, Option<PreviewSender>) -> io::Result<InputTake>
+    + Send
+    + 'static,
 ) -> io::Result<CoordinatedJob> {
     spawn_with_writer_start(
         input,
@@ -151,7 +164,9 @@ pub(super) fn spawn_with_writer_start(
     path: PathBuf,
     prepare_timeout: Duration,
     stop_timeout: Duration,
-    writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
+    writer: impl FnOnce(InputCapture, &Path, Option<PreviewSender>) -> io::Result<InputTake>
+    + Send
+    + 'static,
     initially_permitted: bool,
 ) -> io::Result<CoordinatedJob> {
     if !matches!(
@@ -176,14 +191,13 @@ pub(super) fn spawn_with_writer_start(
         ));
     }
     let input_stop = input.stop_handle_on_control();
-    let ready = Arc::new(AtomicU8::new(0));
-    let start_permitted = Arc::new(AtomicBool::new(initially_permitted));
-    let wake = Arc::new(crate::WakeSignal::new());
-    let worker_signals = CoordinatorSignals {
-        ready: Arc::clone(&ready),
-        start_permitted: Arc::clone(&start_permitted),
-        wake: Arc::clone(&wake),
+    let signals = CoordinatorSignals {
+        preview: LiveWaveform::default(),
+        ready: Arc::new(AtomicU8::new(0)),
+        start_permitted: Arc::new(AtomicBool::new(initially_permitted)),
+        wake: Arc::new(crate::WakeSignal::new()),
     };
+    let worker_signals = signals.clone();
     let worker_path = path.clone();
     let (sender, result) = mpsc::sync_channel(1);
     thread::Builder::new()
@@ -206,11 +220,7 @@ pub(super) fn spawn_with_writer_start(
         input_stop,
         result,
         path,
-        signals: CoordinatorSignals {
-            ready,
-            start_permitted,
-            wake,
-        },
+        signals,
     })
 }
 
@@ -430,6 +440,8 @@ fn wait_writer_exit(
 }
 
 struct InputWriterControl<'a> {
+    preview: &'a LiveWaveform,
+    origin: Option<OutputClockOrigin>,
     path: &'a Path,
     ready: &'a Arc<AtomicU8>,
     stop: &'a InputStop,
@@ -442,7 +454,9 @@ fn run_input_writer(
     output: &mut Reader,
     index: &mut OutputClockIndex,
     control: InputWriterControl<'_>,
-    writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
+    writer: impl FnOnce(InputCapture, &Path, Option<PreviewSender>) -> io::Result<InputTake>
+    + Send
+    + 'static,
 ) -> Result<InputTake, CoordinatedFailure> {
     struct NotifyOnDrop(Arc<crate::WakeSignal>);
     impl Drop for NotifyOnDrop {
@@ -451,6 +465,8 @@ fn run_input_writer(
         }
     }
     let InputWriterControl {
+        preview,
+        origin,
         path,
         ready,
         stop,
@@ -458,6 +474,7 @@ fn run_input_writer(
         stop_timeout,
     } = control;
     input.recording_ready = Some(Arc::clone(ready));
+    let (sender, mut display) = origin.map(Preview::channel).unzip();
     let (send_input, input_result) = mpsc::sync_channel(1);
     let writer_path = path.to_path_buf();
     let writer_wake = Arc::clone(wake);
@@ -465,7 +482,7 @@ fn run_input_writer(
         .name("hex-input-take-writer".into())
         .spawn(move || {
             let _notify = NotifyOnDrop(writer_wake);
-            let result = writer(input, &writer_path);
+            let result = writer(input, &writer_path, sender);
             let _ = send_input.try_send(result);
         }) {
         Ok(handle) => handle,
@@ -508,6 +525,9 @@ fn run_input_writer(
                 ));
             }
             Ok(None) => {}
+        }
+        if let Some(display) = &mut display {
+            display.drain(index, preview);
         }
         match input_result.try_recv() {
             Ok(Ok(take)) => {
@@ -588,7 +608,9 @@ fn coordinate(
     path: PathBuf,
     signals: CoordinatorSignals,
     timeouts: Timeouts,
-    writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
+    writer: impl FnOnce(InputCapture, &Path, Option<PreviewSender>) -> io::Result<InputTake>
+    + Send
+    + 'static,
 ) -> CoordinatedOutcome {
     let stop = input.stop_handle_on_control();
     let mut index = OutputClockIndex::new(&output);
@@ -612,9 +634,7 @@ fn coordinate(
     }
     // Capture can precede playback by both device latencies. Drain only
     // comparable clocks until the retained output history covers the input.
-    let origin = crate::sample_recording::OutputClockOrigin::for_backend(
-        input.source().0.cpal_id().host().name(),
-    );
+    let origin = OutputClockOrigin::for_backend(input.source().0.cpal_id().host().name());
     let same_clock = index
         .packet(0)
         .is_some_and(|packet| origin.shares_clock(packet.clock.origin));
@@ -639,6 +659,8 @@ fn coordinate(
         &mut output,
         &mut index,
         InputWriterControl {
+            preview: &signals.preview,
+            origin: same_clock.then_some(origin),
             path: &path,
             ready: &signals.ready,
             stop: &stop,
