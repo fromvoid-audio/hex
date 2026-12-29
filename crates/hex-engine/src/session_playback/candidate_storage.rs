@@ -120,6 +120,7 @@ impl SessionPlayback {
                 HandoffPolicyState {
                     handoff_scratch,
                     transient_loop: _,
+                    recording_loop_source: _,
                     monitor_source_releases: _,
                     ringing_effects: _,
                     stopped_input: _,

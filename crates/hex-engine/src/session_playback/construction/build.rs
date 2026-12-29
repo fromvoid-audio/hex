@@ -729,6 +729,7 @@ impl SessionPlayback {
             handoff_policy: HandoffPolicyState {
                 handoff_scratch: Some(handoff::HandoffScratch::new_boxed()),
                 transient_loop,
+                recording_loop_source: None,
                 monitor_source_releases: false,
                 ringing_effects: false,
                 stopped_input: None,

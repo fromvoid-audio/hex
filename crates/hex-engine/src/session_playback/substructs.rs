@@ -165,6 +165,7 @@ pub(crate) struct HandoffPolicyState {
     pub(super) handoff_scratch: Option<Box<handoff::HandoffScratch>>,
     /// Graph-local section audition; expires when the source graph is replaced.
     pub(crate) transient_loop: Option<hex_project::LoopRegion>,
+    pub(crate) recording_loop_source: Option<crate::playback::RecordingLoopSource>,
     // Pause/live activation admits source/FX draining. That intent survives
     // handoffs, input removal and later Pause even after receiver removal;
     // Stop/seek/preroll reset it. A stopped seek keeps authored history frozen

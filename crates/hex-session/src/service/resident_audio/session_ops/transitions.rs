@@ -601,6 +601,8 @@ impl Session {
             } => Some((*track, *frame, timing.clone())),
             _ => None,
         };
+        let loop_toggle = matches!(&transition, Transition::Command(command)
+            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
         let explicit_tuning = matches!(
             &transition,
             Transition::Command(command)
@@ -696,7 +698,9 @@ impl Session {
                 sink.confirm_section_edit_recovery(context, accepted)
                     .map_err(SessionError::NativeAudio)?;
             } else {
-                let accepted = if changed
+                let accepted = if changed && loop_toggle {
+                    inputs.publish_loop_toggle(&mut snapshot, project, sink, context)?
+                } else if changed
                     && let Some((target_track, target_frame, timing)) = paste_audition.as_ref()
                     && let Some((audition_track, midi)) =
                         pasted_clip_at(source, project, *target_track, *target_frame)
@@ -904,6 +908,7 @@ mod tests {
         revision: u64,
         active: Option<ResidentRuntimeLoop>,
         published: Vec<ResidentPublicationMetadata>,
+        loop_source: Option<hex_engine::playback::RecordingLoopSource>,
         finished: Vec<(hex_engine::AudioSourceContext, bool)>,
         refuse_next_publish: bool,
     }
@@ -968,6 +973,7 @@ mod tests {
             }
             self.revision += 1;
             self.published.push(metadata);
+            self.loop_source = playback.recording_loop_source();
             let installed = ResidentRuntimeLoop {
                 output_identity: 1,
                 audio_revision: self.revision,
@@ -1027,6 +1033,103 @@ mod tests {
             ResidentSourceOrigin::CanonicalCandidate
         );
         (session, sink, snapshot, track)
+    }
+
+    #[test]
+    fn only_a_saved_loop_toggle_names_the_applied_recording_source() {
+        use hex_project::TrackCommand::{SetLoopRegion, ToggleLoopRegion};
+        let (mut session, mut sink, mut current, _) = resident_session_with_track();
+        for (command, carries) in [
+            (
+                SetLoopRegion {
+                    start: 5,
+                    end: 1000,
+                    enabled: true,
+                },
+                false,
+            ),
+            (ToggleLoopRegion, true),
+            (ToggleLoopRegion, true),
+            (
+                SetLoopRegion {
+                    start: 5,
+                    end: 1000,
+                    enabled: false,
+                },
+                false,
+            ),
+            (
+                SetLoopRegion {
+                    start: 10,
+                    end: 1000,
+                    enabled: true,
+                },
+                false,
+            ),
+        ] {
+            let previous = current.submission.unwrap();
+            let next = hex_engine::AudioSourceContext {
+                editor_revision: previous.context.editor_revision + 1,
+                ..previous.context
+            };
+            let (_, snapshot) = session
+                .command_resident_snapshot(
+                    Command::from(command),
+                    next,
+                    &mut sink,
+                    sampler_export::Admission::default(),
+                    Some(&current),
+                )
+                .unwrap();
+            assert_eq!(
+                sink.loop_source,
+                carries.then_some(hex_engine::playback::RecordingLoopSource {
+                    output_identity: previous.output_identity,
+                    audio_revision: previous.audio_revision,
+                    context: previous.context,
+                })
+            );
+            current = snapshot;
+        }
+
+        // A preview or stale output is not the graph the worker last
+        // submitted, even if it reports exactly the same project clock.
+        for preview in [false, true] {
+            let actual = sink.active.as_mut().unwrap();
+            if preview {
+                actual.source_origin = ResidentSourceOrigin::DevicePreview;
+            } else {
+                actual.audio_revision += 1;
+            }
+            let mut next = current.prepared_context;
+            next.editor_revision += 1;
+            (_, current) = session
+                .command_resident_snapshot(
+                    Command::from(ToggleLoopRegion),
+                    next,
+                    &mut sink,
+                    sampler_export::Admission::default(),
+                    Some(&current),
+                )
+                .unwrap();
+            assert!(sink.loop_source.is_none());
+        }
+        let mut next = current.prepared_context;
+        next.editor_revision += 1;
+        session
+            .history_resident_snapshot(
+                false,
+                next,
+                &mut sink,
+                sampler_export::Admission::default(),
+                Some(&current),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(
+            sink.loop_source.is_none(),
+            "undo is not a live transport toggle"
+        );
     }
 
     #[test]
