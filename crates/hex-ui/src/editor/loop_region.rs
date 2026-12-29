@@ -70,7 +70,11 @@ impl EditorView {
                 "edit_pending",
                 self.worker_requests_pending != 0 || !self.pending_requests.is_empty(),
             ),
-            ("audio_recording", self.recording.audio.blocks_edits()),
+            (
+                "audio_recording",
+                self.recording.audio.blocks_edits()
+                    && !(toggle && self.recording.audio.permits_loop_toggle()),
+            ),
             ("gain_recording", self.recording.gain.blocks_edits()),
             (
                 "midi_recording",

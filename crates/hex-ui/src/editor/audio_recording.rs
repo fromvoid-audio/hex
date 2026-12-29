@@ -13,6 +13,7 @@ pub(super) const NATIVE_RECORDING_SUPPORTED: bool = cfg!(any(
 ));
 
 mod input_menu;
+mod loop_switch;
 mod paused_input;
 mod recording_lifecycle;
 mod routed;
@@ -116,6 +117,7 @@ struct Preview {
 pub(super) struct Recorder {
     preview: Option<Preview>,
     stage: Stage,
+    clock: Option<loop_switch::TakeClock>,
     paused_input: PausedInput,
     record_after_monitor: Option<Binding>,
     pending_commit: Option<PendingCommit>,

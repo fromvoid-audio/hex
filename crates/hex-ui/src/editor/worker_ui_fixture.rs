@@ -23,6 +23,7 @@ pub(super) struct WorkerUiFixture {
     pub backend: hex_audio::worker_fixture::HeadlessBackend,
     consume_next_inherited_candidate: Arc<AtomicBool>,
     pub section_wait_observed: Option<Arc<AtomicU64>>,
+    pub observe_recording_loop: Arc<AtomicBool>,
     cleanup_app: Option<AsyncApp>,
     _serial: MutexGuard<'static, ()>,
 }
@@ -246,22 +247,18 @@ pub(super) fn open_with_setup(
     let (events, receiver) = sync_channel(64);
     let publication_gate = Arc::new(std::sync::Mutex::new(()));
     let consume_next_inherited_candidate = Arc::new(AtomicBool::new(false));
-    let service = Service::with_audio_sink_and_native_reservation(
-        16,
-        8_000_000,
-        recovery,
-        super::recovery::tests::worker_fixture_sink(
-            output,
-            events,
-            audition_ready,
-            Arc::clone(&publication_gate),
-            Arc::clone(&consume_next_inherited_candidate),
-            section_wait_observed.clone(),
-            paused_monitor_enabled,
-        ),
-        reservation,
-    )
-    .unwrap();
+    let (sink, observe_recording_loop) = super::recovery::tests::worker_fixture_sink(
+        output,
+        events,
+        audition_ready,
+        Arc::clone(&publication_gate),
+        Arc::clone(&consume_next_inherited_candidate),
+        section_wait_observed.clone(),
+        paused_monitor_enabled,
+    );
+    let service =
+        Service::with_audio_sink_and_native_reservation(16, 8_000_000, recovery, sink, reservation)
+            .unwrap();
     let mut current = receive(&service, &mut backend).state;
     setup(&mut |command| {
         let request = if matches!(
@@ -294,6 +291,7 @@ pub(super) fn open_with_setup(
         backend,
         publication_gate,
         consume_next_inherited_candidate,
+        observe_recording_loop,
         section_wait_observed,
         cleanup_app: Some(cx.to_async()),
         _serial: serial,

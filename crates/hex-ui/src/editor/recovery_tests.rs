@@ -973,6 +973,7 @@ struct Sink {
     held: Arc<Mutex<Option<EditorAudioEvent>>>,
     publication_gate: Arc<Mutex<()>>,
     consume_next_inherited_candidate: Option<Arc<AtomicBool>>,
+    observe_recording_loop: Arc<AtomicBool>,
     reject_next_fresh: Arc<AtomicBool>,
     seek_faults: Arc<SeekFaults>,
     cancel_next_fresh: Arc<AtomicBool>,
@@ -993,24 +994,29 @@ pub(in crate::editor) fn worker_fixture_sink(
     consume_next_inherited_candidate: Arc<AtomicBool>,
     section_wait_observed: Option<Arc<AtomicU64>>,
     paused_monitor_enabled: bool,
-) -> Box<dyn WorkerAudioSink> {
-    Box::new(Sink {
-        output,
-        events,
-        audition_ready,
-        hold: Arc::new(AtomicBool::new(false)),
-        held: Arc::new(Mutex::new(None)),
-        publication_gate,
-        consume_next_inherited_candidate: Some(consume_next_inherited_candidate),
-        reject_next_fresh: Arc::new(AtomicBool::new(false)),
-        seek_faults: Arc::default(),
-        cancel_next_fresh: Arc::new(AtomicBool::new(false)),
-        cancellation_done: Arc::new(AtomicBool::new(false)),
-        section_wait_observed,
-        section_fence: None,
-        paused_monitor_enabled,
-        paused_monitor: None,
-    })
+) -> (Box<dyn WorkerAudioSink>, Arc<AtomicBool>) {
+    let observe_recording_loop = Arc::new(AtomicBool::new(false));
+    (
+        Box::new(Sink {
+            output,
+            events,
+            audition_ready,
+            observe_recording_loop: observe_recording_loop.clone(),
+            hold: Arc::new(AtomicBool::new(false)),
+            held: Arc::new(Mutex::new(None)),
+            publication_gate,
+            consume_next_inherited_candidate: Some(consume_next_inherited_candidate),
+            reject_next_fresh: Arc::new(AtomicBool::new(false)),
+            seek_faults: Arc::default(),
+            cancel_next_fresh: Arc::new(AtomicBool::new(false)),
+            cancellation_done: Arc::new(AtomicBool::new(false)),
+            section_wait_observed,
+            section_fence: None,
+            paused_monitor_enabled,
+            paused_monitor: None,
+        }),
+        observe_recording_loop,
+    )
 }
 
 #[gpui::test]
@@ -1471,6 +1477,26 @@ fn a_changed_output_route_restarts_audio_once_its_guards_allow(cx: &mut gpui::Te
     output.publication.close();
 }
 impl WorkerAudioSink for Sink {
+    fn resident_runtime_loop(
+        &mut self,
+        _: hex_engine::AudioSourceContext,
+    ) -> Result<Option<hex_session::service::ResidentRuntimeLoop>, String> {
+        if !self.observe_recording_loop.load(Acquire) {
+            return Ok(None);
+        }
+        // This fixture opts in only with a canonical ordinary graph, never a
+        // preview or a transient section. Read the actual installed revision.
+        let control = self.output.publication.control().unwrap();
+        Ok(control.status.recording_source().map(|source| {
+            hex_session::service::ResidentRuntimeLoop {
+                output_identity: source.output_identity,
+                audio_revision: source.audio_revision,
+                source_context: Some(source.context),
+                source_origin: hex_session::service::ResidentSourceOrigin::CanonicalCandidate,
+                section_loop: None,
+            }
+        }))
+    }
     fn device_automation_source(
         &mut self,
         context: hex_engine::AudioSourceContext,
@@ -1792,16 +1818,20 @@ impl WorkerAudioSink for Sink {
             // keyboard input shared with the worker's committed revision.
             playback.apply(PlaybackCommand::Pause);
         }
+        let current = self.resident_runtime_loop(metadata.context).unwrap();
         let control = self.output.publication.control().unwrap();
         let output_identity = control.output_identity().unwrap();
         let policy = match policy {
+            ResidentPublicationPolicy::InheritRuntimeAt(expected) if current == Some(expected) => {
+                PublicationPolicy::InheritRuntime
+            }
             ResidentPublicationPolicy::InheritRuntime => PublicationPolicy::InheritRuntime,
             ResidentPublicationPolicy::InheritRuntimeAt(_)
             | ResidentPublicationPolicy::DeviceInsert { .. } => {
                 return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
-                    error: "fixture does not capture resident loop witnesses".into(),
+                    error: "fixture cannot confirm the source of the live edit".into(),
                 }));
             }
             ResidentPublicationPolicy::InstallFreshRuntime => {
@@ -2136,6 +2166,7 @@ fn second_limiter_while_playing_applies_without_stopping(cx: &mut gpui::TestAppC
             held: Arc::clone(&held),
             publication_gate: Arc::default(),
             consume_next_inherited_candidate: None,
+            observe_recording_loop: Arc::default(),
             reject_next_fresh: Arc::clone(&reject_next_fresh),
             seek_faults: Arc::default(),
             cancel_next_fresh: Arc::clone(&cancel_next_fresh),
@@ -2422,6 +2453,7 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
             held: held.clone(),
             publication_gate: Arc::default(),
             consume_next_inherited_candidate: None,
+            observe_recording_loop: Arc::default(),
             reject_next_fresh: Arc::new(AtomicBool::new(false)),
             seek_faults: Arc::clone(&seek_faults),
             cancel_next_fresh: Arc::new(AtomicBool::new(false)),

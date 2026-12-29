@@ -373,7 +373,11 @@ impl EditorView {
         let paired_midi_commit = own_midi_request
             && matches!(&request, Request::CommitMidiTake { .. })
             && !self.recording.audio.capture_active_on_audio();
+        let live_audio_loop = loop_toggle
+            && self.pending_loop_matches(&request)
+            && self.recording.audio.permits_loop_toggle();
         if self.recording.audio.blocks_edits()
+            && !live_audio_loop
             && !audio_lifecycle_restore
             && !paired_midi_commit
             && !concurrent_automation_request

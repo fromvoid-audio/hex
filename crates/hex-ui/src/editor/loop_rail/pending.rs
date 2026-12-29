@@ -104,6 +104,12 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn pending_recording_loop_toggle(&self) -> bool {
+        self.interaction
+            .pending_loop
+            .is_some_and(|pending| pending.toggle && pending.generation == self.project_generation)
+    }
+
     pub(in crate::editor) fn toggle_loop(&mut self) {
         if self.audio_pub.recovery.holds_loop_region() {
             return;
@@ -111,7 +117,11 @@ impl EditorView {
         let command = Command::from(hex_project::TrackCommand::ToggleLoopRegion);
         // Predict the toggle only when no earlier edit can change its input.
         // Keep the command relative to the worker's actual loop in either case.
-        if !self.edit_pending()
+        let live_take = self.recording.audio.permits_loop_toggle()
+            && self.interaction.pending_loop.is_none()
+            && self.worker_requests_pending == 0
+            && self.pending_requests.is_empty();
+        if (!self.edit_pending() || live_take)
             && let Some(region) = self.state().and_then(|state| state.project.loop_region())
             && let Ok(preview) = LoopRegion::new(region.start(), region.end(), !region.enabled())
         {
@@ -241,6 +251,14 @@ impl EditorView {
         };
         if !succeeded || pending.generation != self.project_generation {
             return;
+        }
+        if pending.toggle
+            && let Some(state) = self.state.as_ref()
+            && state.project.loop_region() == Some(pending.region)
+        {
+            self.recording
+                .audio
+                .loop_installed(pending.generation, state.revision, pending.region);
         }
         if pending.keyboard_target.is_some()
             && self.interaction.scope_selected
