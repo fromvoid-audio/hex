@@ -723,6 +723,29 @@ impl Playback {
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
+    /// Called on control only for an effect insertion on the installed project.
+    /// The output must still verify the predecessor, taps and actual delay.
+    pub fn mark_recording_effect_insert_on_control(&mut self, previous: &PreparedRevision) {
+        let Some(runtime) = self.runtime.session_mut() else {
+            return;
+        };
+        runtime.handoff_policy.recording_effect_insert = self.project.loop_region()
+            == previous.arrangement().loop_region()
+            && self.project.sample_rate() == previous.arrangement().sample_rate()
+            && runtime
+                .prepared_revision()
+                .session()
+                .timing()
+                .same_map(previous.session().timing());
+    }
+
+    /// The worker staged a single effect without changing the recording timeline.
+    pub fn recording_effect_insert(&self) -> bool {
+        self.runtime
+            .session()
+            .is_some_and(|runtime| runtime.handoff_policy.recording_effect_insert)
+    }
+
     /// Called only for a worker-confirmed toggle of the existing saved loop.
     /// A later install must still check this source against the live output.
     pub fn mark_recording_loop_toggle_on_control(

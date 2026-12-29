@@ -121,6 +121,7 @@ impl SessionPlayback {
                     handoff_scratch,
                     transient_loop: _,
                     recording_loop_source: _,
+                    recording_effect_insert: _,
                     monitor_source_releases: _,
                     ringing_effects: _,
                     stopped_input: _,

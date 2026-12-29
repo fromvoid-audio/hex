@@ -730,6 +730,7 @@ impl SessionPlayback {
                 handoff_scratch: Some(handoff::HandoffScratch::new_boxed()),
                 transient_loop,
                 recording_loop_source: None,
+                recording_effect_insert: false,
                 monitor_source_releases: false,
                 ringing_effects: false,
                 stopped_input: None,

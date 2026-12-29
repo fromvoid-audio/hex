@@ -88,6 +88,14 @@ impl Callback {
                 self.return_rejected_graph(next);
                 return;
             }
+            let recording_insert = match self.recording_insert_transition(&next) {
+                Ok(transition) => transition,
+                Err(reason) => {
+                    self.reject_publication(next.revision, reason);
+                    self.return_rejected_graph(next);
+                    return;
+                }
+            };
             let ready = if confirmed_insert {
                 self.advance_confirmed_device_insert(&mut next)
             } else {
@@ -355,6 +363,7 @@ impl Callback {
                     self.commit_ordinary_installation(
                         next,
                         OrdinaryInstallContext {
+                            recording_insert,
                             confirmed_insert,
                             frames,
                             monitor_handoff,

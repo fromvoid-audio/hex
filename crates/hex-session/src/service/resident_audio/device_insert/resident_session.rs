@@ -2,6 +2,26 @@
 
 use super::*;
 
+fn is_recording_effect_insert(command: &Command) -> bool {
+    use hex_project::DeviceCommand;
+    let device = match command.unwrap_auto_group_color().as_device() {
+        Some(DeviceCommand::InitializeDevice(initialization)) => {
+            initialization.command().as_device()
+        }
+        other => other,
+    };
+    matches!(
+        device,
+        Some(
+            DeviceCommand::InsertDevice { .. }
+                | DeviceCommand::InsertDeviceInSection { .. }
+                | DeviceCommand::InsertReturnDevice { .. }
+                | DeviceCommand::InsertMainDevice { .. }
+                | DeviceCommand::InsertNestedDevice { .. }
+        )
+    )
+}
+
 struct ResidentStageContext<'a> {
     context: hex_engine::AudioSourceContext,
     sink: &'a mut dyn WorkerAudioSink,
@@ -13,6 +33,7 @@ struct ResidentStageContext<'a> {
     plugin: Option<&'a PluginEffectControl>,
     proposal_control: Option<&'a PluginEffectControl>,
     document_intent: u64,
+    effect_insert: bool,
 }
 
 /// Borrowed editor, audio, and worker inputs for [`Session::stage_resident_device_insert`].
@@ -105,6 +126,7 @@ impl Session {
                 plugin,
                 proposal_control,
                 document_intent,
+                effect_insert: is_recording_effect_insert(&command),
             },
             |session| {
                 crate::validate_command_media(&command)?;
@@ -288,6 +310,7 @@ impl Session {
                         plugin: None,
                         proposal_control: None,
                         document_intent,
+                        effect_insert: false,
                     },
                     |session| {
                         Ok(session
@@ -319,6 +342,7 @@ impl Session {
                 plugin: None,
                 proposal_control: None,
                 document_intent,
+                effect_insert: false,
             },
             |session| {
                 if let Some(edge) = replacement {
@@ -419,6 +443,7 @@ impl Session {
             plugin,
             proposal_control,
             document_intent,
+            effect_insert,
         } = stage_ctx;
         let preparation_deadline = device_edit_preparation_deadline();
         let staged = (|| {
@@ -557,7 +582,24 @@ impl Session {
             }
             let metadata = canonical_metadata(&snapshot, context);
             let publish_start = Instant::now();
-            inputs.publish_tagged_with_policy(
+            if Instant::now() >= preparation_deadline {
+                return Err(SessionError::Invalid(
+                    "resident graph edit preparation timed out",
+                ));
+            }
+            // DeviceInsert also stages history, moves and replacements. Only a
+            // direct effect insert can preserve an active recording's routing.
+            let mut playback = playback_with_loop(&snapshot, installed.section_loop)?;
+            if effect_insert
+                && let Some(previous) = current
+                && let Some(source) = previous.submission
+                && installed.output_identity == source.output_identity
+                && installed.audio_revision == source.audio_revision
+                && installed.source_context == Some(source.context)
+            {
+                playback.mark_recording_effect_insert_on_control(&previous.prepared);
+            }
+            inputs.publish_tagged_playback(
                 &mut snapshot,
                 edit.project(),
                 sink,
@@ -569,6 +611,7 @@ impl Session {
                     confirmation: None,
                     preparation_deadline,
                 },
+                playback,
             )?;
             let receipt = insert_receipt(&snapshot, sink)?;
             let publish_created = matches!(edit, StagedChange::Command(_));

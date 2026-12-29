@@ -5,6 +5,8 @@ use hex_engine::{MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES, PausedTrackMonitor};
 use hex_project::{Command, Created, Editor, Project};
 use std::collections::BTreeMap;
 
+mod recording_insert;
+
 fn paused_fixture() -> (Arc<hex_engine::PreparedRevision>, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor

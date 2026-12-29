@@ -92,7 +92,7 @@ fn main_append_revisions(
     ([before, after], track)
 }
 
-fn resident_input(
+pub(super) fn resident_input(
     pcm: Vec<Frame>,
 ) -> (
     Editor,
