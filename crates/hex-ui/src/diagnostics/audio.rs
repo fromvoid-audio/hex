@@ -168,6 +168,28 @@ pub(crate) fn record_audio_backend_event(cx: &mut App, event: &crate::EditorAudi
     });
 }
 
+/// Correlate delivered SDK input with the recording decision on the UI
+/// thread. Parameter values, display names and paths stay out of this trace.
+pub(crate) fn record_plugin_editor_route(
+    cx: &App,
+    input: &hex_editor_backend::PluginEditorInput,
+    outcome: &'static str,
+) {
+    let Some(diagnostics) = cx.try_global::<SessionDiagnostics>() else {
+        return;
+    };
+    if diagnostics
+        .audio_flags
+        .contains(AudioDiagnosticsFlags::PUBLICATION)
+        && let Ok(handle) = &diagnostics.handle
+    {
+        let _ = handle.record_typed(Level::Debug,Category::Audio,
+            &format!("audio_diag v=1 stage=plugin_editor_route device={} parameter={} sequence={} revision={} frame={} release={} outcome={outcome}",
+                input.query.device.value(),input.row.id,input.sequence,input.source.context.editor_revision,
+                input.clock.performance_frame,input.released));
+    }
+}
+
 fn record_audio_backend_event_with_handle(
     handle: &DiagnosticsHandle,
     event: &crate::EditorAudioEvent,

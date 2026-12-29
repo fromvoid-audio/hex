@@ -170,6 +170,13 @@ impl Resident {
         control.live_parameter_preview.retry_pending();
         let active = &mut self.active_live_preview;
         control.live_parameter_preview.drain_receipts(|receipt| {
+            #[cfg(all(test, feature = "allocation-probe"))]
+            if let Receipt::Applied { target, .. } = receipt
+                && active.is_some_and(|(_, current)| current == target)
+            {
+                super::tests::resident_preview::APPLIED_LIVE_PREVIEWS
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
             if let Receipt::Rejected { target, .. } | Receipt::Cleared { target } = receipt
                 && active.is_some_and(|(_, current)| current == target)
             {

@@ -194,10 +194,16 @@ pub(super) struct Pending {
     pub(super) displaced: Option<Entry>,
 }
 
+pub(super) enum EditorSubmission {
+    Pending(Receipt),
+    Retained,
+}
+
 #[derive(Default)]
 pub(in crate::editor) struct Lanes {
     pub(in crate::editor) audition_held: bool,
-    pub(super) editor_take: Option<super::vst3_input::EditorTake>,
+    pub(super) editor_takes: Vec<super::vst3_input::EditorTake>,
+    pub(super) editor_submission: Option<EditorSubmission>,
     pub(super) main: Vec<Entry>,
     // A native editor touch may need an asynchronous page before it can
     // select its lane. A newer explicit selection supersedes that request.

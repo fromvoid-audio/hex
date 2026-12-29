@@ -20,7 +20,7 @@ mod audio;
 mod performance;
 pub(crate) use audio::{
     TransportTrace, log_path, logger_overflow_count, open_session_log, record_audio,
-    record_audio_backend_event, record_state,
+    record_audio_backend_event, record_plugin_editor_route, record_state,
 };
 use hex_audio::audio_diagnostics::{AudioDiagnosticsFlags, MAX_DRAIN_PER_POLL};
 use hex_diagnostics::{Category, DiagnosticsHandle, Level};

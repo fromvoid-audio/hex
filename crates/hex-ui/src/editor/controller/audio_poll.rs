@@ -318,7 +318,13 @@ impl EditorView {
                     }
                 }
                 crate::EditorAudioEvent::PluginEditorInput(input) => {
-                    changed |= self.observe_plugin_editor_input(input.as_deref());
+                    let (handled, outcome) = self.observe_plugin_editor_input(input.as_deref());
+                    changed |= handled;
+                    if let Some(input) = input.as_deref()
+                        && self.automation_record_armed()
+                    {
+                        crate::diagnostics::record_plugin_editor_route(cx, input, outcome);
+                    }
                 }
                 crate::EditorAudioEvent::PluginParameterTouched {
                     source,

@@ -3272,6 +3272,7 @@ fn track_gain_gesture_reaches_callback_without_a_pcm_step() {
     }
 }
 
+pub(crate) static APPLIED_LIVE_PREVIEWS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static CONFIRMED_TEST_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static CONFIRMED_TEST_POINTS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static CONFIRMED_TEST_READY: AtomicU64 = AtomicU64::new(0);

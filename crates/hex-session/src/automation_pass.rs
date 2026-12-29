@@ -876,40 +876,75 @@ pub fn vst3_editor_edit(
     events: &[AutomationPassEvent],
     end: AutomationPassClock,
 ) -> Result<Vst3EditorEdit, &'static str> {
-    if events.is_empty()
-        || events.len() > MAX_EVENTS_PER_PASS_LANE
-        || events
-            .windows(2)
-            .any(|pair| pair[0].clock.performance_frame >= pair[1].clock.performance_frame)
-    {
-        return Err("invalid vst3 editor recording interval");
-    }
+    vst3_editor_edits(project, device, parameter, base, discrete, [(events, end)])?
+        .pop()
+        .ok_or("empty vst3 automation take")
+}
+
+/// Project separate Touch gestures in performance order. Gaps retain the
+/// original curve, and later visits in a loop replace only their own spans.
+pub fn vst3_editor_edits<'a>(
+    project: &Project,
+    device: DeviceId,
+    parameter: u32,
+    base: AutomationValue,
+    discrete: bool,
+    intervals: impl IntoIterator<Item = (&'a [AutomationPassEvent], AutomationPassClock)>,
+) -> Result<Vec<Vst3EditorEdit>, &'static str> {
     let target = DeviceAutomationTarget::Vst3 { parameter };
     let owner = project.device(device).ok_or("vst3 device changed")?;
     let vst3_class = owner
         .automation_target_class(target)
         .map_err(|error| error.0)?;
     let lane = owner.automation_target(target);
-    let spans = build_device_touch_spans(project, events, end)?;
-    if lane.is_some_and(|lane| !lane.touch.is_empty()) {
-        return Ok(Vst3EditorEdit::Overlay(
-            AutomationCommand::SpliceDeviceAutomationTouch {
-                device,
-                target,
-                vst3_class,
-                spans,
-            }
-            .into(),
-        ));
+    let overlay = lane.is_some_and(|lane| !lane.touch.is_empty());
+    let mut edits = Vec::new();
+    let mut covered = Vec::new();
+    let mut remaining = MAX_EVENTS_PER_PASS_LANE;
+    let mut previous_end = None;
+    for (events, end) in intervals {
+        if events.is_empty()
+            || events.len() > remaining
+            || previous_end.is_some_and(|last| last > events[0].clock.performance_frame)
+            || events
+                .windows(2)
+                .any(|pair| pair[0].clock.performance_frame >= pair[1].clock.performance_frame)
+        {
+            return Err("invalid vst3 editor recording interval");
+        }
+        remaining -= events.len();
+        previous_end = Some(end.performance_frame);
+        let spans = build_device_touch_spans(project, events, end)?;
+        if overlay {
+            // A splice has to be disjoint in arrangement time. Different
+            // loop passes therefore remain distinct commands in one batch.
+            edits.push(Vst3EditorEdit::Overlay(
+                AutomationCommand::SpliceDeviceAutomationTouch {
+                    device,
+                    target,
+                    vst3_class,
+                    spans,
+                }
+                .into(),
+            ));
+        } else {
+            covered.extend(spans);
+        }
     }
-    crate::capture_automation::recorded_points(
-        project.tempo_map(),
-        lane.map_or(&[], |lane| &lane.points),
-        base,
-        &spans,
-        discrete,
-    )
-    .map(Vst3EditorEdit::Curve)
+    if previous_end.is_none() {
+        return Err("empty vst3 automation take");
+    }
+    if !overlay {
+        let points = crate::capture_automation::recorded_points(
+            project.tempo_map(),
+            lane.map_or(&[], |lane| &lane.points),
+            base,
+            &covered,
+            discrete,
+        )?;
+        edits.push(Vst3EditorEdit::Curve(points));
+    }
+    Ok(edits)
 }
 
 fn build_device_touch_spans(

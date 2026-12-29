@@ -4340,3 +4340,185 @@ fn a_track_inside_a_group_adds_its_own_offset_lane_to_the_groups_device(cx: &mut
         assert!(!project.has_group_device_automation());
     });
 }
+
+#[gpui::test]
+fn original_editors_keep_separate_touch_intervals_in_one_pass(cx: &mut TestAppContext) {
+    use hex_session::{automation_pass::AutomationPassClock, device_gesture::PluginParameterValue};
+    let mut model = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut add = |class: u8| {
+        let mut payload = vec![0; 96];
+        payload[..4].copy_from_slice(b"HXVS");
+        payload[4] = 1;
+        payload[8..24].fill(class);
+        payload[24..88].fill(3);
+        let Created::Device(device) = model
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_lattice_contract::NativeDeviceState::new(
+                        DeviceTypeId::from_static("hex.vst3"),
+                        1,
+                        payload,
+                    )
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("device")
+        };
+        device
+    };
+    let a = add(2);
+    let b = add(4);
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        model.project().clone(),
+        std::sync::Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| {
+        view.recording.mode.set_normal_record(true);
+        view.recording.mode.set_automation_record(true);
+        let context = hex_engine::AudioSourceContext {
+            project_generation: view.project_generation,
+            editor_revision: view.state.as_ref().unwrap().revision,
+        };
+        let input = |device: DeviceId, id, frame, value| hex_editor_backend::PluginEditorInput {
+            source: hex_audio::prepared::AppliedAudioSource {
+                context,
+                output_identity: 1,
+                audio_revision: 3,
+            },
+            binding: hex_lattice_contract::ForeignProcessorBinding {
+                root: 1,
+                instance: device.value(),
+                graph: 3,
+                epoch: 1,
+            },
+            query: hex_session::service::PluginParameterQuery {
+                context,
+                device,
+                output_identity: 1,
+                request_id: 1,
+                page_first: None,
+            },
+            row: PluginParameterRow {
+                id,
+                name: "test".into(),
+                value: "0.25".into(),
+                normalized: 0.25,
+                default_normalized: 0.25,
+                steps: 0,
+                editable: true,
+                automation_class: Some([if device == a { 2 } else { 4 }; 16]),
+                page_first: 0,
+                metadata_revision: 1,
+                editor_sequence: 0,
+            },
+            clock: AutomationPassClock {
+                content_frame: frame,
+                performance_frame: frame,
+                loop_pass: 0,
+            },
+            sequence: frame,
+            value: Some(PluginParameterValue::new(value).unwrap()),
+            released: false,
+        };
+        let mut perform = |device, id, frame, value| {
+            let mut msg = input(device, id, frame, value);
+            assert!(
+                view.record_editor_input(&msg),
+                "lost device {device:?} parameter {id} at {frame}"
+            );
+            msg.value = None;
+            msg.released = true;
+            msg.clock.content_frame += 40;
+            msg.clock.performance_frame += 40;
+            msg.sequence += 1;
+            assert!(view.record_editor_input(&msg));
+        };
+        perform(a, 7, 100, 0.5);
+        perform(b, 7, 200, 0.75);
+        perform(b, 11, 300, 0.625);
+        perform(a, 7, 400, 0.875);
+        let target = view
+            .tracks
+            .automation_view
+            .devices
+            .main
+            .iter()
+            .find(|row| row.target.device == a)
+            .unwrap()
+            .target;
+        let mut segments = Vec::new();
+        assert_eq!(
+            view.visit_editor_input(target, context.editor_revision, &mut |from, to| segments
+                .push((from, to))),
+            Some((440, 0.875))
+        );
+        assert_eq!(
+            segments,
+            [((100, 0.5), (140, 0.5)), ((400, 0.875), (440, 0.875))]
+        );
+
+        let pass = super::vst3_input::editor_pass(
+            &view.tracks.automation_view.devices.editor_takes,
+            model.project(),
+            None,
+        )
+        .unwrap();
+        let super::vst3_input::EditorCommit::Pass(pass) = pass else {
+            panic!("one multi-lane pass")
+        };
+        let before = model.project().clone();
+        model
+            .execute_many_prepared(pass.automation_commands, |_, _| {
+                Ok::<(), hex_project::Invalid>(())
+            })
+            .unwrap();
+        let recorded = model.project().clone();
+        let read = |device, parameter, frame| {
+            recorded
+                .device(device)
+                .unwrap()
+                .automation_target(DeviceAutomationTarget::Vst3 { parameter })
+                .unwrap()
+                .value_at(recorded.tempo_map().frame_to_beat(frame).unwrap())
+                .unwrap()
+                .get()
+        };
+        assert_eq!(read(a, 7, 120), 0.5);
+        assert_eq!(read(a, 7, 250), 0.25);
+        assert_eq!(read(b, 7, 220), 0.75);
+        assert_eq!(read(b, 11, 320), 0.625);
+        assert_eq!(read(a, 7, 420), 0.875);
+        assert!(model.undo());
+        assert_eq!(model.project(), &before);
+        assert!(model.redo());
+        assert_eq!(model.project(), &recorded);
+        assert!(view.finish_editor_input(true));
+        assert_eq!(view.worker_requests_pending, 1);
+
+        let mut refused = event(&view.service);
+        while !refused.request_complete {
+            refused = event(&view.service);
+        }
+        // The layout fixture's disposable worker has no plug-ins. Simulate
+        // a refusal at the same revision and verify that polling cannot
+        // silently retry, drop the captured motions or publish twice.
+        refused.state = view.state.clone().unwrap();
+        refused.error = Some("fixture refusal".into());
+        view.device_automation_complete(&refused);
+        view.worker_requests_pending = 0;
+        assert!(matches!(
+            view.tracks.automation_view.devices.editor_submission,
+            Some(super::lanes::EditorSubmission::Retained)
+        ));
+        assert!(!view.finish_editor_input(false));
+        assert!(view.finish_editor_input(true));
+        refused.error = None;
+        view.device_automation_complete(&refused);
+        assert!(view.tracks.automation_view.devices.editor_takes.is_empty());
+    });
+}
