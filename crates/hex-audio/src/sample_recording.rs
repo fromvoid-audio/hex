@@ -673,6 +673,19 @@ impl Callback {
         }
     }
 
+    /// The insert fade freezes the project clock and skips the taps for
+    /// the silent suffix. Only free-running sample takes count that silence.
+    /// Keep the recorded layers zeroed and leave a gap in musical time.
+    pub(crate) fn observe_insert_hold(&mut self, rendered: usize, frames: usize) {
+        static SILENCE: [Frame; FRAMES] = [[0.0; 2]; FRAMES];
+        if let Some((layout, stage)) = self.observation()
+            && layout.expected_source.is_none()
+            && let Some(silence) = SILENCE.get(rendered..frames)
+        {
+            stage.observe(layout, ProjectSignal::Master, rendered, silence);
+        }
+    }
+
     pub(crate) fn finish(&mut self, valid_output: bool) {
         let Some(active) = &mut self.active else {
             return;

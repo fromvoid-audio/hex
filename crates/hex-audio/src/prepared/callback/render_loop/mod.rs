@@ -70,21 +70,23 @@ impl Callback {
         }
         self.smooth_audition_stop(output, result.is_ok());
         self.release_current_quantum_pins();
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if result.is_ok()
-            && let Some((_, before, true)) = block
-            && let Some((_, after, false)) = self.scheduled_transport()
-            && let Ok(frame) = usize::try_from(after.saturating_sub(before))
+            && let Some((_, before, _)) = block
+            && let Some(active) = self.custody.active().and_then(ActivePublication::current)
+            && active.playback.device_insert_held()
+            && let Some(rendered) = active.playback.performance_frame().checked_sub(before)
+            && let Ok(frame) = usize::try_from(rendered)
             && frame < output.len()
-            && self
-                .custody
-                .active()
-                .and_then(ActivePublication::current)
-                .is_some_and(|active| active.playback.device_insert_held())
         {
-            self.plugins
-                .native_sources_mut()
-                .end_staging_at_rendered_prefix(frame);
+            self.capture
+                .sample_recording_mut()
+                .observe_insert_hold(frame, output.len());
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if matches!(block, Some((_, _, true))) {
+                self.plugins
+                    .native_sources_mut()
+                    .end_staging_at_rendered_prefix(frame);
+            }
         }
         if self.custody.transport_fade().is_some() && !self.transport_fade_pending() {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

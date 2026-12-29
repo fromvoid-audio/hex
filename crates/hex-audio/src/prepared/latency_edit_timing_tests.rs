@@ -1166,6 +1166,141 @@ const QUANTUM: usize = 128;
 const CUT: usize = 3 * QUANTUM;
 const TOTAL: usize = 1408;
 
+fn prepare_resident_cut(
+    rate: u32,
+    before: &Arc<hex_engine::PreparedRevision>,
+) -> (Control, Callback, hex_engine::AudioSourceContext) {
+    let (mut control, callback) = channel(rate).unwrap();
+    control.enable_native_custody().unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 20_000_000,
+                max_construction_peak_bytes: 20_000_000,
+            },
+        )
+        .unwrap();
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 5,
+        editor_revision: 7,
+    };
+    let next_context = hex_engine::AudioSourceContext {
+        editor_revision: 8,
+        ..context
+    };
+    control
+        .publish_with_admission_and_source_on_control(
+            Playback::try_from_prepared_with_session(Arc::clone(before)).unwrap(),
+            PublicationPolicy::InstallFreshRuntime,
+            context,
+            |_| Ok::<(), ()>(()),
+        )
+        .unwrap();
+    (control, callback, next_context)
+}
+
+#[test]
+fn sample_take_survives_the_silent_part_of_a_device_cut() {
+    use crate::sample_recording::{End, Source, write_takes};
+    let (mut editor, track, prepare) = resident_input_at_rate(vec![SIGNAL; 8192], 44_100);
+    let before = prepare(editor.project());
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    let after = prepare(editor.project());
+    let (mut control, mut callback, next_context) = prepare_resident_cut(44_100, &before);
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut block = || {
+        let mut audio = [[0.0; 2]; 128];
+        let mut render = || {
+            callback.begin_block();
+            callback.render(&mut audio).unwrap();
+            callback.finish_sample_recording(true);
+        };
+        #[cfg(feature = "allocation-probe")]
+        {
+            let counts = allocation_counter::measure(&mut render);
+            assert_eq!((counts.count_total, counts.count_current), (0, 0));
+        }
+        #[cfg(not(feature = "allocation-probe"))]
+        render();
+        audio
+    };
+    assert_eq!(block(), [SIGNAL; 128]);
+    let predecessor = control.status.recording_source().unwrap();
+    let reader = control
+        .sample_recording
+        .start(
+            predecessor.context.project_generation,
+            &[hex_engine::OutputCaptureId::Track(track)],
+            true,
+        )
+        .unwrap();
+    assert!(reader.ready());
+    let fence = control.capture_fresh_runtime_fence().unwrap();
+    let revision = control
+        .publish_device_insert_with_receipt_on_control(
+            Playback::try_from_prepared_with_session(Arc::clone(&after)).unwrap(),
+            PublicationPolicy::DeviceInsert { predecessor, fence },
+            next_context,
+            Instant::now() + std::time::Duration::from_secs(10),
+            |_| {},
+            |_| Ok::<(), ()>(()),
+        )
+        .unwrap();
+    assert_eq!(block(), [SIGNAL; 128]);
+    let refused = control.fresh_runtime_receipt(revision).unwrap();
+    let offer = control
+        .offer_resident_device_insert_consent(&refused)
+        .unwrap();
+    control.reclaim();
+    let applied = control
+        .publish_confirmed_device_insert_with_receipt_on_control(
+            Playback::try_from_prepared_with_session(after).unwrap(),
+            offer,
+            Instant::now() + std::time::Duration::from_secs(10),
+            |_| {},
+            |_| Ok::<(), ()>(()),
+        )
+        .unwrap();
+    // At 44.1 kHz, the outgoing fade ends 118 frames into this callback.
+    let cut = block();
+    assert_eq!(&cut[118..], &[[0.0; 2]; 10]);
+    assert_eq!(control.status.performance_frame.load(Acquire), 256 + 118);
+    block();
+    block();
+    assert_eq!(control.status.applied_revision.load(Acquire), applied);
+    control.sample_recording.stop();
+    block();
+    let dir = crate::test_temp::TestTempDir::uncreated("hex-record-through-insert");
+    let batch = write_takes(reader, dir.path()).unwrap();
+    assert_eq!(batch.end, End::Stopped);
+    assert!(batch.write_error.is_none());
+    assert_eq!(batch.takes.len(), 2);
+    for take in batch.takes {
+        assert_eq!(take.frames, 512);
+        let wav =
+            hex_media::decode_wav_file(&take.path, hex_media::Limits::new(8192, 512)).unwrap();
+        let pcm = wav.audio().frames();
+        assert_eq!(pcm.len(), 512);
+        assert_eq!(&pcm[128 + 118..256], &[[0.0; 2]; 10]);
+        if take.source == Source::Track(track.value()) {
+            assert_eq!(&pcm[..128 + 118], &[SIGNAL; 128 + 118]);
+            assert_eq!(&pcm[256..], &[SIGNAL; 256]);
+        } else {
+            assert_eq!(take.source, Source::Main);
+        }
+    }
+}
+
 fn assert_approved_latency_cut(
     before: Arc<hex_engine::PreparedRevision>,
     after: Arc<hex_engine::PreparedRevision>,
@@ -1192,35 +1327,7 @@ fn assert_approved_latency_cut(
     uninterrupted.render(&mut oracle).unwrap();
 
     for partition in [1, BLOCK] {
-        let (mut control, mut callback) = channel(RATE).unwrap();
-        control.enable_native_custody().unwrap();
-        control
-            .configure_device_resource_publication_on_control(
-                hex_engine::AudioStorageLedgerReservation {
-                    data_rows: 512,
-                    handle_rows: 256,
-                    root_rows: 128,
-                    max_retained_bytes: 20_000_000,
-                    max_construction_peak_bytes: 20_000_000,
-                },
-            )
-            .unwrap();
-        let context = hex_engine::AudioSourceContext {
-            project_generation: 5,
-            editor_revision: 7,
-        };
-        let next_context = hex_engine::AudioSourceContext {
-            editor_revision: 8,
-            ..context
-        };
-        control
-            .publish_with_admission_and_source_on_control(
-                Playback::try_from_prepared_with_session(Arc::clone(&before)).unwrap(),
-                PublicationPolicy::InstallFreshRuntime,
-                context,
-                |_| Ok::<(), ()>(()),
-            )
-            .unwrap();
+        let (mut control, mut callback, next_context) = prepare_resident_cut(RATE, &before);
         let mut block = |pcm: &mut [Frame]| {
             let mut render = || {
                 callback.begin_block();

@@ -646,7 +646,7 @@ impl EditorView {
         format!("60s ram: {source_text} ({secs:.1}s)")
     }
 
-    pub(super) fn tick_sample_recorder(&mut self) -> bool {
+    pub(super) fn tick_sample_recorder(&mut self, cx: &gpui::App) -> bool {
         let arms_changed = self.sync_sample_arm_context();
         let rolling_changed = self.sync_rolling_recorder();
         let keep_changed = self.tick_rolling_keep_job();
@@ -709,6 +709,7 @@ impl EditorView {
         };
         self.device_panel.sample_recorder.phase = None;
         self.device_panel.sample_recorder.live = None;
+        crate::diagnostics::record_sample_take_result(cx, job.output, &result);
         match result {
             Ok(batch) => {
                 let preview = job.worker.waveform();
@@ -845,7 +846,7 @@ mod tests {
                 .unwrap();
             offset += 64;
             let phase = editor.update(&mut visual, |view, cx| {
-                view.tick_sample_recorder();
+                view.tick_sample_recorder(cx);
                 cx.notify();
                 view.device_panel.sample_recorder.phase
             });
@@ -866,7 +867,7 @@ mod tests {
             }
             loop {
                 let ready = editor.update(&mut visual, |view, cx| {
-                    if view.tick_sample_recorder() {
+                    if view.tick_sample_recorder(cx) {
                         cx.notify();
                     }
                     let state = &view.device_panel.sample_recorder;
@@ -898,7 +899,7 @@ mod tests {
             .unwrap();
         loop {
             let finished = editor.update(&mut visual, |view, cx| {
-                view.tick_sample_recorder();
+                view.tick_sample_recorder(cx);
                 cx.notify();
                 view.device_panel.sample_recorder.job.is_none()
             });
@@ -920,6 +921,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn sample_take_interruption_reports_the_recovered_frame_count_once(cx: &mut TestAppContext) {
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-recorder-interruption");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
+        cx.update(|cx| crate::diagnostics::install_session_log(cx, Ok(log.handle())));
+        let (project, _, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender
+            .send(Ok(sample_recording::Takes {
+                takes: vec![Take {
+                    source: Source::Track(15),
+                    path: directory.join("private-take.wav"),
+                    frames: 640,
+                    sample_rate: 44_100,
+                    timing: std::sync::Arc::from([]),
+                }],
+                end: End::InvalidBlock,
+                write_error: None,
+            }))
+            .unwrap();
+        editor.update(&mut visual, |view, cx| {
+            view.device_panel.sample_recorder.job = Some(Job {
+                worker: TakeWriteJob::from_test_receiver(receiver),
+                names: vec![(Source::Track(15), "private track".into())],
+                output: 3,
+            });
+            assert!(view.tick_sample_recorder(cx));
+            view.tick_sample_recorder(cx);
+            let state = &view.device_panel.sample_recorder;
+            assert_eq!(state.recent[0].take.frames, 640);
+            assert!(state.error.is_some());
+        });
+        log.shutdown().unwrap();
+        let contents = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(contents.matches("stage=sample_take_interrupted").count(), 1);
+        assert!(contents.contains("reason=InvalidBlock sources=1 frames=640"));
+        assert!(!contents.contains("private-take.wav") && !contents.contains("private track"));
+    }
+
+    #[gpui::test]
     fn failed_take_reports_the_case_sensitive_recovery_location(cx: &mut TestAppContext) {
         let (project, _, _, _) = audio_project();
         let (window, editor) = editor_window(cx, project, Default::default());
@@ -934,13 +976,13 @@ mod tests {
         });
         let (sender, receiver) = mpsc::sync_channel(1);
         sender.send(result).unwrap();
-        editor.update(&mut visual, |view, _| {
+        editor.update(&mut visual, |view, cx| {
             view.device_panel.sample_recorder.job = Some(Job {
                 worker: TakeWriteJob::from_test_receiver(receiver),
                 names: Vec::new(),
                 output: 0,
             });
-            assert!(view.tick_sample_recorder());
+            assert!(view.tick_sample_recorder(cx));
             let message = theme::text(view.device_panel.sample_recorder.error.as_deref().unwrap());
             assert_eq!(
                 message.as_ref(),
@@ -958,13 +1000,13 @@ mod tests {
                 |_| panic!("writer must not run without a root"),
             ))
             .unwrap();
-        editor.update(&mut visual, |view, _| {
+        editor.update(&mut visual, |view, cx| {
             view.device_panel.sample_recorder.job = Some(Job {
                 worker: TakeWriteJob::from_test_receiver(receiver),
                 names: Vec::new(),
                 output: 0,
             });
-            assert!(view.tick_sample_recorder());
+            assert!(view.tick_sample_recorder(cx));
             assert_eq!(
                 view.device_panel.sample_recorder.error.as_deref(),
                 Some("sample take writer · sample take storage is unavailable")
@@ -984,13 +1026,13 @@ mod tests {
                 write_error: None,
             }))
             .unwrap();
-        editor.update(&mut visual, |view, _| {
+        editor.update(&mut visual, |view, cx| {
             view.device_panel.sample_recorder.job = Some(Job {
                 worker: TakeWriteJob::from_test_receiver(receiver),
                 names: vec![(Source::Main, "main".into())],
                 output: 0,
             });
-            assert!(view.tick_sample_recorder());
+            assert!(view.tick_sample_recorder(cx));
             assert!(view.device_panel.sample_recorder.error.is_none());
             assert_eq!(view.device_panel.sample_recorder.recent.len(), 1);
             assert_eq!(
@@ -1004,13 +1046,13 @@ mod tests {
         );
         let (sender, receiver) = mpsc::sync_channel(1);
         drop(sender);
-        editor.update(&mut visual, |view, _| {
+        editor.update(&mut visual, |view, cx| {
             view.device_panel.sample_recorder.job = Some(Job {
                 worker: TakeWriteJob::from_test_receiver(receiver),
                 names: Vec::new(),
                 output: 0,
             });
-            assert!(view.tick_sample_recorder());
+            assert!(view.tick_sample_recorder(cx));
             assert_eq!(
                 view.device_panel.sample_recorder.error.as_deref(),
                 Some("sample take writer · sample take writer exited")
