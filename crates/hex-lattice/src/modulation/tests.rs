@@ -468,3 +468,67 @@ fn gain_travel_reaches_silence_and_both_decibel_knees() {
         );
     }
 }
+
+/// A malformed observation must never move a control or contaminate a sum.
+#[test]
+fn signed_contributions_bound_the_signal_and_isolate_nonfinite_observations() {
+    let identity = RangeContribution::prepare(0.25, [-1., 1.]).unwrap();
+    let reversed = RangeContribution::prepare(-0.75, [1., -1.]).unwrap();
+    let legacy = RangeContribution::prepare(0.5, [0., 1.]).unwrap();
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for mapping in [identity, reversed, legacy] {
+            assert_eq!(mapping.sample(invalid), 0.);
+        }
+    }
+    assert_eq!(identity.sample(1.2), 0.25);
+    assert_eq!(reversed.sample(-3.), -0.75);
+    assert_eq!(legacy.sample(0.), 0.25, "saved offset remains explicit");
+    assert_eq!(identity.sample(0.), 0.);
+}
+
+#[test]
+fn one_source_moves_gain_frequency_and_a_linear_target_in_their_own_units() {
+    let mut frequency = target(2, 400.);
+    frequency.descriptor.kind = ParameterKind::Float {
+        min: 100.,
+        max: 1600.,
+        unit: Some("hz"),
+    };
+    frequency.descriptor.default = frequency.base;
+    frequency.semantics.normalization = ParameterNormalization::PositiveLogarithmic;
+    frequency.descriptor.presentation = ParameterPresentation::Logarithmic;
+    let linear = target(1, 5.);
+    let targets = [linear, frequency];
+    let routes = targets.map(|t| ModulationRoute {
+        source: 0,
+        target: t.descriptor.id,
+        amount: 0.25,
+        range: [-1., 1.],
+    });
+    let gain = HostGain::from_db(-20.).unwrap();
+    let trims = [HostGainModulationRoute {
+        source: 0,
+        amount: 10. / (HostGain::MAX_DB - HostGain::MIN_DB),
+        range: [-1., 1.],
+    }];
+    let prepared =
+        PreparedModulation::with_host_gains(&targets, &routes, 1, None, Some((gain, &trims)))
+            .unwrap();
+    let input = [-1., 0., 0.2222, 1., 0., 1.];
+    let sources = [input.as_slice()];
+    let block = prepared.block(None, &sources, input.len()).unwrap();
+    for (i, sample) in input.into_iter().enumerate() {
+        let db = block.instrument_output_gain_at(i).unwrap().millidb();
+        assert_eq!(db, [-30000, -20000, -17778, -10000, -20000, -10000][i]);
+        for (t, expected) in [
+            (linear, 5. + 2.5 * sample),
+            (frequency, 400. * sample.exp2()),
+        ] {
+            let Some(ParameterValue::Float(actual)) = block.value_at(t.descriptor.id, i) else {
+                panic!("target")
+            };
+            assert!((actual - expected).abs() < expected * 1e-6);
+        }
+    }
+    assert_eq!(prepared.host_output_gain_base(), Some(gain));
+}

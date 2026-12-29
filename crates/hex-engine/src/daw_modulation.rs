@@ -42,32 +42,14 @@ const MAIN_GAIN_MAX: f64 = 2.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScalarContribution {
     source: usize,
-    scale: f64,
-    offset: f64,
+    transfer: hex_lattice::ModulationContribution,
 }
 
 impl ScalarContribution {
     fn prepare(source: usize, amount: f32, range: [f32; 2]) -> Result<Self, Invalid> {
-        if !amount.is_finite()
-            || !(-1.0..=1.0).contains(&amount)
-            || range
-                .iter()
-                .any(|v| !v.is_finite() || !(-1.0..=1.0).contains(v))
-        {
-            return Err(Invalid("daw modulation route amount or range is invalid"));
-        }
-        let [start, end] = range.map(f64::from);
-        let half_amount = f64::from(amount) * 0.5;
-        Ok(Self {
-            source,
-            scale: half_amount * (end - start),
-            offset: half_amount * (end + start),
-        })
-    }
-
-    #[inline]
-    fn sample(self, bipolar: f32) -> f64 {
-        f64::from(bipolar) * self.scale + self.offset
+        let transfer = hex_lattice::ModulationContribution::prepare(amount, range)
+            .map_err(|_| Invalid("daw modulation route amount or range is invalid"))?;
+        Ok(Self { source, transfer })
     }
 }
 
@@ -83,7 +65,7 @@ impl PreparedHostGainRouteSet {
         let mut sum = 0.0_f64;
         for route in &self.routes {
             let sample = *sources.get(route.source)?.get(offset)?;
-            sum += route.sample(sample);
+            sum += route.transfer.sample(sample);
         }
         let normalized = (f64::from(self.base_normalized) + sum).clamp(0.0, 1.0) as f32;
         NormalizedAutomationValue::new(normalized).ok()
@@ -154,7 +136,7 @@ impl PreparedMixerTarget {
         let mut sum = 0.0_f64;
         for route in &self.routes {
             if let Some(&sample) = sources.get(route.source).and_then(|s| s.get(offset)) {
-                sum += route.sample(sample);
+                sum += route.transfer.sample(sample);
             }
         }
         self.scale.denormalize(self.base_normalized + sum)

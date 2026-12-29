@@ -167,8 +167,8 @@ pub use device_automation::{
 };
 // Host control values cross the existing prepared native-input API.
 pub use hex_lattice::{
-    CurvePreview, MAX_TRANSIENT_BATCH, NativeTransientBatch, NativeTransientOperation,
-    NativeTransientValue, ProcessorInstanceIdentity,
+    CurvePreview, MAX_TRANSIENT_BATCH, ModulationContribution, NativeTransientBatch,
+    NativeTransientOperation, NativeTransientValue, ProcessorInstanceIdentity,
 };
 pub use native_parameter_input::{
     MAX_CONCURRENT_NATIVE_OVERRIDES, NativeParameterApplication, NativeParameterCapture,

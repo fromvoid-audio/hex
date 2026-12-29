@@ -419,12 +419,11 @@ pub(super) fn route_static_contribution(
 
 // Button routes are admitted only with the identity range.
 pub(super) fn route_contribution(sample: f32, route: &DeviceModulationRoute) -> f32 {
-    let start = f64::from(route.range.start.get());
-    let end = f64::from(route.range.end.get());
-    let half_amount = f64::from(route.amount.get()) * 0.5;
-    let scale = half_amount * (end - start);
-    let offset = half_amount * (end + start);
-    (f64::from(sample) * scale + offset) as f32
+    hex_engine::ModulationContribution::prepare(
+        route.amount.get(),
+        [route.range.start.get(), route.range.end.get()],
+    )
+    .map_or(0., |mapping| mapping.sample(sample) as f32)
 }
 
 /// Signed limits in engine-normalized space. Keep the two endpoints separate
