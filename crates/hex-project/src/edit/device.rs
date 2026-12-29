@@ -265,6 +265,15 @@ impl Project {
                     })
                 };
                 let (track, placement) = match destination {
+                    InstrumentLoadDestination::DrumPad {
+                        rack,
+                        receive_note,
+                        play_note,
+                        name,
+                    } => {
+                        self.insert_drum_pad(rack, receive_note, play_note, name, state)?;
+                        return Ok(Created::Asset(asset));
+                    }
                     InstrumentLoadDestination::Track { track, placement } => (track, placement),
                     InstrumentLoadDestination::NewTrack { before_track } => {
                         self.apply(insert_sampler(before_track, state))?;

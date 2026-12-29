@@ -40,12 +40,16 @@ fn load(service: &Service, path: &std::path::Path, request_id: u64, generation: 
     )
 }
 fn service() -> Service {
+    service_with_capacity(8)
+}
+
+fn service_with_capacity(max_resident_frames: u64) -> Service {
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
         .checked_mul(2)
         .unwrap();
     let service = Service::with_audio_sink_and_native_reservation(
         16,
-        8,
+        max_resident_frames,
         None,
         Box::new(OfflineSink {
             observed: Arc::new(Observed::default()),
@@ -341,35 +345,114 @@ fn drum_rack_sample_load_keeps_the_rack_and_undo_restores_the_empty_pad() {
     );
     let track = &before.state.project.tracks()[0];
     let device = track.instrument().unwrap();
+    let drop_sample = |request_id, revision, path| Request::LoadFirstSampler {
+        request_id,
+        project_generation: 0,
+        revision,
+        target: crate::service::SamplerLoadTarget::Track {
+            track: track.id(),
+            slot: SamplerLoadSlot::DrumPad {
+                device: device.id(),
+                expected_state: Box::new(device.state().clone()),
+                pad: hex_engine::drum_rack_drop::full_grid(device.state()).unwrap()[127].pad_id,
+            },
+        },
+        path,
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    s.submit(drop_sample(
+        1,
+        before.state.revision,
+        files.source().with_file_name("missing.wav"),
+    ))
+    .unwrap();
+    let refused = receive(&s);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, before.state.project);
     let loaded = run(
         &s,
-        Request::LoadFirstSampler {
-            request_id: 1,
-            project_generation: 0,
-            revision: before.state.revision,
-            target: crate::service::SamplerLoadTarget::Track {
-                track: track.id(),
-                slot: SamplerLoadSlot::DrumPad {
-                    device: device.id(),
-                    expected_state: Box::new(device.state().clone()),
-                    pad: hex_engine::drum_rack_drop::full_grid(device.state()).unwrap()[127].pad_id,
-                },
-            },
-            path: files.source().to_owned(),
-            cancel: Arc::new(AtomicBool::new(false)),
-        },
+        drop_sample(2, before.state.revision, files.source().to_owned()),
     );
     let rack = loaded.state.project.device(device.id()).unwrap();
-    let pads = hex_engine::drum_rack_drop::pad_summaries(rack.state()).unwrap();
+    let channel = loaded
+        .state
+        .project
+        .drum_pad_track(track.id(), 127)
+        .expect("sample created a pad channel");
+    let sampler = channel.instrument().unwrap();
+    assert_eq!(
+        sampler.state().type_id().as_str(),
+        Ok("hex.instrument.sampler")
+    );
+    let refs = sampler.state().asset_references();
+    assert_eq!(refs.len(), 1);
+    assert_eq!(
+        loaded
+            .state
+            .project
+            .device_asset(refs[0].asset)
+            .unwrap()
+            .path(),
+        files.source()
+    );
+    assert_eq!(channel.kind().routed_pitch(127), Some(60));
+    assert_eq!(rack, device);
+    let pads = hex_engine::drum_rack_drop::full_grid(rack.state()).unwrap();
     assert_eq!(pads.len(), 128);
-    assert!(pads.iter().all(|p| if p.receive_note == 127 {
-        p.has_sample_asset
-    } else {
-        p.occupied_type.is_none()
-    }));
+    assert!(
+        pads.iter()
+            .all(|p| p.occupied_type.is_none() && !p.has_sample_asset)
+    );
+    assert_eq!(loaded.state.project.tracks().len(), 2);
     let undone = run(&s, Request::Undo);
     assert_eq!(undone.state.project.device(device.id()), Some(device));
+    assert_eq!(undone.state.project.tracks(), before.state.project.tracks());
     assert_eq!(undone.state.project.assets().count(), 0);
     let redone = run(&s, Request::Redo);
     assert_eq!(redone.state.project.device(device.id()), Some(rack));
+    assert_eq!(redone.state.project, loaded.state.project);
+
+    let replacement = sampler_export::tests::Files::new(false);
+    let replaced = run(
+        &s,
+        drop_sample(3, redone.state.revision, replacement.source().to_owned()),
+    );
+    let p = &replaced.state.project;
+    let pad = p.drum_pad_track(track.id(), 127).unwrap();
+    assert_eq!(pad.id(), channel.id());
+    assert_eq!(p.tracks().len(), 2);
+    assert_eq!(p.device(device.id()), Some(device));
+    let binding = pad.instrument().unwrap().state().asset_references()[0];
+    assert_eq!(
+        p.device_asset(binding.asset).unwrap().path(),
+        replacement.source()
+    );
+    let saved = files.source().with_file_name("pad.hex");
+    let written = run(&s, Request::SaveNew(saved.clone()));
+    assert!(written.save_complete);
+    // Both four-frame originals are at 8 kHz. Opening at 48 kHz reserves
+    // 24 project frames per file before loading the original sample data.
+    s.submit(Request::Open(saved.clone())).unwrap();
+    let refused = receive(&s);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("resident audio frame limit"))
+    );
+    assert_eq!(refused.state.project, p.clone());
+    let fresh = service_with_capacity(2 * 24);
+    let reopened = run(&fresh, Request::Open(saved));
+    assert!(reopened.open_complete);
+    assert_eq!(reopened.state.project.tracks(), p.tracks());
+    assert_eq!(reopened.state.project.native_sources(), p.native_sources());
+    assert_eq!(
+        reopened
+            .state
+            .project
+            .device_asset(binding.asset)
+            .unwrap()
+            .path(),
+        replacement.source()
+    );
 }

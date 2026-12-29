@@ -2,6 +2,66 @@
 use super::super::*;
 use std::ops::ControlFlow;
 
+fn pad_destination(
+    project: &hex_project::Project,
+    rack: hex_project::TrackId,
+    device: hex_project::DeviceId,
+    expected_state: hex_lattice_contract::NativeDeviceState,
+    pad: std::num::NonZeroU64,
+    frames: u64,
+    path: &std::path::Path,
+) -> Result<crate::native_assets::NativeAssetDestination, SessionError> {
+    use crate::native_assets::NativeAssetDestination;
+    use hex_project::{InstrumentLoadDestination, InstrumentLoadPlacement};
+    let slot = hex_engine::drum_rack_drop::full_grid(&expected_state)?
+        .into_iter()
+        .find(|slot| slot.pad_id == pad)
+        .ok_or(SessionError::Invalid("pad no longer exists"))?;
+    let name = path.file_stem().and_then(|n| n.to_str());
+    let destination = if let Some(channel) = project.drum_pad_track(rack, slot.receive_note) {
+        let current = channel
+            .instrument()
+            .ok_or(SessionError::Invalid("pad instrument no longer exists"))?;
+        InstrumentLoadDestination::Track {
+            track: channel.id(),
+            placement: InstrumentLoadPlacement::Replace(current.id()),
+        }
+    } else if slot.occupied_type.is_some() {
+        // Embedded kits keep the pad's effects, playback and output settings.
+        let expected_asset = project.peek_next_asset_id()?;
+        let next_state = hex_engine::drum_rack_drop::build_pad_sampler_state(
+            &expected_state,
+            pad,
+            expected_asset,
+            frames,
+            name,
+        )?;
+        return Ok(NativeAssetDestination::DeviceStateUpdate {
+            device,
+            expected_state,
+            expected_asset,
+            next_state,
+        });
+    } else {
+        InstrumentLoadDestination::DrumPad {
+            rack,
+            receive_note: slot.receive_note,
+            play_note: slot.play_note,
+            name: name
+                .filter(|n| !n.trim().is_empty() && !n.chars().any(char::is_control))
+                .unwrap_or("sampler")
+                .to_owned(),
+        }
+    };
+    let (state, source_slot) = hex_devices::drum_rack_drop::pad_sampler_template(frames)
+        .map_err(|error| SessionError::Invalid(error.message()))?;
+    Ok(NativeAssetDestination::NewInstrument {
+        destination,
+        state,
+        source_slot,
+    })
+}
+
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
         Request::LoadFirstSampler {
@@ -97,24 +157,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     expected_state,
                                     pad,
                                 },
-                            ..
-                        } => {
-                            let expected_asset =
-                                ctx.worker.doc.session.project().peek_next_asset_id()?;
-                            let next_state = hex_engine::drum_rack_drop::build_pad_sampler_state(
-                                &expected_state,
-                                pad,
-                                expected_asset,
-                                frames as u64,
-                                decoded.path().file_stem().and_then(|n| n.to_str()),
-                            )?;
-                            crate::native_assets::NativeAssetDestination::DeviceStateUpdate {
-                                device,
-                                expected_state: *expected_state,
-                                expected_asset,
-                                next_state,
-                            }
-                        }
+                            track,
+                        } => pad_destination(
+                            ctx.worker.doc.session.project(),
+                            track,
+                            device,
+                            *expected_state,
+                            pad,
+                            frames as u64,
+                            decoded.path(),
+                        )?,
                         SamplerLoadTarget::Track {
                             track,
                             slot: SamplerLoadSlot::New(placement),

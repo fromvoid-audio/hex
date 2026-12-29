@@ -485,6 +485,15 @@ pub fn build_pad_sampler_state(
     source_frames: u64,
     pad_name: Option<&str>,
 ) -> Result<NativeDeviceState, DrumRackDropError> {
+    let sampler_state = pad_sampler(asset_key_raw, source_frames)?;
+    replace_pad(rack_state, pad_id, Some(sampler_state), pad_name)
+}
+
+/// One-shot settings shared by channel and embedded pad imports. The project
+/// binds a newly allocated asset only after the load has been admitted.
+pub fn pad_sampler_template(
+    source_frames: u64,
+) -> Result<(NativeDeviceState, DeviceAssetSlot), DrumRackDropError> {
     if source_frames == 0 {
         return Err(DrumRackDropError(
             "sample drop requires non-empty audio frames",
@@ -504,17 +513,26 @@ pub fn build_pad_sampler_state(
         release_seconds: 0.005,
     };
     let slot = DeviceAssetSlot::new(1).map_err(|_| DrumRackDropError("invalid sampler slot"))?;
+    let state = sampler
+        .to_native()
+        .map_err(|_| DrumRackDropError("could not encode sampler state"))?;
+    Ok((state, slot))
+}
+
+/// Bind an already registered sample, without decoding it or creating another asset.
+pub fn pad_sampler(
+    asset_key_raw: u64,
+    source_frames: u64,
+) -> Result<NativeDeviceState, DrumRackDropError> {
+    let (state, slot) = pad_sampler_template(source_frames)?;
     let asset_key =
         DeviceAssetKey::new(asset_key_raw).map_err(|_| DrumRackDropError("invalid asset key"))?;
-    let sampler_state = sampler
-        .to_native()
-        .map_err(|_| DrumRackDropError("could not encode sampler state"))?
+    state
         .with_asset_references(vec![DeviceAssetReference {
             slot,
             asset: asset_key,
         }])
-        .map_err(|_| DrumRackDropError("could not bind sampler asset reference"))?;
-    replace_pad(rack_state, pad_id, Some(sampler_state), pad_name)
+        .map_err(|_| DrumRackDropError("could not bind sampler asset reference"))
 }
 
 fn truncate_pad_name(raw: &str) -> String {

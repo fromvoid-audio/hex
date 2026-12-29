@@ -212,6 +212,7 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
         } => {
             let destination = match destination {
                 hex_project::InstrumentLoadDestination::Track { .. } => "track",
+                hex_project::InstrumentLoadDestination::DrumPad { .. } => "drum_pad",
                 hex_project::InstrumentLoadDestination::NewTrack { .. } => "new_track",
                 hex_project::InstrumentLoadDestination::PatternTrack { .. } => "pattern_track",
             };
