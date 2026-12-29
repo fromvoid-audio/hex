@@ -255,12 +255,17 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
         view.commit_midi_take();
         assert_eq!(view.midi_editor.recorder.mode, Mode::Ready);
         assert!(view.midi_editor.recorder.pending_commit.is_none());
-        assert!(view.midi_editor.recorder.commit_deferred_for_restore);
+        assert!(view.midi_editor.recorder.commit_deferred);
         assert!(view.midi_editor.recorder.needs_poll());
 
-        // Once stopped restoration clears, the next tick automatically commits
-        // the retained MIDI take.
+        // A paired WAV can finish draining after the MIDI take or restore.
+        // Do not advance its source revision while audio is still in flight.
+        view.recording.audio.set_test_blocks_edits(track, true);
         view.audio_pub.stopped_playback_restore = None;
+        assert!(!view.tick_midi_recording());
+        assert_eq!(view.midi_editor.recorder.mode, Mode::Ready);
+        assert!(view.midi_editor.recorder.pending_commit.is_none());
+        view.recording.audio.set_test_blocks_edits(track, false);
         assert!(view.tick_midi_recording());
         assert_eq!(view.midi_editor.recorder.mode, Mode::Committing);
         assert!(view.midi_editor.recorder.pending_commit.is_some());

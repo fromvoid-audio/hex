@@ -76,6 +76,27 @@ impl EditorView {
             );
             return;
         }
+        self.start_audio_take();
+    }
+
+    // Both arms passed the normal record gates before MIDI input preparation.
+    // That reservation now owns the edit lock. Recheck the audio destination
+    // and applied source without treating our own reservation as another edit.
+    pub(in crate::editor) fn start_paired_audio_recording(&mut self, track: hex_project::TrackId) {
+        if self
+            .recording
+            .audio
+            .armed_track_for(self.project_generation)
+            != Some(track)
+            || self.recording.audio.blocks_edits()
+        {
+            self.error = Some("paired audio track changed before recording".into());
+            return;
+        }
+        self.start_audio_take();
+    }
+
+    fn start_audio_take(&mut self) {
         let Some(state) = self.state.as_ref() else {
             self.error = Some("no project is available".into());
             return;
@@ -280,7 +301,11 @@ impl EditorView {
             && let Some(binding) = self.recording.audio.record_after_monitor.take()
         {
             if self.record_target_is_current(binding) {
-                self.toggle_audio_recording();
+                if self.midi_editor.recorder.paired_audio == Some(binding.track) {
+                    self.start_paired_audio_recording(binding.track);
+                } else {
+                    self.toggle_audio_recording();
+                }
             } else {
                 self.error = Some("audio recording canceled · input target changed".into());
             }
@@ -601,6 +626,9 @@ impl EditorView {
         if binding.context.project_generation == self.project_generation
             && self.recording.mode.normal_record_enabled()
         {
+            if self.midi_editor.recorder.paired_audio == Some(binding.track) {
+                self.finish_midi_recording();
+            }
             self.disarm_normal_record();
         }
     }
@@ -677,14 +705,16 @@ impl EditorView {
         timeline_start: u64,
         source_offset: u64,
     ) {
-        if self.recording.native_automation.has_deferred_or_busy() {
+        if self.recording.native_automation.has_deferred_or_busy()
+            || self.midi_editor.recorder.blocks_edits()
+        {
             self.recording.audio.pending_commit = Some(PendingCommit {
                 binding,
                 path,
                 timeline_start,
                 source_offset,
             });
-            self.status = "finishing automation takes · committing audio take next".into();
+            self.status = "finishing other takes · committing audio take next".into();
             return;
         }
         self.commit_audio_take(binding, path, timeline_start, source_offset);

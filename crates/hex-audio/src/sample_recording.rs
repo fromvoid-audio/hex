@@ -126,6 +126,9 @@ pub struct Reader {
     // When present, one weight per captured layer in canonical tap order.
     // The writer sees just the destination, never separate source takes.
     input_gains: Box<[f32]>,
+    // Keep the entire file. Only the live Arrangement preview and its eventual
+    // left trim exclude the instrument's delay relative to the MIDI clock.
+    input_offset: u64,
     rate: u32,
     expected_source: Option<crate::prepared::AppliedAudioSource>,
     drain_count: u64,
@@ -344,6 +347,7 @@ impl Control {
             wake,
             sources,
             input_gains: Box::default(),
+            input_offset: 0,
             rate: self.rate,
             expected_source,
             drain_count: 0,
@@ -386,6 +390,26 @@ impl Control {
 }
 
 impl Reader {
+    /// Align a single live instrument tap with the notes recorded from its
+    /// keyboard. The note clock subtracts the output latency. The samples reach
+    /// the tap later, after the generator, effects and first compensated edge.
+    pub fn align_live_instrument(
+        &mut self,
+        observation: &hex_engine::PreparedPlaybackObservation,
+        input: OutputCaptureId,
+    ) -> u64 {
+        if self.input_gains.len() == 1
+            && let Track(track) = input
+            && let Some(source) = observation.track_latency(track)
+            && let Some(main) = observation.main_latency()
+        {
+            self.input_offset = u64::from(main.arrival_frames)
+                + u64::from(source.arrival_frames)
+                + u64::from(source.default_route_delay_frames);
+        }
+        self.input_offset
+    }
+
     /// Requested source binding, enforced by the callback on every captured block.
     pub fn source_binding(&self) -> Option<crate::prepared::AppliedAudioSource> {
         self.expected_source

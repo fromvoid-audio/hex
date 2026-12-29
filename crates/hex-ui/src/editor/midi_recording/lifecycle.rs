@@ -213,7 +213,9 @@ impl EditorView {
             return;
         }
         let overdub = self.midi_overdub_enabled();
-        let (binding, current_frame) = if self.mode == EditorMode::Session {
+        let (binding, current_frame) = if self.mode == EditorMode::Session
+            && explicit_track.is_none()
+        {
             let Some(clip) = self.detail_clip_id() else {
                 self.error = Some("select an existing console midi clip before recording".into());
                 return;
@@ -392,12 +394,15 @@ impl EditorView {
         // Stopping a VST3 track revokes its native endpoint until
         // RestoreStoppedPlayback or output recovery finishes. Defer submitting
         // CommitMidiTake until restoration completes so the graph source is live.
-        if self.audio_pub.stopped_playback_restore.is_some()
+        if self.recording.audio.capture_active_on_audio()
+            || self.audio_pub.stopped_playback_restore.is_some()
             || self.audio_pub.recovery.generation().is_some()
             || self.recording.native_automation.has_deferred_or_busy()
         {
-            self.midi_editor.recorder.commit_deferred_for_restore = true;
-            self.status = if self.recording.native_automation.has_deferred_or_busy() {
+            self.midi_editor.recorder.commit_deferred = true;
+            self.status = if self.recording.audio.capture_active_on_audio() {
+                "finishing audio recording · committing midi take next"
+            } else if self.recording.native_automation.has_deferred_or_busy() {
                 "finishing automation takes · committing midi take next"
             } else {
                 "restoring audio · committing midi take next"
@@ -411,7 +416,7 @@ impl EditorView {
         {
             self.midi_editor.recorder.revision = state.revision;
         }
-        self.midi_editor.recorder.commit_deferred_for_restore = false;
+        self.midi_editor.recorder.commit_deferred = false;
         let Some(request_id) = self.midi_editor.recorder.commit_serial.checked_add(1) else {
             self.error = Some("midi commit identity exhausted".into());
             return;

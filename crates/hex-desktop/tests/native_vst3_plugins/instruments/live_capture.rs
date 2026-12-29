@@ -5,6 +5,19 @@ use hex_live_input::LiveNoteEvent;
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]
 fn live_notes_reach_the_armed_track_input_during_playback() {
+    record_live_keys(false);
+}
+
+#[test]
+#[ignore = "requires explicit source-bound SDK receipts"]
+fn live_notes_reach_both_midi_and_audio_recorders_during_playback() {
+    record_live_keys(true);
+}
+
+fn record_live_keys(record_midi: bool) {
+    use hex_audio::midi_recording::{Receipt, Target};
+    use hex_engine::midi_capture::{MidiCaptureBinding, MidiCaptureEvent};
+    use hex_session::midi_recording::MidiTakeBinding;
     const CHILD: &str = "HEX_DESKTOP_TEST_LIVE_CAPTURE_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let name = std::thread::current().name().unwrap().to_owned();
@@ -112,6 +125,37 @@ fn live_notes_reach_the_armed_track_input_during_playback() {
     }
     let audio = h.audio.as_mut().unwrap();
     let current = audio.status().unwrap().recording_source().unwrap();
+    let start = audio.status().unwrap().position.load(Acquire);
+    if record_midi {
+        let binding = MidiTakeBinding::capture_track(
+            &installed.state.project,
+            track,
+            start,
+            hex_project::ResolvedInputGrid::off(),
+        )
+        .unwrap();
+        let target = Target {
+            capture: MidiCaptureBinding {
+                take_id: 1,
+                track,
+                device: binding.instrument(),
+                sample_rate: binding.sample_rate(),
+                output_epoch: keys.output_epoch_on_control().unwrap(),
+                keys: keys.begin_ordered_keys_on_control().unwrap(),
+                hardware: Some(activation),
+                first_frame: binding.first_frame(),
+                end_frame: binding.end_frame(),
+                loop_region: binding.loop_region(),
+                route: binding.capture_route(),
+            },
+            project_generation: current.context.project_generation,
+            canonical_revision: current.context.editor_revision,
+            audio_revision: current.audio_revision,
+            output_identity: current.output_identity,
+            transport_epoch: audio.status().unwrap().transport_epoch.load(Acquire),
+        };
+        audio.control.midi_begin(target).unwrap();
+    }
     let mut take = audio
         .control
         .start_bound_input_recording(
@@ -120,6 +164,16 @@ fn live_notes_reach_the_armed_track_input_during_playback() {
             &[(OutputCaptureId::Track(track), 1.)],
         )
         .unwrap();
+    let offset = if record_midi {
+        let delay = take.align_live_instrument(
+            h.submitted_observation().unwrap(),
+            OutputCaptureId::Track(track),
+        );
+        assert_eq!(delay, 1024);
+        delay
+    } else {
+        0
+    };
     assert!(take.ready());
     let mut recorded = Vec::new();
     let mut heard = Vec::new();
@@ -168,7 +222,45 @@ fn live_notes_reach_the_armed_track_input_during_playback() {
         );
     }
     take.stop();
+    if record_midi {
+        h.audio.as_ref().unwrap().control.midi_finish();
+    }
     render_completed_block(&h);
+    let control = &mut h.audio.as_mut().unwrap().control;
+    if record_midi {
+        let Some(Receipt::Armed { latency_frames, .. }) = control.midi_receipt() else {
+            panic!("missing MIDI arm");
+        };
+        assert_eq!(latency_frames, 512);
+        let audible = recorded.iter().position(|f| f[0].abs() > 0.0001).unwrap() as u64;
+        assert_eq!(audible, offset);
+        for (frame, event) in [
+            (
+                start + audible - offset,
+                MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 87,
+                },
+            ),
+            (start + audible - offset + 1536, MidiCaptureEvent::Off),
+        ] {
+            let Some(Receipt::Note {
+                note,
+                content_frame,
+                ..
+            }) = control.midi_receipt()
+            else {
+                panic!("missing recorded key");
+            };
+            assert_eq!((content_frame, note.event), (frame, event));
+        }
+        let terminal = control.midi_receipt();
+        assert!(
+            matches!(terminal, Some(Receipt::Finished { clock: Some(_), .. })),
+            "{terminal:?}"
+        );
+    }
+    assert_eq!(control.midi_receipt(), None);
     assert_eq!(
         take.drain(|_, _, _| panic!("unexpected recording tail")),
         Some(End::Stopped)

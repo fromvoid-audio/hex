@@ -26,6 +26,7 @@ pub(super) enum TrackRecordKind {
 enum CaptureArm {
     Session,
     Single(TrackId, TrackRecordKind),
+    Paired { midi: TrackId, audio: TrackId },
     Multiple,
 }
 
@@ -494,14 +495,18 @@ impl EditorView {
         self.wake_poll();
         // Turning normal record OFF stops/finishes any active normal recording and
         // leaves the midi, automation, and overdub flags unchanged.
-        if self.recording.audio.blocks_edits() {
+        if self.recording.audio.capture_active_on_audio() {
             self.disarm_normal_record();
+            self.finish_midi_recording();
             self.toggle_audio_recording();
             return;
         }
         if self.midi_editor.recorder.blocks_edits() {
             self.disarm_normal_record();
             self.toggle_midi_recording();
+            return;
+        }
+        if self.recording.audio.blocks_edits() {
             return;
         }
         if self.recording.mode.normal_record_enabled() {
@@ -570,13 +575,6 @@ impl EditorView {
         }
     }
 
-    fn start_normal_record_target(&mut self, kind: TrackRecordKind, track: Option<TrackId>) {
-        match kind {
-            TrackRecordKind::Audio => self.toggle_audio_recording(),
-            TrackRecordKind::Midi => self.toggle_midi_recording_for_track(track),
-        }
-    }
-
     fn try_begin_normal_record_capture(&mut self) -> bool {
         if !self.recording.mode.normal_record_enabled()
             || self.recording.audio.blocks_edits()
@@ -626,78 +624,85 @@ impl EditorView {
         if self.recording.mode.blocked_capture_attempt == Some(attempt_key) {
             return false;
         }
-        let (kind, target_track) = match attempt_key.arm {
-            CaptureArm::Session => (TrackRecordKind::Midi, None),
-            CaptureArm::Single(track, kind) => (kind, Some(track)),
+        let (midi, audio) = match attempt_key.arm {
+            CaptureArm::Session => (None, None),
+            CaptureArm::Single(track, TrackRecordKind::Midi) => (Some(track), None),
+            CaptureArm::Single(track, TrackRecordKind::Audio) => (None, Some(track)),
+            CaptureArm::Paired { midi, audio } => (Some(midi), Some(audio)),
             CaptureArm::Multiple => {
-                self.error = Some("arm one track at a time for audio or midi recording".into());
+                self.error =
+                    Some("arm at most one audio track and one midi track to record".into());
                 self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                 return true;
             }
         };
 
-        match kind {
-            TrackRecordKind::Midi => {
-                if attempt_key.step_enabled || !attempt_key.worker_owned {
-                    self.error = Some(
-                        "finish pending edits and use resident playback before recording midi"
-                            .into(),
-                    );
-                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
-                    return true;
-                }
-                if !attempt_key.keyboard_enabled && !attempt_key.controller_live {
-                    self.error = Some(
+        let record_midi = midi.is_some() || attempt_key.arm == CaptureArm::Session;
+        if record_midi {
+            if attempt_key.step_enabled || !attempt_key.worker_owned {
+                self.error = Some(
+                    "finish pending edits and use resident playback before recording midi".into(),
+                );
+                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
+                return true;
+            }
+            if !attempt_key.keyboard_enabled && !attempt_key.controller_live {
+                self.error = Some(
                         "enable the computer midi keyboard or configure a hardware input before recording"
                             .into(),
                     );
-                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
-                    return true;
+                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
+                return true;
+            }
+        }
+        if let Some(destination) = audio {
+            if !super::audio_recording::NATIVE_RECORDING_SUPPORTED {
+                self.error = Some("audio recording requires macos arm64 or windows x64".into());
+                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
+                return true;
+            }
+            // The recorder pins the applied graph until Stop. Give a newly
+            // selected keyboard time to connect before pinning the graph,
+            // or its preparation would be refused as an edit during capture.
+            if !record_midi
+                && let Some((generation, source, _)) = self.controller_target()
+                && super::track_io::audio_inputs(&state.project, destination)
+                    .any(|(owner, _)| owner == hex_project::RoutingOwner::Track(source))
+            {
+                let keys = &self.recording.computer_keyboard;
+                let hardware = self.controller_wants_live_notes() && !keys.hardware_retry_blocked;
+                if (hardware || (keys.enabled && !keys.suspended))
+                    && (!keys.prepared
+                        || !keys.target.is_some_and(|(owner, _, track)| {
+                            owner == generation && track == source
+                        })
+                        || (hardware && !self.controller_capture_ready())
+                        || self.audio_publication_pending())
+                {
+                    let waiting = "preparing keyboard for track recording";
+                    if self.status != waiting {
+                        self.status = waiting.into();
+                        return true;
+                    }
+                    return false;
                 }
             }
-            TrackRecordKind::Audio => {
-                if !super::audio_recording::NATIVE_RECORDING_SUPPORTED {
-                    self.error = Some("audio recording requires macos arm64 or windows x64".into());
-                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
-                    return true;
-                }
-                // The recorder pins the applied graph until Stop. Give a newly
-                // selected keyboard time to connect before pinning the graph,
-                // or its preparation would be refused as an edit during capture.
-                if let Some(destination) = target_track
-                    && let Some((generation, source, _)) = self.controller_target()
-                    && super::track_io::audio_inputs(&state.project, destination)
-                        .any(|(owner, _)| owner == hex_project::RoutingOwner::Track(source))
-                {
-                    let keys = &self.recording.computer_keyboard;
-                    let hardware =
-                        self.controller_wants_live_notes() && !keys.hardware_retry_blocked;
-                    if (hardware || (keys.enabled && !keys.suspended))
-                        && (!keys.prepared
-                            || !keys.target.is_some_and(|(owner, _, track)| {
-                                owner == generation && track == source
-                            })
-                            || (hardware && !self.controller_capture_ready())
-                            || self.audio_publication_pending())
-                    {
-                        let waiting = "preparing keyboard for track recording";
-                        if self.status != waiting {
-                            self.status = waiting.into();
-                            return true;
-                        }
-                        return false;
-                    }
-                }
-                if attempt_key.monitor_retiring {
-                    self.error = Some("wait for software monitoring to finish stopping".into());
-                    self.recording.mode.blocked_capture_attempt = Some(attempt_key);
-                    return true;
-                }
+            if attempt_key.monitor_retiring {
+                self.error = Some("wait for software monitoring to finish stopping".into());
+                self.recording.mode.blocked_capture_attempt = Some(attempt_key);
+                return true;
             }
         }
 
         self.recording.mode.blocked_capture_attempt = None;
-        self.start_normal_record_target(kind, target_track);
+        if record_midi {
+            self.toggle_midi_recording_for_track(midi);
+            if self.midi_editor.recorder.preparing() {
+                self.midi_editor.recorder.paired_audio = audio;
+            }
+        } else {
+            self.toggle_audio_recording();
+        }
         if !self.recording.audio.blocks_edits() && !self.midi_editor.recorder.blocks_edits() {
             self.recording.mode.blocked_capture_attempt = Some(attempt_key);
         }
@@ -742,15 +747,30 @@ impl EditorView {
                     .armed_track_for(generation)
                     .and_then(eligible)
             })?;
-            if armed.next().is_some() {
-                CaptureArm::Multiple
-            } else {
-                CaptureArm::Single(first.id(), classify_track(first))
+            match armed.next() {
+                None => CaptureArm::Single(first.id(), classify_track(first)),
+                Some(second)
+                    if armed.next().is_none()
+                        && classify_track(first) != classify_track(second) =>
+                {
+                    let (midi, audio) = if classify_track(first) == TrackRecordKind::Midi {
+                        (first, second)
+                    } else {
+                        (second, first)
+                    };
+                    CaptureArm::Paired {
+                        midi: midi.id(),
+                        audio: audio.id(),
+                    }
+                }
+                Some(_) => CaptureArm::Multiple,
             }
         };
         let midi = matches!(
             arm,
-            CaptureArm::Session | CaptureArm::Single(_, TrackRecordKind::Midi)
+            CaptureArm::Session
+                | CaptureArm::Paired { .. }
+                | CaptureArm::Single(_, TrackRecordKind::Midi)
         );
         Some(CaptureAttemptKey {
             generation,
@@ -759,8 +779,10 @@ impl EditorView {
             arm,
             step_enabled: midi && self.midi_editor.step.enabled,
             worker_owned: midi && self.worker_owns_keyboard_publication(),
-            monitor_retiring: matches!(arm, CaptureArm::Single(_, TrackRecordKind::Audio))
-                && self.recording.audio.waiting_for_monitor_retirement(),
+            monitor_retiring: matches!(
+                arm,
+                CaptureArm::Single(_, TrackRecordKind::Audio) | CaptureArm::Paired { .. }
+            ) && self.recording.audio.waiting_for_monitor_retirement(),
             keyboard_enabled: midi && self.recording.computer_keyboard.enabled,
             controller_live: midi && self.controller_wants_live_notes(),
         })
@@ -950,7 +972,7 @@ mod tests {
 
     #[gpui::test]
     fn blocked_attempt_expires_on_step_exit_without_a_transport_change(cx: &mut TestAppContext) {
-        let (project, audio, midi, _) = hybrid_project();
+        let (project, audio, midi, other) = hybrid_project();
         let (_, editor) =
             super::super::rendered_test_fixture::editor_window(cx, project, Arc::default());
         editor.update(cx, |view, _| {
@@ -969,6 +991,27 @@ mod tests {
                 .mode
                 .armed_tracks
                 .push((view.project_generation, audio));
+            assert_eq!(
+                attempt(view).unwrap().arm,
+                CaptureArm::Paired { midi, audio }
+            );
+            view.recording.mode.armed_tracks.reverse();
+            assert_eq!(
+                attempt(view).unwrap().arm,
+                CaptureArm::Paired { midi, audio }
+            );
+            view.recording.mode.set_midi_record(false);
+            assert_eq!(
+                attempt(view).unwrap().arm,
+                CaptureArm::Single(audio, TrackRecordKind::Audio)
+            );
+            view.recording.mode.set_midi_record(true);
+            view.recording
+                .mode
+                .armed_tracks
+                .push((view.project_generation, other));
+            assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
+            view.recording.mode.armed_tracks.remove(1);
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
             view.mode = EditorMode::Session;
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Session);

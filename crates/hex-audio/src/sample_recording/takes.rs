@@ -160,6 +160,29 @@ pub fn write_takes(reader: Reader, directory: &Path) -> io::Result<Takes> {
     write_takes_with_preview(reader, directory, None)
 }
 
+// The audio in this packet may belong to a previous beat, packet or loop.
+// Map against the retained recording clock, leaving the raw file untouched.
+fn preview_input(
+    preview: &LiveWaveform,
+    samples: &[[f32; 2]],
+    written: u64,
+    delay: u64,
+    timing: &[TimingSpan],
+) {
+    let end = written + samples.len() as u64;
+    let first = timing.partition_point(|span| span.take_end + delay <= written);
+    for span in &timing[first..] {
+        let start = span.take_start + delay;
+        if start >= end {
+            break;
+        }
+        let left = start.max(written);
+        let right = (span.take_end + delay).min(end);
+        let part = &samples[(left - written) as usize..(right - written) as usize];
+        preview.append_at(span.timeline_start + (left - start), part);
+    }
+}
+
 fn write_takes_with_preview(
     mut reader: Reader,
     directory: &Path,
@@ -184,6 +207,7 @@ fn write_takes_with_preview(
     }
     reader.ready();
     let routed = !reader.input_gains.is_empty();
+    let input_offset = reader.input_offset;
     let mut written: u64 = 0;
     let mut timing_index = Vec::new();
     let mut write_error = None;
@@ -221,23 +245,6 @@ fn write_takes_with_preview(
                     return;
                 }
             }
-            // Only publish after every file accepted this packet.
-            if let Some(preview) = preview
-                && let Some(layer) = files.len().checked_sub(1)
-                && let Some(samples) = Reader::source_frames(pcm, frames, layer)
-            {
-                if routed {
-                    for span in clock {
-                        if let Some(part) =
-                            samples.get(span.take_start as usize..span.take_end as usize)
-                        {
-                            preview.append_at(span.timeline_start, part);
-                        }
-                    }
-                } else {
-                    preview.append(samples);
-                }
-            }
             for span in clock {
                 timing::append(
                     &mut timing_index,
@@ -248,6 +255,17 @@ fn write_takes_with_preview(
                     },
                     timing::MAX_SPANS,
                 );
+            }
+            // Only publish after every file accepted this packet.
+            if let Some(preview) = preview
+                && let Some(layer) = files.len().checked_sub(1)
+                && let Some(samples) = Reader::source_frames(pcm, frames, layer)
+            {
+                if routed {
+                    preview_input(preview, samples, written, input_offset, &timing_index);
+                } else {
+                    preview.append(samples);
+                }
             }
             written = end;
         });
@@ -414,6 +432,51 @@ pub(crate) fn write_header(file: &mut impl Write, rate: u32, frames: u64) -> io:
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn delayed_preview_follows_the_original_clock_across_packets_and_a_loop() {
+        let project = hex_project::Project::new(48_000).unwrap();
+        let map =
+            hex_engine::PreparedTempoMap::prepare(project.tempo_map().clone(), 48_000).unwrap();
+        let tempo = map.capture_tempo(0).unwrap().0;
+        let timing = [
+            TimingSpan {
+                take_start: 0,
+                take_end: 5,
+                timeline_start: 100,
+                tempo,
+            },
+            TimingSpan {
+                take_start: 5,
+                take_end: 12,
+                timeline_start: 80,
+                tempo,
+            },
+        ];
+        let preview = LiveWaveform::default();
+        preview_input(&preview, &[[0.; 2]; 4], 0, 5, &timing[..1]);
+        assert!(preview.snapshot().is_none());
+        preview_input(
+            &preview,
+            &[[0.; 2], [-0.5, 0.75], [0.; 2], [0.; 2]],
+            4,
+            5,
+            &timing,
+        );
+        let first = preview.snapshot().unwrap();
+        assert_eq!((first.timeline_start(), first.frames()), (Some(100), 3));
+        assert_eq!(first.extrema(0..1), Some([-0.5, 0.75]));
+        preview_input(
+            &preview,
+            &[[0.; 2], [0.; 2], [0.1, -0.8], [0.; 2]],
+            8,
+            5,
+            &timing,
+        );
+        let wrapped = preview.snapshot().unwrap();
+        assert_eq!((wrapped.timeline_start(), wrapped.frames()), (Some(80), 2));
+        assert_eq!(wrapped.extrema(0..1), Some([-0.8, 0.1]));
+    }
 
     #[test]
     fn write_header_checks_wav_size_and_byte_rate_overflow() {

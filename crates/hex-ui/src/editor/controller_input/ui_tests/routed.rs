@@ -17,19 +17,43 @@ fn record_from_stopped_plays_the_instrument_into_the_selected_audio_lane(
     play_keys_into_audio(cx, Start::Stopped);
 }
 
+#[gpui::test]
+fn record_armed_keys_and_audio_together(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::Both);
+}
+
+#[gpui::test]
+fn paired_record_from_stopped_punches_out_on_a_later_loop_pass(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::PairedLoop);
+}
+
 enum Start {
+    Both,
+    PairedLoop,
     Playing,
     OnArm,
     Stopped,
 }
 
 fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
-    let immediate = !matches!(start, Start::Playing);
+    let looping = matches!(start, Start::PairedLoop);
+    let both = looping || matches!(start, Start::Both);
+    let immediate = !matches!(start, Start::Playing | Start::Both);
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("live-keyboard-print");
     std::fs::write(root.join(".hex-project"), []).unwrap();
     let mut fixture =
         crate::editor::worker_ui_fixture::open_with_setup(cx, false, true, None, false, |edit| {
+            if looping {
+                edit(
+                    TrackCommand::SetLoopRegion {
+                        start: 128,
+                        end: 4224,
+                        enabled: true,
+                    }
+                    .into(),
+                );
+            }
             let state = hex_engine::default_native_device_state_for_class(
                 hex_engine::NativeDeviceClass::Instrument,
                 hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
@@ -107,7 +131,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     }) {
         tick(cx);
     }
-    if !matches!(start, Start::Stopped) {
+    if !matches!(start, Start::Stopped | Start::PairedLoop) {
         editor.update(cx, |view, _| view.toggle_play());
         while !editor.read_with(cx, |view, _| {
             view.audio_status()
@@ -119,13 +143,21 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         }
     }
     editor.update(cx, |view, _| {
+        // Compare raw delivered times without the user's optional MIDI snapping.
+        view.set_input_quantization(hex_project::InputQuantization::Off);
         view.settings.playback.preferences.start_playback_on_record = true;
         view.recording.controller_input.handle = None;
         view.recording.controller_input.selected_port = Some(hex_midi::Port {
             id: 1,
             name: "test keyboard".into(),
         });
-        view.toggle_track_arm(destination, view.project_generation, false);
+        if looping {
+            view.toggle_track_arm(source, view.project_generation, false);
+        }
+        view.toggle_track_arm(destination, view.project_generation, looping);
+        if both && !looping {
+            view.toggle_track_arm(source, view.project_generation, true);
+        }
         if immediate {
             view.selected_track = Some(destination);
             view.toggle_normal_record();
@@ -176,6 +208,24 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
             break;
         }
     }
+    let position = |cx: &gpui::TestAppContext| {
+        editor.read_with(cx, |view, _| {
+            view.audio_status()
+                .unwrap()
+                .position
+                .load(std::sync::atomic::Ordering::Acquire)
+        })
+    };
+    if looping {
+        // Cross a real wrap before playing, then leave room for the entire gate.
+        for _ in 0..64 {
+            tick(cx);
+        }
+        while position(cx) != 512 {
+            tick(cx);
+        }
+    }
+    let onset = position(cx);
     send_controller_note(&sink, 1, 62, true);
     let peak = (0..8).map(|_| tick(cx)).fold(0.0, f32::max);
     send_controller_note(&sink, 2, 62, false);
@@ -184,7 +234,48 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         peak > 0.001,
         "keyboard must remain audible during audio capture, peak {peak}"
     );
-    editor.update(cx, |view, _| view.stop());
+    if both {
+        loop {
+            let ready = editor.update(cx, |view, _| {
+                view.tick_audio_recording();
+                let note = view.live_midi_recording_preview_for_track(source).unwrap();
+                let notes = note.notes().collect::<Vec<_>>();
+                assert_eq!(notes.len(), 1);
+                let (on, off, pitch, held) = notes[0];
+                assert_eq!((on, off - on, pitch, held), (onset, 1024, 62, false));
+                let Some(audio) = view
+                    .recording
+                    .audio
+                    .live_waveform(view.project_generation, destination)
+                else {
+                    return false;
+                };
+                let start = audio.timeline_start().unwrap();
+                if start > on {
+                    return false;
+                }
+                audio.frames() >= off - start
+                    && audio
+                        .extrema(on - start..off - start)
+                        .is_some_and(|[lo, hi]| lo < -0.001 || hi > 0.001)
+            });
+            if ready {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing paired audio preview"
+            );
+            std::thread::yield_now();
+        }
+    }
+    editor.update(cx, |view, _| {
+        if looping {
+            view.toggle_normal_record();
+        } else {
+            view.stop();
+        }
+    });
     loop {
         tick(cx);
         if editor.read_with(cx, |view, _| {
@@ -197,9 +288,30 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     }
     editor.read_with(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
-        assert!(project.track(source).unwrap().midi_clips().is_empty());
+        let midi = project.track(source).unwrap().midi_clips();
+        assert_eq!(midi.len(), usize::from(both), "{}", view.status);
+        if both {
+            let notes = midi[0].notes();
+            assert_eq!(notes.len(), 1);
+            assert_eq!((notes[0].pitch(), notes[0].velocity()), (62, 100));
+            let beat = hex_project::BeatTime::from_raw(
+                midi[0].start().raw() + notes[0].start().raw() - midi[0].source_start().raw(),
+            );
+            assert_eq!(project.tempo_map().beat_to_frame(beat).unwrap(), onset);
+            assert_eq!(
+                view.audio_status()
+                    .unwrap()
+                    .playing
+                    .load(std::sync::atomic::Ordering::Acquire),
+                looping
+            );
+        }
         let clips = project.track(destination).unwrap().clips();
         assert_eq!(clips.len(), 1, "{}", view.status);
+        if looping {
+            assert_eq!(clips[0].start(), 128);
+            assert!(clips[0].source_offset() >= 4096);
+        }
         let path = project.asset(clips[0].asset()).unwrap().path();
         assert!(
             path.canonicalize()
@@ -208,6 +320,22 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         );
         let wav =
             hex_media::decode_wav_file(path, hex_media::Limits::new(1_048_576, 65536)).unwrap();
+        if both {
+            let at = (clips[0].source_offset() + onset - clips[0].start()) as usize;
+            let pcm = wav.audio().frames();
+            assert!(
+                pcm[..at]
+                    .iter()
+                    .flatten()
+                    .all(|sample| sample.abs() < 0.00001)
+            );
+            assert!(
+                pcm[at..at + 128]
+                    .iter()
+                    .flatten()
+                    .any(|sample| sample.abs() > 0.001)
+            );
+        }
         assert!(
             wav.audio()
                 .frames()
@@ -216,5 +344,46 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 .any(|s| s.abs() > 0.001)
         );
     });
+    if matches!(start, Start::Both) {
+        use hex_session::service::Request;
+        for (request, counts) in [
+            (Request::Undo, (1, 0)),
+            (Request::Undo, (0, 0)),
+            (Request::Redo, (1, 0)),
+            (Request::Redo, (1, 1)),
+            (Request::SaveCurrent, (1, 1)),
+        ] {
+            editor.update(cx, |view, _| {
+                assert!(view.enqueue(request), "{:?}", view.error)
+            });
+            while editor.read_with(cx, |view, _| {
+                view.edit_pending() || view.audio_publication_pending()
+            }) {
+                tick(cx);
+            }
+            editor.read_with(cx, |view, _| {
+                let project = &view.state.as_ref().unwrap().project;
+                assert_eq!(
+                    (
+                        project.track(source).unwrap().midi_clips().len(),
+                        project.track(destination).unwrap().clips().len()
+                    ),
+                    counts
+                );
+            });
+        }
+        editor.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let saved = hex_storage::load(state.document_path.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                saved.track(source).unwrap().midi_clips(),
+                state.project.track(source).unwrap().midi_clips()
+            );
+            assert_eq!(
+                saved.track(destination).unwrap().clips(),
+                state.project.track(destination).unwrap().clips()
+            );
+        });
+    }
     fixture.finish(cx);
 }
