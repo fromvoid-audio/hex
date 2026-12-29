@@ -367,13 +367,15 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.views.clear();
     view.device_panel.pending_values.clear();
     view.device_panel.drum_name = None;
-    view.device_panel.drum_grids.clear();
+    if full_reset || !drum_panel::channel::keep_grid(view, next_owner) {
+        view.device_panel.drum_grids.clear();
+        view.device_panel.drum_pad = None;
+    }
     view.service.audition_sampler_edit(None);
     view.device_panel.drum_sample = None;
     view.device_panel.drum_voice = None;
     view.device_panel.eq_spectrum.retire_pad_keys();
     view.device_panel.drum_chain = Default::default();
-    view.device_panel.drum_pad = None;
     view.device_panel.operator_pages.clear();
     view.device_panel.operator_navigation_focus.clear();
     view.device_panel.operator_section_focus.clear();
