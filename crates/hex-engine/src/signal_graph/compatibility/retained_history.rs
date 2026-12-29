@@ -182,6 +182,44 @@ impl SignalGraph {
         })
     }
 
+    /// An instrument can change the input latency of its empty recording
+    /// track. Both faders must lead directly to Main, with no other input,
+    /// send, sidechain or effect across the boundary. Runtime checks both
+    /// delay banks for silence before discarding any of these edges.
+    fn isolated_input_pair(&self, source: TrackId, destination: TrackId) -> bool {
+        let Some((a, b)) = self.track_index(source).zip(self.track_index(destination)) else {
+            return false;
+        };
+        let input = &self.tracks[a];
+        let output = &self.tracks[b];
+        if !matches!(input.audio_feeds.as_slice(), [feed] if feed.target == b)
+            || !output.audio_feeds.is_empty()
+            || output.generator.is_some()
+            || [input, output].into_iter().any(|track| {
+                !track.devices.is_empty()
+                    || track.printed_merge.is_some()
+                    || !track.sends.is_empty()
+                    || !matches!(track.output, TrackOutput::Main { .. })
+            })
+        {
+            return false;
+        }
+        let pair = FreshHistory::RoutedInstrument {
+            source,
+            destination,
+        };
+        (0..self.pre_main_edges.len()).all(|index| {
+            let Some((from, to)) = self.pre_main_endpoints(index) else {
+                return false;
+            };
+            match (pair.contains(from), pair.contains(to)) {
+                (false, true) => false,
+                (true, false) => to == NodeId::Main,
+                _ => true,
+            }
+        })
+    }
+
     /// Validate every changed leaf in one edge traversal. No retained track
     /// may fall in the excluded range, even when Undo reverses the mapping.
     fn independent_audio_batch(&self, retained: &Self, first: TrackId) -> bool {
@@ -367,6 +405,13 @@ impl SignalGraph {
             fresh
                 .is_none_or(|owner| {
                     key != Some(match owner {
+                        FreshHistory::RoutedInstrument {
+                            source,
+                            destination,
+                        } => {
+                            return key != Some((false, source.value()))
+                                && key != Some((false, destination.value()));
+                        }
                         FreshHistory::AudioBatch { first, .. } => {
                             return !matches!(key, Some((false, id)) if id >= first.value());
                         }
@@ -386,6 +431,7 @@ impl SignalGraph {
                 fresh,
                 Some(
                     FreshHistory::Track(_)
+                        | FreshHistory::RoutedInstrument { .. }
                         | FreshHistory::AudioBatch { .. }
                         | FreshHistory::ColdTrack(_)
                         | FreshHistory::RemovedTrack { .. }
@@ -428,6 +474,7 @@ impl SignalGraph {
             || match fresh {
                 Some(
                     FreshHistory::Track(_)
+                    | FreshHistory::RoutedInstrument { .. }
                     | FreshHistory::AudioBatch { .. }
                     | FreshHistory::ColdTrack(_)
                     | FreshHistory::RemovedTrack { .. }
@@ -449,6 +496,13 @@ impl SignalGraph {
                             } else {
                                 !self.independent_audio_batch(other, first)
                             }
+                        }
+                        FreshHistory::RoutedInstrument {
+                            source,
+                            destination,
+                        } => {
+                            !self.isolated_input_pair(source, destination)
+                                || !other.isolated_input_pair(source, destination)
                         }
                         FreshHistory::Track(track) | FreshHistory::ColdTrack(track) => {
                             !self.is_independent_track(track, owner)
@@ -509,8 +563,18 @@ impl SignalGraph {
                     (indices_can_shift || a.target == b.target) && same_edge(a.edge, b.edge)
                 })
         };
-        let same_audio_feeds = |a: &[Send], b: &[Send]| {
-            same_sends(a, b, track_indices_can_shift || return_indices_can_shift)
+        // A track input edits the mix downstream of the generators. With the
+        // same nodes and no owner cut, let the arrival check and typed edge
+        // walk below prove continuity. Added or removed feeds must have zero
+        // delay, and every surviving delay line must keep its exact length.
+        // Clock-only history has no upstream delay bank to remap.
+        let allow_input_edit = fresh.is_none()
+            && self.needs_upstream_frame_routing()
+            && other.needs_upstream_frame_routing()
+            && self.typed == other.typed;
+        let compatible_audio_feeds = |a: &[Send], b: &[Send]| {
+            allow_input_edit
+                || same_sends(a, b, track_indices_can_shift || return_indices_can_shift)
         };
         let same_output = |a: TrackOutput, b: TrackOutput| match (a, b) {
             (TrackOutput::Main { edge: a }, TrackOutput::Main { edge: b }) => same_edge(a, b),
@@ -559,6 +623,10 @@ impl SignalGraph {
                 | FreshHistory::ColdTrack(id)
                 | FreshHistory::RemovedTrack { track: id, .. },
             ) => track.id != Some(id),
+            Some(FreshHistory::RoutedInstrument {
+                source,
+                destination,
+            }) => track.id != Some(source) && track.id != Some(destination),
             Some(FreshHistory::AudioBatch { first, .. }) => track.id.is_some_and(|id| id < first),
             _ => true,
         };
@@ -576,7 +644,7 @@ impl SignalGraph {
                 };
                 same_output(a.output, b.output)
                     && same_sends(&a.sends, &b.sends, return_indices_can_shift)
-                    && same_audio_feeds(&a.audio_feeds, &b.audio_feeds)
+                    && compatible_audio_feeds(&a.audio_feeds, &b.audio_feeds)
             })
         } else {
             self.tracks
@@ -587,7 +655,7 @@ impl SignalGraph {
                     a.id == b.id
                         && same_output(a.output, b.output)
                         && same_sends(&a.sends, &b.sends, return_indices_can_shift)
-                        && same_audio_feeds(&a.audio_feeds, &b.audio_feeds)
+                        && compatible_audio_feeds(&a.audio_feeds, &b.audio_feeds)
                         && (!matches!(fresh, Some(FreshHistory::ChangedTrack { track, .. }) if a.id == Some(track))
                             || a.group_output_mutes == b.group_output_mutes)
                 })
@@ -602,7 +670,7 @@ impl SignalGraph {
                     a.id == b.id
                         && same_edge(a.main, b.main)
                         && same_sends(&a.feeds, &b.feeds, return_indices_can_shift)
-                        && same_audio_feeds(&a.audio_feeds, &b.audio_feeds)
+                        && compatible_audio_feeds(&a.audio_feeds, &b.audio_feeds)
                 })
         {
             return false;

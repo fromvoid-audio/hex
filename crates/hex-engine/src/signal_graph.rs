@@ -58,6 +58,12 @@ impl NodeId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FreshHistory {
     Track(TrackId),
+    /// An instrument installed on an empty track with one silent print track.
+    /// Their local alignment changes together. Other paths keep their history.
+    RoutedInstrument {
+        source: TrackId,
+        destination: TrackId,
+    },
     /// Plain audio tracks minted together above all retained track IDs.
     /// Their positions in the mixer need not be adjacent.
     AudioBatch {
@@ -96,6 +102,10 @@ pub(crate) enum FreshHistory {
 impl FreshHistory {
     fn contains(self, node: NodeId) -> bool {
         match self {
+            Self::RoutedInstrument {
+                source,
+                destination,
+            } => node.belongs_to_track(source) || node.belongs_to_track(destination),
             Self::AudioBatch { first, .. } => {
                 node.track_value().is_some_and(|id| id >= first.value())
             }
