@@ -723,7 +723,8 @@ impl Playback {
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
-    /// Called on control only for an effect insertion on the installed project.
+    /// Mark a DeviceInsert publication for a direct effect insert, power change
+    /// or removal on the installed project.
     /// The output must still verify the predecessor, taps and actual delay.
     pub fn mark_recording_effect_insert_on_control(&mut self, previous: &PreparedRevision) {
         let Some(runtime) = self.runtime.session_mut() else {
@@ -739,7 +740,7 @@ impl Playback {
                 .same_map(previous.session().timing());
     }
 
-    /// The worker staged a single effect without changing the recording timeline.
+    /// The worker staged a direct effect edit without changing the recording timeline.
     pub fn recording_effect_insert(&self) -> bool {
         self.runtime
             .session()
