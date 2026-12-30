@@ -278,6 +278,48 @@ mod tests {
         }
     }
 
+    fn scene_names(project: &Project) -> Vec<&str> {
+        project.scenes().iter().map(|scene| scene.name()).collect()
+    }
+
+    #[test]
+    fn template_scene_count_overrides_the_blank_project_scenes() {
+        for count in [0, 1, 10] {
+            let root = crate::test_temp::TempDir::new("template-scene-count");
+            let template = path_in_app_support(root.path());
+            let service =
+                Service::with_default_template(48_000, 16, 1024, template.clone()).unwrap();
+            assert!(next_event(&service).state.project.scenes().is_empty());
+            let expected: Vec<_> = (1..=count).map(|n| format!("row {n}")).collect();
+            for name in &expected {
+                let added = run_request(
+                    &service,
+                    Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
+                        name: name.clone(),
+                    })),
+                );
+                assert!(added.error.is_none(), "{:?}", added.error);
+            }
+            let saved = run_request(&service, Request::SaveDefaultTemplate);
+            assert!(saved.error.is_none(), "{:?}", saved.error);
+
+            let created = run_request(
+                &service,
+                Request::NewWithAudioMode {
+                    mode: DocumentAudioMode::Resident,
+                    reservation: None,
+                },
+            );
+            assert!(created.error.is_none(), "{:?}", created.error);
+            assert_eq!(scene_names(&created.state.project), expected);
+
+            let restarted = Service::with_default_template(48_000, 16, 1024, template).unwrap();
+            let boot = next_event(&restarted);
+            assert!(boot.error.is_none(), "{:?}", boot.error);
+            assert_eq!(scene_names(&boot.state.project), expected);
+        }
+    }
+
     #[test]
     fn document_saves_omit_removed_tracks_media_but_undo_restores_it() {
         let root = crate::test_temp::TempDir::new("unused-template-media");
@@ -497,8 +539,10 @@ mod tests {
         assert!(blank.error.is_none(), "{:?}", blank.error);
         assert!(!blank.state.unsaved);
         assert!(!blank.state.can_undo);
-        assert_eq!(blank.state.project.scenes().len(), 1);
-        assert_eq!(blank.state.project.scenes()[0].name(), "scene 1");
+        assert_eq!(
+            scene_names(&blank.state.project),
+            ["scene 1", "scene 2", "scene 3", "scene 4", "scene 5"]
+        );
         assert!(blank.state.project.tracks().is_empty());
         assert!(blank.state.project.return_tracks().is_empty());
         assert!(blank.state.project.main_devices().is_empty());

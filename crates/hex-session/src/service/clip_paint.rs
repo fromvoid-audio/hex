@@ -58,13 +58,15 @@ mod tests {
     fn fixture() -> (Service, Event, TrackId) {
         let service = Service::new(48_000, 32, 0).unwrap();
         next_event(&service);
-        // Match New's initial scene so replacement can reuse the same track ID.
-        run(
-            &service,
-            Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
-                name: "scene 1".into(),
-            })),
-        );
+        // Match New's initial scenes so replacement can reuse the same track ID.
+        for number in 1..=crate::service::project_rate::BLANK_PROJECT_SCENES {
+            run(
+                &service,
+                Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
+                    name: format!("scene {number}"),
+                })),
+            );
+        }
         let state = run(
             &service,
             Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
