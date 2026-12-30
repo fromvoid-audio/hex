@@ -51,9 +51,27 @@ impl Session {
         // Both closures run synchronously and never overlap. Checked borrows preserve an explicit
         // failure if that contract changes, without storing a sink in Session or a UI event.
         let sink = std::cell::RefCell::new(sink);
+        let preview = admission.preview.and_then(|preview| {
+            let crate::native_assets::NativeAssetDestination::ExistingInstrument {
+                owner,
+                device,
+                ..
+            } = &destination
+            else {
+                return None;
+            };
+            let resident_preview::Identity::Clip(clip_audition::Target::Sampler(file)) =
+                &preview.identity
+            else {
+                return None;
+            };
+            (file.owner == *owner && file.device == *device && file.path == decoded.path())
+                .then_some(&preview.snapshot.resources)
+        });
         let result = self.import_device_asset_prepared(
             decoded,
             cancel,
+            preview,
             destination,
             |project, media, table, transforms, waveforms, stage, _| {
                 let inputs = Inputs {

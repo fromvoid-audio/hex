@@ -519,6 +519,7 @@ fn first_sampler_staged_prepare_failure_or_late_cancel_keeps_source_model_and_hi
         let refused = s.import_device_asset_prepared(
             fixture.decoded(),
             &cancel,
+            None,
             NativeAssetDestination::NewInstrument {
                 destination: hex_project::InstrumentLoadDestination::Track {
                     track,
@@ -570,6 +571,7 @@ fn accepted_native_import_finalizer_has_no_later_cancellation_rollback() {
         .import_device_asset_prepared(
             fixture.decoded(),
             &cancel,
+            None,
             NativeAssetDestination::Unassigned,
             |_, _, _, _, _, _, _| Ok(()),
             |_, _, _stage| {

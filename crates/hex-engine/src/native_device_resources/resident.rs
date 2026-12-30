@@ -50,6 +50,24 @@ impl NativeBankLoan {
         Ok(0)
     }
 }
+/// Freshly decoded audio, optionally accompanied by the audition that is
+/// being committed. The audition can only supply storage for identical PCM.
+pub struct ResidentOriginal<'a> {
+    pub asset: AssetId,
+    pub source: OwnedAudioSource,
+    pub preview: Option<&'a PreparedDeviceResources>,
+}
+
+impl From<(AssetId, OwnedAudioSource)> for ResidentOriginal<'_> {
+    fn from((asset, source): (AssetId, OwnedAudioSource)) -> Self {
+        Self {
+            asset,
+            source,
+            preview: None,
+        }
+    }
+}
+
 /// One source namespace's native arm. IDs must remain disjoint from clip media.
 /// Boxes keep root addresses stable; their payloads and actual Vec capacity are
 /// included in the ledger, without duplicate inline-header charges.
@@ -248,13 +266,17 @@ impl ResidentDeviceAssets {
         self.inventory(None, legacy_pcm_bytes, reservation)
     }
     fn stage_bank_on_control(
-        asset: AssetId,
-        source: OwnedAudioSource,
+        original: ResidentOriginal<'_>,
         capacity_frames: u64,
         reservation: AudioStorageLedgerReservation,
         max_scan_frames: u64,
         cancel: &AtomicBool,
     ) -> Result<NativeBankLoan, ResourcePreparationError> {
+        let ResidentOriginal {
+            asset,
+            source,
+            preview,
+        } = original;
         let expected = OriginalResourceSource {
             asset,
             sample_rate: source.sample_rate(),
@@ -289,6 +311,16 @@ impl ResidentDeviceAssets {
             },
             cancel,
         )?;
+        // Keep the exact owner used by the sounding voice. A new handle
+        // participates in the same staged inventory and rollback as any
+        // other import. Never exceed the capacity charged for this decode.
+        if let Some(preview) = preview
+            && let [fact] = catalog.sources.as_slice()
+            && let Some(previous) = preview.matching_original(fact)
+            && previous.capacity_frames <= capacity_frames
+        {
+            return Ok(previous.capture_on_control()?);
+        }
         let owner = crate::owned_shared::OwnedShared::new_owned(ResidentDeviceAsset {
             bank,
             catalog,
@@ -306,9 +338,9 @@ impl ResidentDeviceAssets {
     }
 
     /// Admit the exact set without changing any current owner or capacity.
-    fn stage_on_control(
+    fn stage_on_control<'a>(
         &self,
-        sources: impl ExactSizeIterator<Item = (AssetId, OwnedAudioSource)>,
+        sources: impl ExactSizeIterator<Item = ResidentOriginal<'a>>,
         legacy_pcm_bytes: usize,
         reservation: AudioStorageLedgerReservation,
         max_scan_frames: u64,
@@ -339,7 +371,9 @@ impl ResidentDeviceAssets {
             .and_then(|n| n.checked_add(legacy_pcm_bytes))
             .ok_or(AudioStorageError::Overflow)?;
         let mut work = max_scan_frames;
-        for (asset, source) in sources {
+        for original in sources {
+            let asset = original.asset;
+            let source = &original.source;
             cancellation(cancel)?;
             if destination.len() >= count
                 || self.contains(asset)
@@ -368,8 +402,7 @@ impl ResidentDeviceAssets {
                 .ok_or(ResourcePreparationError::WorkCapacity)?;
             let capacity = u64::try_from(frames).map_err(|_| AudioStorageError::Overflow)?;
             let loan = Self::stage_bank_on_control(
-                asset,
-                source,
+                original,
                 capacity,
                 reservation,
                 source_frames,
@@ -400,7 +433,7 @@ impl ResidentDeviceAssets {
         prepare: impl FnOnce(&StagedNativeAssetView<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let staged = self.stage_on_control(
-            std::iter::once(source),
+            std::iter::once(source.into()),
             legacy_pcm_bytes,
             reservation,
             max_scan_frames,
@@ -433,9 +466,9 @@ impl ResidentDeviceAssets {
             |_| finish(),
         )
     }
-    pub fn insert_checked_on_control<T, E: From<ResourcePreparationError>>(
+    pub fn insert_checked_on_control<'a, T, E: From<ResourcePreparationError>>(
         &mut self,
-        source: (AssetId, OwnedAudioSource),
+        source: impl Into<ResidentOriginal<'a>>,
         legacy_pcm_bytes: usize,
         reservation: AudioStorageLedgerReservation,
         max_scan_frames: u64,
@@ -454,9 +487,9 @@ impl ResidentDeviceAssets {
 
     /// Prepare one exact original set, then commit only reserved moves after the
     /// caller's canonical preparation and publication succeed.
-    pub fn insert_many_checked_on_control<T, E: From<ResourcePreparationError>>(
+    pub fn insert_many_checked_on_control<'a, T, E: From<ResourcePreparationError>>(
         &mut self,
-        sources: impl ExactSizeIterator<Item = (AssetId, OwnedAudioSource)>,
+        sources: impl ExactSizeIterator<Item = impl Into<ResidentOriginal<'a>>>,
         legacy_pcm_bytes: usize,
         reservation: AudioStorageLedgerReservation,
         max_scan_frames: u64,
@@ -465,7 +498,7 @@ impl ResidentDeviceAssets {
     ) -> Result<(T, AudioRootStorageSummary), E> {
         let mut staged = self
             .stage_on_control(
-                sources,
+                sources.map(Into::into),
                 legacy_pcm_bytes,
                 reservation,
                 max_scan_frames,

@@ -42,7 +42,7 @@ pub use prepared::{
     DeviceResourceAdmission, DeviceResourcePublication, DeviceResourcePublishError,
     MAX_PLAYBACK_DEVICE_RESOURCE_LEASES, PreparedDeviceResourceLease, PreparedDeviceResources,
 };
-pub use resident::{ResidentDeviceAssets, StagedNativeAssetView};
+pub use resident::{ResidentDeviceAssets, ResidentOriginal, StagedNativeAssetView};
 pub use snapshot::{ControlSamplerSources, DispatchedSourceObligation};
 pub(crate) use snapshot::{InstrumentResourcePreparation, prepare_instrument};
 

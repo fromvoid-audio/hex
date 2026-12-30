@@ -439,6 +439,7 @@ impl Session {
         self.import_device_asset_prepared(
             decoded,
             cancel,
+            None,
             destination,
             |candidate, media, table, transforms, waveforms, stage, media_assets| {
                 let sources = if resources::requires_private_sampler_sources(candidate) {

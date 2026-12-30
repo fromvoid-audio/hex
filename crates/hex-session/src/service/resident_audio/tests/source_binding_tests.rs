@@ -2041,6 +2041,41 @@ fn assert_playback_roundtrip(parameter: hex_engine::SamplerParameter, value: f64
     assert_eq!(state(&event(&service)), synced);
 }
 
+fn audition_sampler_original(
+    session: &Session,
+    current: &Snapshot,
+    sink: &mut OfflineSink,
+    incoming: &sampler_export::tests::Files,
+) -> resident_preview::Preview {
+    let track = &session.project().tracks()[0];
+    let target = clip_audition::Target::Sampler(SamplerFileAudition {
+        context: context(2),
+        owner: hex_project::InstrumentAssetOwner::Track(track.id()),
+        device: track.instrument().unwrap().id(),
+        path: incoming.source().to_owned(),
+    });
+    let identity = resident_preview::Identity::Clip(target.clone());
+    let (project, snapshot) = session
+        .prepare_resident_preview(
+            target.edit(),
+            identity.clone(),
+            ResidentSinkContext {
+                context: context(2),
+                sink,
+                admission: Default::default(),
+            },
+            current,
+            None,
+            None,
+        )
+        .unwrap();
+    resident_preview::Preview {
+        project,
+        snapshot,
+        identity,
+    }
+}
+
 #[test]
 fn sampler_browser_preview_prepares_a_new_original_without_committing_it() {
     let files = sampler_export::tests::Files::new(false);
@@ -2054,27 +2089,12 @@ fn sampler_browser_preview_prepares_a_new_original_without_committing_it() {
     let before = session.project().snapshot();
     let track = &session.project().tracks()[0];
     let device = track.instrument().unwrap();
-    let target = clip_audition::Target::Sampler(SamplerFileAudition {
-        context: context(2),
-        owner: hex_project::InstrumentAssetOwner::Track(track.id()),
-        device: device.id(),
-        path: incoming.source().to_owned(),
-    });
     let next = session.project().peek_next_asset_id().unwrap();
-    let (project, preview) = session
-        .prepare_resident_preview(
-            target.edit(),
-            resident_preview::Identity::Clip(target),
-            ResidentSinkContext {
-                context: context(2),
-                sink: &mut sink,
-                admission: Default::default(),
-            },
-            &current,
-            None,
-            None,
-        )
-        .unwrap();
+    let resident_preview::Preview {
+        project,
+        snapshot: preview,
+        ..
+    } = audition_sampler_original(&session, &current, &mut sink, &incoming);
     assert_eq!(
         preview.source_origin,
         ResidentSourceOrigin::ClipSamplePreview
@@ -2095,6 +2115,128 @@ fn sampler_browser_preview_prepares_a_new_original_without_committing_it() {
     assert_eq!(render(&current)[0], [0.125, 0.125]);
     assert_eq!(session.project().snapshot(), before);
     assert!(session.native_source(next).is_none());
+}
+
+#[test]
+fn sampler_browser_preview_commit_keeps_a_sounding_note_and_rereads_changed_files() {
+    use hex_engine::{PlaybackAction, PlaybackCommand};
+    for changed in [false, true] {
+        let files = sampler_export::tests::Files::new(false);
+        let incoming = sampler_export::tests::Files::new(true);
+        let mut session = interactive_sampler_session(&files);
+        let mut sink = OfflineSink {
+            observed: Arc::default(),
+            pending: None,
+        };
+        let current = prepare_sampler_note(&mut session, &mut sink);
+        let track = &session.project().tracks()[0];
+        let owner = hex_project::InstrumentAssetOwner::Track(track.id());
+        let device = track.instrument().unwrap().id();
+        let preview = audition_sampler_original(&session, &current, &mut sink, &incoming);
+        let reference = render(&preview.snapshot);
+        let mut running = super::super::playback_with_loop(&preview.snapshot, None).unwrap();
+        running
+            .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
+            .unwrap();
+        let mut frame = [[0.0; 2]; 1];
+        running.render(&mut frame).unwrap();
+        assert_eq!(frame[0], [0.125, -0.25]);
+        if changed {
+            std::fs::copy(files.source(), incoming.source()).unwrap();
+        }
+        let edit = SamplerEdit::Replacement(Box::new(SamplerReplacementEdit {
+            request_id: 3,
+            project_generation: 0,
+            revision: 2,
+            owner,
+            device,
+            expected_state: session.project().device(device).unwrap().state().clone(),
+            path: incoming.source().to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        }));
+        let (_, committed) = session
+            .sampler_resident_edit(
+                edit,
+                context(3),
+                &mut sink,
+                sampler_export::Admission {
+                    preview: Some(&preview),
+                    ..Default::default()
+                },
+                Some(&current),
+            )
+            .unwrap()
+            .unwrap();
+        let mut loaded = super::super::playback_with_loop(&committed, None).unwrap();
+        loaded.try_inherit_runtime_from(&mut running).unwrap();
+        if changed {
+            assert_eq!(render(&committed)[0], [0.125, 0.125]);
+        } else {
+            assert_eq!(
+                loaded.restart_diagnostic(),
+                None,
+                "committing an unchanged audition restarted playback"
+            );
+            drop(running);
+            drop(preview);
+            // The project runs at twice the source rate. Compare every
+            // interpolated frame with the uninterrupted render.
+            let mut rest = [[0.0; 2]; 11];
+            loaded.render(&mut rest).unwrap();
+            assert_eq!(rest, reference[1..]);
+            check_edits_after_sampler_commit(&mut session, &mut sink, committed, loaded);
+        }
+    }
+}
+
+fn check_edits_after_sampler_commit(
+    session: &mut Session,
+    sink: &mut OfflineSink,
+    mut current: Snapshot,
+    mut running: Playback,
+) {
+    use hex_project::{BeatTime, MidiCommand, TrackCommand};
+    let receiver = &session.project().tracks()[0];
+    let track = receiver.id();
+    let note = receiver.midi_clips()[0].notes()[0].id();
+    let edits = [
+        Command::from(MidiCommand::UpdateMidiNote {
+            note,
+            start: BeatTime::from_ratio(1, 4).unwrap(),
+            duration: BeatTime::from_ratio(1, 2).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        }),
+        Command::from(TrackCommand::Gain { track, gain: 0.25 }),
+        Command::from(TrackCommand::ToggleSolo {
+            track,
+            exclusive: true,
+        }),
+    ];
+    for (revision, edit) in (4..).zip(edits) {
+        let (_, updated) = command(session, &current, sink, edit, revision);
+        let mut next = super::super::playback_with_loop(&updated, None).unwrap();
+        next.try_inherit_runtime_from(&mut running).unwrap();
+        assert_eq!(next.restart_diagnostic(), None, "edit {revision}");
+        next.render(&mut [[0.0; 2]; 16]).unwrap();
+        running = next;
+        current = updated;
+    }
+    assert!(session.project().track(track).unwrap().soloed());
+    // The moved attack should sound at the new level on the same transport.
+    let mut minimum = 0.0_f32;
+    for _ in 0..256 {
+        let mut block = [[0.0; 2]; 16];
+        running.render(&mut block).unwrap();
+        for frame in block {
+            minimum = minimum.min(frame[1]);
+        }
+    }
+    assert!(
+        (minimum + 0.0625).abs() < 1e-5,
+        "attack after Solo {minimum}"
+    );
 }
 
 #[test]
