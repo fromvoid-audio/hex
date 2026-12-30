@@ -28,9 +28,10 @@ pub(crate) fn prepare(project: &Project, scene: SceneId) -> Option<PreparedLeadI
                 .checked_add(clip.playback_offset().raw())?;
             LeadInLength::Beats(end.checked_sub(start)?)
         }
-        SessionCellContent::Audio(clip) => {
-            LeadInLength::Frames(clip.source_end().checked_sub(clip.source_start())?)
-        }
+        SessionCellContent::Audio(clip) => LeadInLength::Frames(clip.placement().map_or(
+            clip.source_end().checked_sub(clip.source_start())?,
+            hex_project::Clip::duration,
+        )),
         SessionCellContent::Stop => return None,
     };
     let empty = matches!(length, LeadInLength::Beats(0) | LeadInLength::Frames(0));

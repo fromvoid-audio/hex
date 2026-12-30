@@ -256,6 +256,10 @@ impl SessionSourceConstruction {
             let SessionCellContent::Audio(clip) = cell.content() else {
                 continue;
             };
+            // The bounded source-window assembler does not own transform storage.
+            if clip.placement().is_some() {
+                return Err(AudioStorageError::UnsupportedGraph);
+            }
             if !project.tracks().iter().any(|t| t.id() == cell.track())
                 || !project.scenes().iter().any(|s| s.id() == cell.scene())
             {

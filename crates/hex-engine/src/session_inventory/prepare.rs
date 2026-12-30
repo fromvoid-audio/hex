@@ -3,6 +3,7 @@
 use super::*;
 
 pub(crate) struct SessionSourceBankOptions<'a, 'i> {
+    pub(crate) transforms: &'a crate::audio_transform::AudioTransformPreparation,
     pub(crate) sine_table: Arc<SineTable>,
     pub(crate) previous: Option<&'a PreparedSessionInventory>,
     pub(crate) instruments: &'a hex_lattice::NativeInstrumentRegistry<'i>,
@@ -15,6 +16,7 @@ pub(crate) struct SessionSourceBankOptions<'a, 'i> {
 }
 
 struct ScopedResolverOptions<'a, 'i> {
+    transforms: Option<&'a crate::audio_transform::AudioTransformPreparation>,
     sine_table: Arc<SineTable>,
     previous: Option<&'a PreparedSessionInventory>,
     instrument_registry: &'a hex_lattice::NativeInstrumentRegistry<'i>,
@@ -128,6 +130,7 @@ impl PreparedSessionInventory {
         Self::prepare_with_resolver_scoped(
             project,
             ScopedResolverOptions {
+                transforms: Some(options.transforms),
                 sine_table: options.sine_table,
                 previous: options.previous,
                 instrument_registry: options.instruments,
@@ -156,6 +159,7 @@ impl PreparedSessionInventory {
         Self::prepare_with_resolver_scoped(
             project,
             ScopedResolverOptions {
+                transforms: None,
                 sine_table,
                 previous,
                 instrument_registry,
@@ -179,6 +183,7 @@ impl PreparedSessionInventory {
         ) -> Result<PreparedAudioSourceRef<'a>, crate::Invalid>,
     ) -> Result<Self, crate::Invalid> {
         let ScopedResolverOptions {
+            transforms,
             sine_table,
             previous,
             instrument_registry,
@@ -806,6 +811,7 @@ impl PreparedSessionInventory {
 
         Self::finalize_prepared(
             finalize::FinalizeSessionInputs {
+                transforms,
                 project,
                 previous,
                 can_reuse,

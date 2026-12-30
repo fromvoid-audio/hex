@@ -239,6 +239,7 @@ pub struct PreparedSessionMidiClip {
 /// generation-validated streamed source binding.
 #[derive(Clone)]
 pub struct PreparedSessionAudioClip {
+    pub(crate) placement: Option<Arc<AudioPlacement>>,
     /// Authored silence retains existing control-side media custody. Rendering
     /// and page demand test this flag before accessing the source.
     pub active: bool,
@@ -266,7 +267,12 @@ impl std::fmt::Debug for PreparedSessionAudioClip {
             .finish()
     }
 }
+mod audio_placement;
+pub(crate) use audio_placement::AudioPlacement;
 impl PreparedSessionAudioClip {
+    pub fn placement_view(&self) -> Option<&crate::PreparedAudioClipView> {
+        self.placement.as_deref()?.view.as_ref()
+    }
     /// Constant-work source mapping; loops reduce elapsed before addition so a
     /// long-running cell cannot overflow or walk every intervening cycle.
     pub(crate) fn source_frame(&self, elapsed: u64) -> Option<u64> {
@@ -291,14 +297,20 @@ impl PreparedSessionAudioClip {
         }
     }
     pub(crate) fn source_matches(&self, other: &Self) -> bool {
-        self.source_matches_facts(
-            other.active,
-            other.track,
-            other.asset,
-            other.source_start..other.source_end,
-            other.loop_range,
-            &other.source,
-        )
+        let same_placement = match (&self.placement, &other.placement) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        same_placement
+            && self.source_matches_facts(
+                other.active,
+                other.track,
+                other.asset,
+                other.source_start..other.source_end,
+                other.loop_range,
+                &other.source,
+            )
     }
 
     fn source_matches_facts(

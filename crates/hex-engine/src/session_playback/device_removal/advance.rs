@@ -69,7 +69,7 @@ fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
         let mut sample = [[0.0; 2]];
         if let Some((clip, frame)) = placement {
             clip.audio.as_ref()?;
-            track.render_resident_clip(
+            crate::Track::render_resident_clip(
                 clip,
                 frame,
                 frame + 1,

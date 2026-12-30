@@ -444,6 +444,15 @@ pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPag
     if !prepared.active {
         return Ok(());
     }
+    if let Some(placement) = &prepared.placement {
+        if placement.streamed && pages.is_none() {
+            return Err(SessionPlaybackError::MediaPagesUnavailable);
+        }
+        if let Some(elapsed) = performance_frame.checked_sub(launch_frame) {
+            placement.render(elapsed, output, source_mix, pages);
+        }
+        return Ok(());
+    }
     match prepared.source() {
         PreparedAudioSource::Resident(audio) => {
             render_resident_session_audio(

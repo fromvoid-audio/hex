@@ -354,6 +354,7 @@ impl SessionAssembly {
             }
             if let Some(clip) = clip.as_ref().or_else(|| clips.get(index)) {
                 let PreparedSessionAudioClip {
+                    placement,
                     active,
                     id,
                     track,
@@ -366,7 +367,8 @@ impl SessionAssembly {
                     gain,
                     source,
                 } = clip;
-                if *active != plan.active
+                if placement.is_some()
+                    || *active != plan.active
                     || *id != plan.clip
                     || *track != plan.track
                     || *scene != plan.scene
