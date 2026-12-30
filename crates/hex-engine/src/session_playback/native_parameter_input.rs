@@ -898,9 +898,7 @@ impl crate::SessionPlayback {
         {
             return Err(Invalid("track gain preview is unavailable"));
         }
-        let gain = track
-            .mix_with_live_override(0, Some(preview.gain), None, None)
-            .channel_gain();
+        let gain = preview.channel_gain(track);
         let rate = arrangement.sample_rate();
         if self.native_input.live_native_input.gain_preview != Some(preview.index) {
             self.release_live_parameter_preview();

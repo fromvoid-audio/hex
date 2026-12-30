@@ -678,6 +678,12 @@ mod tests {
 
         let track = editor.project().tracks()[0].id();
         assert!(hex_engine::TrackGainPreview::prepare(&revision, track, f32::NAN).is_none());
+        for pan in [f32::NAN, -1.01, 1.01] {
+            assert!(hex_engine::TrackGainPreview::prepare_balance(&revision, track, pan).is_none());
+        }
+        for pan in [-1., 0., 1.] {
+            assert!(hex_engine::TrackGainPreview::prepare_balance(&revision, track, pan).is_some());
+        }
         #[cfg(feature = "allocation-probe")]
         {
             let gain = hex_engine::TrackGainPreview::prepare(&revision, track, 0.0).unwrap();
