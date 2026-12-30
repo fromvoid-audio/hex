@@ -276,6 +276,39 @@ pub fn project_has_operator_quality_upgrade(project: &Project) -> bool {
     })
 }
 
+/// Check a note-local source against its complete saved routing, including
+/// disabled routes. A shared control cannot follow two notes independently.
+/// The editor can also ask about a proposed mapping before committing it.
+pub fn voice_modulation_supported(
+    device: &Device,
+    source: hex_project::ModulationSourceId,
+    proposed: Option<ModulationDestination>,
+) -> bool {
+    use hex_devices::{dyadra, operator_state, sampler, wavetable::instrument};
+    let owner = device.state().type_id();
+    let supports: fn(ParameterId) -> bool = match owner {
+        sampler::state::TYPE_ID => sampler::catalog::supports_voice_modulation,
+        operator_state::OPERATOR_TYPE_ID => operator_state::supports_voice_modulation,
+        instrument::WAVETABLE_TYPE_ID => instrument::supports_voice_modulation,
+        dyadra::TYPE_ID => dyadra::supports_voice_modulation,
+        _ => return false,
+    };
+    let local = |destination| {
+        matches!(destination,
+            ModulationDestination::Device {
+                device_type,
+                target: DeviceAutomationTarget::Parameter(id),
+                vst3_class: None,
+            } if device_type == owner && supports(id)
+        )
+    };
+    proposed.is_none_or(local) && device.modulation().routes().iter().all(|route| {
+        // A shared rate lane has no history for individual note clocks.
+        !matches!(route.destination,ModulationDestination::Modulator{source: input,..} if input == source)
+            && (route.source != source || local(route.destination))
+    })
+}
+
 /// Whether this native instrument's current provider configuration can prepare
 /// a modulation bank. A bound receiver and the destination's own eligibility
 /// are checked separately when routing a source.

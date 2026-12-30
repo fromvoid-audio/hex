@@ -231,11 +231,26 @@ fn map_vector_output(
     device: hex_project::DeviceId,
     state: hex_lattice_contract::NativeDeviceState,
 ) {
+    map_vector_target(
+        editor,
+        device,
+        state,
+        hex_project::DeviceAutomationTarget::HostOutputGain,
+        true,
+    );
+}
+
+fn map_vector_target(
+    editor: &mut Editor,
+    device: hex_project::DeviceId,
+    state: hex_lattice_contract::NativeDeviceState,
+    target: hex_project::DeviceAutomationTarget,
+    enabled: bool,
+) {
     use hex_devices::operator_state::OPERATOR_TYPE_ID;
     use hex_project::{
-        DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, ModulationAmount,
-        ModulationDestination, ModulationOutputId, ModulationRange, ModulationRouteId,
-        ModulationSourceId, Modulator,
+        DeviceModulation, DeviceModulationRoute, ModulationAmount, ModulationDestination,
+        ModulationOutputId, ModulationRange, ModulationRouteId, ModulationSourceId, Modulator,
     };
 
     let next = editor.project().next_identity();
@@ -259,18 +274,112 @@ fn map_vector_output(
                         output: ModulationOutputId::MAIN,
                         destination: ModulationDestination::Device {
                             device_type: OPERATOR_TYPE_ID,
-                            target: DeviceAutomationTarget::HostOutputGain,
+                            target,
                             vst3_class: None,
                         },
                         amount: ModulationAmount::new(6.0 / 84.0).unwrap(),
                         range: ModulationRange::default(),
-                        enabled: true,
+                        enabled,
                     }],
                 )
                 .unwrap(),
             },
         ))
         .unwrap();
+}
+
+#[test]
+fn recalled_voice_oscillators_keep_notes_independent_through_automation() {
+    use hex_devices::modulation::{lfo, random_hold};
+    use hex_project::DeviceAutomationTarget;
+    let run = |state| {
+        let (mut editor, track, device) = fixture();
+        let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_raw(BeatTime::ONE.raw() / 64),
+                duration: BeatTime::ONE,
+                pitch: 67,
+                velocity: 109,
+                channel: 0,
+            }))
+            .unwrap();
+        map_vector_target(
+            &mut editor,
+            device,
+            state,
+            DeviceAutomationTarget::Parameter(ParameterId::from_static(2)),
+            true,
+        );
+        let mut original = playback(&editor);
+        original.apply(SessionPlaybackCommand::Play).unwrap();
+        let pcm = render(&mut original, 320, 31);
+        let restored = Project::from_snapshot(editor.project().snapshot()).unwrap();
+        let reopened = Editor::new(restored, 8).unwrap();
+        let mut other = playback(&reopened);
+        other.apply(SessionPlaybackCommand::Play).unwrap();
+        assert_signal_eq(render(&mut other, 320, 83), pcm.clone());
+        pcm
+    };
+    for random in [false, true] {
+        let state = |per_voice| {
+            if random {
+                random_hold::Settings {
+                    rate: lfo::Rate::Hertz(0.),
+                    trigger: random_hold::Trigger::Note,
+                    per_voice,
+                    ..Default::default()
+                }
+                .encode()
+                .unwrap()
+            } else {
+                lfo::Settings {
+                    rate: lfo::Rate::Hertz(127.),
+                    trigger: lfo::Trigger::Note,
+                    per_voice,
+                    ..Default::default()
+                }
+                .encode()
+                .unwrap()
+            }
+        };
+        let shared = run(state(false));
+        let voices = run(state(true));
+        assert_ne!(voices[64..], shared[64..]);
+    }
+}
+
+#[test]
+fn recalled_voice_oscillators_reject_shared_controls_even_when_disabled() {
+    use hex_devices::modulation::lfo;
+    use hex_project::DeviceAutomationTarget;
+    for target in [
+        DeviceAutomationTarget::HostOutputGain,
+        DeviceAutomationTarget::Parameter(hex_devices::operator_state::parameter::FILTER_FREQUENCY),
+    ] {
+        for enabled in [true, false] {
+            let (mut editor, _, device) = fixture();
+            let state = lfo::Settings {
+                trigger: lfo::Trigger::Note,
+                per_voice: true,
+                ..Default::default()
+            }
+            .encode()
+            .unwrap();
+            map_vector_target(&mut editor, device, state, target, enabled);
+            let project = editor.project();
+            let planned = crate::device_modulation::EffectModulation::plan_instrument(
+                project.device(device).unwrap(),
+                project,
+                &[],
+            );
+            assert!(
+                planned.is_err(),
+                "allowed a shared target {target:?} enabled={enabled}"
+            );
+        }
+    }
 }
 
 #[test]

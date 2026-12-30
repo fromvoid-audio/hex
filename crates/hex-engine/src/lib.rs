@@ -155,6 +155,7 @@ pub use device_modulation::{
     project_device_instrument_output_modulation_supported,
     project_device_modulation_target_supported, project_has_operator_quality_upgrade,
     project_source_utility_matrix_edit_supported, project_source_utility_mute_edit_supported,
+    voice_modulation_supported,
 };
 
 mod native_parameter_input;
