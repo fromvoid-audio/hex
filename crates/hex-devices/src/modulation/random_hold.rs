@@ -35,6 +35,23 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Initial held levels of the seeded sequence, before slew. Useful for
+    /// drawing a static preview independent of the current transport clock.
+    pub fn preview_levels<const N: usize>(self) -> Result<[f32; N], Error> {
+        self.validate()?;
+        // At two frames per cycle each pair starts at the exact held value.
+        let mut sampler = hex_dsp::RandomHold::new(self.seed, 2, 1.0)
+            .map_err(|_| Error::InvalidParameterValue)?;
+        sampler
+            .shape(0., self.bipolar)
+            .map_err(|_| Error::InvalidParameterValue)?;
+        Ok(std::array::from_fn(|_| {
+            let held = sampler.next_sample();
+            sampler.next_sample();
+            held
+        }))
+    }
+
     pub fn encode(self) -> Result<NativeDeviceState, Error> {
         self.validate()?;
         let (timing, rate) = match self.rate {
@@ -193,6 +210,7 @@ mod tests {
         bank.render_chunk_with_clock(5, Some(&Clock)).unwrap();
         let [a, b, c] =
             [0x3f44_4150, 0xbe0c_3b10, 0xbf72_7746].map(|bits| (f32::from_bits(bits) + 1.) * 0.5);
+        assert_eq!(settings.preview_levels::<3>().unwrap(), [a, b, c]);
         for (&actual, expected) in bank
             .samples(id)
             .unwrap()

@@ -180,7 +180,16 @@ impl Plot {
             MacroFour => idle.extend(macro_four::Settings::decode(state).ok()?.values),
             Random => {
                 cursor = Cursor::Phase;
-                bipolar = random::Settings::decode(state).ok()?.bipolar;
+                let settings = random::Settings::decode(state).ok()?;
+                bipolar = settings.bipolar;
+                // Eight held levels and the transition to the following one.
+                let levels = settings.preview_levels::<9>().ok()?;
+                for (i, pair) in levels.windows(2).enumerate() {
+                    let end = (i + 1) as f32 / 8.;
+                    line.push((i as f32 / 8., pair[0]));
+                    line.push((end - settings.slew / 8., pair[0]));
+                }
+                line.push((1., levels[8]));
             }
             Follower => idle.push(0.),
             AudioRate => {
@@ -252,6 +261,11 @@ mod tests {
             let state = kind.default_state(1).unwrap();
             let plot = Plot::for_source(kind, &state).unwrap();
             assert!(kind.required_outputs() <= MAX_OUTPUTS);
+            assert!(
+                !plot.line.is_empty() || !plot.idle.is_empty(),
+                "{} has no idle picture",
+                kind.label()
+            );
             if kind.required_outputs() > 1 {
                 assert_eq!(plot.idle.len(), kind.required_outputs());
             }
@@ -260,6 +274,29 @@ mod tests {
                 assert!((0.0..=1.0).contains(&plot.height(value)));
             }
         }
+    }
+
+    #[test]
+    fn random_seed_and_slew_shape_the_idle_preview() {
+        let line = |seed, slew| {
+            let state = random::Settings {
+                seed,
+                slew,
+                bipolar: false,
+                ..Default::default()
+            }
+            .encode()
+            .unwrap();
+            Plot::for_source(SourceKind::Random, &state).unwrap().line
+        };
+        let held = line(47, 0.);
+        assert_ne!(held, line(48, 0.));
+        assert_eq!(held, line(47, 0.));
+        assert!(held.iter().all(|(_, y)| (0.0..=1.0).contains(y)));
+        let has_slope =
+            |p: &[(f32, f32)]| p.windows(2).any(|p| p[0].0 != p[1].0 && p[0].1 != p[1].1);
+        assert!(!has_slope(&held));
+        assert!(has_slope(&line(47, 0.75)));
     }
 
     #[test]

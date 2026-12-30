@@ -4,6 +4,8 @@ use super::*;
 use gpui::{PathBuilder, canvas, point, relative};
 use hex_engine::ModulationPosition;
 use std::rc::Rc;
+mod history;
+pub(in crate::editor::device_panel) use history::Histories;
 mod plot;
 use plot::Plot;
 
@@ -59,7 +61,27 @@ struct Readout {
     display: Display,
     color: u32,
     frame: Option<Frame>,
+    history: Option<history::Shared>,
+    history_revision: u64,
     _tick: Subscription,
+}
+
+impl Readout {
+    fn observe(&mut self, view: &EditorView, frame: Option<Frame>) -> bool {
+        let changed = self.frame != frame;
+        self.frame = frame;
+        let advanced = self.history.as_mut().is_some_and(|history| {
+            let time = view
+                .audio_status()
+                .map(|status| status.performance_frame.load(Acquire));
+            let mut history = history.borrow_mut();
+            history.observe(time, frame.map(|frame| frame.values[0]));
+            let advanced = self.history_revision != history.revision;
+            self.history_revision = history.revision;
+            advanced
+        });
+        changed || advanced
+    }
 }
 
 impl Render for Readout {
@@ -69,6 +91,7 @@ impl Render for Readout {
                 plot,
                 *size,
                 self.frame,
+                self.history.as_ref().map(|h| h.borrow()).as_deref(),
                 self.color,
                 theme::color_in(&*cx, theme::PaletteRole::Text),
             ),
@@ -87,22 +110,35 @@ fn readout(
     let owner = cx.entity();
     let generation = view.project_generation;
     let frame = display.sample(view, device);
-    let entity = cx.new(|cx: &mut Context<Readout>| Readout {
-        frame,
-        display,
-        color,
-        _tick: cx.subscribe(&owner, move |this, editor, _: &Tick, cx| {
-            let view = editor.read(cx);
-            let frame = if generation == view.project_generation {
-                this.display.sample(view, device)
-            } else {
-                None
-            };
-            if this.frame != frame {
-                this.frame = frame;
-                cx.notify();
-            }
-        }),
+    let history = match &display {
+        Display::Plot {
+            kind: SourceKind::Random | SourceKind::Follower | SourceKind::AudioRate,
+            source,
+            ..
+        } => history::shared(view, device, *source),
+        _ => None,
+    };
+    let entity = cx.new(|cx: &mut Context<Readout>| {
+        let mut readout = Readout {
+            frame: None,
+            history,
+            history_revision: 0,
+            display,
+            color,
+            _tick: cx.subscribe(&owner, move |this, editor, _: &Tick, cx| {
+                let view = editor.read(cx);
+                let frame = if generation == view.project_generation {
+                    this.display.sample(view, device)
+                } else {
+                    None
+                };
+                if this.observe(view, frame) {
+                    cx.notify();
+                }
+            }),
+        };
+        readout.observe(view, frame);
+        readout
     });
     view.device_overlay_slot_or_inline(entity)
 }
@@ -119,7 +155,7 @@ pub(in crate::editor::device_panel::modulators) fn graphic(
     let plot = Rc::new(Plot::for_source(kind, &source.state)?);
     if !source.enabled {
         let muted = theme::device_style(&*cx, theme::DeviceStyleRole::Control).muted;
-        return Some(chart(&plot, size, None, muted, muted).into_any_element());
+        return Some(chart(&plot, size, None, None, muted, muted).into_any_element());
     }
     let display = Display::Plot {
         source: source.id,
@@ -183,8 +219,17 @@ fn arrow(value: f32, color: u32) -> Div {
         )
 }
 
-fn chart(plot: &Rc<Plot>, size: ViewSize, frame: Option<Frame>, color: u32, marker: u32) -> Div {
+fn chart(
+    plot: &Rc<Plot>,
+    size: ViewSize,
+    frame: Option<Frame>,
+    history: Option<&history::History>,
+    color: u32,
+    marker: u32,
+) -> Div {
     let detail = size == ViewSize::Detail;
+    let history = history.filter(|_| frame.is_some());
+    let tracing = history.is_some();
     let stroke = plot.clone();
     let mut root = div().relative().size_full().child(
         canvas(
@@ -219,18 +264,28 @@ fn chart(plot: &Rc<Plot>, size: ViewSize, frame: Option<Frame>, color: u32, mark
                     }
                 }
                 line(&[(0., 0.), (1., 0.)], 1., 0.35);
-                if stroke.idle.is_empty() && stroke.line.is_empty() {
-                    if let Some(f) = frame {
-                        line(&[(0., f.values[0]), (1., f.values[0])], 1.3, 1.);
-                    }
-                } else {
+                if !tracing {
                     line(&stroke.line, if detail { 1.8 } else { 1.3 }, 1.);
                 }
             },
         )
         .size_full(),
     );
-    if !plot.idle.is_empty() {
+    if let Some(history) = history {
+        root = root.children(history.stroke(plot, detail, color));
+        // Keep the hold clock visible below the measured levels.
+        if let Some(ModulationPosition::Phase(phase)) = frame.and_then(|f| f.position) {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .h(px(1.5))
+                    .w(relative(phase))
+                    .bg(rgb(color)),
+            );
+        }
+    } else if !plot.idle.is_empty() {
         let count = plot.idle.len() as f32;
         let zero = plot.height(0.);
         for (i, idle) in plot.idle.iter().enumerate() {
@@ -262,7 +317,11 @@ fn chart(plot: &Rc<Plot>, size: ViewSize, frame: Option<Frame>, color: u32, mark
         }
     }
     if let Some(f) = frame
-        && let Some(x) = plot.x(f.position)
+        && let Some(x) = if tracing {
+            Some(history::TIP)
+        } else {
+            plot.x(f.position)
+        }
     {
         let y = plot.height(f.values[0]);
         let radius = if detail { 3.5 } else { 2.5 };

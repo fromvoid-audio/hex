@@ -4,6 +4,7 @@ use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 
 mod art;
+pub(in crate::editor::device_panel) use art::Histories;
 pub(super) use art::{ViewSize, graphic, map_icon};
 
 pub(in crate::editor::device_panel) struct Tick;
@@ -632,8 +633,15 @@ fn subscribe(
 mod live_graph_tests;
 
 #[cfg(all(test, feature = "ui-test-support"))]
-#[gpui::test]
-fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppContext) {
+fn playing_utility(
+    cx: &mut gpui::TestAppContext,
+    kind: SourceKind,
+) -> (
+    crate::editor::worker_ui_fixture::WorkerUiFixture,
+    DeviceId,
+    ModulationSourceId,
+    u64,
+) {
     cx.update(crate::editor::bind_editor_keys);
     let insert = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
         name: "modulated".into(),
@@ -669,7 +677,7 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
             assert!(std::time::Instant::now() < deadline);
         }
     };
-    edit(cx, Edit::Add(SourceChoice::builtin(SourceKind::Lfo)));
+    edit(cx, Edit::Add(SourceChoice::builtin(kind)));
     let source = editor.read_with(cx, |view, _| {
         view.state
             .as_ref()
@@ -690,7 +698,6 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
             0.1,
         ),
     );
-    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
     let revision = editor.update(cx, |view, cx| {
         view.selected_track = Some(track);
         view.device_panel.active = true;
@@ -707,6 +714,74 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         });
         assert!(std::time::Instant::now() < deadline);
     }
+    (fixture, device, source, revision)
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn measured_modulation_history_only_advances_with_playback(cx: &mut gpui::TestAppContext) {
+    let (mut fixture, _, source, revision) = playing_utility(cx, SourceKind::Random);
+    let editor = fixture.editor.clone();
+    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    let toggle = visual
+        .debug_bounds("device-modulator-toggle")
+        .unwrap()
+        .center();
+    visual.simulate_click(toggle, Default::default());
+    visual.run_until_parked();
+    let slot = visual
+        .debug_bounds(format!("host-slot-action-mod-{}", source.value()).leak())
+        .unwrap();
+    visual.simulate_click(slot.center(), Default::default());
+    visual.run_until_parked();
+    let widths = |visual: &mut gpui::VisualTestContext| {
+        editor.update(visual, |view, cx| {
+            super::super::tick_hovered_meter_isolated(view, cx)
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear());
+        ["modulation-slot-history", "modulation-detail-history"].map(|key| {
+            visual
+                .debug_bounds(key)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .size
+                .width
+        })
+    };
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 512]).unwrap();
+        editor.update(&mut visual, |view, cx| {
+            super::super::tick_hovered_meter_isolated(view, cx)
+        });
+    }
+    let initial = widths(&mut visual);
+    assert_eq!(widths(&mut visual), initial, "a repaint inserted a sample");
+    for _ in 0..8 {
+        fixture.backend.render(&mut [[0.0; 2]; 512]).unwrap();
+        editor.update(&mut visual, |view, cx| {
+            super::super::tick_hovered_meter_isolated(view, cx)
+        });
+    }
+    let moved = widths(&mut visual);
+    assert!(
+        moved[0] > initial[0] && moved[1] > initial[1],
+        "{initial:?} to {moved:?}"
+    );
+    editor.read_with(cx, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().revision, revision);
+        assert!(v.device_panel.mapping_source.is_none());
+        assert!(!v.edit_pending());
+    });
+    fixture.finish(cx);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppContext) {
+    let (mut fixture, device, source, revision) = playing_utility(cx, SourceKind::Lfo);
+    let editor = fixture.editor.clone();
+    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
     visual.run_until_parked();
     let position = |visual: &mut gpui::VisualTestContext| {
         visual.run_until_parked();

@@ -384,6 +384,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.selected_modulator = None;
     view.device_panel.mapping_source = None;
     view.device_panel.modulator_slot_focus.clear();
+    *view.device_panel.modulation_histories.get_mut() = Default::default();
     view.device_panel.eq_panels.clear();
     view.device_panel.saturator_previews.clear();
     view.device_panel.compressor_previews.clear();
