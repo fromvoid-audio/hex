@@ -69,6 +69,7 @@ pub enum LfoWaveform {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModulationLfo {
     phase: f64,
+    authored_phase: f64,
     rate: LfoRate,
     waveform: LfoWaveform,
     last_phase: f32,
@@ -91,6 +92,7 @@ impl ModulationLfo {
         }
         Ok(Self {
             phase,
+            authored_phase: phase,
             rate,
             waveform,
             last_phase: phase as f32,
@@ -102,10 +104,18 @@ impl ModulationLfo {
         self.rate = rate;
     }
 
-    /// Inherit phase without replacing this source's prepared rate or shape.
+    /// Keep elapsed progress while applying an edit to the authored phase once.
+    /// A note reset changes only the running position, never the authored offset.
     /// The host must first establish that both sources have the same identity.
     pub fn inherit_phase(&mut self, previous: &Self) {
-        self.phase = previous.phase;
+        let delta = self.authored_phase - previous.authored_phase;
+        self.phase = previous.phase + delta;
+        if self.phase < 0. {
+            self.phase += 1.;
+        }
+        if self.phase >= 1. {
+            self.phase -= 1.;
+        }
         self.last_phase = previous.last_phase;
     }
 

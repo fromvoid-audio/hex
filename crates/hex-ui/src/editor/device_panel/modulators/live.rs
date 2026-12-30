@@ -4,7 +4,7 @@ use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 
 mod art;
-pub(super) use art::{graphic, map_icon};
+pub(super) use art::{ViewSize, graphic, map_icon};
 
 pub(in crate::editor::device_panel) struct Tick;
 impl gpui::EventEmitter<Tick> for EditorView {}
@@ -859,6 +859,27 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         format!("modulation-route-{}-depth", route.value()),
         true,
     );
+    let detail = visual
+        .debug_bounds("modulation-source-detail")
+        .expect("expanded chart");
+    let tip = visual
+        .debug_bounds("modulation-detail-playhead")
+        .expect("expanded cursor")
+        .center();
+    let ring = visual
+        .debug_bounds(Box::leak(
+            format!("host-slot-ring-mod-{}", source.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let slot_dot = visual
+        .debug_bounds("modulation-slot-playhead")
+        .unwrap()
+        .center();
+    assert!(detail.contains(&tip) && ring.contains(&slot_dot));
+    let x = |pt: Point<Pixels>, bounds: Bounds<Pixels>| {
+        f32::from(pt.x - bounds.left()) / f32::from(bounds.size.width)
+    };
+    assert!((x(slot_dot, ring) - x(tip, detail)).abs() < 0.1);
     let original = position(&mut visual);
     visual.simulate_mouse_down(field, MouseButton::Left, modifiers);
     let zero = gpui::point(field.x, field.y + px(10.0));

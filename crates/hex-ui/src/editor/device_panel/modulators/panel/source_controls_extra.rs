@@ -50,6 +50,20 @@ pub(super) fn append_lfo_and_follower_controls(
                     Edit::LfoShape(source_id, next),
                 )
                 .w(px(55.0)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .child(theme::text("phase"))
+                    .child(ctx.field(
+                        cx,
+                        source_key("phase"),
+                        Domain::Phase,
+                        settings.phase * 360.,
+                        move |degrees| Edit::LfoPhase(source_id, degrees),
+                    )),
             );
     }
     if let SourceKind::Follower = kind

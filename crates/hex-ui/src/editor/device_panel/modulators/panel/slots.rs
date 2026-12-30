@@ -263,7 +263,7 @@ pub(super) fn slot_interactive_overlay(
         .mapping_source
         .filter(|(id, key)| *id == device && key.source == source_id)
         .map_or_else(|| MappingOutput::main(source_id), |(_, key)| key);
-    let graphic = live::graphic(view, cx, device, source, kind, color);
+    let graphic = live::graphic(view, cx, device, source, kind, color, live::ViewSize::Slot);
     let body = div()
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())

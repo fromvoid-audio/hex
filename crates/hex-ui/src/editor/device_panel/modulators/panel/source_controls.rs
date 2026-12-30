@@ -112,6 +112,7 @@ pub(super) fn source_row(
     slot: usize,
     source: &hex_project::Modulator,
     kind: SourceKind,
+    mapping: bool,
 ) -> gpui::Div {
     let source_id = source.id;
     let label = kind.label();
@@ -125,26 +126,34 @@ pub(super) fn source_row(
         label.to_owned()
     };
     let source_key = |suffix: &str| format!("{label}-{}-{suffix}", source_id.value());
-    let mut row = div()
+    let color = source_accent_color(&*cx, ctx.bank, source_id);
+    let style = control_style(&*cx);
+    let name = div()
         .flex()
-        .flex_shrink_0()
         .flex_wrap()
+        .justify_between()
         .items_center()
-        .gap(px(3.0))
+        .w_full()
+        .text_color(rgb(if source.enabled { color } else { style.muted }))
         .child(theme::text(title))
-        .child(ctx.button(
-            cx,
-            source_key("power"),
-            theme::text(if source.enabled { "on" } else { "off" }),
-            Edit::ToggleSource(source_id),
-        ))
         .children(
             (!matches!(
                 kind,
                 SourceKind::MacroFour | SourceKind::Buttons | SourceKind::NoteSnapshots
             ))
             .then(|| ctx.map_control(view, cx, source_key("map"), MappingOutput::main(source_id))),
-        )
+        );
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(3.))
+        .child(ctx.button(
+            cx,
+            source_key("power"),
+            theme::text(if source.enabled { "on" } else { "off" }),
+            Edit::ToggleSource(source_id),
+        ))
         .children(
             (ctx.bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE).then(|| {
                 ctx.button(
@@ -161,7 +170,62 @@ pub(super) fn source_row(
             theme::text("×"),
             Edit::RemoveSource(source_id),
         ));
-
+    let strength = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .child(theme::text("scale"))
+        .child(ctx.field(
+            cx,
+            source_key("scale"),
+            Domain::Scale,
+            f64::from(source.scale.get()),
+            move |v| Edit::Scale(source_id, v as f32),
+        ));
+    let chart = div()
+        .debug_selector(|| "modulation-source-detail".into())
+        .w(px(if mapping { 104. } else { 126. }))
+        .h(px(if mapping { 50. } else { 68. }))
+        .flex_shrink_0()
+        .p(px(6.))
+        .rounded(px(3.))
+        .bg(rgb(style.background))
+        .children(live::graphic(
+            view,
+            cx,
+            ctx.device_id,
+            source,
+            kind,
+            color,
+            live::ViewSize::Detail,
+        ));
+    let common = div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .gap(px(3.))
+        .when(mapping, |e| e.w_full())
+        .when(!mapping, |e| e.h(px(66.)).flex_1())
+        .child(name)
+        .child(actions)
+        .child(strength);
+    let header = div()
+        .flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .when(mapping, |e| e.flex_col().gap(px(3.)))
+        .when(!mapping, |e| e.gap(px(7.)))
+        .child(chart)
+        .child(common);
+    let mut row = div()
+        .flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .items_center()
+        .gap(px(4.));
     if let SourceKind::Curve = kind
         && let Ok(settings) = curve::Settings::decode(&source.state)
     {
@@ -185,20 +249,14 @@ pub(super) fn source_row(
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);
     row = append_lfo_and_follower_controls(ctx, cx, row, source, kind, &source_key);
     row = append_macro_and_composition_controls(ctx, view, cx, row, source, kind, &source_key);
-    append_random_controls(ctx, cx, row, source, kind, &source_key).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(3.))
-            .child(theme::text("scale"))
-            .child(ctx.field(
-                cx,
-                source_key("scale"),
-                Domain::Scale,
-                f64::from(source.scale.get()),
-                move |v| Edit::Scale(source_id, v as f32),
-            )),
-    )
+    let controls = append_random_controls(ctx, cx, row, source, kind, &source_key);
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap(px(5.))
+        .child(header)
+        .child(controls)
 }
 
 fn append_button_and_counter_controls(

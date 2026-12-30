@@ -8,6 +8,7 @@ const LOG_OFFSET: f64 = 0.1;
 
 pub(super) enum Domain {
     Scale,
+    Phase,
     Excursion { span: f64, unit: &'static str },
     Percent { signed: bool },
     Count(u32, u32),
@@ -20,6 +21,7 @@ impl Domain {
     fn spec(&self, value: f64, maximum_hz: f64) -> Result<(NumericSpec, f64), NumericError> {
         let linear = NumericScale::Linear;
         let (spec, value) = match *self {
+            Self::Phase => (NumericSpec::new(0., 360., 0., linear, 1, Some("°"))?, value),
             Self::Scale => (
                 NumericSpec::new(0., 1., 1., linear, 3, None::<&str>)?,
                 value,
@@ -172,6 +174,10 @@ impl<F: Fn(f64) -> Edit + 'static> RenderOnce for Field<F> {
             )?;
             let config = if matches!(domain, Domain::Scale) {
                 config.with_value_drag_steps(0.01, 0.001)?
+            } else if matches!(domain, Domain::Phase) {
+                config
+                    .with_value_drag_steps(1., 0.1)?
+                    .with_double_click_reset()
             } else if let Domain::Excursion { span, .. } = domain {
                 config.with_value_drag_steps(span / 100., span / 1000.)?
             } else if matches!(domain, Domain::Percent { .. }) {

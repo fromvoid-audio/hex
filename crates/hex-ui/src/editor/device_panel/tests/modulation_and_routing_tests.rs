@@ -1,6 +1,79 @@
 use super::*;
 
 #[gpui::test]
+fn selected_oscillator_exposes_phase_in_degrees_and_preserves_every_other_setting(
+    cx: &mut TestAppContext,
+) {
+    use hex_devices::modulation::lfo;
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(640.)));
+    visual.run_until_parked();
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+    let settings =
+        |view: &EditorView| lfo::Settings::decode(&bank(view).sources()[0].state).unwrap();
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    add_modulator_from_menu(&mut visual, device, "lfo");
+    pump_until(&editor, cx, |v| bank(v).sources().len() == 1);
+    visual.run_until_parked();
+    let id = editor.read_with(cx, |v, _| bank(v).sources()[0].id.value());
+    let control = |name: &str| format!("lfo-{id}-{name}");
+    click_modulator_control(&mut visual, control("waveform"), true);
+    pump_until(&editor, cx, |v| {
+        settings(v).waveform == lfo::Waveform::Triangle
+    });
+    visual.run_until_parked();
+    let before = editor.read_with(cx, |v, _| settings(v));
+    let detail = visual
+        .debug_bounds("modulation-source-detail")
+        .expect("large source display");
+    assert!(detail.size.width >= px(100.) && detail.size.height >= px(50.));
+    type_modulator_field(&mut visual, control("phase"), "90");
+    let changed = lfo::Settings {
+        phase: 0.25,
+        ..before
+    };
+    pump_until(&editor, cx, |v| settings(v) == changed);
+    visual.run_until_parked();
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+        assert_eq!(reopened.device(device).unwrap().modulation(), &bank(v));
+        assert!(v.device_panel.mapping_source.is_none());
+    });
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| settings(v) == before);
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Redo)));
+    pump_until(&editor, cx, |v| settings(v) == changed);
+    visual.run_until_parked();
+    let phase = modulator_control_position(&mut visual, control("phase"), true);
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: phase,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.simulate_mouse_up(phase, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, |v| settings(v) == before);
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| settings(v) == changed);
+    visual.run_until_parked();
+    type_modulator_field(&mut visual, control("phase"), "360");
+    pump_until(&editor, cx, |v| settings(v) == before);
+}
+
+#[gpui::test]
 fn selecting_a_modulator_only_shows_its_own_settings(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (service, state, track, device, _, _) = actor_utility_fixture();
@@ -21,6 +94,7 @@ fn selecting_a_modulator_only_shows_its_own_settings(cx: &mut TestAppContext) {
     let click = click_modulator_control;
     click(&mut visual, "device-modulator-toggle".into(), false);
     assert!(visual.debug_bounds("device-modulator-scroll").is_none());
+    assert!(visual.debug_bounds("modulation-source-detail").is_none());
     for (index, kind) in ["lfo", "random"].into_iter().enumerate() {
         add_modulator_from_menu(&mut visual, device, kind);
         pump_until(&editor, cx, |view| bank(view).sources().len() == index + 1);
@@ -51,6 +125,7 @@ fn selecting_a_modulator_only_shows_its_own_settings(cx: &mut TestAppContext) {
     assert!(editor.read_with(cx, |view, _| view.device_panel.mapping_source.is_some()));
     click(&mut visual, format!("host-slot-action-mod-{random}"), false);
     assert!(visual.debug_bounds(random_settings).is_some());
+    assert!(visual.debug_bounds("modulation-source-detail").is_some());
     assert!(visual.debug_bounds(lfo_settings).is_none());
     editor.read_with(cx, |view, _| {
         assert!(view.device_panel.mapping_source.is_none());
@@ -440,15 +515,25 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
         |view: &EditorView| math::Settings::decode(&bank(view).sources()[2].state).unwrap();
     let key = |suffix| format!("math-{}-{suffix}", math_source.value());
     click(&mut visual, key("operation"), true);
-    pump_until(&editor, cx, |view| {
-        settings(view).operation == math::Operation::Add
-    });
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(
+        editor.read_with(cx, |v, _| settings(v).operation),
+        math::Operation::Add
+    );
     visual.run_until_parked();
     drag_modulator_field(&mut visual, key("a"), 5.0);
-    pump_until(&editor, cx, |view| settings(view).inputs[0] == 0.05);
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(
+        editor.read_with(cx, |view, _| settings(view).inputs[0]),
+        0.05
+    );
     visual.run_until_parked();
     drag_modulator_field(&mut visual, key("b"), -5.0);
-    pump_until(&editor, cx, |view| settings(view).inputs[1] == 0.95);
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(
+        editor.read_with(cx, |view, _| settings(view).inputs[1]),
+        0.95
+    );
     visual.run_until_parked();
     for (index, (name, upstream, input)) in [("mod", lfo, "a"), ("macro", manual, "b")]
         .into_iter()
@@ -468,7 +553,11 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
             ),
             true,
         );
-        pump_until(&editor, cx, |view| bank(view).routes().len() == index + 1);
+        pump_until(&editor, cx, |view| !view.edit_pending());
+        assert_eq!(
+            editor.read_with(cx, |view, _| bank(view).routes().len()),
+            index + 1
+        );
         visual.run_until_parked();
     }
     click_modulator_control(
@@ -481,7 +570,8 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
         format!("map-target-{}-{}", device.value(), parameter::GAIN.value()),
         false,
     );
-    pump_until(&editor, cx, |view| bank(view).routes().len() == 3);
+    pump_until(&editor, cx, |view| !view.edit_pending());
+    assert_eq!(editor.read_with(cx, |view, _| bank(view).routes().len()), 3);
     visual.run_until_parked();
     let mapped = editor.read_with(cx, |view, _| {
         let mapped = bank(view);

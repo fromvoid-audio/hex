@@ -422,6 +422,7 @@ enum Edit {
     DuplicateSource(ModulationSourceId),
     RemoveSource(ModulationSourceId),
     Rate(ModulationSourceId, f64),
+    LfoPhase(ModulationSourceId, f64),
     Sync(ModulationSourceId),
     LfoShape(ModulationSourceId, lfo::Waveform),
     MacroValue(ModulationSourceId, f32),

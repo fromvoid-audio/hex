@@ -15,11 +15,17 @@ struct Frame {
     position: Option<ModulationPosition>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::editor::device_panel::modulators) enum ViewSize {
+    Slot,
+    Detail,
+}
 enum Display {
     Plot {
         kind: SourceKind,
         source: ModulationSourceId,
         plot: Rc<Plot>,
+        size: ViewSize,
     },
     Map(MappingOutput),
 }
@@ -59,8 +65,9 @@ struct Readout {
 impl Render for Readout {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.display {
-            Display::Plot { plot, .. } => chart(
+            Display::Plot { plot, size, .. } => chart(
                 plot,
+                *size,
                 self.frame,
                 self.color,
                 theme::color_in(&*cx, theme::PaletteRole::Text),
@@ -107,16 +114,18 @@ pub(in crate::editor::device_panel::modulators) fn graphic(
     source: &Modulator,
     kind: SourceKind,
     color: u32,
+    size: ViewSize,
 ) -> Option<AnyElement> {
     let plot = Rc::new(Plot::for_source(kind, &source.state)?);
     if !source.enabled {
         let muted = theme::device_style(&*cx, theme::DeviceStyleRole::Control).muted;
-        return Some(chart(&plot, None, muted, muted).into_any_element());
+        return Some(chart(&plot, size, None, muted, muted).into_any_element());
     }
     let display = Display::Plot {
         source: source.id,
         kind,
         plot,
+        size,
     };
     Some(readout(view, cx, device, display, color))
 }
@@ -174,7 +183,8 @@ fn arrow(value: f32, color: u32) -> Div {
         )
 }
 
-fn chart(plot: &Rc<Plot>, frame: Option<Frame>, color: u32, marker: u32) -> Div {
+fn chart(plot: &Rc<Plot>, size: ViewSize, frame: Option<Frame>, color: u32, marker: u32) -> Div {
+    let detail = size == ViewSize::Detail;
     let stroke = plot.clone();
     let mut root = div().relative().size_full().child(
         canvas(
@@ -199,13 +209,22 @@ fn chart(plot: &Rc<Plot>, frame: Option<Frame>, color: u32, marker: u32) -> Div 
                         }
                     }
                 };
+                if detail {
+                    let bottom = if stroke.bipolar { -1. } else { 0. };
+                    for x in [0.25, 0.5, 0.75] {
+                        line(&[(x, bottom), (x, 1.)], 1., 0.15);
+                    }
+                    if let Some(x) = stroke.start {
+                        line(&[(x, bottom), (x, 1.)], 1.5, 0.6);
+                    }
+                }
                 line(&[(0., 0.), (1., 0.)], 1., 0.35);
                 if stroke.idle.is_empty() && stroke.line.is_empty() {
                     if let Some(f) = frame {
                         line(&[(0., f.values[0]), (1., f.values[0])], 1.3, 1.);
                     }
                 } else {
-                    line(&stroke.line, 1.3, 1.);
+                    line(&stroke.line, if detail { 1.8 } else { 1.3 }, 1.);
                 }
             },
         )
@@ -246,15 +265,34 @@ fn chart(plot: &Rc<Plot>, frame: Option<Frame>, color: u32, marker: u32) -> Div 
         && let Some(x) = plot.x(f.position)
     {
         let y = plot.height(f.values[0]);
+        let radius = if detail { 3.5 } else { 2.5 };
+        if detail {
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(relative(x))
+                    .top_0()
+                    .h_full()
+                    .w(px(1.))
+                    .bg(gpui::Hsla::from(rgb(marker)).opacity(0.42)),
+            );
+        }
         root = root.child(
             div()
                 .absolute()
                 .left(relative(x))
                 .top(relative(1. - y))
-                .debug_selector(|| "modulation-slot-playhead".into())
-                .ml(px(-2.5))
-                .mt(px(-2.5))
-                .size(px(5.))
+                .debug_selector(move || {
+                    if detail {
+                        "modulation-detail-playhead"
+                    } else {
+                        "modulation-slot-playhead"
+                    }
+                    .into()
+                })
+                .ml(px(-radius))
+                .mt(px(-radius))
+                .size(px(radius * 2.))
                 .rounded_full()
                 .bg(rgb(marker))
                 .border_1()
