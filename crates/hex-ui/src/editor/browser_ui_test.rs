@@ -106,7 +106,6 @@ fn browser_drag_project(
 ) {
     let directory = PreferencesTestDirectory::new();
     let path = directory.0.join("loop.WAV");
-    std::fs::write(&path, mono_pcm_wav(4_800)).expect("wav fixture");
     let bootstrap = cx.add_window(|_, _| Empty);
     let handle = *bootstrap;
     let editor = cx
@@ -135,32 +134,40 @@ fn browser_drag_project(
                     unsaved: false,
                     document_path: None,
                 }));
-                view.browser.scans.generation = view.browser.scans.generation.saturating_add(1);
-                view.browser.places = vec![directory.0.clone()];
-                view.browser.directory = directory.0.clone();
-                // This fixture installs a validated snapshot, replacing startup work.
-                view.browser.loading = false;
-                view.browser.error = None;
-                view.browser.listing = Some(DirectoryListing {
-                    directory: directory.0.clone(),
-                    entries: vec![LibraryEntry {
-                        name: "loop.WAV".into(),
-                        path: path.clone(),
-                        kind: EntryKind::WaveAudio,
-                    }],
-                    enumerated_entries: 1,
-                    truncated: false,
-                });
-                view.browser.samples.replace(
-                    hex_library::catalog::scan_samples(std::slice::from_ref(&directory.0)).catalog,
-                );
-                view.browser.section = BrowserSection::Place(directory.0.clone());
+                view.install_test_browser_sample(directory.0.clone());
                 cx.notify();
             });
             editor
         })
         .expect("editor window");
     (handle, editor, directory, path)
+}
+
+impl EditorView {
+    pub(in crate::editor) fn install_test_browser_sample(&mut self, directory: std::path::PathBuf) {
+        let path = directory.join("loop.WAV");
+        std::fs::write(&path, mono_pcm_wav(4_800)).expect("wav fixture");
+        self.browser.scans.generation = self.browser.scans.generation.saturating_add(1);
+        self.browser.places = vec![directory.clone()];
+        self.browser.directory = directory.clone();
+        // This fixture installs a validated snapshot, replacing startup work.
+        self.browser.loading = false;
+        self.browser.error = None;
+        self.browser.listing = Some(DirectoryListing {
+            directory: directory.clone(),
+            entries: vec![LibraryEntry {
+                name: "loop.WAV".into(),
+                path,
+                kind: EntryKind::WaveAudio,
+            }],
+            enumerated_entries: 1,
+            truncated: false,
+        });
+        self.browser
+            .samples
+            .replace(hex_library::catalog::scan_samples(std::slice::from_ref(&directory)).catalog);
+        self.browser.section = BrowserSection::Place(directory);
+    }
 }
 
 fn windowed_audition_matches_resident_pcm(cx: &mut TestAppContext, rate: u32, fraction: f64) {

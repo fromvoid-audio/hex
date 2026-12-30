@@ -86,6 +86,22 @@ impl EditorView {
         })
     }
 
+    pub(in crate::editor) fn can_commit_browser_audio_drop(
+        &self,
+        drag: &BrowserAudioDrag,
+        cx: &gpui::App,
+    ) -> bool {
+        self.browser_audio_drag_is_current(drag)
+            && !self.edit_pending()
+            && !self.has_blocking_overlay()
+            && !self.any_recording_blocks_edits()
+            && !self.persistence.save_dialog_open
+            && !self.persistence.export_dialog_open
+            && self.persistence.audio_batch.is_none()
+            && !self.device_panel.has_pending_draft(cx)
+            && self.settings.tuning.client.snapshot().is_none()
+    }
+
     pub(in crate::editor) fn browser_audio_drop_position(
         &mut self,
         drag: &BrowserAudioDrag,
@@ -99,6 +115,18 @@ impl EditorView {
             drag.destination.set(None);
             drag.insertion_line_y.set(None);
             return (None, false);
+        }
+        if let Some(target) = self.browser_event_target(drag, pointer_x, pointer_y) {
+            self.device_panel.sampler_load.header_insertion_line_y = None;
+            drag.destination.set(Some(target));
+            drag.insertion_line_y.set(None);
+            return (None, true);
+        }
+        if matches!(
+            drag.destination.get(),
+            Some(BrowserDropDestination::AudioEvent { .. })
+        ) {
+            drag.destination.set(None);
         }
         self.device_panel.sampler_load.header_insertion_line_y = if drag.project_asset.is_none() {
             self.painted_sampler_track_gap(gpui::point(gpui::px(pointer_x), gpui::px(pointer_y)))
@@ -261,7 +289,8 @@ impl EditorView {
                             metadata.playback_frames > 0
                                 && start.checked_add(metadata.playback_frames).is_some()
                         }
-                        BrowserDropDestination::Console(_) => false,
+                        BrowserDropDestination::Console(_)
+                        | BrowserDropDestination::AudioEvent { .. } => false,
                     }
             });
         if !metadata_valid {
@@ -282,7 +311,7 @@ impl EditorView {
                     before_track,
                     start,
                 },
-                BrowserDropDestination::Console(_) => {
+                BrowserDropDestination::Console(_) | BrowserDropDestination::AudioEvent { .. } => {
                     self.clear_browser_audio_drag(drag);
                     return;
                 }
@@ -298,7 +327,7 @@ impl EditorView {
             }
         } else {
             match destination {
-                BrowserDropDestination::Console(_) => {
+                BrowserDropDestination::Console(_) | BrowserDropDestination::AudioEvent { .. } => {
                     self.clear_browser_audio_drag(drag);
                     self.error = Some("sample drop canceled · choose a console cell".into());
                     cx.notify();

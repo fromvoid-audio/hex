@@ -288,7 +288,8 @@ impl EditorView {
             self.pending_edits.pending_drum_sampler = None;
         }
         self.track_reorder_complete(event);
-        self.sample_drop_complete(event);
+        let audio_placement_selection =
+            audio_placement_selection.or(self.sample_drop_complete(event));
         let midi_edit_audition = self.midi_drag_request_complete(event);
         self.advance_midi_origin_view(event);
         self.fade_request_complete(event);
