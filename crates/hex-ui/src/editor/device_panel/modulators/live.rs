@@ -735,6 +735,13 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         .center();
     visual.simulate_click(toggle, modifiers);
     visual.run_until_parked();
+    let slot = visual
+        .debug_bounds(Box::leak(
+            format!("host-slot-action-mod-{}", source.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    visual.simulate_click(slot.center(), modifiers);
+    visual.run_until_parked();
     let field = super::super::tests::modulator_control_position(
         &mut visual,
         format!("modulation-route-{}-depth", route.value()),

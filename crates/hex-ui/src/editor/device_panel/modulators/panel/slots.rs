@@ -218,7 +218,6 @@ pub(super) struct SlotOverlaySpec<'a> {
     pub(super) live_color: Option<u32>,
     pub(super) kind: SourceKind,
     pub(super) slot_id: &'a str,
-    pub(super) armed: bool,
     pub(super) generation: u64,
     pub(super) revision: u64,
 }
@@ -227,14 +226,13 @@ pub(super) fn slot_interactive_overlay(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     spec: SlotOverlaySpec<'_>,
-) -> AnyElement {
+) -> hex_widgets::HostSlotInteraction {
     let SlotOverlaySpec {
         device,
         source_id,
         live_color,
         kind,
         slot_id,
-        armed,
         generation,
         revision,
     } = spec;
@@ -245,12 +243,24 @@ pub(super) fn slot_interactive_overlay(
         .or_insert_with(|| cx.focus_handle().tab_stop(true).tab_index(0))
         .clone();
     let click_focus = focus.clone();
+    let map_focus = focus.clone();
+    let selected = view.device_panel.selected_modulator == Some((device, source_id));
+    let select = move |view: &mut EditorView, window: &mut Window, cx: &mut Context<EditorView>| {
+        if view.project_generation != generation {
+            return;
+        }
+        select_source(view, Some((device, source_id)));
+        if is_macro_kind(kind) {
+            window.dispatch_action(Box::new(hex_widgets::ShowModulators), cx);
+        }
+        cx.notify();
+    };
     let selector = format!("host-slot-action-{slot_id}");
     let focus_marker = theme::device_style(&*cx, theme::DeviceStyleRole::Control).focus_marker;
     let output = MappingOutput::main(source_id);
     let indicator = live_color
         .map(|color| live::indicator(view, cx, device, live::Signal::Source(source_id), color));
-    div()
+    let body = div()
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
         .key_context("hex_modulator_slot")
@@ -259,6 +269,7 @@ pub(super) fn slot_interactive_overlay(
         .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS - 1.0))
         .border_1()
         .border_color(gpui::transparent_black())
+        .when(selected, |el| el.border_color(rgb(focus_marker)))
         .children(indicator)
         .track_focus(&focus)
         .focus(move |slot| slot.border_color(rgb(focus_marker)))
@@ -266,25 +277,22 @@ pub(super) fn slot_interactive_overlay(
         .on_click(cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
             click_focus.focus(window);
-            if view.project_generation != generation {
-                return;
-            }
-            view.device_panel.mapping_source = (!armed).then_some((device, output));
-            cx.notify();
+            select(view, window, cx);
         }))
-        .on_action(cx.listener(move |view, _: &SlotArmToggle, _, cx| {
+        .on_action(cx.listener(move |view, _: &SlotSelect, window, cx| {
             cx.stop_propagation();
-            if view.project_generation == generation {
-                let currently_armed = view.device_panel.mapping_source == Some((device, output));
-                view.device_panel.mapping_source = (!currently_armed).then_some((device, output));
-                cx.notify();
-            }
+            select(view, window, cx);
         }))
         .on_action(cx.listener(move |view, _: &SlotExitModMode, _, cx| {
-            if view.device_panel.mapping_source.take().is_some() {
-                cx.notify();
-                cx.stop_propagation();
+            if view.device_panel.mapping_source.is_some() {
+                select_source(view, view.device_panel.selected_modulator);
+            } else if view.device_panel.selected_modulator == Some((device, source_id)) {
+                select_source(view, None);
+            } else {
+                return;
             }
+            cx.notify();
+            cx.stop_propagation();
         }))
         .on_action(cx.listener(move |view, _: &SlotStepUp, _, cx| match kind {
             SourceKind::Macro => {
@@ -360,5 +368,23 @@ pub(super) fn slot_interactive_overlay(
                 cx.stop_propagation();
             }
         })
-        .into_any_element()
+        .into_any_element();
+    let map = div()
+        .id(ElementId::Name(format!("slot-map-{slot_id}").into()))
+        .size_full()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |view, _, window, cx| {
+            cx.stop_propagation();
+            if view.project_generation == generation {
+                map_focus.focus(window);
+                toggle_mapping(view, device, output);
+                if is_macro_kind(kind) {
+                    window.dispatch_action(Box::new(hex_widgets::ShowModulators), cx);
+                }
+                cx.notify();
+            }
+        }))
+        .into_any_element();
+    hex_widgets::HostSlotInteraction { body, map }
 }

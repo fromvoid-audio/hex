@@ -234,10 +234,17 @@ pub(in crate::editor) fn panel_with_targets(
             });
         body = body.child(div().flex().flex_wrap().gap(px(4.0)).children(targets));
     }
-    let blocked_targets: Vec<_> = selected
-        .into_iter()
-        .flat_map(|source| bank.source_route_ancestors(source.source))
-        .collect();
+    let current = view
+        .device_panel
+        .selected_modulator
+        .filter(|(owner, _)| *owner == id)
+        .and_then(|(_, wanted)| {
+            bank.sources()
+                .iter()
+                .enumerate()
+                .find(|(_, source)| source.id == wanted)
+        })
+        .and_then(|(index, source)| Some((index, source, slot_source_kind(source)?)));
     let row_ctx = PanelRowCtx {
         device_id: id,
         maximum_hz,
@@ -245,16 +252,67 @@ pub(in crate::editor) fn panel_with_targets(
         revision,
         bank,
         selected,
-        blocked_targets: &blocked_targets,
         is_effect,
         multiple: MultipleSourceFlags::from_bank(bank),
     };
-    for (slot, source) in bank.sources().iter().enumerate() {
-        let Some(kind) = slot_source_kind(source) else {
-            continue;
-        };
+    if let Some((slot, source, kind)) = current {
         body = body.child(source_row(&row_ctx, view, cx, slot, source, kind));
         body = append_source_route_rows(&row_ctx, view, cx, body, view_data, source, kind);
+    }
+    if let Some(source) = selected {
+        let mut inputs = Vec::new();
+        visit_inputs(bank, source, |label, mapping, destination| {
+            let route = bank
+                .routes()
+                .iter()
+                .find(|r| source.owns(r) && r.destination == destination);
+            if route.is_none()
+                && bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE
+            {
+                return;
+            }
+            let ModulationDestination::Modulator {
+                module_type,
+                parameter,
+                ..
+            } = destination
+            else {
+                return;
+            };
+            let key = match mapping {
+                MappingTarget::Macro(m) => format!("map-macro-{}-{}", id.value(), m.value()),
+                MappingTarget::MacroFour(m, p) => {
+                    format!("map-macro-4-{}-{}-{}", id.value(), m.value(), p.value())
+                }
+                MappingTarget::LfoRate(m) => format!("map-lfo-rate-{}-{}", id.value(), m.value()),
+                MappingTarget::CompositionInput(m, _) => {
+                    let kind = if module_type == math::TYPE_ID {
+                        "math"
+                    } else {
+                        "mix"
+                    };
+                    let input = composition_input_name(module_type, parameter)
+                        .expect("known modulation input");
+                    format!("map-{kind}-{input}-{}-{}", id.value(), m.value())
+                }
+                _ => return,
+            };
+            let target = target_drag::Target {
+                device: id,
+                source,
+                mapping,
+            };
+            inputs.push(mapping_button(
+                view,
+                cx,
+                key,
+                theme::text(label),
+                target,
+                route,
+                revision,
+            ));
+        });
+        body = body.children(inputs);
     }
     let depth_preview = target_drag::preview(view, id);
     let mut modulator_index = 0usize;
@@ -293,7 +351,6 @@ pub(in crate::editor) fn panel_with_targets(
                 live_color: source.enabled.then_some(color),
                 kind,
                 slot_id: &slot_id,
-                armed,
                 generation,
                 revision,
             },
@@ -331,7 +388,7 @@ pub(in crate::editor) fn panel_with_targets(
                 .into_any_element()
         });
     }
-    if !bank.sources().is_empty() {
+    if current.is_some() || selected.is_some() {
         slot_cfg.detail = Some(
             div()
                 .id("device-modulator-scroll")
@@ -355,6 +412,57 @@ pub(in crate::editor) fn panel_with_targets(
         }
         .into_any_element(),
     )
+}
+
+// Both the browser and the selected source's assignment list skip cycles.
+fn visit_inputs(
+    bank: &DeviceModulation,
+    source: MappingOutput,
+    mut add: impl FnMut(String, MappingTarget, ModulationDestination),
+) {
+    let blocked: Vec<_> = bank.source_route_ancestors(source.source).collect();
+    for (i, slot) in bank.sources().iter().enumerate() {
+        let id = slot.id;
+        if blocked.contains(&id) {
+            continue;
+        }
+        let n = i + 1;
+        let ty = slot.state.type_id();
+        match ty {
+            manual::TYPE_ID => add(
+                format!("macro {n} value"),
+                MappingTarget::Macro(id),
+                macro_destination(id),
+            ),
+            lfo::TYPE_ID => add(
+                format!("lfo {n} rate"),
+                MappingTarget::LfoRate(id),
+                lfo_rate_destination(id),
+            ),
+            macro_four::TYPE_ID => {
+                for param in macro_four::VALUE_PARAMETERS {
+                    add(
+                        format!("macro-4 {n} control {}", param.value()),
+                        MappingTarget::MacroFour(id, param),
+                        macro_four_destination(id, param),
+                    );
+                }
+            }
+            math::TYPE_ID | mix::TYPE_ID => {
+                for param in [mix::INPUT_A, mix::INPUT_B, mix::BLEND] {
+                    if let Some(input) = composition_input_name(ty, param) {
+                        let kind = if ty == math::TYPE_ID { "math" } else { "mix" };
+                        add(
+                            format!("{kind} {n} {input}"),
+                            MappingTarget::CompositionInput(id, param),
+                            composition_destination(id, ty, param),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn add_slot(

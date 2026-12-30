@@ -1,11 +1,10 @@
 //! LFO, follower, macro, composition, and random modulator source controls.
 use super::super::*;
 use super::field::Domain;
-use super::source_controls::{InputMappingSpec, PanelRowCtx};
+use super::source_controls::PanelRowCtx;
 
 pub(super) fn append_lfo_and_follower_controls(
     ctx: &PanelRowCtx<'_>,
-    view: &EditorView,
     cx: &mut Context<EditorView>,
     mut row: gpui::Div,
     source: &hex_project::Modulator,
@@ -13,7 +12,6 @@ pub(super) fn append_lfo_and_follower_controls(
     source_key: &impl Fn(&str) -> String,
 ) -> gpui::Div {
     let source_id = source.id;
-    let id = ctx.device_id;
     if let SourceKind::Lfo = kind
         && let Ok(settings) = lfo::Settings::decode(&source.state)
     {
@@ -27,31 +25,15 @@ pub(super) fn append_lfo_and_follower_controls(
             lfo::Waveform::RisingRamp => ("ramp", lfo::Waveform::Square),
             lfo::Waveform::Square => ("square", lfo::Waveform::Sine),
         };
-        let destination = lfo_rate_destination(source_id);
-        let rate_text = format!("{rate:.2} {units}");
-        let rate_control = if let Some(control) = ctx.input_mapping_control(
-            view,
+        let rate_control = ctx.field(
             cx,
-            InputMappingSpec {
-                key: format!("map-lfo-rate-{}-{}", id.value(), source_id.value()),
-                label: &rate_text,
-                target_id: source_id,
-                mapping: MappingTarget::LfoRate(source_id),
-                destination,
+            source_key("rate"),
+            Domain::Rate {
+                beats: matches!(settings.rate, lfo::Rate::BeatsPerCycle(_)),
             },
-        ) {
-            control.into_any_element()
-        } else {
-            ctx.field(
-                cx,
-                source_key("rate"),
-                Domain::Rate {
-                    beats: matches!(settings.rate, lfo::Rate::BeatsPerCycle(_)),
-                },
-                rate,
-                move |v| Edit::Rate(source_id, v),
-            )
-        };
+            rate,
+            move |v| Edit::Rate(source_id, v),
+        );
         row = row
             .child(rate_control)
             .child(ctx.button(
@@ -98,7 +80,6 @@ pub(super) fn append_lfo_and_follower_controls(
 
 pub(super) fn append_macro_and_composition_controls(
     ctx: &PanelRowCtx<'_>,
-    view: &EditorView,
     cx: &mut Context<EditorView>,
     mut row: gpui::Div,
     source: &hex_project::Modulator,
@@ -106,33 +87,16 @@ pub(super) fn append_macro_and_composition_controls(
     source_key: &impl Fn(&str) -> String,
 ) -> gpui::Div {
     let source_id = source.id;
-    let id = ctx.device_id;
-    let label = kind.label();
     if let SourceKind::Macro = kind
         && let Ok(settings) = manual::Settings::decode(&source.state)
     {
-        let value = format!("{:.0}%", settings.value * 100.0);
-        if let Some(control) = ctx.input_mapping_control(
-            view,
+        row = row.child(ctx.field(
             cx,
-            InputMappingSpec {
-                key: format!("map-macro-{}-{}", id.value(), source_id.value()),
-                label: &value,
-                target_id: source_id,
-                mapping: MappingTarget::Macro(source_id),
-                destination: macro_destination(source_id),
-            },
-        ) {
-            row = row.children([control]);
-        } else {
-            row = row.child(ctx.field(
-                cx,
-                source_key("value"),
-                Domain::Percent { signed: false },
-                f64::from(settings.value) * 100.0,
-                move |v| Edit::SetMacroValue(source_id, (v / 100.0) as f32),
-            ));
-        }
+            source_key("value"),
+            Domain::Percent { signed: false },
+            f64::from(settings.value) * 100.0,
+            move |v| Edit::SetMacroValue(source_id, (v / 100.0) as f32),
+        ));
     }
     if let SourceKind::MacroFour = kind
         && let Ok(settings) = macro_four::Settings::decode(&source.state)
@@ -147,29 +111,13 @@ pub(super) fn append_macro_and_composition_controls(
             };
             let number = output.value();
             let key = |suffix| source_key(&format!("{number}-{suffix}"));
-            let text = format!("{number} · {:.0}%", value * 100.0);
-            let destination = macro_four_destination(source_id, parameter);
-            let value_control = if let Some(control) = ctx.input_mapping_control(
-                view,
+            let value_control = ctx.field(
                 cx,
-                InputMappingSpec {
-                    key: format!("map-macro-4-{}-{}-{number}", id.value(), source_id.value()),
-                    label: &text,
-                    target_id: source_id,
-                    mapping: MappingTarget::MacroFour(source_id, parameter),
-                    destination,
-                },
-            ) {
-                control.into_any_element()
-            } else {
-                ctx.field(
-                    cx,
-                    key("value"),
-                    Domain::Percent { signed: false },
-                    f64::from(value) * 100.0,
-                    move |v| Edit::MacroFourValue(source_id, parameter, (v / 100.0) as f32),
-                )
-            };
+                key("value"),
+                Domain::Percent { signed: false },
+                f64::from(value) * 100.0,
+                move |v| Edit::MacroFourValue(source_id, parameter, (v / 100.0) as f32),
+            );
             controls = controls.child(
                 div()
                     .flex()
@@ -228,40 +176,19 @@ pub(super) fn append_macro_and_composition_controls(
         let Some(name) = composition_input_name(module_type, parameter) else {
             continue;
         };
-        let text = if name == "blend" {
-            format!("{name} {:.0}%", value * 100.0)
-        } else {
-            format!("{name} {:+.0}%", value * 100.0)
-        };
-        let destination = composition_destination(source_id, module_type, parameter);
-        let value_control = if let Some(control) = ctx.input_mapping_control(
-            view,
-            cx,
-            InputMappingSpec {
-                key: format!("map-{label}-{name}-{}-{}", id.value(), source_id.value()),
-                label: &text,
-                target_id: source_id,
-                mapping: MappingTarget::CompositionInput(source_id, parameter),
-                destination,
-            },
-        ) {
-            control.into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .child(theme::text(name))
-                .child(ctx.field(
-                    cx,
-                    source_key(name),
-                    Domain::Percent {
-                        signed: name != "blend",
-                    },
-                    f64::from(value) * 100.0,
-                    move |v| Edit::CompositionValue(source_id, parameter, (v / 100.0) as f32),
-                ))
-                .into_any_element()
-        };
+        let value_control = div()
+            .flex()
+            .flex_col()
+            .child(theme::text(name))
+            .child(ctx.field(
+                cx,
+                source_key(name),
+                Domain::Percent {
+                    signed: name != "blend",
+                },
+                f64::from(value) * 100.0,
+                move |v| Edit::CompositionValue(source_id, parameter, (v / 100.0) as f32),
+            ));
         row = row.child(value_control);
     }
     row

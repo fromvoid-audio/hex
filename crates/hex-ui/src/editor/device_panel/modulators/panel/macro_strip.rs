@@ -96,7 +96,6 @@ pub(super) fn macro_panel_with_targets(
                 live_color: source.enabled.then_some(color),
                 kind,
                 slot_id: &slot_id,
-                armed,
                 generation,
                 revision,
             },

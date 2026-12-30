@@ -115,6 +115,14 @@ pub enum HostSlotWaveform {
     Steps,
 }
 
+gpui::actions!(hex_device_housing, [ShowModulators]);
+
+/// The main slot selects the source. Its footer handles mapping separately.
+pub struct HostSlotInteraction {
+    pub body: AnyElement,
+    pub map: AnyElement,
+}
+
 /// One color-coded square slot rendered in a horizontal macro or modulator panel.
 pub struct HostSlotItem {
     pub id: SharedString,
@@ -126,7 +134,7 @@ pub struct HostSlotItem {
     pub unsupported: bool,
     pub preview: HostSlotPreview,
     pub modulation_ring: Option<HostSlotModulationRing>,
-    pub interactive: Option<AnyElement>,
+    pub interactive: Option<HostSlotInteraction>,
 }
 
 /// Configuration for a uniform horizontal macro or modulator slot panel.
@@ -356,12 +364,14 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
                 .text_color(rgb(if active { style.text } else { style.muted }))
                 .child(style.text_case.present(slot.value.as_ref())),
         );
-    if mapping {
+    if let Some(interactive) = slot.interactive.filter(|_| !slot.unsupported) {
+        card = card.child(div().absolute().inset_0().child(interactive.body));
         let label = if slot.armed { "done" } else { "map" };
         let id = slot.id.clone();
         card = card.child(
             div()
                 .debug_selector(move || format!("host-slot-{label}-{id}"))
+                .relative()
                 .w_full()
                 .h(px(footer_height))
                 .line_height(px(footer_height))
@@ -372,7 +382,8 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
                 .text_size(px(text_size))
                 .text_color(rgb(if slot.armed { style.rail } else { accent }))
                 .bg(rgb(if slot.armed { accent } else { style.rail }))
-                .child(style.text_case.present(label)),
+                .child(style.text_case.present(label))
+                .child(div().absolute().inset_0().occlude().child(interactive.map)),
         );
     }
     if slot.armed && !slot.unsupported {
@@ -400,9 +411,6 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
                 .rounded_full()
                 .bg(rgb(style.muted)),
         );
-    }
-    if let Some(interactive) = slot.interactive {
-        card = card.child(div().absolute().inset_0().child(interactive));
     }
     card
 }
@@ -761,7 +769,17 @@ impl RenderOnce for Housing {
             );
         }
         let visible = state.read(cx).visible;
-        let mut row = row.child(header.child(controls));
+        let mut row =
+            row.child(header.child(controls))
+                .on_action(move |_: &ShowModulators, _, cx| {
+                    cx.stop_propagation();
+                    state.update(cx, |panels, cx| {
+                        if !panels.visible[1] {
+                            panels.visible[1] = true;
+                            cx.notify();
+                        }
+                    });
+                });
         if visible[0] {
             let panel = self.macro_panel.unwrap_or_else(|| {
                 host_slot_panel(HostSlotPanelConfig::new(

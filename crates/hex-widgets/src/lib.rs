@@ -42,9 +42,9 @@ mod color_picker;
 mod curve;
 mod device_housing;
 pub use device_housing::{
-    DEVICE_HOST_PANEL_HEIGHT, DEVICE_NESTED_SLOT_WIDTH, HostSlotGridLayout, HostSlotItem,
-    HostSlotModulationRing, HostSlotPanelConfig, HostSlotPreview, HostSlotWaveform,
-    InitialHousingPanels, host_slot_panel,
+    DEVICE_HOST_PANEL_HEIGHT, DEVICE_NESTED_SLOT_WIDTH, HostSlotGridLayout, HostSlotInteraction,
+    HostSlotItem, HostSlotModulationRing, HostSlotPanelConfig, HostSlotPreview, HostSlotWaveform,
+    InitialHousingPanels, ShowModulators, host_slot_panel,
 };
 mod device_meters;
 mod device_parts;
