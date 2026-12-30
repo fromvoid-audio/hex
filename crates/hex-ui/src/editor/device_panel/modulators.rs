@@ -389,6 +389,8 @@ enum AhdEdit {
 
 #[derive(Clone, Copy)]
 enum AdsrEdit {
+    PreDelay(adsr::PreDelay),
+    ToggleDelayUnit,
     Duration { segment: usize, micros: u32 },
     Sustain(f32),
     ToggleSingleTrigger,

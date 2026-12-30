@@ -9,7 +9,7 @@ type Line = Vec<(f32, f32)>;
 enum Cursor {
     Phase,
     Steps(usize),
-    Adsr([f32; 3]),
+    Adsr([f32; 4]),
     Ahd([f32; 2]),
     Level,
 }
@@ -120,10 +120,32 @@ impl Plot {
             }
             Adsr => {
                 let settings = adsr::Settings::decode(state).ok()?;
-                let [a, d, r] = widths(settings.durations_micros).map(|t| t * 0.8);
+                // As with the other segments, compress long durations for display.
+                // The live progress within this region comes from the audio clock.
+                let amount = match settings.pre_delay {
+                    adsr::PreDelay::Micros(us) => us,
+                    adsr::PreDelay::Microbeats(beats) => beats / 2,
+                };
+                let pre = if amount == 0 {
+                    0.
+                } else {
+                    let weight = (amount as f32).sqrt();
+                    let rest = settings
+                        .durations_micros
+                        .iter()
+                        .map(|&v| (v as f32).sqrt())
+                        .sum::<f32>();
+                    (weight / (weight + rest)).clamp(0.08, 0.4)
+                };
+                let [a, d, r] = widths(settings.durations_micros).map(|t| t * (0.8 - pre));
+                let attack = pre + a;
+                let decay = attack + d;
                 let s = settings.sustain;
-                line = vec![(0., 0.), (a, 1.), (a + d, s), (1. - r, s), (1., 0.)];
-                cursor = Cursor::Adsr([a, a + d, 1. - r]);
+                line = vec![(0., 0.), (attack, 1.), (decay, s), (1. - r, s), (1., 0.)];
+                if pre > 0. {
+                    line.insert(1, (pre, 0.));
+                }
+                cursor = Cursor::Adsr([pre, attack, decay, 1. - r]);
             }
             AhdRelease => {
                 let settings = ahd_release::Settings::decode(state).ok()?;
@@ -189,12 +211,14 @@ impl Plot {
         Some(match (self.cursor, position?) {
             (Cursor::Phase, Phase(t)) => t,
             (Cursor::Steps(n), Step(i)) => (f32::from(i) + 0.5) / n as f32,
-            (Cursor::Adsr([a, _, _]) | Cursor::Ahd([a, _]), Attack(t)) => t * a,
+            (Cursor::Adsr([pre, ..]), PreDelay(t)) => pre * t,
+            (Cursor::Adsr([pre, a, ..]), Attack(t)) => pre + t * (a - pre),
+            (Cursor::Ahd([a, _]), Attack(t)) => t * a,
             (Cursor::Ahd([a, d]), Hold(t)) => a + t * (d - a),
             (Cursor::Ahd([_, d]), Decay(t)) => d + t * (1. - d),
-            (Cursor::Adsr([a, d, _]), Decay(t)) => a + t * (d - a),
-            (Cursor::Adsr([_, d, r]), Sustain) => (d + r) / 2.,
-            (Cursor::Adsr([_, _, r]), Release(t)) => r + t * (1. - r),
+            (Cursor::Adsr([_, a, d, _]), Decay(t)) => a + t * (d - a),
+            (Cursor::Adsr([_, _, d, r]), Sustain) => (d + r) / 2.,
+            (Cursor::Adsr([_, _, _, r]), Release(t)) => r + t * (1. - r),
             _ => return None,
         })
     }
@@ -276,6 +300,15 @@ mod tests {
         assert!(env.x(Some(Position::Attack(0.9))) < env.x(Some(Position::Decay(0.1))));
         assert!(env.x(Some(Position::Sustain)) < env.x(Some(Position::Release(0.1))));
         assert_eq!(env.line[3].1, 0.25);
+        let mut delayed = adsr::Settings::decode(&state).unwrap();
+        delayed.pre_delay = adsr::PreDelay::Microbeats(250_000);
+        let env = Plot::for_source(SourceKind::Adsr, &delayed.encode().unwrap()).unwrap();
+        assert_eq!(env.line[1].1, 0.);
+        assert_eq!(
+            env.x(Some(Position::PreDelay(0.5))),
+            Some(env.line[1].0 / 2.)
+        );
+        assert_eq!(env.x(Some(Position::Attack(0.))), Some(env.line[1].0));
         let state = buttons::Settings { on: [false, true] }.encode().unwrap();
         assert_eq!(
             Plot::for_source(SourceKind::Buttons, &state).unwrap().idle,

@@ -793,6 +793,7 @@ fn saved_adsr_holds_a_real_output_trim_until_the_last_note_off() {
     use hex_devices::modulation::adsr;
     const NOTE_LENGTH: usize = 24;
     let settings = adsr::Settings {
+        pre_delay: Default::default(),
         durations_micros: [125; 3],
         sustain: 0.5,
         single_trigger: true,
@@ -811,6 +812,27 @@ fn saved_adsr_holds_a_real_output_trim_until_the_last_note_off() {
             frame if frame < final_off + 6 => 13 + frame - final_off,
             _ => 0,
         }
+    });
+}
+
+#[test]
+fn saved_adsr_predelay_waits_six_frames_before_modulating_vector() {
+    use hex_devices::modulation::adsr;
+    let base = adsr::Settings {
+        durations_micros: [0; 3],
+        sustain: 1.,
+        single_trigger: true,
+        ..Default::default()
+    }
+    .encode()
+    .unwrap();
+    // Extended ADSR adds its time unit and pre-delay after the legacy settings.
+    let mut payload = base.payload().to_vec();
+    payload.push(0);
+    payload.extend_from_slice(&125_u32.to_le_bytes());
+    let state = hex_lattice_contract::NativeDeviceState::new(adsr::TYPE_ID, 2, payload).unwrap();
+    check_saved_note_event_source(state, 24, &[0., 1.], |frame| {
+        usize::from((6..NOTE_EVENT_SECOND_ONSET + 24).contains(&frame))
     });
 }
 

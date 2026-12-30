@@ -400,9 +400,20 @@ fn probe_instrument_event_source(source: PreparedModulationSource, release: bool
 }
 
 #[test]
-fn adsr_and_held_note_gate_render_without_allocating_or_freeing() {
-    use hex_lattice::{NativeInstrumentEvent, PreparedModulationState};
+fn beat_delayed_adsr_tracks_held_events_without_allocating_or_freeing() {
+    probe_adsr_gate(hex_lattice::AdsrDelay::Beats {
+        microbeats: 1000,
+        fallback_micro_bpm: 120_000_000,
+    });
+}
 
+#[test]
+fn adsr_and_held_note_gate_render_without_allocating_or_freeing() {
+    probe_adsr_gate(hex_lattice::AdsrDelay::Frames(0));
+}
+
+fn probe_adsr_gate(delay: hex_lattice::AdsrDelay) {
+    use hex_lattice::{NativeInstrumentEvent, PreparedModulationState};
     let source = PreparedModulationSource::adsr(
         ModulationSourceId::new(1).unwrap(),
         48_000,
@@ -410,6 +421,8 @@ fn adsr_and_held_note_gate_render_without_allocating_or_freeing() {
         0.5,
         true,
     )
+    .unwrap()
+    .with_adsr_delay(delay)
     .unwrap();
     let target = gain_target();
     let id = target.descriptor.id;
@@ -443,7 +456,24 @@ fn adsr_and_held_note_gate_render_without_allocating_or_freeing() {
             }
         }
     });
+    // The host admits 64 held occurrences. Reject 128 note-ons, roll back
+    // and immediately admit the same event count as 64 on/off pairs.
+    let excessive: [NativeInstrumentEvent; 128] =
+        std::array::from_fn(|i| NativeInstrumentEvent::NoteOn {
+            frame_offset: i / 2,
+            occurrence_id: i as u64 + 1,
+            pitch: 60,
+            velocity: 100,
+        });
     let counts = allocation_counter::measure(|| {
+        runtime.begin();
+        assert_eq!(
+            runtime.render_instrument_chunk(128, None, None, &excessive, |_| panic!(
+                "overfull gate reached the provider"
+            )),
+            Err(DeviceContractError::RuntimeBudgetExceeded)
+        );
+        runtime.rollback();
         runtime.begin();
         runtime
             .render_instrument_chunk(128, None, None, &events, |block| {

@@ -630,6 +630,14 @@ impl PreparedModulationSource {
         })
     }
 
+    pub fn with_adsr_delay(mut self, delay: crate::AdsrDelay) -> Result<Self, Error> {
+        let SourceState::Adsr(envelope) = &mut self.initial else {
+            return Err(Error::InvalidParameterValue);
+        };
+        envelope.configure_delay(delay, self.sample_rate as u32)?;
+        Ok(self)
+    }
+
     /// Prepare a signed step pattern. Every step lasts exactly the given
     /// number of admitted frames. The signed value -32767 means -1, and
     /// 32767 means +1. A one-step pattern holds its value in every direction.

@@ -511,6 +511,7 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
                         enabled: true,
                         color: Default::default(),
                         state: adsr::Settings {
+                            pre_delay: Default::default(),
                             durations_micros: [125; 3],
                             sustain: 0.5,
                             single_trigger: true,
