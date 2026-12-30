@@ -376,13 +376,21 @@ impl SharedSourceHandoff {
                 && routes
                     .get(new_index)
                     .is_some_and(|route| route.owner == RouteOwner::Arrangement);
+            let new_receiver = routes[new_index].id;
+            // A new original can replace a sample in place. Moving the
+            // instrument must still prove ownership of its existing sample.
+            let in_place_replacement = previous
+                .route_state
+                .routes
+                .get(old_index)
+                .is_some_and(|route| route.id == new_receiver)
+                && new_runtime.replaces_sampler_original(old_runtime);
             let exact = (!timing_changed || retimed)
                 && previous
                     .revision
                     .retained_source_configuration_matches(revision, source)
                 && new_runtime.midi_processor_matches(old_runtime)
-                && !new_runtime.replaces_sampler_original(old_runtime);
-            let new_receiver = routes[new_index].id;
+                && !in_place_replacement;
             let tuning_continuity = previous
                 .revision
                 .arrangement()
