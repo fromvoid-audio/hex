@@ -1686,6 +1686,37 @@ fn note_snapshots_click_to_map_and_copy_two_offsets_between_octaves(cx: &mut Tes
 }
 
 #[gpui::test]
+fn note_snapshot_last_output_icon_arms_its_own_channel(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, source, _) = snapshot_keyboard_fixture(cx);
+    click_modulator_control(
+        &mut visual,
+        format!("note snapshots-{}-8-map", source.value()),
+        true,
+    );
+    editor.read_with(cx, |v, _| {
+        let (owner, output) = v.device_panel.mapping_source.unwrap();
+        assert_eq!(owner, device);
+        assert_eq!(output.source, source);
+        assert!(v.device_panel.note_snapshot_mapping.is_none());
+    });
+    let selector = format!("host-slot-done-mod-{}", source.value());
+    let done = visual
+        .debug_bounds(Box::leak(selector.into_boxed_str()))
+        .unwrap();
+    assert!(
+        visual.update(|window, _| window.accessibility_nodes().any(|node| node
+            .descriptor
+            .name
+            .as_ref()
+            == "stop mapping note snapshots · output 8"
+            && node.bounds.contains(&done.center())))
+    );
+    visual.simulate_click(done.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |v, _| assert!(v.device_panel.mapping_source.is_none()));
+}
+
+#[gpui::test]
 fn note_snapshots_escape_and_folding_the_keyboard_end_mapping(cx: &mut TestAppContext) {
     let (mut visual, editor, device, source, _) = snapshot_keyboard_fixture(cx);
     let active = |cx: &mut TestAppContext| {

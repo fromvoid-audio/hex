@@ -326,7 +326,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     assert_eq!(at(None), None);
     assert!((at(Some(1.0)).unwrap() - 0.5).abs() < 1e-5);
     assert_eq!(at(Some(-1.0)), Some(1.0));
-    let source = live::Signal::Source(sources[1].id);
+    let source = live::Signal::Source(MappingOutput::main(sources[1].id));
     assert_eq!(
         source.position(bank, None, None, Offset::default(), |_, _| Some(-1.0)),
         Some(0.0)
@@ -795,4 +795,35 @@ fn curve_edit_keeps_gain_mapping_through_history_and_reopen() {
     assert!(editor.redo());
     let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
     assert_eq!(reopened.device(device).unwrap().modulation(), &after);
+}
+
+#[test]
+fn pulse_uses_the_requested_channel_and_source_scale_before_any_assignment() {
+    let (mut editor, device) = utility_fixture();
+    let modulation = apply(
+        editor.project(),
+        device,
+        Edit::Add(SourceChoice::builtin(SourceKind::MacroFour)),
+    )
+    .unwrap();
+    let source = modulation.sources()[0].id;
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
+        .unwrap();
+    let bank = apply(editor.project(), device, Edit::Scale(source, 0.5)).unwrap();
+    let position = |channel| {
+        let output = ModulationOutputId::new(channel).unwrap();
+        live::Signal::Source(MappingOutput { source, output })
+            .position(&bank, None, None, Offset::default(), |id, out| {
+                assert_eq!(id, source);
+                Some([0., 0.25, 0.5, 1.][out.value() as usize - 1])
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        [position(1), position(2), position(3), position(4)],
+        [0.5, 0.5625, 0.625, 0.75]
+    );
 }

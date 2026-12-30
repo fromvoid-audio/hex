@@ -122,7 +122,6 @@ impl EditorView {
             generation: self.project_generation,
             revision: state.revision,
             bank,
-            selected: None,
             is_effect: class == NativeDeviceClass::Effect,
             multiple: MultipleSourceFlags::from_bank(bank),
         };

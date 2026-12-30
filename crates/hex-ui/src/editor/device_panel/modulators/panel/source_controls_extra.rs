@@ -80,6 +80,7 @@ pub(super) fn append_lfo_and_follower_controls(
 
 pub(super) fn append_macro_and_composition_controls(
     ctx: &PanelRowCtx<'_>,
+    view: &EditorView,
     cx: &mut Context<EditorView>,
     mut row: gpui::Div,
     source: &hex_project::Modulator,
@@ -127,6 +128,7 @@ pub(super) fn append_macro_and_composition_controls(
                     .child(theme::text(number.to_string()))
                     .child(value_control)
                     .children([ctx.map_control(
+                        view,
                         cx,
                         key("map"),
                         MappingOutput {

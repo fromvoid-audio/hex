@@ -3,12 +3,15 @@
 use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 
+mod art;
+pub(super) use art::{graphic, map_icon};
+
 pub(in crate::editor::device_panel) struct Tick;
 impl gpui::EventEmitter<Tick> for EditorView {}
 
 #[derive(Clone, Copy)]
 pub(super) enum Signal {
-    Source(ModulationSourceId),
+    Source(MappingOutput),
     Route(DeviceModulationRoute),
     Target(DeviceAutomationTarget, f32, Option<DeviceModulationRoute>),
 }
@@ -32,8 +35,8 @@ impl Signal {
             ))
         };
         let position = match self {
-            Self::Source(id) => {
-                0.5 + 0.5 * read(id, ModulationOutputId::MAIN)? * source(id)?.scale.get()
+            Self::Source(key) => {
+                0.5 + 0.5 * read(key.source, key.output)? * source(key.source)?.scale.get()
             }
             Self::Route(route) => 0.5 + 0.5 * contribution(&route)?,
             Self::Target(target, base, added) => {
@@ -51,6 +54,13 @@ impl Signal {
     }
 
     fn sample(self, view: &EditorView, device: DeviceId) -> Option<f32> {
+        if let Self::Source(key) = self {
+            let bank = view.state.as_ref()?.project.device(device)?.modulation();
+            let read = source_reader(view, device, key.source)?;
+            return self.position(bank, None, None, Offset::default(), |_, output| {
+                Some(read(output)?.sample)
+            });
+        }
         self.sample_with(view, device, &[], None)
     }
 
@@ -88,6 +98,66 @@ impl Signal {
             |id, output| meter.modulation_sample(id, output),
         )
     }
+}
+
+/// Read both kinds of routing from the same audible project as the target.
+/// A bypass, replacement, or pending edit must not reuse an old cursor.
+fn source_reader(
+    view: &EditorView,
+    device: DeviceId,
+    source: ModulationSourceId,
+) -> Option<impl Fn(ModulationOutputId) -> Option<hex_engine::ModulationReading> + '_> {
+    let status = view.audio_status()?;
+    if status.render_fault.load(Relaxed)
+        || status.device_fault.load(Relaxed)
+        || status.shutdown_complete.load(Acquire)
+    {
+        return None;
+    }
+    let current = view.state.as_ref()?.project.device(device)?;
+    let audible = view
+        .audio_pub
+        .audible_playback
+        .as_ref()
+        .filter(|candidate| candidate.project_generation == view.project_generation)?;
+    let heard = audible.state.project.device(device)?;
+    if current.bypassed()
+        || heard.bypassed()
+        || current.state().type_id() != heard.state().type_id()
+        || current.modulation() != heard.modulation()
+        || !current
+            .modulation()
+            .sources()
+            .iter()
+            .any(|s| s.id == source && s.enabled)
+    {
+        return None;
+    }
+    let local = device_meter::audible_meter(view, device, current.state().type_id());
+    Some(move |output| {
+        let key = MappingOutput { source, output };
+        // Project-wide routes have their own source bank (also for hosted devices).
+        if current.modulation().routes().iter().any(|r| {
+            r.enabled
+                && key.owns(r)
+                && matches!(
+                    r.destination,
+                    ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+                )
+        }) {
+            let meter = match &audible.observation {
+                Some(observation) => observation.daw_modulation()?,
+                None => audible
+                    .prepared_revision
+                    .as_ref()?
+                    .arrangement()
+                    .daw_modulation()?
+                    .meter(),
+            };
+            return meter.reading(key.source, key.output);
+        }
+        local?.modulation_reading(source, output)
+    })
 }
 
 /// Routes that reach a target from outside its own device, with their owners.
@@ -740,6 +810,48 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
             format!("host-slot-action-mod-{}", source.value()).into_boxed_str(),
         ))
         .unwrap();
+    // The slot and its map button follow committed audio even before selection.
+    let slot_frame = |visual: &mut gpui::VisualTestContext| {
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear());
+        let dot = visual
+            .debug_bounds("modulation-slot-playhead")
+            .expect("slot cursor")
+            .center();
+        let pulse = visual
+            .debug_bounds("modulation-slot-pulse")
+            .expect("live map icon");
+        (dot, pulse.size.width)
+    };
+    let before = slot_frame(&mut visual);
+    editor.update(&mut visual, |view, cx| {
+        super::super::tick_hovered_meter_isolated(view, cx)
+    });
+    assert_eq!(
+        before,
+        slot_frame(&mut visual),
+        "the clock follows audio, not repaints"
+    );
+    for _ in 0..10 {
+        fixture.backend.render(&mut [[0.0; 2]; 512]).unwrap();
+    }
+    editor.update(&mut visual, |view, cx| {
+        super::super::tick_hovered_meter_isolated(view, cx)
+    });
+    let after = slot_frame(&mut visual);
+    assert_ne!(before.0.x, after.0.x, "cycle progress");
+    assert_ne!(before.1, after.1, "map strength");
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        assert!(view.device_panel.mapping_source.is_none());
+        assert!(!view.edit_pending());
+    });
+    visual.simulate_click(toggle, modifiers);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("modulation-slot-playhead").is_none());
+    assert!(visual.debug_bounds("modulation-slot-pulse").is_none());
+    visual.simulate_click(toggle, modifiers);
+    assert_eq!(after, slot_frame(&mut visual));
     visual.simulate_click(slot.center(), modifiers);
     visual.run_until_parked();
     let field = super::super::tests::modulator_control_position(
