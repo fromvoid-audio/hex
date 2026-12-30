@@ -23,6 +23,7 @@ pub(crate) struct Steps {
     duration: NonZeroU32,
     cursor: u8,
     age: u32,
+    last_step: u8,
     reversing: bool,
 }
 
@@ -40,6 +41,7 @@ impl Steps {
             duration,
             cursor,
             age: 0,
+            last_step: cursor,
             reversing: false,
         })
     }
@@ -54,6 +56,7 @@ impl Steps {
 
     pub(crate) fn render(&mut self, output: &mut [f32]) {
         for sample in output {
+            self.last_step = self.cursor;
             *sample = self.pattern.sample(self.cursor);
             self.age += 1;
             if self.age == self.duration.get() {
@@ -61,6 +64,10 @@ impl Steps {
                 self.advance();
             }
         }
+    }
+
+    pub(crate) fn last_step(&self) -> u8 {
+        self.last_step
     }
 
     fn advance(&mut self) {
@@ -132,6 +139,10 @@ pub(crate) struct TransportSteps {
 }
 
 impl TransportSteps {
+    pub(crate) fn last_step(&self) -> u8 {
+        self.cursor
+    }
+
     pub(crate) fn new(
         pattern: &[i16],
         duration: NonZeroU64,

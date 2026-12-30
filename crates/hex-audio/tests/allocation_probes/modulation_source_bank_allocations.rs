@@ -10,6 +10,7 @@ fn source_bank_render_commit_rollback_and_inherit_do_not_allocate() {
     let random = PreparedModulationSource::random_hold(random_id, 48_000, 1, 3_000.0).unwrap();
     let mut first = ModulationSourceBank::new(&[source, random], 128).unwrap();
     let mut second = ModulationSourceBank::new(&[source, random], 128).unwrap();
+    let meter = hex_lattice::ModulationOutputMeter::default();
     let info = allocation_counter::measure(|| {
         for _ in 0..32 {
             first.begin();
@@ -19,6 +20,14 @@ fn source_bank_render_commit_rollback_and_inherit_do_not_allocate() {
             first.rollback();
             first.begin();
             first.render_chunk(128).unwrap();
+            let reading = first
+                .reading_for_output(random_id, hex_lattice_contract::ModulationOutputId::MAIN)
+                .unwrap();
+            meter.publish(reading);
+            assert_eq!(
+                meter.read().unwrap().sample,
+                first.samples(random_id).unwrap()[127]
+            );
             first.retarget(source).unwrap();
             first.commit().unwrap();
             second.inherit_committed(&first).unwrap();

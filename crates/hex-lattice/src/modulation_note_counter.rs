@@ -14,6 +14,10 @@ pub(crate) struct NoteCounter {
 }
 
 impl NoteCounter {
+    pub(crate) fn step(&self) -> u8 {
+        self.step as u8
+    }
+
     pub(crate) fn new(steps: u16, increment: u16, bipolar: bool) -> Result<Self, Error> {
         if !(2..=128).contains(&steps) || !(1..=128).contains(&increment) {
             return Err(Error::InvalidParameterValue);

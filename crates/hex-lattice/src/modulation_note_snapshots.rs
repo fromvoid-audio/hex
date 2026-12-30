@@ -31,6 +31,10 @@ pub(crate) struct NoteSnapshotChannel {
 }
 
 impl NoteSnapshotChannel {
+    pub(crate) fn note(&self) -> Option<u8> {
+        self.latched_pitch
+    }
+
     pub(crate) fn new(entries: &[(u8, i16)], glide_frames: u32) -> Result<Self, Error> {
         if entries.len() > MAX_NOTE_SNAPSHOT_NOTES {
             return Err(Error::InvalidParameterValue);
@@ -211,6 +215,7 @@ mod tests {
         ];
         channel.render(&events, &mut output);
         assert_eq!(output, [0.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0]);
+        assert_eq!(channel.note(), Some(64));
     }
 
     #[test]

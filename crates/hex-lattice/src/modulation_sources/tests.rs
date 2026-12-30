@@ -41,6 +41,34 @@ fn math_checks_bounds_and_emits_signed_arithmetic_at_stock_values() {
 }
 
 #[test]
+fn repeated_step_levels_keep_the_cursor_of_the_last_audible_frame() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let source = PreparedModulationSource::steps(
+        id,
+        48_000,
+        &[0, 0, 0],
+        2,
+        ModulationStepDirection::PingPong,
+    )
+    .unwrap();
+    let meter = crate::DeviceMeter::default();
+    let mut bank = ModulationSourceBank::new(&[source], 4).unwrap();
+    for (frames, step) in [(2, 0), (1, 1), (3, 2), (2, 1), (1, 0)] {
+        bank.begin();
+        bank.render_chunk(frames).unwrap();
+        bank.commit_metered(Some(&meter)).unwrap();
+        let reading = meter
+            .modulation_reading(id, ModulationOutputId::MAIN)
+            .unwrap();
+        assert_eq!(reading.sample, 0.);
+        assert_eq!(
+            reading.position,
+            Some(crate::ModulationPosition::Step(step))
+        );
+    }
+}
+
+#[test]
 fn steps_follow_sample_boundaries_through_rollback_handoff_and_reset() {
     use ModulationStepDirection::{Backward, Forward, PingPong};
     let id = ModulationSourceId::new(1).unwrap();
@@ -188,6 +216,10 @@ fn random_modulation_rolls_back_and_restarts_from_the_authored_seed() {
         .collect::<Vec<_>>();
     bank.begin();
     bank.render_chunk(8).unwrap();
+    assert_eq!(
+        bank.reading_at_index(0).unwrap().position,
+        Some(crate::ModulationPosition::Phase(0.75))
+    );
     assert_eq!(observe(&bank), expected);
     bank.rollback();
     bank.begin();
@@ -782,6 +814,10 @@ fn curve_lengths_and_handoff_follow_absolute_transport_position() {
         bank.render_chunk_with_clock(1, Some(&Clock(3 * half)))
             .unwrap();
         assert_eq!(bank.samples(id).unwrap(), [-1.0]);
+        assert_eq!(
+            bank.reading_at_index(0).unwrap().position,
+            Some(crate::ModulationPosition::Phase(0.5))
+        );
         bank.commit().unwrap();
         let mut next = ModulationSourceBank::new(&[source], 1).unwrap();
         next.inherit_committed(&bank).unwrap();

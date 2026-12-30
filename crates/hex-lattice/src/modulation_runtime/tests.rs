@@ -1,9 +1,10 @@
 use super::*;
 use crate::{ModulationRoute, ModulationSourceId, ModulationTarget, PreparedModulationSource};
 use hex_lattice_contract::{
-    ParameterAccess, ParameterAutomation, ParameterChangeImpact, ParameterDescriptor, ParameterId,
-    ParameterKind, ParameterModulation, ParameterNormalization, ParameterPresentation,
-    ParameterSemantics, ParameterSmoothing, ParameterStepping, ParameterValue,
+    ModulationOutputId, ParameterAccess, ParameterAutomation, ParameterChangeImpact,
+    ParameterDescriptor, ParameterId, ParameterKind, ParameterModulation, ParameterNormalization,
+    ParameterPresentation, ParameterSemantics, ParameterSmoothing, ParameterStepping,
+    ParameterValue,
 };
 
 fn prepared(second_rate: f64) -> crate::PreparedModulationState {
@@ -113,8 +114,6 @@ fn refusal_and_retry_preserve_both_sources_and_handoff_rates() {
 
 #[test]
 fn two_outputs_of_one_source_keep_distinct_routes_and_committed_phase() {
-    use hex_lattice_contract::ModulationOutputId;
-
     let fixture = prepared(6_000.0);
     let first_id = ParameterId::from_static(1);
     let second_id = ParameterId::from_static(2);
@@ -197,12 +196,23 @@ fn two_outputs_of_one_source_keep_distinct_routes_and_committed_phase() {
     verify(&mut runtime, &first);
     runtime.commit_metered(Some(&meter)).unwrap();
     assert_eq!(meter.modulation_sample(id, right), Some(-1.0));
+    // Both samples are -1. Only the committed phase distinguishes the outputs.
+    let phase = |output| meter.modulation_reading(id, output).unwrap().position;
+    use crate::ModulationPosition::Phase;
+    assert_eq!(phase(ModulationOutputId::MAIN), Some(Phase(0.5)));
+    assert_eq!(phase(right), Some(Phase(0.75)));
     successor.inherit_committed(&runtime).unwrap();
     successor.begin();
     verify(&mut successor, &[[0.25, 0.75], [0.75, 0.75]]);
     assert_eq!(meter.modulation_sample(id, right), Some(-1.0));
     successor.commit_metered(Some(&meter)).unwrap();
     assert_eq!(meter.modulation_sample(id, right), Some(1.0));
+    assert_eq!(phase(ModulationOutputId::MAIN), Some(Phase(0.0)));
+    assert_eq!(phase(right), Some(Phase(0.25)));
+    successor.begin();
+    verify(&mut successor, &[[0.75, 0.25]]);
+    successor.rollback();
+    assert_eq!(phase(right), Some(Phase(0.25)));
     successor.begin();
     verify(&mut successor, &[[0.75, 0.25]]);
     successor.commit_metered(Some(&meter)).unwrap();
@@ -482,7 +492,15 @@ fn note_counter_follows_sample_offsets_and_transaction_custody() {
     runtime.rollback();
     runtime.begin();
     check(&mut runtime, &first, &[1.0; 3]);
-    runtime.commit().unwrap();
+    let meter = crate::DeviceMeter::default();
+    runtime.commit_metered(Some(&meter)).unwrap();
+    let reading = meter
+        .modulation_reading(
+            ModulationSourceId::new(1).unwrap(),
+            ModulationOutputId::MAIN,
+        )
+        .unwrap();
+    assert_eq!(reading.position, Some(crate::ModulationPosition::Step(4)));
     let mut successor = declaration.prepare().unwrap();
     successor.inherit_committed(&runtime).unwrap();
     successor.begin();
@@ -587,7 +605,18 @@ fn note_ramp_loops_at_the_declared_period_and_preserves_transaction_history() {
     runtime.rollback();
     runtime.begin();
     check(&mut runtime, &first, &[0.5, 1.0, 0.96875, 0.875]);
-    runtime.commit().unwrap();
+    let meter = crate::DeviceMeter::default();
+    runtime.commit_metered(Some(&meter)).unwrap();
+    let reading = meter
+        .modulation_reading(
+            ModulationSourceId::new(1).unwrap(),
+            ModulationOutputId::MAIN,
+        )
+        .unwrap();
+    assert_eq!(
+        reading.position,
+        Some(crate::ModulationPosition::Phase(0.5))
+    );
     let mut next = declaration.prepare().unwrap();
     next.inherit_committed(&runtime).unwrap();
     next.begin();
@@ -660,7 +689,18 @@ fn ahd_release_keeps_its_envelope_across_graph_transactions() {
     runtime.rollback();
     runtime.begin();
     check(&mut runtime, &first, &[0.5, 0.5, 0.75]);
-    runtime.commit().unwrap();
+    let meter = crate::DeviceMeter::default();
+    runtime.commit_metered(Some(&meter)).unwrap();
+    let reading = meter
+        .modulation_reading(
+            ModulationSourceId::new(1).unwrap(),
+            ModulationOutputId::MAIN,
+        )
+        .unwrap();
+    assert_eq!(
+        reading.position,
+        Some(crate::ModulationPosition::Attack(0.5))
+    );
     let mut next = declaration.prepare().unwrap();
     next.inherit_committed(&runtime).unwrap();
     next.begin();
@@ -736,7 +776,22 @@ fn adsr_tracks_overlapping_notes_and_transactional_gate_history() {
         runtime.rollback();
         runtime.begin();
         check(&mut runtime, &[on(0, 1), on(3, 2)], &expected[..4]);
-        runtime.commit().unwrap();
+        let meter = crate::DeviceMeter::default();
+        runtime.commit_metered(Some(&meter)).unwrap();
+        let reading = meter
+            .modulation_reading(
+                ModulationSourceId::new(1).unwrap(),
+                ModulationOutputId::MAIN,
+            )
+            .unwrap();
+        assert_eq!(
+            reading.position,
+            Some(if single {
+                crate::ModulationPosition::Decay(0.5)
+            } else {
+                crate::ModulationPosition::Attack(0.)
+            })
+        );
         let mut next = declaration.prepare().unwrap();
         next.inherit_committed(&runtime).unwrap();
         next.begin();

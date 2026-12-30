@@ -26,6 +26,7 @@ pub(crate) struct Ramp {
     falling: bool,
     looping: bool,
     elapsed: Option<u32>,
+    last_elapsed: Option<u32>,
 }
 
 impl Ramp {
@@ -41,7 +42,12 @@ impl Ramp {
             falling,
             looping,
             elapsed: None,
+            last_elapsed: None,
         }
+    }
+
+    pub(crate) fn phase(&self) -> Option<f32> {
+        Some(self.last_elapsed? as f32 / self.frames.get() as f32)
     }
 
     pub(crate) fn inherit(&mut self, previous: Self) {
@@ -64,6 +70,7 @@ impl Ramp {
             while onsets.next_if_eq(&offset).is_some() {
                 self.elapsed = Some(0);
             }
+            self.last_elapsed = self.elapsed;
             let Some(elapsed) = self.elapsed else {
                 *sample = 0.0;
                 continue;
