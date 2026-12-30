@@ -530,7 +530,13 @@ impl SessionPlayback {
                     .is_some_and(|movement| movement.destination == candidate_index)
                     || hosted_effect_move
                         .is_some_and(|movement| movement.destination == candidate_index);
-                let transition = (continuous_insert
+                // Pause freezes the timeline, but a monitored chain still owns
+                // its plug-in endpoints. Prove the same single-stage insert
+                // before trying to detach a tail that would reuse an endpoint.
+                let monitored_insert = !previous.clocks.playing
+                    && self.handoff_policy.require_continuous_insert
+                    && tail_policy == DeviceEditTailPolicy::Preserve;
+                let transition = ((continuous_insert || monitored_insert)
                     && !moved_receiver
                     && !relocate
                     && same_instrument_placement
