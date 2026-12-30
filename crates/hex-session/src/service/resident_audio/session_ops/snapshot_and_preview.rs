@@ -338,7 +338,7 @@ impl Session {
                     prepare(
                         Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
                             clip: file.clip,
-                            event: file.event,
+                            event: file.event.map(hex_project::AudioEventSampleTarget::Replace),
                             expected_asset: file.expected_asset,
                             asset,
                         }),
@@ -357,7 +357,11 @@ impl Session {
                     )?;
                     admission.check_legacy_stage(self, std::slice::from_ref(&member))?;
                     prepare(
-                        member.replacement_command(file.clip, file.event, file.expected_asset)?,
+                        member.replacement_command(
+                            file.clip,
+                            file.event.map(hex_project::AudioEventSampleTarget::Replace),
+                            file.expected_asset,
+                        )?,
                         Some(member),
                         committed,
                     )

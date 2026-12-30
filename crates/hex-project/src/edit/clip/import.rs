@@ -27,7 +27,7 @@ impl Project {
     pub(super) fn replace_audio_clip_asset(
         &mut self,
         id: ClipId,
-        event: Option<u64>,
+        event: Option<crate::AudioEventSampleTarget>,
         expected_asset: AssetId,
         asset: AssetId,
     ) -> Result<Created, Invalid> {

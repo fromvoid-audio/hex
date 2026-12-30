@@ -1433,7 +1433,9 @@ fn replacing_from_a_file_rejects_stale_and_broken_choices_and_reopens() {
         project_generation: 1, // first document open
         revision: opened.state.revision,
         clip: clip.id(),
-        event: Some(clip.audio_events().events[0].id),
+        event: Some(hex_project::AudioEventSampleTarget::Replace(
+            clip.audio_events().events[0].id,
+        )),
         expected_asset: new_asset,
         path: sample,
     });
@@ -1443,4 +1445,85 @@ fn replacing_from_a_file_rejects_stale_and_broken_choices_and_reopens() {
     let reopened = run(Request::Open(event_path));
     assert!(reopened.error.is_none(), "{:?}", reopened.error);
     assert_eq!(reopened.state.project, changed.state.project);
+}
+
+#[test]
+fn sample_event_drop_renders_the_new_source_and_reopens_with_one_undo() {
+    use hex_project::AudioEventSampleTarget::Place;
+    let dir = TestDir::new();
+    let first = dir.0.join("base.wav");
+    let other = dir.0.join("drop.wav");
+    let path = dir.0.join("events.hex");
+    fs::write(&first, wav_mono(&[8192; 64])).unwrap();
+    fs::write(&other, wav_mono(&[-16384; 16])).unwrap();
+    let service = Service::new(48_000, 16, 1024).unwrap();
+    next_event(&service);
+    let send = |request| {
+        service.submit(request).unwrap();
+        next_event(&service)
+    };
+    let run = |request| {
+        let event = send(request);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event
+    };
+    let before = run(Request::Import(first)).state;
+    let clip = &before.project.tracks()[0].clips()[0];
+    let place = |revision, start| Request::ReplaceClipSampleFile {
+        project_generation: 0,
+        revision,
+        clip: clip.id(),
+        event: Some(Place { start }),
+        expected_asset: clip.asset(),
+        path: other.clone(),
+    };
+    let refused = send(place(before.revision, i64::MIN));
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, before.project);
+    let dropped = run(place(before.revision, 12));
+    let check = |mut playback: Playback| {
+        playback.apply(hex_engine::PlaybackCommand::Play);
+        let mut pcm = [[0.; 2]; 64];
+        playback.render(&mut pcm).unwrap();
+        for (frame, sample) in pcm.iter().enumerate() {
+            assert_eq!(
+                *sample,
+                [if (12..28).contains(&frame) {
+                    -0.5
+                } else {
+                    0.25
+                }; 2],
+                "frame {frame}"
+            );
+        }
+    };
+    check(dropped.playback.unwrap());
+    assert_eq!(dropped.state.project.assets().count(), 2);
+    let stale = send(place(before.revision, 35));
+    assert!(stale.error.is_some());
+    assert_eq!(stale.state.project, dropped.state.project);
+    let reused = run(place(dropped.state.revision, 35));
+    assert_eq!(reused.state.project.assets().count(), 2);
+    assert_eq!(
+        reused
+            .state
+            .project
+            .clip(clip.id())
+            .unwrap()
+            .audio_events()
+            .events
+            .len(),
+        5
+    );
+    assert_eq!(
+        run(Request::Undo).state.project.clip(clip.id()),
+        dropped.state.project.clip(clip.id())
+    );
+    assert_eq!(run(Request::Undo).state.project.clip(clip.id()), Some(clip));
+    let redone = run(Request::Redo);
+    check(redone.playback.unwrap());
+    run(Request::SaveNew(path.clone()));
+    let reopened = run(Request::Open(path));
+    assert_eq!(reopened.state.project, redone.state.project);
+    check(reopened.playback.unwrap());
 }

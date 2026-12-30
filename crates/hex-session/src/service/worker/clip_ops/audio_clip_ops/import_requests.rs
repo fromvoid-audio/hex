@@ -608,7 +608,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 fn replace_file(
     ctx: &mut WorkerDispatch<'_>,
     clip: hex_project::ClipId,
-    event: Option<u64>,
+    event: Option<hex_project::AudioEventSampleTarget>,
     expected_asset: hex_project::AssetId,
     path: PathBuf,
 ) -> Result<(), String> {
@@ -704,6 +704,12 @@ fn replace_file(
     }
     worker.doc.unsaved = true;
     ctx.outcome.canonical.replacement_revision = Some(revision);
-    ctx.outcome.status = Some("clip sample replaced".into());
+    ctx.outcome.status = Some(
+        match event {
+            Some(hex_project::AudioEventSampleTarget::Place { .. }) => "added audio event",
+            _ => "clip sample replaced",
+        }
+        .into(),
+    );
     Ok(())
 }
