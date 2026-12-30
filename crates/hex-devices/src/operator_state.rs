@@ -44,6 +44,7 @@ const WAVEFORM_STATE_VERSION: u32 = 2;
 
 pub mod algorithms;
 mod automation;
+pub use automation::supports_voice_modulation;
 mod companion;
 mod core_parameters;
 mod descriptors;

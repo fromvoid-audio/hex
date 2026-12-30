@@ -11,6 +11,7 @@ impl Runtime {
         voice_state: &mut SubBlockVoiceState,
     ) {
         let SubBlockSliceParams {
+            voice_controls,
             sub_start,
             envelopes,
             gains,
@@ -368,7 +369,11 @@ impl Runtime {
                     }
                     continue;
                 }
-                let sample_ctx = samples.at(local);
+                let shared = samples.at(local);
+                let local_sample = voice_controls.map(|controls| {
+                    controls.sample(&factory.settings, voice, shared, sub_start + local)
+                });
+                let sample_ctx = local_sample.as_ref().unwrap_or(shared);
                 if let Some(frame) = envelopes.get(local) {
                     frame.apply(voice, factory);
                 }
@@ -485,7 +490,16 @@ impl Runtime {
                 };
                 let denom = f32::from(fade.total.max(1));
                 for (local, frame) in sub_frames.iter_mut().enumerate() {
-                    let sample_ctx = samples.at(local);
+                    let shared = samples.at(local);
+                    let local_sample = voice_controls.map(|controls| {
+                        controls.sample(
+                            &factory.settings,
+                            &mut fade.voice,
+                            shared,
+                            sub_start + local,
+                        )
+                    });
+                    let sample_ctx = local_sample.as_ref().unwrap_or(shared);
                     let completion_frame = if quality {
                         voice_completion_frame(&fade.voice, factory)
                     } else {

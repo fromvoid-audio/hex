@@ -384,6 +384,8 @@ impl Runtime {
                 }
                 let voice = &mut self.voices[index];
                 voice.id = held.id;
+                voice.modulation_start = voice.age;
+                voice.modulation_clock = Default::default();
                 voice.sequence = held.sequence;
                 voice.pitch_offset_cents = held.pitch_offset_cents;
                 voice.timbre = held.timbre;
@@ -428,6 +430,8 @@ impl Runtime {
                             voice.note = prepared.note;
                         }
                         voice.id = held.id;
+                        voice.modulation_start = voice.age;
+                        voice.modulation_clock = Default::default();
                         voice.sequence = held.sequence;
                         voice.pitch_offset_cents = held.pitch_offset_cents;
                         voice.timbre = held.timbre;

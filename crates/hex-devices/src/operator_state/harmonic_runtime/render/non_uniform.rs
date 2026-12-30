@@ -23,16 +23,6 @@ impl Runtime {
             mask,
             base,
         } = inputs;
-        const LEVEL_MASK: automation::TargetMask = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7);
-        const FEEDBACK_MASK: automation::TargetMask = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11);
-        const PITCH_MASK: automation::TargetMask = (1 << 0)
-            | (1 << 2)
-            | (1 << 4)
-            | (1 << 6)
-            | (1 << automation::FINE_OFFSET_BASE_IDX)
-            | (1 << (automation::FINE_OFFSET_BASE_IDX + 1))
-            | (1 << (automation::FINE_OFFSET_BASE_IDX + 2))
-            | (1 << (automation::FINE_OFFSET_BASE_IDX + 3));
         const PAN_MASK: automation::TargetMask = 1 << automation::PAN_IDX;
         const FILTER_MASK: automation::TargetMask = (1 << automation::FILTER_FREQ_IDX)
             | (1 << automation::FILTER_RES_IDX)
@@ -71,51 +61,18 @@ impl Runtime {
             let spectrum_amount = (self.elapsed < self.frames)
                 .then(|| f64::from(self.elapsed.min(self.frames)) / f64::from(self.frames));
             let mut parameters = self.current_parameters();
-            if (mask & LEVEL_MASK) != 0 {
-                for (op, parameter) in parameters.iter_mut().enumerate().take(OPERATORS) {
-                    if let Some(level) = Self::read_target(values, mask, op * 2 + 1, offset) {
-                        *parameter = if self.factory.settings.enabled.flags()[op] {
-                            f64::from(level).clamp(0.0, 8.0)
-                        } else {
-                            0.0
-                        };
-                    }
-                }
-            }
-            if (mask & FEEDBACK_MASK) != 0 {
-                for op in 0..OPERATORS {
-                    if let Some(fb) = Self::read_target(values, mask, 8 + op, offset) {
-                        parameters[8 + op] = if self.factory.settings.feedback_enabled(op) {
-                            f64::from(fb).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                    }
-                }
-            }
-            let pitch_mod = if (mask & PITCH_MASK) != 0 {
-                let mut scales = [1.0_f64; OPERATORS];
-                let mut fine_deltas = [0.0_f64; OPERATORS];
-                for op in 0..OPERATORS {
-                    if let Some(ratio) = Self::read_target(values, mask, op * 2, offset) {
-                        let base_ratio = f64::from(base.base_targets[op * 2]).max(0.5);
-                        scales[op] = f64::from(ratio).clamp(0.5, 32.0) / base_ratio;
-                    }
-                    if let Some(fine_hz) = Self::read_target(
-                        values,
-                        mask,
-                        automation::FINE_OFFSET_BASE_IDX + op,
-                        offset,
-                    ) {
-                        let base_fine =
-                            f64::from(base.base_targets[automation::FINE_OFFSET_BASE_IDX + op]);
-                        fine_deltas[op] = (f64::from(fine_hz).clamp(-1000.0, 1000.0) - base_fine)
-                            * base.step_per_hz;
-                    }
-                }
-                Some((scales, fine_deltas))
-            } else {
+            let pitch_mod = if slice.voice_controls.is_some() {
+                // Voice reads include shared routes and automation for each
+                // operator, so only downstream processing stays common.
                 None
+            } else {
+                operator_controls(
+                    &self.factory.settings,
+                    base,
+                    mask,
+                    &mut parameters,
+                    |index| Self::read_target(values, mask, index, offset),
+                )
             };
             if (mask & FILTER_MASK) != 0 && self.filter.armed {
                 if local.is_multiple_of(AUTOMATED_FILTER_STRIDE) {
@@ -282,6 +239,9 @@ impl Runtime {
             };
             *slot = SubBlockSample {
                 beat,
+                voice_tempo: slice
+                    .voice_controls
+                    .and_then(|_| clock?.tempo_micro_bpm_at_offset(offset)),
                 running,
                 spectrum_amount,
                 parameters,

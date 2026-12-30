@@ -195,10 +195,11 @@ impl InstrumentParameterRuntime for Runtime {
         // Preserve the mask (including filter and pitch processing), but skip
         // scalar lookups only when every sample selects the prepared base.
         let mut constants = [None; automation::TARGET_COUNT];
-        let idle = constants.get_mut(..ids.len()).is_some_and(|block| {
-            matches!(values.constant_block_values(frames.len(), block), Ok(true))
-                && block.iter().all(Option::is_none)
-        });
+        let idle = !values.has_voice_modulation()
+            && constants.get_mut(..ids.len()).is_some_and(|block| {
+                matches!(values.constant_block_values(frames.len(), block), Ok(true))
+                    && block.iter().all(Option::is_none)
+            });
         self.process_inner(
             events,
             frames,

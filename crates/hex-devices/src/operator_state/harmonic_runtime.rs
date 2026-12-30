@@ -356,6 +356,8 @@ pub(super) struct Voice {
     pub phases: [u64; 4],
     pub previous: [f64; 4],
     pub age: u64,
+    pub modulation_start: u64,
+    pub modulation_clock: hex_lattice::VoiceModulationClock,
     pub gate: Option<u64>,
     pub id: u64,
     pub sequence: u64,
