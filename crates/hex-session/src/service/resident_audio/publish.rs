@@ -14,14 +14,15 @@ impl Inputs<'_> {
         let metadata = canonical_metadata(snapshot, context);
         self.publish_tagged(snapshot, project, sink, metadata)
     }
-    /// Only the exact toggle command can attach this predecessor. Matching
-    /// start/end frames alone cannot rule out a simultaneous graph change.
-    pub(super) fn publish_loop_toggle(
+    /// Only a classified command may attach a recording predecessor. Matching
+    /// loop bounds alone cannot rule out a simultaneous graph change.
+    pub(super) fn publish_recording_change(
         &self,
         snapshot: &mut Snapshot,
         project: &Project,
         sink: &mut dyn WorkerAudioSink,
         context: hex_engine::AudioSourceContext,
+        change: RecordingChange,
     ) -> Result<ResidentPublicationAcceptance, SessionError> {
         let (policy, section_loop) =
             inherited_runtime(sink, context, ResidentPublicationPolicy::InheritRuntime)?;
@@ -36,17 +37,25 @@ impl Inputs<'_> {
             && previous.prepared_context == source.context
             && snapshot.prepared_context == context
         {
-            playback.mark_recording_loop_toggle_on_control(
-                &previous.prepared,
-                hex_engine::playback::RecordingLoopSource {
-                    output_identity: source.output_identity,
-                    audio_revision: source.audio_revision,
-                    context: source.context,
-                },
-                context,
-            );
-            if playback.recording_loop_source().is_some() {
-                snapshot.loop_predecessor = Some(source);
+            let marker = hex_engine::playback::RecordingEditSource {
+                output_identity: source.output_identity,
+                audio_revision: source.audio_revision,
+                context: source.context,
+            };
+            match change {
+                RecordingChange::ToggleLoop => {
+                    playback.mark_recording_loop_toggle_on_control(
+                        &previous.prepared,
+                        marker,
+                        context,
+                    );
+                    if playback.recording_loop_source().is_some() {
+                        snapshot.loop_predecessor = Some(source);
+                    }
+                }
+                RecordingChange::TrackMix => {
+                    playback.mark_recording_mix_on_control(&previous.prepared, marker, context);
+                }
             }
         }
         let metadata = canonical_metadata(snapshot, context);
