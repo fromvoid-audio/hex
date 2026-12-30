@@ -1061,6 +1061,9 @@ mod tests {
     fn pad_preview_uses_its_channel_and_play_note_without_selecting_the_mixer_strip(
         cx: &mut TestAppContext,
     ) {
+        use hex_engine::{PreparedRevision, playback::Playback};
+        use hex_live_input::ComputerKeyboardInput;
+        use std::sync::Arc;
         let (handle, editor, rack, device) = empty_rack(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(2100.), px(800.)));
@@ -1076,7 +1079,7 @@ mod tests {
                             play_note,
                             name: format!("pad {receive_note}"),
                             state: registry
-                                .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
+                                .default_state(DeviceTypeId::from_static("hex.instrument.operator"))
                                 .unwrap(),
                         }
                         .into()
@@ -1133,15 +1136,38 @@ mod tests {
                 );
             });
         }
-        editor.update(&mut visual, |view, _| {
+        let input = Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap());
+        let mut playback = editor.update(&mut visual, |view, _| {
             view.select_lane_track(pads[0].2);
             view.tick_midi_audition();
             assert!(view.drum_audition_track().is_none());
             view.select_lane_track(rack);
+            let state = view.state.as_ref().unwrap();
+            let revision = PreparedRevision::prepare(
+                &state.project,
+                &Default::default(),
+                Arc::new(hex_devices::SineTable::new()),
+                None,
+            )
+            .unwrap();
+            let mut playback =
+                Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap();
+            playback
+                .prepare_computer_keyboard(&state.project, rack, Arc::clone(&input))
+                .unwrap();
+            let keyboard = &mut view.recording.computer_keyboard;
+            keyboard.target = Some((view.project_generation, state.revision, rack));
+            keyboard.prepared = true;
+            keyboard.input = Some(Arc::clone(&input));
+            keyboard.suspended = false;
             view.set_test_audition_port();
+            playback
         });
+        let live = input.live_notes().unwrap();
+        let activation = input.begin_live_notes_activation_on_control().unwrap();
         visual.run_until_parked();
-        for pitch in [36u8, 39, 38] {
+        for pitch in [36u8, 39, 38, 38] {
+            let trigger = input.live_audition_id();
             let selector = format!("drum-pad-{}-{pitch}", device.value()).leak();
             let point = visual.debug_bounds(selector).expect("pad tile").center();
             visual.simulate_click(point, Modifiers::default());
@@ -1163,7 +1189,33 @@ mod tests {
                     Some((device, rows[usize::from(pitch)].pad_id))
                 );
                 assert!(v.error.is_none(), "{:?}", v.error);
+                assert!(Arc::ptr_eq(
+                    v.recording.computer_keyboard.input.as_ref().unwrap(),
+                    &input
+                ));
             });
+            assert!(live.same_current_activation(activation));
+            if pitch == 39 {
+                assert_eq!(
+                    input.live_audition_id(),
+                    trigger,
+                    "an empty pad must not trigger"
+                );
+                continue;
+            }
+            assert_ne!(
+                input.live_audition_id(),
+                trigger,
+                "a loaded pad must retrigger"
+            );
+            assert_eq!(
+                input.live_audition_word(0).unwrap() & 255,
+                u64::from(pitch) + 1
+            );
+            let mut frames = [[0.0; 2]; 128];
+            playback.render(&mut frames).unwrap();
+            assert!(frames.iter().flatten().any(|sample| sample.abs() > 1e-5));
+            assert!(!input.is_cancelled() && !input.rejected());
         }
     }
 

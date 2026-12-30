@@ -517,8 +517,12 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        // The rack stays selected. Embedded pads still receive the original key,
-        // while a mixer channel uses the same mapping as authored notes.
+        // A monitored rack owns the keyboard and maps receive keys to its
+        // pad channels. Never redirect a controller playing another instrument.
+        let monitored = self.controller_wants_live_notes();
+        if monitored && self.live_midi_target_track(&state.project) != Some(rack) {
+            return;
+        }
         let (track, pitch) = if let Some(channel) = state.project.drum_pad_track(rack, pitch) {
             let Some(play_note) = channel.kind().routed_pitch(pitch) else {
                 return;
@@ -526,7 +530,11 @@ impl EditorView {
             if channel.muted() || !self.track_has_enabled_instrument(channel.id()) {
                 return;
             }
-            (channel.id(), play_note)
+            if monitored {
+                (rack, pitch)
+            } else {
+                (channel.id(), play_note)
+            }
         } else if embedded_audible {
             (rack, pitch)
         } else {
@@ -537,11 +545,6 @@ impl EditorView {
             return;
         }
         self.midi_editor.audition.clear();
-        // A selected rack owns the monitored keyboard. Never claim its input
-        // for a child or report an unrelated clip audition error on selection.
-        if track != rack && self.controller_wants_live_notes() {
-            return;
-        }
         let mut notes = [(0, 0); MAX_NOTE_AUDITION_NOTES];
         notes[0] = (pitch, 110);
         self.queue_and_trigger_midi_audition(Intent {
