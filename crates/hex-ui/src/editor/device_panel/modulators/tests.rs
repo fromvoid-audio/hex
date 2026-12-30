@@ -79,6 +79,78 @@ fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
 }
 
 #[test]
+fn gain_reach_follows_the_base_and_keeps_db_units_during_preview_and_edit() {
+    use hex_devices::utility::{
+        MAX_UTILITY_GAIN,
+        parameter::{BALANCE, GAIN},
+    };
+    let (mut editor, device) = utility_fixture();
+    let commit = |editor: &mut Editor, modulation| {
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
+            .unwrap();
+    };
+    let added = apply(
+        editor.project(),
+        device,
+        Edit::Add(SourceChoice::builtin(SourceKind::Macro)),
+    )
+    .unwrap();
+    let id = added.sources()[0].id;
+    commit(&mut editor, added);
+    let depth = 10. / hex_engine::GAIN_DEPTH_DB;
+    let mapped = apply(
+        editor.project(),
+        device,
+        Edit::Map(MappingOutput::main(id), MappingTarget::Device(GAIN), depth),
+    )
+    .unwrap();
+    let route = mapped.routes()[0];
+    assert!(route.amount.is_gain_depth());
+    commit(&mut editor, mapped);
+    let bank = apply(editor.project(), device, Edit::Scale(id, 0.5)).unwrap();
+    let target = DeviceAutomationTarget::Parameter(GAIN);
+    let scale = Some(gain_scale_for(editor.project(), device, GAIN).unwrap());
+    let reach = reach(
+        theme::ActiveTheme::default(),
+        &bank,
+        &[],
+        target,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let reversed = depth_for_route(&route, -depth).unwrap();
+    assert!(reversed.is_gain_depth());
+    for db in [-20_f32, -4., 20.] {
+        let base = 10_f32.powf(db / 20.) / MAX_UTILITY_GAIN;
+        let delta = |position: f32| 20. * (position / base).log10();
+        let live = |preview| {
+            live::Signal::Target(target, base, None)
+                .position(&bank, preview, scale, Offset::default(), |_, _| Some(1.))
+                .unwrap()
+        };
+        assert!((delta(reach.high.apply(base, scale)) - 5.).abs() < 1e-4);
+        assert!((delta(live(None)) - 5.).abs() < 1e-4);
+        assert!((delta(live(Some((route.id, reversed)))) + 5.).abs() < 1e-4);
+    }
+    assert_eq!(reach.high.apply(0., scale), 0.);
+    assert_eq!(reach.high.apply(1., scale), 1.);
+    let edited = apply(editor.project(), device, Edit::SetDepth(route.id, -depth)).unwrap();
+    assert_eq!(edited.routes()[0].amount, reversed);
+    let remapped = apply(
+        editor.project(),
+        device,
+        Edit::Remap(route.id, MappingTarget::Device(BALANCE)),
+    )
+    .unwrap();
+    assert!(!remapped.routes()[0].amount.is_gain_depth());
+}
+
+#[test]
 fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matches_range_law() {
     use hex_devices::utility::parameter::GAIN;
     let (mut editor, device) = utility_fixture();
@@ -106,6 +178,15 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     assert_eq!(sources.len(), 3);
     assert_ne!(sources[0].color, sources[1].color);
     assert_ne!(sources[1].color, sources[2].color);
+
+    // Saved gain mappings from before fixed dB depths keep their dial travel.
+    let legacy = |bank: DeviceModulation| {
+        let mut routes = bank.routes().to_vec();
+        for route in &mut routes {
+            route.amount = ModulationAmount::new(route.amount.get()).unwrap();
+        }
+        DeviceModulation::new(bank.sources().to_vec(), routes).unwrap()
+    };
 
     // Raise macro value to 0.50 and map to GAIN with depth +0.40 => static_delta = +0.20.
     for _ in 0..10 {
@@ -135,7 +216,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device,
-                modulation: mapped,
+                modulation: legacy(mapped),
             },
         ))
         .unwrap();
@@ -152,10 +233,10 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
             None,
         )
         .unwrap();
-        assert!((feedback.static_delta - 0.2 * level).abs() < 1e-5);
-        assert!((feedback.high - 0.4 * level).abs() < 1e-5);
+        assert!((feedback.static_delta.dial as f32 - 0.2 * level).abs() < 1e-5);
+        assert!((feedback.high.dial as f32 - 0.4 * level).abs() < 1e-5);
         let live = live::Signal::Target(target, 0.3, None)
-            .position(&scaled, None, |_, _| Some(0.5))
+            .position(&scaled, None, None, Offset::default(), |_, _| Some(0.5))
             .unwrap();
         assert!((live - 0.3 - 0.2 * level).abs() < 1e-5);
     }
@@ -172,11 +253,11 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     )
     .expect("macro effective feedback");
     assert!(
-        (eff.static_delta - 0.2).abs() < 1e-5,
+        (eff.static_delta.dial as f32 - 0.2).abs() < 1e-5,
         "got {}",
-        eff.static_delta
+        eff.static_delta.dial as f32
     );
-    assert_eq!((eff.low, eff.high), (0.0, 0.4));
+    assert_eq!((eff.low.dial as f32, eff.high.dial as f32), (0.0, 0.4));
     assert_eq!(
         eff.color,
         theme::element_colors(active_theme, sources[0].color).accent
@@ -197,7 +278,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device,
-                modulation: mapped_lfo,
+                modulation: legacy(mapped_lfo),
             },
         ))
         .unwrap();
@@ -212,9 +293,9 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         None,
     )
     .expect("combined effective feedback");
-    assert!((eff.static_delta - 0.2).abs() < 1e-5);
-    assert_eq!(eff.low, -0.3);
-    assert!((eff.high - 0.7).abs() < 1e-5);
+    assert!((eff.static_delta.dial as f32 - 0.2).abs() < 1e-5);
+    assert_eq!(eff.low.dial as f32, -0.3);
+    assert!((eff.high.dial as f32 - 0.7).abs() < 1e-5);
     let focused = reach(
         active_theme,
         bank,
@@ -225,7 +306,10 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         Some(MappingOutput::main(sources[1].id)),
     )
     .unwrap();
-    assert_eq!((focused.low, focused.high), (-0.3, 0.3));
+    assert_eq!(
+        (focused.low.dial as f32, focused.high.dial as f32),
+        (-0.3, 0.3)
+    );
     assert_eq!(
         focused.color,
         theme::element_colors(active_theme, sources[1].color).accent
@@ -235,7 +319,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     // opposite direction. Include the macro, then clamp the combined result.
     let target = live::Signal::Target(DeviceAutomationTarget::Parameter(GAIN), 0.6, None);
     let at = |lfo| {
-        target.position(bank, None, |id, _| {
+        target.position(bank, None, None, Offset::default(), |id, _| {
             if id == sources[0].id { Some(0.5) } else { lfo }
         })
     };
@@ -243,8 +327,14 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     assert!((at(Some(1.0)).unwrap() - 0.5).abs() < 1e-5);
     assert_eq!(at(Some(-1.0)), Some(1.0));
     let source = live::Signal::Source(sources[1].id);
-    assert_eq!(source.position(bank, None, |_, _| Some(-1.0)), Some(0.0));
-    assert_eq!(source.position(bank, None, |_, _| Some(1.0)), Some(1.0));
+    assert_eq!(
+        source.position(bank, None, None, Offset::default(), |_, _| Some(-1.0)),
+        Some(0.0)
+    );
+    assert_eq!(
+        source.position(bank, None, None, Offset::default(), |_, _| Some(1.0)),
+        Some(1.0)
+    );
 
     // Disabling both sources clears effective modulation feedback.
     for source_id in [sources[0].id, sources[1].id] {
@@ -556,6 +646,7 @@ fn cross_device_and_mixer_mapping_enforces_acyclicity_source_class_and_undo_redo
         ),
     )
     .unwrap();
+    assert!(peer_mapped.routes().last().unwrap().amount.is_gain_depth());
     editor
         .execute(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceModulation {
@@ -603,6 +694,13 @@ fn cross_device_and_mixer_mapping_enforces_acyclicity_source_class_and_undo_redo
             ),
         )
         .unwrap();
+        assert_eq!(
+            next_mod.routes().last().unwrap().amount.is_gain_depth(),
+            !matches!(
+                target,
+                MixerModulationTarget::TrackPan(_) | MixerModulationTarget::ReturnPan(_)
+            )
+        );
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceModulation {

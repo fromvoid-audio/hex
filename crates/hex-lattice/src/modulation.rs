@@ -144,5 +144,5 @@ mod prepared;
 mod tests;
 
 pub use block::ModulationBlock;
-pub use gain::{GAIN_DEPTH_DB, apply_gain_depth};
+pub use gain::{GAIN_DEPTH_DB, GainScale as GainModulationScale, apply_gain_depth};
 pub use prepared::PreparedModulation;

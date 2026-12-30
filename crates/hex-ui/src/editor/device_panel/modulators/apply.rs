@@ -371,9 +371,11 @@ pub(in crate::editor) fn apply(
             };
             route.destination =
                 mapping_destination(project, device, output, target, Some(route_id))?;
+            route.amount = mapping_amount(project, device, output, target, route.amount.get())?;
         }
         Edit::SetDepth(id, depth) => {
-            find_route(&mut routes, id)?.amount = ModulationAmount::new(depth)?
+            let route = find_route(&mut routes, id)?;
+            route.amount = depth_for_route(route, depth)?;
         }
         Edit::Range(id) => {
             let route = find_route(&mut routes, id)?;
@@ -415,10 +417,81 @@ pub(super) fn mapping_route(
         source: source.source,
         output: source.output,
         destination,
-        amount: ModulationAmount::new(depth)?,
+        amount: mapping_amount(project, device, source, target, depth)?,
         range: ModulationRange::default(),
         enabled: true,
     })
+}
+
+pub(super) fn depth_for_route(
+    route: &DeviceModulationRoute,
+    depth: f32,
+) -> Result<ModulationAmount, Invalid> {
+    if route.amount.is_gain_depth() {
+        ModulationAmount::gain_depth(depth)
+    } else {
+        ModulationAmount::new(depth)
+    }
+}
+
+pub(super) fn mapping_amount(
+    project: &hex_project::Project,
+    owner: &Device,
+    source: MappingOutput,
+    target: MappingTarget,
+    depth: f32,
+) -> Result<ModulationAmount, Invalid> {
+    // Per-note snapshots store offsets in the original control's coordinates.
+    if owner
+        .modulation()
+        .sources()
+        .iter()
+        .any(|slot| slot.id == source.source && slot.state.type_id() == note_snapshots::TYPE_ID)
+    {
+        return ModulationAmount::new(depth);
+    }
+    let (device, id) = match target {
+        MappingTarget::Device(id) => (owner.id(), id),
+        MappingTarget::PeerDevice(peer, id) => (peer, id),
+        MappingTarget::Mixer(
+            MixerModulationTarget::TrackGain(_)
+            | MixerModulationTarget::MainGain
+            | MixerModulationTarget::ReturnGain(_)
+            | MixerModulationTarget::TrackSend { .. },
+        ) => return ModulationAmount::gain_depth(depth),
+        _ => return ModulationAmount::new(depth),
+    };
+    if gain_scale_for(project, device, id).is_some() {
+        ModulationAmount::gain_depth(depth)
+    } else {
+        ModulationAmount::new(depth)
+    }
+}
+
+pub(super) fn gain_scale_for(
+    project: &hex_project::Project,
+    device: DeviceId,
+    id: ParameterId,
+) -> Option<hex_engine::GainModulationScale> {
+    let metadata = mapping_device_view(project, device)?;
+    let parameter = metadata
+        .parameters
+        .iter()
+        .find(|row| row.descriptor.id == id)?;
+    hex_engine::GainModulationScale::prepare(parameter.descriptor, parameter.semantics?)
+}
+
+pub(super) fn mapping_device_view(
+    project: &hex_project::Project,
+    device: DeviceId,
+) -> Option<NativeDeviceView> {
+    let location = project.device_location(device)?;
+    let class = match location.class {
+        hex_project::DeviceUnitClass::Instrument => hex_engine::NativeDeviceClass::Instrument,
+        hex_project::DeviceUnitClass::Effect => hex_engine::NativeDeviceClass::Effect,
+        hex_project::DeviceUnitClass::MidiProcessor => hex_engine::NativeDeviceClass::MidiProcessor,
+    };
+    hex_engine::native_device_view_for_class(class, location.device.state()).ok()
 }
 
 fn mapping_destination(

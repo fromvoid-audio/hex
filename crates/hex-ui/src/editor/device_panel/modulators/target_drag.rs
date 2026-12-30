@@ -168,7 +168,16 @@ pub(super) fn preview(
         }
         (depth.route?, depth.amount)
     };
-    Some((route, ModulationAmount::new(amount).ok()?))
+    let original = view
+        .state
+        .as_ref()?
+        .project
+        .device(device)?
+        .modulation()
+        .routes()
+        .iter()
+        .find(|r| r.id == route)?;
+    Some((route, super::depth_for_route(original, amount).ok()?))
 }
 
 /// A first assignment has no route ID in the audible bank yet. Use the same

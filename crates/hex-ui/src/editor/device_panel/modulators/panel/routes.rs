@@ -121,7 +121,12 @@ pub(super) fn depth_field(
     data: Option<&NativeDeviceView>,
 ) -> AnyElement {
     let id = route.id;
-    if let Some((span, unit)) = depth_units(view, data, route.destination) {
+    let units = if route.amount.is_gain_depth() {
+        Some((f64::from(hex_engine::GAIN_DEPTH_DB), "db"))
+    } else {
+        depth_units(view, data, route.destination)
+    };
+    if let Some((span, unit)) = units {
         return ctx.field(
             cx,
             key,
@@ -178,18 +183,7 @@ fn depth_units(
             ..
         } => {
             let project = &view.state.as_ref()?.project;
-            let peer = project.device(device)?;
-            let class = match project.device_location(device)?.class {
-                hex_project::DeviceUnitClass::Instrument => {
-                    hex_engine::NativeDeviceClass::Instrument
-                }
-                hex_project::DeviceUnitClass::Effect => hex_engine::NativeDeviceClass::Effect,
-                hex_project::DeviceUnitClass::MidiProcessor => {
-                    hex_engine::NativeDeviceClass::MidiProcessor
-                }
-            };
-            let metadata = hex_engine::native_device_view_for_class(class, peer.state()).ok()?;
-            parameter_units(&metadata, id)
+            parameter_units(&mapping_device_view(project, device)?, id)
         }
         ModulationDestination::Modulator {
             module_type: lfo::TYPE_ID,

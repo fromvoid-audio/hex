@@ -866,6 +866,7 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
             hex_storage::schema_version_for(project),
             hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
                 .max(hex_storage::TEMPO_LFO_RATE_ROUTE_SCHEMA_VERSION)
+                .max(hex_storage::GAIN_MODULATION_SCHEMA_VERSION)
         );
         let loaded = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(loaded.device(device).unwrap().modulation(), &mapped);
@@ -1802,6 +1803,8 @@ fn browser_modulators_follow_selection_scale_and_remap_in_one_edit(cx: &mut Test
             panic!()
         };
         *target = hex_project::DeviceAutomationTarget::Parameter(WIDTH);
+        assert!(expected.amount.is_gain_depth());
+        expected.amount = hex_project::ModulationAmount::new(expected.amount.get()).unwrap();
         assert_eq!(bank(view).routes(), &[expected]);
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));

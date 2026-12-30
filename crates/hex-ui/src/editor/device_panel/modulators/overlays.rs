@@ -297,7 +297,7 @@ pub(in crate::editor) fn mapped_target_overlay(
             }
         })
         .children(display.map(|depth| {
-            let label = depth_text(depth);
+            let label = mapping_depth_text(view, target, assigned, depth);
             let selector = format!("{depth_selector}-{label}");
             div()
                 .absolute()
@@ -430,13 +430,37 @@ pub(super) fn route_contribution(
     .map_or(0., |mapping| mapping.sample(sample) as f32)
 }
 
-/// Signed limits in engine-normalized space. Keep the two endpoints separate
-/// until all routes have been added, then clip to the parameter domain.
+/// Dial or normalized offsets and gain ratios use different units. Project
+/// them together only once, after all local and external routes are included.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Offset {
+    pub(super) dial: f64,
+    pub(super) depth: f64,
+}
+
+impl Offset {
+    pub(super) fn include(&mut self, route: &DeviceModulationRoute, amount: f32) {
+        if route.amount.is_gain_depth() {
+            self.depth += f64::from(amount);
+        } else {
+            self.dial += f64::from(amount);
+        }
+    }
+
+    pub(super) fn apply(self, base: f32, scale: Option<hex_engine::GainModulationScale>) -> f32 {
+        if let Some(scale) = scale {
+            return scale.compose(base, self.dial, self.depth);
+        }
+        let value = (f64::from(base) + self.dial).clamp(0., 1.);
+        hex_engine::apply_gain_depth(value, self.depth).clamp(0., 1.) as f32
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) struct Reach {
-    pub(super) low: f32,
-    pub(super) high: f32,
-    pub(super) static_delta: f32,
+    pub(super) low: Offset,
+    pub(super) high: Offset,
+    pub(super) static_delta: Offset,
     pub(super) color: u32,
 }
 
@@ -526,9 +550,9 @@ fn combined_reach<'a>(
     routes: impl Iterator<Item = (&'a Modulator, DeviceModulationRoute)>,
     selected: Option<MappingOutput>,
 ) -> Option<Reach> {
-    let mut low = 0.0;
-    let mut high = 0.0;
-    let mut static_delta = 0.0;
+    let mut low = Offset::default();
+    let mut high = Offset::default();
+    let mut static_delta = Offset::default();
     let mut color = None;
     // While assigning, isolate that output's reach. Outside mapping mode
     // show the combined envelope. The live dot always tracks the whole sum.
@@ -552,11 +576,18 @@ fn combined_reach<'a>(
         let a = route_contribution(if unipolar { 0.0 } else { -1.0 }, &route, source);
         let b = route_contribution(1.0, &route, source);
         if selected.is_some_and(|s| s.owns(&route)) {
-            focused = Some((a.min(b), a.max(b), accent));
+            let mut start = Offset::default();
+            let mut end = Offset::default();
+            start.include(&route, a.min(b));
+            end.include(&route, a.max(b));
+            focused = Some((start, end, accent));
         }
-        low += a.min(b);
-        high += a.max(b);
-        static_delta += route_static_contribution(source, &route).unwrap_or_default();
+        low.include(&route, a.min(b));
+        high.include(&route, a.max(b));
+        static_delta.include(
+            &route,
+            route_static_contribution(source, &route).unwrap_or_default(),
+        );
     }
     let (low, high, color) = focused.unwrap_or((low, high, color?));
     Some(Reach {
@@ -617,7 +648,11 @@ fn target_feedback(
             "param-mod-effective-{}-{}-{}",
             device.value(),
             row.descriptor.id.value(),
-            depth_text(range.static_delta)
+            if range.static_delta.depth != 0. {
+                gain_depth_text(range.static_delta.depth as f32)
+            } else {
+                depth_text(range.static_delta.dial as f32)
+            }
         )
     });
     let feedback = live::target_indicator(
@@ -661,12 +696,35 @@ pub(in crate::editor) fn mapping_button(
             active_theme,
             theme::PaletteRole::Primary,
         )))
-        .child(
-            div()
-                .min_w(px(30.0))
-                .children(depth.map(|depth| theme::text(depth_text(depth)))),
-        );
+        .child(div().min_w(px(30.0)).children(
+            depth.map(|depth| theme::text(mapping_depth_text(view, target, route, depth))),
+        ));
     target_drag::attach(view, cx, control, target, route, revision)
+}
+
+fn gain_depth_text(value: f32) -> String {
+    format!("{:+.1} db", value * hex_engine::GAIN_DEPTH_DB)
+}
+
+fn mapping_depth_text(
+    view: &EditorView,
+    target: target_drag::Target,
+    route: Option<&DeviceModulationRoute>,
+    value: f32,
+) -> String {
+    let fixed = route
+        .map(|r| r.amount)
+        .or_else(|| {
+            let project = &view.state.as_ref()?.project;
+            let device = project.device(target.device)?;
+            mapping_amount(project, device, target.source, target.mapping, value).ok()
+        })
+        .is_some_and(ModulationAmount::is_gain_depth);
+    if fixed {
+        gain_depth_text(value)
+    } else {
+        depth_text(value)
+    }
 }
 
 pub(in crate::editor) fn depth_text(depth: f32) -> String {

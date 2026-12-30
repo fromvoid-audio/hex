@@ -86,9 +86,9 @@ pub use meter::{
     RenderWorkMeter, RenderWorkSample, insert_playhead_youngest,
 };
 pub use modulation::{
-    ForeignModulationRoute, ForeignTargetModulationRoute, GAIN_DEPTH_DB, HostGainModulationRoute,
-    MAX_MODULATION_BLOCK_FRAMES, MAX_MODULATION_ROUTES, MAX_MODULATION_SOURCES, ModulationBlock,
-    ModulationRoute, ModulationTarget, PreparedModulation,
+    ForeignModulationRoute, ForeignTargetModulationRoute, GAIN_DEPTH_DB, GainModulationScale,
+    HostGainModulationRoute, MAX_MODULATION_BLOCK_FRAMES, MAX_MODULATION_ROUTES,
+    MAX_MODULATION_SOURCES, ModulationBlock, ModulationRoute, ModulationTarget, PreparedModulation,
     RangeContribution as ModulationContribution, apply_gain_depth,
 };
 pub use modulation_note_snapshots::MAX_NOTE_SNAPSHOT_NOTES;

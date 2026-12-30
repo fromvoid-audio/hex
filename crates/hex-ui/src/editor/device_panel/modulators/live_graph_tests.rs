@@ -332,7 +332,15 @@ fn assert_marker_follows(
         let source = project.device(host).unwrap().modulation().sources()[0].id;
         (source, target(&project))
     });
-    edit(cx, Edit::Map(MappingOutput::main(source), target, 0.5));
+    // Positive peaks at the old 50% depth (+42 dB) would both clip at
+    // the mixer ceiling. Keep the two gain readings inside the fader.
+    let amount = match target {
+        MappingTarget::Mixer(
+            MixerModulationTarget::MainGain | MixerModulationTarget::TrackGain(_),
+        ) => -10. / hex_engine::GAIN_DEPTH_DB,
+        _ => 0.5,
+    };
+    edit(cx, Edit::Map(MappingOutput::main(source), target, amount));
     let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
     // The app's window keeps live overlays mounted between editor redraws.
     visual.update(|window, cx| {

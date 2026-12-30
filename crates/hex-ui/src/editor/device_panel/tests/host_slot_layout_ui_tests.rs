@@ -176,11 +176,12 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         visual.run_until_parked();
     }
 
-    // Drag signed depth on GAIN target (+50%) and assert delayed-ACK receipt keeps preview across repaints.
+    // Drag signed depth on GAIN target (+42.0 db) and assert delayed-ACK receipt keeps preview across repaints.
     let gain_target: &'static str =
         Box::leak(format!("map-target-{}-{}", device.value(), GAIN.value()).into_boxed_str());
-    let depth_badge: &'static str =
-        Box::leak(format!("map-depth-{}-{}-+50%", device.value(), GAIN.value()).into_boxed_str());
+    let depth_badge: &'static str = Box::leak(
+        format!("map-depth-{}-{}-+42.0 db", device.value(), GAIN.value()).into_boxed_str(),
+    );
     let rev_before_drag = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().revision);
     let target_bounds = visual.debug_bounds(gain_target).expect("gain mod target");
     let start = target_bounds.center();
@@ -208,13 +209,13 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
     pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
     visual.run_until_parked();
 
-    // Exit mod mode with Escape while focused on slot; verify actual effective-value feedback (+10% = 20% macro * +50% depth).
+    // Exit mod mode with Escape while focused on slot; verify actual effective-value feedback (+8.4 db = 20% macro * +42.0 db depth).
     visual.simulate_click(done.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds(m1_armed).is_none());
     let eff_selector: &'static str = Box::leak(
         format!(
-            "param-mod-effective-{}-{}-+10%",
+            "param-mod-effective-{}-{}-+8.4 db",
             device.value(),
             GAIN.value()
         )
@@ -222,7 +223,7 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
     );
     assert!(
         visual.debug_bounds(eff_selector).is_some(),
-        "effective modulation feedback must reflect macro 20% * +50% = +10%"
+        "effective modulation feedback must reflect macro 20% * +42.0 db = +8.4 db"
     );
 
     // 4. Add 5 real LFOs -> verify 3-high at 3 LFOs and 2-column 4-high at 5 LFOs (never mixing sizes).

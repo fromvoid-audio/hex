@@ -1804,6 +1804,7 @@ fn assert_modulation_mapping(
                 hex_storage::schema_version_for(project),
                 hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
                     .max(hex_storage::BUTTON_MODULATOR_SCHEMA_VERSION)
+                    .max(hex_storage::GAIN_MODULATION_SCHEMA_VERSION)
             );
             assert_eq!(
                 hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap(),
@@ -1844,7 +1845,13 @@ fn assert_modulation_mapping(
         let key = format!("modulation-route-{}-depth", adjusted.id.value());
         for _ in 0..3 {
             drag_modulator_field(&mut visual, key.clone(), -5.0);
-            adjusted.amount = ModulationAmount::new(adjusted.amount.get() - 0.05).unwrap();
+            let depth = adjusted.amount.get() - 0.05;
+            adjusted.amount = if adjusted.amount.is_gain_depth() {
+                ModulationAmount::gain_depth(depth)
+            } else {
+                ModulationAmount::new(depth)
+            }
+            .unwrap();
             pump_until(&editor, cx, |view| route(view) == adjusted);
             visual.run_until_parked();
         }
@@ -1886,7 +1893,13 @@ fn assert_modulation_mapping(
             click(&mut visual, selector);
         };
 
-        active[0].amount = ModulationAmount::new(active[0].amount.get() + 0.05).unwrap();
+        let depth = active[0].amount.get() + 0.05;
+        active[0].amount = if active[0].amount.is_gain_depth() {
+            ModulationAmount::gain_depth(depth)
+        } else {
+            ModulationAmount::new(depth)
+        }
+        .unwrap();
         pump_until(&editor, cx, |view| routes(view) == active);
         // The control bounds reflect the acknowledged authored state.
         click_route("range");
@@ -1946,7 +1959,11 @@ fn assert_modulation_mapping(
                 };
             assert_eq!(
                 hex_storage::schema_version_for(project),
-                device_schema.max(hex_storage::LFO_SHAPE_SCHEMA_VERSION)
+                if active.iter().any(|r| r.amount.is_gain_depth()) {
+                    hex_storage::GAIN_MODULATION_SCHEMA_VERSION
+                } else {
+                    device_schema.max(hex_storage::LFO_SHAPE_SCHEMA_VERSION)
+                }
             );
             let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
             assert_eq!(

@@ -18,6 +18,8 @@ impl Signal {
         self,
         bank: &DeviceModulation,
         preview: Option<(ModulationRouteId, ModulationAmount)>,
+        scale: Option<hex_engine::GainModulationScale>,
+        mut sum: Offset,
         read: impl Fn(ModulationSourceId, ModulationOutputId) -> Option<f32>,
     ) -> Option<f32> {
         let source = |id| bank.sources().iter().find(|s| s.id == id && s.enabled);
@@ -35,38 +37,30 @@ impl Signal {
             }
             Self::Route(route) => 0.5 + 0.5 * contribution(&route)?,
             Self::Target(target, base, added) => {
-                let mut sum = f64::from(base);
                 for route in bank.routes().iter().chain(added.iter()).filter(|r| r.enabled && matches!(
                     r.destination, ModulationDestination::Device { target: t, .. } if t == target
                 )) {
                     if bank.sources().iter().any(|s| s.id == route.source && s.enabled) {
-                        sum += f64::from(contribution(route)?);
+                        sum.include(route, contribution(route)?);
                     }
                 }
-                sum as f32
+                sum.apply(base, scale)
             }
         };
         Some(position.clamp(0.0, 1.0))
     }
 
-    /// [`Self::sample`] with routes from other devices added to a target.
+    fn sample(self, view: &EditorView, device: DeviceId) -> Option<f32> {
+        self.sample_with(view, device, &[], None)
+    }
+
     fn sample_with(
         self,
         view: &EditorView,
         device: DeviceId,
         external: &[(DeviceId, DeviceModulationRoute)],
+        scale: Option<hex_engine::GainModulationScale>,
     ) -> Option<f32> {
-        let signal = match self {
-            Self::Target(target, base, added) => {
-                let base = f64::from(base) + external_contribution(view, external)?;
-                Self::Target(target, base as f32, added)
-            }
-            signal => signal,
-        };
-        signal.sample(view, device)
-    }
-
-    fn sample(self, view: &EditorView, device: DeviceId) -> Option<f32> {
         let status = view.audio_status()?;
         if status.render_fault.load(Relaxed)
             || status.device_fault.load(Relaxed)
@@ -89,6 +83,8 @@ impl Signal {
         self.position(
             current.modulation(),
             target_drag::preview(view, device),
+            scale,
+            external_contribution(view, external)?,
             |id, output| meter.modulation_sample(id, output),
         )
     }
@@ -102,9 +98,9 @@ pub(super) type ExternalRoutes = Vec<(DeviceId, DeviceModulationRoute)>;
 fn external_contribution(
     view: &EditorView,
     routes: &[(DeviceId, DeviceModulationRoute)],
-) -> Option<f64> {
+) -> Option<Offset> {
     if routes.is_empty() {
-        return Some(0.0);
+        return Some(Offset::default());
     }
     let status = view.audio_status()?;
     if !status.playing.load(Acquire)
@@ -127,7 +123,7 @@ fn external_contribution(
         }
     };
     let project = &view.state.as_ref()?.project;
-    let mut sum = 0.0;
+    let mut sum = Offset::default();
     for (owner, route) in routes {
         let heard = audible.state.project.device(*owner)?.modulation();
         if project.device(*owner)?.modulation() != heard {
@@ -139,7 +135,7 @@ fn external_contribution(
             .sources()
             .iter()
             .find(|s| s.id == route.source && s.enabled)?;
-        sum += f64::from(route_contribution(sample, &route, source));
+        sum.include(&route, route_contribution(sample, &route, source));
     }
     Some(sum)
 }
@@ -234,13 +230,15 @@ pub(super) fn modulated_state_with(
         if colors.iter().any(|(seen, _)| *seen == id) {
             continue;
         }
-        let Some((descriptor, law)) = parameters
+        let Some((descriptor, semantics)) = parameters
             .iter()
             .find(|row| row.descriptor.id == id)
-            .and_then(|row| Some((row.descriptor, row.semantics?.normalization)))
+            .and_then(|row| Some((row.descriptor, row.semantics?)))
         else {
             continue;
         };
+        let law = semantics.normalization;
+        let scale = hex_engine::GainModulationScale::prepare(descriptor, semantics);
         let base = hex_engine::native_device_parameter_for_class(class, displayed, id).ok()?;
         let base = law.normalize(descriptor, base).ok()?;
         let external: ExternalRoutes = peers
@@ -253,7 +251,8 @@ pub(super) fn modulated_state_with(
             })
             .map(|e| (e.owner, e.route))
             .collect();
-        let position = Signal::Target(target, base, None).sample_with(view, device, &external)?;
+        let position =
+            Signal::Target(target, base, None).sample_with(view, device, &external, scale)?;
         let value = law.denormalize(descriptor, position).ok()?;
         state =
             hex_engine::patch_native_device_parameter_for_class(class, &state, id, value).ok()?;
@@ -456,7 +455,7 @@ pub(super) fn target_indicator(
     range: Reach,
     parameter: Option<&NativeDeviceParameterView>,
 ) -> AnyElement {
-    let Signal::Target(target, base, added) = signal else {
+    let Signal::Target(_, base, _) = signal else {
         return div().into_any_element();
     };
     let binding = parameter.and_then(|row| {
@@ -475,11 +474,8 @@ pub(super) fn target_indicator(
     let vertical = binding
         .as_ref()
         .is_some_and(|(entity, ..)| entity.read(cx).is_vertical());
-    // Gain depth is already in dial travel. Convert its base once before
-    // adding routes. Other targets project the summed engine value instead.
-    let gain = binding.as_ref().is_some_and(|(_, descriptor, _)| {
-        descriptor.presentation == ParameterPresentation::LinearAmplitudeDecibels
-    });
+    let scale = parameter
+        .and_then(|row| hex_engine::GainModulationScale::prepare(row.descriptor, row.semantics?));
     let project = move |n: f32, cx: &gpui::App| {
         let Some((entity, descriptor, law)) = &binding else {
             return n;
@@ -492,17 +488,14 @@ pub(super) fn target_indicator(
             .display_position(f64::from(value))
             .unwrap_or(n)
     };
-    let base = if gain { project(base, cx) } else { base };
-    let signal = Signal::Target(target, base, added);
-    let project = move |n, cx: &gpui::App| if gain { n } else { project(n, cx) };
     let display = TargetDisplay {
-        low: project((base + range.low).clamp(0.0, 1.0), cx),
-        high: project((base + range.high).clamp(0.0, 1.0), cx),
+        low: project(range.low.apply(base, scale), cx),
+        high: project(range.high.apply(base, scale), cx),
         base: project(base, cx),
         dial,
         vertical,
     };
-    let sample = move |view: &EditorView| signal.sample_with(view, device, &external);
+    let sample = move |view: &EditorView| signal.sample_with(view, device, &external, scale);
     subscribe(view, cx, sample, range.color, Some(display), project)
 }
 
@@ -528,16 +521,14 @@ pub(super) fn mixer_indicator(
             .unwrap_or(position)
     };
     let display = TargetDisplay {
-        low: project(base + range.low, cx),
-        high: project(base + range.high, cx),
+        low: project(range.low.apply(base, None), cx),
+        high: project(range.high.apply(base, None), cx),
         base: project(base, cx),
         dial,
         vertical,
     };
-    let sample = move |view: &EditorView| {
-        let position = f64::from(base) + external_contribution(view, &routes)?;
-        Some(position.clamp(0.0, 1.0) as f32)
-    };
+    let sample =
+        move |view: &EditorView| Some(external_contribution(view, &routes)?.apply(base, None));
     subscribe(view, cx, sample, range.color, Some(display), project)
 }
 
@@ -625,7 +616,8 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         Edit::Map(
             MappingOutput::main(source),
             MappingTarget::Device(hex_devices::utility::parameter::GAIN),
-            0.5,
+            // Stay inside the upper taper on both sides of unity (±8.4 dB).
+            0.1,
         ),
     );
     let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
@@ -715,14 +707,14 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
         ))
         .unwrap()
         .center();
-    let down = gpui::point(target.x, target.y + px(50.0));
+    let down = gpui::point(target.x, target.y + px(10.0));
     visual.simulate_mouse_down(target, MouseButton::Left, modifiers);
     visual.simulate_mouse_move(down, Some(MouseButton::Left), modifiers);
     let neutral = position(&mut visual);
     assert_ne!(mapped, neutral);
     // Reverse the same depth with the sample frozen. Equal angular distances
     // on a circle have equal chords, allowing for GPUI pixel rounding.
-    let reversed = gpui::point(target.x, target.y + px(100.0));
+    let reversed = gpui::point(target.x, target.y + px(20.0));
     visual.simulate_mouse_move(reversed, Some(MouseButton::Left), modifiers);
     let distance =
         |p: gpui::Point<Pixels>| f32::from(p.x - neutral.x).hypot(f32::from(p.y - neutral.y));
@@ -750,7 +742,7 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
     );
     let original = position(&mut visual);
     visual.simulate_mouse_down(field, MouseButton::Left, modifiers);
-    let zero = gpui::point(field.x, field.y + px(50.0));
+    let zero = gpui::point(field.x, field.y + px(10.0));
     visual.simulate_mouse_move(zero, Some(MouseButton::Left), modifiers);
     let scaled = position(&mut visual);
     assert_ne!(
