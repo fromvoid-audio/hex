@@ -1,6 +1,8 @@
 //! Clip shortcuts and dragging for a range drawn on Main, which holds scenes
-//! and no tracks. The project decides what happens to the scenes; this module
-//! picks the span, keeps the copied scenes and moves the range with the result.
+//! and no tracks. Duplicate and delete take the music along; the other edits
+//! change the scenes alone. The project decides what happens to the scenes; this
+//! module picks the span, keeps the copied scenes and moves the range with the
+//! result.
 use super::*;
 use hex_project::{SceneTimeClipboard, SceneTimeEdit, SectionCommand};
 
@@ -11,14 +13,18 @@ pub(super) struct CopiedScenes {
 }
 
 /// Where the range belongs after an edit, if the edit places scenes.
-fn placed_span(command: &Command) -> Option<(BeatTime, BeatTime)> {
-    let Some(SectionCommand::EditSceneTime(edit)) = command.as_section() else {
-        return None;
-    };
-    let (start, length) = match edit {
-        SceneTimeEdit::Move { start, end, to } => (*to, end.raw().checked_sub(start.raw())?),
-        SceneTimeEdit::Paste { copied, at } => (*at, copied.length().raw()),
-        SceneTimeEdit::Clear { .. } | SceneTimeEdit::Split { .. } => return None,
+pub(super) fn placed_span(command: &Command) -> Option<(BeatTime, BeatTime)> {
+    let (start, length) = match command.as_section()? {
+        SectionCommand::DuplicateArrangementTime { start, end, .. } => {
+            (*end, end.raw().checked_sub(start.raw())?)
+        }
+        SectionCommand::EditSceneTime(SceneTimeEdit::Move { start, end, to }) => {
+            (*to, end.raw().checked_sub(start.raw())?)
+        }
+        SectionCommand::EditSceneTime(SceneTimeEdit::Paste { copied, at }) => {
+            (*at, copied.length().raw())
+        }
+        _ => return None,
     };
     Some((start, BeatTime::from_raw(start.raw().checked_add(length)?)))
 }
@@ -140,7 +146,10 @@ impl EditorView {
         };
         if self.scene_time_ready() {
             self.error = None;
-            self.section_metadata(scene_time_command(SceneTimeEdit::Clear { start, end }));
+            self.section_metadata(Command::from(SectionCommand::DeleteArrangementTime {
+                start,
+                end,
+            }));
         }
         true
     }
@@ -156,8 +165,8 @@ impl EditorView {
         true
     }
 
-    /// Places a copy directly after the range. A repeat pressed while the last
-    /// copy is still being applied continues from that copy.
+    /// Repeats the scenes and their music directly after the range. A repeat
+    /// pressed while the last copy is still being applied continues from it.
     pub(super) fn duplicate_scene_time(&mut self, window: &Window) -> bool {
         let Some((start, end)) = self.focused_scene_time(window) else {
             return false;
@@ -168,29 +177,16 @@ impl EditorView {
                 && pending.selection_intent_epoch == self.interaction.selection_intent_epoch
         });
         let next = applying.and_then(|pending| {
-            let (_, end) = placed_span(&pending.command)?;
-            match pending.command.as_section()? {
-                SectionCommand::EditSceneTime(SceneTimeEdit::Paste { copied, .. }) => {
-                    Some(SceneTimeEdit::Paste {
-                        copied: Arc::clone(copied),
-                        at: end,
-                    })
-                }
-                _ => None,
-            }
+            matches!(
+                pending.command.as_section(),
+                Some(SectionCommand::DuplicateArrangementTime { .. })
+            )
+            .then(|| placed_span(&pending.command))?
         });
-        let edit = if let Some(next) = next {
-            next
-        } else if self.scene_time_ready() {
-            let Some(copied) = self.copied_scene_time(start, end) else {
-                return true;
-            };
-            SceneTimeEdit::Paste { copied, at: end }
-        } else {
-            return true;
-        };
-        self.error = None;
-        self.section_metadata(scene_time_command(edit));
+        if next.is_some() || self.scene_time_ready() {
+            let (start, end) = next.unwrap_or((start, end));
+            self.duplicate_time_span(start, end);
+        }
         true
     }
 
@@ -281,6 +277,12 @@ impl EditorView {
         else {
             return;
         };
+        if !matches!(
+            pending.command.as_section(),
+            Some(SectionCommand::EditSceneTime(_))
+        ) {
+            return;
+        }
         let Some((start, end)) = Self::scene_time_frames(&event.state.project, &pending.command)
         else {
             return;
