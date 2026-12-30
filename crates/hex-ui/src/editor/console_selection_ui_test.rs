@@ -124,6 +124,25 @@ fn double_click_empty_console_cell_creates_and_opens_one_midi_clip(cx: &mut Test
 }
 
 #[gpui::test]
+fn console_navigation_stays_available_while_recording(cx: &mut TestAppContext) {
+    let (mut visual, editor, ids) = live_tracks(cx, 16, false);
+    session(&mut visual, &editor);
+    let before = header(&mut visual, ids[1]).left();
+    editor.update(&mut visual, |view, cx| {
+        view.recording.audio.set_test_blocks_edits(ids[0], true);
+        assert!(view.edit_pending());
+        assert!(!view.drag_available());
+        assert!(
+            view.scroll_console_horizontal_by(27., cx),
+            "scroll during recording"
+        );
+        view.recording.audio.set_test_blocks_edits(ids[0], false);
+    });
+    visual.run_until_parked();
+    assert!(header(&mut visual, ids[1]).left() < before);
+}
+
+#[gpui::test]
 fn selected_console_columns_span_the_grid_and_mixer_through_horizontal_scroll(
     cx: &mut TestAppContext,
 ) {

@@ -14,6 +14,44 @@ use std::sync::{
 };
 
 #[gpui::test]
+fn recording_still_allows_clip_selection_and_browser_navigation(cx: &mut TestAppContext) {
+    let (project, source, destination, clip) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.toggle_track_arm(destination, view.project_generation, false);
+        view.selected_track = Some(destination);
+        view.recording
+            .audio
+            .set_test_blocks_edits(destination, true);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let label = Box::leak(format!("clip-name-{}", clip.value()).into_boxed_str());
+    let bounds = visual.debug_bounds(label).expect("clip label");
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track, Some(source));
+        assert!(view.clip_is_selected(clip));
+        assert!(!view.drag_available());
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let open = view.browser.open;
+            view.toggle_browser(window, cx);
+            assert_ne!(view.browser.open, open);
+            view.toggle_browser(window, cx);
+            assert!(view.is_track_armed(destination));
+            assert!(view.recording.audio.blocks_edits());
+            view.recording
+                .audio
+                .set_test_blocks_edits(destination, false);
+        });
+    });
+}
+
+#[gpui::test]
 fn track_arm_is_exclusive_and_owns_recording_target_until_disarmed(cx: &mut TestAppContext) {
     let (project, first, second, _) = audio_project();
     let (window, editor) = editor_window(cx, project, Default::default());
@@ -1383,6 +1421,37 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
     let zoomed = visual.debug_bounds("live-audio-recording-clip").unwrap();
     assert!(zoomed.size.width > preview.size.width);
     assert!(zoomed.left() < preview.left());
+    if matches!(mode, TakeLoop::Off) {
+        let header =
+            Box::leak(format!("arrangement-track-header-{}", track.value()).into_boxed_str());
+        let before = visual.debug_bounds(header).unwrap().size.height;
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                let other = view.state.as_ref().unwrap().project.tracks()[0].id();
+                view.select_track(other, window);
+                view.focus.focus(window);
+                assert!(view.is_track_armed(track));
+                assert!(!view.drag_available());
+                assert!(!view.arrangement_view_change_available(cx));
+            });
+        });
+        visual.simulate_keystrokes("cmd-h");
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(header).unwrap().size.height < before,
+            "overview during recording"
+        );
+        visual.simulate_keystrokes("cmd-h a");
+        assert!(editor.read_with(&visual, |view, _| view.tracks.automation_view.enabled));
+        visual.simulate_keystrokes("a tab");
+        assert!(editor.read_with(&visual, |view, _| view.mode == EditorMode::Session));
+        visual.simulate_keystrokes("tab");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("live-audio-recording-clip").is_some());
+        assert!(editor.read_with(&visual, |view, _| {
+            view.recording.audio.capture_active_on_audio()
+        }));
+    }
     let mut total = 256;
     let mut last_pass = (u64::from(start) + 256 - 128 - 1) % 96 + 1;
     if matches!(mode, TakeLoop::Switch) {

@@ -121,6 +121,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if !crate::editor::device_panel::finalize_controls(self, cx)
+            || self.any_recording_blocks_edits()
             || !self.track_view_change_available(cx)
         {
             return;
