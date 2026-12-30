@@ -2045,6 +2045,70 @@ fn frame_range_copy_keeps_a_touching_midi_source_exact() {
 }
 
 #[test]
+fn pasted_midi_carries_use_the_destination_frame_boundaries() {
+    use hex_project::{ElementColor, MidiCommand, SectionCommand};
+    let (mut editor, track) = setup();
+    let clip = add_clip(&mut editor, track, BeatTime::ZERO, beat(2, 1));
+    // At 120 BPM and 48 kHz one beat spans 24,000 frames. Start a quarter
+    // frame into beat 1 and retain tails of 0.375 and 2 frames respectively.
+    let eighth_frame = |quarters: u64, eighths: u64| beat(quarters * 192_000 + eighths, 192_000);
+    for (pitch, end) in [(60, 5), (64, 18)] {
+        editor
+            .execute(Command::from(MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: eighth_frame(1, end),
+                pitch,
+                channel: 0,
+                velocity: 100,
+            }))
+            .unwrap();
+    }
+    let clipboard = Arc::new(
+        editor
+            .project()
+            .capture_arrangement_time(
+                eighth_frame(1, 2),
+                eighth_frame(2, 2),
+                "copy".into(),
+                ElementColor::Amber,
+            )
+            .unwrap(),
+    );
+    for (offset, short_gate) in [(2, true), (0, false)] {
+        let at = eighth_frame(3, offset);
+        editor
+            .execute(Command::from(SectionCommand::PasteArrangementSection {
+                clipboard: Arc::clone(&clipboard),
+                at,
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Rose,
+            }))
+            .unwrap();
+        let project = editor.project();
+        let start = project.tempo_map().beat_to_frame(at).unwrap();
+        let events = midi_events(project).unwrap();
+        let copy = project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .find(|c| c.start() == at)
+            .unwrap();
+        let frames = |pitch| {
+            events
+                .iter()
+                .filter(|e| e.clip == copy.id() && e.pitch == pitch)
+                .map(|e| e.frame - start)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frames(64), [0, 2]);
+        assert_eq!(frames(60), if short_gate { vec![0, 1] } else { vec![] });
+        assert!(editor.undo());
+    }
+}
+
+#[test]
 fn arrangement_split_preserves_playability_of_a_subframe_carry() {
     for (rate, bpm) in [
         (44_100, 120_000_000),
