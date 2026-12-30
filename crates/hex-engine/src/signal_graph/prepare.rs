@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod keys;
 mod waves;
 
 impl SignalGraph {
@@ -55,12 +56,17 @@ impl SignalGraph {
             .iter()
             .try_fold(0usize, |n, t| n.checked_add(t.sends.len()))
             .ok_or(Invalid("signal graph cardinality overflow"))?;
+        let control_count = canonical
+            .sidechains()
+            .len()
+            .checked_add(canonical.audio_modulation_inputs().count())
+            .ok_or(Invalid("control input count overflow"))?;
         let edges = nodes
             .checked_sub(1)
             .and_then(|n| n.checked_add(sends))
             .and_then(|n| n.checked_add(feeds.len()))
             .and_then(|n| n.checked_add(canonical.audio_feeds().len()))
-            .and_then(|n| n.checked_add(canonical.sidechains().len()))
+            .and_then(|n| n.checked_add(control_count))
             .and_then(|n| n.checked_add(printed_audio_tracks.len()))
             .ok_or(Invalid("signal graph cardinality overflow"))?;
         if nodes > MAX_COMPENSATION_NODES || edges > MAX_COMPENSATION_EDGES {
@@ -362,61 +368,7 @@ impl SignalGraph {
             main_devices.push(node);
             previous_main = node;
         }
-        // Key edges participate in the same owner order and arrival plan as
-        // audible inputs, but their PCM is delivered only to the detector.
-        let mut authored_keys = Vec::new();
-        authored_keys
-            .try_reserve_exact(canonical.sidechains().len())
-            .map_err(|_| Invalid("could not reserve compressor sidechains"))?;
-        for route in canonical.sidechains() {
-            let destination_device = canonical
-                .device(route.device)
-                .ok_or(Invalid("sidechain destination device is missing"))?;
-            if destination_device.state().type_id() != hex_lattice_contract::VST3_DEVICE_TYPE_ID {
-                let capabilities = crate::native_device_port_capabilities_for_class(
-                    crate::NativeDeviceClass::Effect,
-                    destination_device.state().type_id(),
-                )?;
-                if !capabilities.has_sidechain_input() {
-                    return Err(Invalid(
-                        "sidechain destination device has no sidechain input port",
-                    ));
-                }
-            }
-            // Frozen tracks play baked PCM without preparing their live device
-            // chain; their retained sidechain routes stay dormant until unfreeze.
-            if let Ok(RoutingOwner::Track(dest_track)) =
-                canonical.sidechain_destination(route.device)
-                && canonical
-                    .track(dest_track)
-                    .is_some_and(hex_project::Track::is_frozen)
-            {
-                continue;
-            }
-            let source_track = tracks
-                .iter()
-                .position(|track| track.id == Some(route.source))
-                .ok_or(Invalid("compressor sidechain source was not prepared"))?;
-            let destination = builder
-                .nodes
-                .iter()
-                .position(|(id, _)| *id == NodeId::Device(route.device.value()))
-                .ok_or(Invalid("compressor sidechain destination was not prepared"))?;
-            let main_edge = builder
-                .edges
-                .iter()
-                .position(|&(_, to)| to == destination)
-                .ok_or(Invalid("compressor sidechain main edge was not prepared"))?;
-            let key_edge = builder.edge(tracks[source_track].fader, destination);
-            authored_keys.push((
-                destination,
-                KeyStage {
-                    source_track,
-                    key_edge,
-                    main_edge,
-                },
-            ));
-        }
+        let authored_keys = keys::prepare(canonical, &tracks, &mut builder, control_count)?;
         // Typed identities assign stable generic keys, independent of traversal order.
         let node_count = builder.nodes.len();
         let mut sorted_nodes = Vec::new();
@@ -507,7 +459,7 @@ impl SignalGraph {
             for &old in &main_devices {
                 is_main_node[node_index(old)?] = true;
             }
-            // A Main Compressor's two stage inputs also need their existing
+            // Main effects with control inputs also need their existing
             // transactional delay histories, unlike ordinary serial Main edges.
             let main_key_edges: Vec<u64> = if authored_keys.is_empty() {
                 Vec::new()
@@ -515,7 +467,10 @@ impl SignalGraph {
                 let mut keys: Vec<u64> = authored_keys
                     .iter()
                     .filter(|(node, _)| main_devices.contains(node))
-                    .flat_map(|(_, stage)| [edge_keys[stage.key_edge], edge_keys[stage.main_edge]])
+                    .flat_map(|(_, stage)| {
+                        std::iter::once(edge_keys[stage.main_edge])
+                            .chain(stage.taps.iter().map(|tap| edge_keys[tap.key_edge]))
+                    })
                     .collect();
                 keys.sort_unstable();
                 keys.dedup();
@@ -563,12 +518,12 @@ impl SignalGraph {
                 .try_reserve_exact(plan.nodes().len())
                 .map_err(|_| Invalid("could not reserve sidechain stage indices"))?;
             key_stages.resize(plan.nodes().len(), None);
-            for (destination, stage) in authored_keys {
-                key_stages[node_index(destination)?] = Some(KeyStage {
-                    source_track: stage.source_track,
-                    key_edge: edge_index(stage.key_edge)?,
-                    main_edge: edge_index(stage.main_edge)?,
-                });
+            for (destination, mut stage) in authored_keys {
+                stage.main_edge = edge_index(stage.main_edge)?;
+                for tap in &mut stage.taps {
+                    tap.key_edge = edge_index(tap.key_edge)?;
+                }
+                key_stages[node_index(destination)?] = Some(stage);
             }
         }
         for track in &mut tracks {

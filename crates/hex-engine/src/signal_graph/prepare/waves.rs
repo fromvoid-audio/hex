@@ -225,7 +225,7 @@ pub(super) fn partition_owner_waves(
                 }
             }
         }
-        // Sidechain key edges tap a track's output into another owner's device.
+        // Control edges tap a track's output into another owner's device.
         if let Owner::Track(source_index) = owner
             && !key_stages.is_empty()
         {
@@ -234,8 +234,13 @@ pub(super) fn partition_owner_waves(
                     && track.devices.iter().any(|&node| {
                         key_stages
                             .get(node)
-                            .and_then(|stage| *stage)
-                            .is_some_and(|stage| stage.source_track == source_index)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|stage| {
+                                stage
+                                    .taps
+                                    .iter()
+                                    .any(|tap| tap.source_track == source_index)
+                            })
                     })
                 {
                     wave_depth[dst_track] = wave_depth[dst_track].max(next_depth);
@@ -246,8 +251,13 @@ pub(super) fn partition_owner_waves(
                 if bus.devices.iter().any(|&node| {
                     key_stages
                         .get(node)
-                        .and_then(|stage| *stage)
-                        .is_some_and(|stage| stage.source_track == source_index)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|stage| {
+                            stage
+                                .taps
+                                .iter()
+                                .any(|tap| tap.source_track == source_index)
+                        })
                 }) {
                     let dst = track_count + dst_return;
                     wave_depth[dst] = wave_depth[dst].max(next_depth);

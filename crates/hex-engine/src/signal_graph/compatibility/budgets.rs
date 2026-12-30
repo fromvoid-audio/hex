@@ -44,6 +44,16 @@ impl SignalGraph {
                 .capacity()
                 .checked_mul(size_of::<Option<KeyStage>>())?,
         )?;
+        for stage in key_stages.iter().flatten() {
+            total = total
+                .checked_add(stage.taps.capacity().checked_mul(size_of::<KeyTap>())?)?
+                .checked_add(
+                    stage
+                        .bindings
+                        .capacity()
+                        .checked_mul(size_of::<(hex_lattice::ModulationSourceId, usize)>())?,
+                )?;
+        }
         for track in tracks {
             total = total
                 .checked_add(track.devices.capacity().checked_mul(size_of::<usize>())?)?
@@ -69,6 +79,17 @@ impl SignalGraph {
         }
         Some(total)
     }
+    // The block renderer already owns one primary input lane. All stages
+    // reuse the additional scratch of the widest keyed effect.
+    pub(in crate::signal_graph) fn extra_key_lanes(&self) -> usize {
+        self.key_stages
+            .iter()
+            .flatten()
+            .map(|s| s.taps.len())
+            .max()
+            .unwrap_or_default()
+            .saturating_sub(1)
+    }
     pub(crate) fn runtime_preflight_bytes(&self) -> Option<usize> {
         let stamp = (self.plan.max_latency_frames() as usize)
             .checked_add(1)?
@@ -82,6 +103,10 @@ impl SignalGraph {
             )
         })?;
         self.table_bytes()?
+            .checked_add(
+                self.extra_key_lanes()
+                    .checked_mul(size_of::<[Frame; 256]>())?,
+            )?
             .checked_add(
                 self.tracks
                     .len()

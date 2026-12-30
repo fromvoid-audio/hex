@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod keys;
 mod process;
 pub(crate) use process::{BlockStageWindow, OriginClock, TrackFrameInput};
 
@@ -13,6 +14,7 @@ pub(crate) struct SignalRuntime {
     pub inputs: Vec<Frame>,
     pub main: Vec<Frame>,
     pub(super) key_taps: Vec<Frame>,
+    extra_keys: Vec<[Frame; 256]>,
 }
 impl SignalRuntime {
     /// Check graph-wide conditions once before classifying individual tracks.
@@ -89,6 +91,13 @@ impl SignalRuntime {
             .len()
             .checked_mul(size_of::<Frame>())
             .and_then(|n| n.checked_mul(2 + usize::from(!graph.key_stages.is_empty())))
+            .and_then(|n| {
+                n.checked_add(
+                    graph
+                        .extra_key_lanes()
+                        .checked_mul(size_of::<[Frame; 256]>())?,
+                )
+            })
             .ok_or(Invalid("signal scratch count overflow"))?;
         let table_bytes = graph
             .table_bytes()
@@ -118,8 +127,14 @@ impl SignalRuntime {
                 .map_err(|_| Invalid("could not reserve sidechain tap scratch"))?;
             key_taps.resize(graph.tracks.len(), [0.0; 2]);
         }
+        let mut extra_keys = Vec::new();
+        extra_keys
+            .try_reserve_exact(graph.extra_key_lanes())
+            .map_err(|_| Invalid("could not reserve effect input scratch"))?;
+        extra_keys.resize(graph.extra_key_lanes(), [[0.; 2]; 256]);
         let runtime = Self {
             key_taps,
+            extra_keys,
             delay_graph: Arc::clone(&graph),
             graph,
             delays,
@@ -165,6 +180,7 @@ impl SignalRuntime {
         ledger.vec(&self.inputs)?;
         ledger.vec(&self.main)?;
         ledger.vec(&self.key_taps)?;
+        ledger.vec(&self.extra_keys)?;
         self.delays.visit_owned_candidate_storage(ledger)
     }
     pub(crate) fn can_continue_pre_main(&self, other: &Self) -> bool {
@@ -360,19 +376,30 @@ impl SignalRuntime {
         };
         let new_sidechain_keys_silent = fresh.is_some()
             || self.delay_graph.key_stages == other.delay_graph.key_stages
-            || self.delay_graph.key_stages.iter().flatten().all(|stage| {
-                let Some(ends) = self.delay_graph.pre_main_endpoints(stage.key_edge) else {
-                    return false;
-                };
-                let matched =
-                    other.delay_graph.key_stages.iter().flatten().any(|old| {
-                        other.delay_graph.pre_main_endpoints(old.key_edge) == Some(ends)
-                    });
-                matched
-                    || self
-                        .delays
-                        .edge_history_is_silent(self.delay_graph.pre_main_edges[stage.key_edge])
-            });
+            || self
+                .delay_graph
+                .key_stages
+                .iter()
+                .flatten()
+                .flat_map(|stage| &stage.taps)
+                .all(|tap| {
+                    let Some(ends) = self.delay_graph.pre_main_endpoints(tap.key_edge) else {
+                        return false;
+                    };
+                    let matched = other
+                        .delay_graph
+                        .key_stages
+                        .iter()
+                        .flatten()
+                        .flat_map(|stage| &stage.taps)
+                        .any(|old| {
+                            other.delay_graph.pre_main_endpoints(old.key_edge) == Some(ends)
+                        });
+                    matched
+                        || self
+                            .delays
+                            .edge_history_is_silent(self.delay_graph.pre_main_edges[tap.key_edge])
+                });
         compatible
             && new_sidechain_keys_silent
             && self.horizon() >= other.horizon()
@@ -445,6 +472,7 @@ impl SignalRuntime {
         std::mem::swap(&mut self.inputs, &mut old.inputs);
         std::mem::swap(&mut self.main, &mut old.main);
         std::mem::swap(&mut self.key_taps, &mut old.key_taps);
+        std::mem::swap(&mut self.extra_keys, &mut old.extra_keys);
         true
     }
 
@@ -487,6 +515,7 @@ impl SignalRuntime {
             inputs,
             main,
             key_taps,
+            extra_keys,
         } = self;
         delays
             .storage_bytes()
@@ -498,6 +527,11 @@ impl SignalRuntime {
             })?
             .checked_add(inputs.capacity().checked_mul(size_of::<Frame>())?)?
             .checked_add(main.capacity().checked_mul(size_of::<Frame>())?)?
+            .checked_add(
+                extra_keys
+                    .capacity()
+                    .checked_mul(size_of::<[Frame; 256]>())?,
+            )?
             .checked_add(key_taps.capacity().checked_mul(size_of::<Frame>())?)
     }
     pub(crate) fn rebind_graph(&mut self, graph: Arc<SignalGraph>) -> Result<(), Invalid> {
@@ -552,14 +586,7 @@ impl SignalRuntime {
         Ok(frames[0])
     }
     pub(crate) fn edge_block(&mut self, index: usize, frames: &mut [Frame]) -> Result<(), Invalid> {
-        let index = *self
-            .delay_graph
-            .pre_main_edges
-            .get(index)
-            .ok_or(Invalid("mapped delay edge is missing"))?;
-        self.delays
-            .process_edge_in_place(index, frames)
-            .map_err(error)
+        keys::process_edge(&self.delay_graph, &mut self.delays, index, frames)
     }
     pub(crate) fn edge_add_block(
         &mut self,

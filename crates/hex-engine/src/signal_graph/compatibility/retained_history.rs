@@ -23,26 +23,32 @@ impl SignalGraph {
             let Some(old) = previous.next() else {
                 return false;
             };
-            [
-                (stage.key_edge, old.key_edge),
-                (stage.main_edge, old.main_edge),
-            ]
-            .into_iter()
-            .all(|(edge, old)| {
-                self.pre_main_endpoints(edge)
-                    .is_some_and(|ends| other.pre_main_endpoints(old) == Some(ends))
-            })
+            stage.bindings == old.bindings
+                && stage.sidechain == old.sidechain
+                && stage.taps.len() == old.taps.len()
+                && std::iter::once((stage.main_edge, old.main_edge))
+                    .chain(
+                        stage
+                            .taps
+                            .iter()
+                            .zip(&old.taps)
+                            .map(|(a, b)| (a.key_edge, b.key_edge)),
+                    )
+                    .all(|(edge, old)| {
+                        self.pre_main_endpoints(edge)
+                            .is_some_and(|ends| other.pre_main_endpoints(old) == Some(ends))
+                    })
         }) && previous.next().is_none()
     }
     /// Whether the pre-Main edge at `position` is a sidechain detector key edge.
-    /// Key edges drive detector inputs only and never sum directly into audible output.
+    /// Key edges drive detector and modulation inputs only and never sum directly into audible output.
     pub(in crate::signal_graph) fn is_sidechain_key_edge(&self, position: usize) -> bool {
         self.pre_main_edges
             .get(position)
             .and_then(|&edge_index| self.plan.edges().get(edge_index))
             .and_then(|edge| self.key_stages.get(edge.to_index))
-            .and_then(|stage| *stage)
-            .is_some_and(|stage| stage.key_edge == position)
+            .and_then(Option::as_ref)
+            .is_some_and(|stage| stage.taps.iter().any(|tap| tap.key_edge == position))
     }
 
     /// Visit the pre-Main edges of `self` and `other` that join the same typed

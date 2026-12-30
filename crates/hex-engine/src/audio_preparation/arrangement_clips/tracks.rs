@@ -402,6 +402,8 @@ impl TrackAssembly {
         reserve(&mut self.destinations, pairs.len(), &mut self.growth)?;
         self.destinations.resize(pairs.len(), false);
         let solo = crate::TrackSoloSelection::prepare(project);
+        let has_control_inputs =
+            !project.sidechains().is_empty() || project.audio_modulation_inputs().next().is_some();
         let mut next_slot = 0;
         // Reserve ALL target backing before any gain fill or owned constructor.
         for (ordinal, (r, t)) in self.rows.iter_mut().zip(project.tracks()).enumerate() {
@@ -473,7 +475,7 @@ impl TrackAssembly {
             if !t.devices().is_empty()
                 || !t.sends().is_empty()
                 || !t.gain_envelope().is_empty()
-                || !project.sidechains().is_empty()
+                || has_control_inputs
             {
                 r.source_mix = Some(PreparedTrackMix::identity());
             }

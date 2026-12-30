@@ -255,10 +255,10 @@ impl PreparedRevision {
             .test_exclude_receiver_contribution(index)?;
         let graph =
             crate::signal_graph::SignalGraph::test_printed_branch(&arrangement, canonical, index)?;
-        arrangement.main_output_latency_frames = crate::main_chain::output_latency(
-            graph.main_latency(),
-            &arrangement.main_device_chain,
-        )?;
+        arrangement.main_output_latency_frames = graph
+            .main_output_latency()
+            .ok_or(Invalid("main output arrival is missing"))?
+            .arrival_frames;
         arrangement.signal_graph = Some(graph);
         for row in &mut arrangement.tracks {
             row.source_mix = crate::PreparedTrackMix::identity();

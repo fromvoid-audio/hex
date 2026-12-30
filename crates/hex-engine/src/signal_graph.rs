@@ -190,10 +190,17 @@ pub struct OwnerWave {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct KeyStage {
+struct KeyTap {
     source_track: usize,
     key_edge: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeyStage {
     main_edge: usize,
+    sidechain: bool,
+    taps: Vec<KeyTap>,
+    bindings: Vec<(hex_lattice::ModulationSourceId, usize)>,
 }
 
 #[derive(Debug, PartialEq)]

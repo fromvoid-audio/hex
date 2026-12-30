@@ -93,9 +93,10 @@ impl ArrangementRootAssembly {
         if bytes > crate::compensation::MAX_COMPENSATION_BYTES {
             return Err(AudioStorageError::ReservationExceeded);
         }
-        project.main_output_latency_frames =
-            crate::main_chain::output_latency(graph.main_latency(), &project.main_device_chain)
-                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+        project.main_output_latency_frames = graph
+            .main_output_latency()
+            .ok_or(AudioStorageError::UnsupportedGraph)?
+            .arrival_frames;
         project.signal_graph = self.signal_graph.take();
         Ok(())
     }

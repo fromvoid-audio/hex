@@ -638,13 +638,14 @@ pub(super) fn compile_project_inner<'a>(
         )?
     };
     project.signal_graph = crate::signal_graph::SignalGraph::prepare(&project, &feeds, snapshot)?;
-    project.main_output_latency_frames = crate::main_chain::output_latency(
-        project
-            .signal_graph
-            .as_ref()
-            .map_or(0, |graph| graph.main_latency()),
-        &project.main_device_chain,
-    )?;
+    // A control source can arrive later than the pre-Main sum. Use the
+    // validated final stage even when all serial effects have zero latency.
+    project.main_output_latency_frames = project
+        .signal_graph
+        .as_ref()
+        .and_then(|graph| graph.main_output_latency())
+        .ok_or(Invalid("main output arrival is missing"))?
+        .arrival_frames;
     if project
         .signal_graph
         .as_ref()

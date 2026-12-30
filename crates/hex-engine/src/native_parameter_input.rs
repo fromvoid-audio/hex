@@ -33,13 +33,32 @@ impl<'a> StageTiming<'a> {
     }
 }
 
-/// Borrowed host I/O, transient input, external automation, sidechain key, and
+/// Control lanes stay separate from the processor's auxiliary port.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StageKeys<'a> {
+    pub(crate) sidechain: Option<&'a [Frame]>,
+    pub(crate) modulation: hex_lattice::ModulationInputs<'a>,
+}
+
+impl StageKeys<'_> {
+    pub(crate) fn window(&self, range: std::ops::Range<usize>) -> Result<StageKeys<'_>, Invalid> {
+        Ok(StageKeys {
+            sidechain: self.sidechain.map(|frames| &frames[range.clone()]),
+            modulation: self
+                .modulation
+                .window(range)
+                .map_err(|_| Invalid("invalid modulation input window"))?,
+        })
+    }
+}
+
+/// Borrowed host I/O, transient input, external automation, stage keys, and
 /// signal observer passed to native effect chain stage execution.
 pub(crate) struct StageIo<'a, 'b, 'c> {
     pub(crate) input: Option<ProcessingRef<'a>>,
     pub(crate) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
     pub(crate) foreign: &'a mut dyn ForeignProcessors,
-    pub(crate) key: Option<&'a [Frame]>,
+    pub(crate) key: Option<StageKeys<'a>>,
     pub(crate) observer: &'a mut Option<&'b mut NodeSignalObserver<'c>>,
 }
 
@@ -54,7 +73,7 @@ impl<'a, 'b, 'c> StageIo<'a, 'b, 'c> {
         }
     }
 
-    pub(crate) fn with_key<'k>(&'k mut self, key: Option<&'k [Frame]>) -> StageIo<'k, 'b, 'c> {
+    pub(crate) fn with_key<'k>(&'k mut self, key: Option<StageKeys<'k>>) -> StageIo<'k, 'b, 'c> {
         StageIo {
             input: self.input.as_mut().map(ProcessingRef::reborrow),
             external: self.external,
@@ -156,7 +175,8 @@ fn dispatch_stage(
             );
         }
     };
-    if let Some(key) = key {
+    let keys = key.unwrap_or_default();
+    if let Some(key) = keys.sidechain {
         if range.len() != 1 {
             return Err(hex_lattice_contract::DeviceContractError::InvalidDescriptor);
         }
@@ -167,6 +187,7 @@ fn dispatch_stage(
             range.start,
             block,
             hex_lattice::StageProcessContext::new(offset, clock, output_clock)
+                .with_modulation_inputs(keys.modulation)
                 .with_foreign(foreign)
                 .with_transient(transient)
                 .with_transient_batch(transient_batch)
@@ -178,6 +199,7 @@ fn dispatch_stage(
             range,
             frames,
             hex_lattice::StageProcessContext::new(offset, clock, output_clock)
+                .with_modulation_inputs(keys.modulation)
                 .with_foreign(foreign)
                 .with_transient(transient)
                 .with_transient_batch(transient_batch)
