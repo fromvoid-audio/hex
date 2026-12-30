@@ -418,6 +418,7 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
             });
     let arrangement_clock = parameter_context.arrangement_clock();
     let clock = InstrumentClock {
+        arrangement: arrangement_clock,
         timing,
         start: performance_frame,
     };

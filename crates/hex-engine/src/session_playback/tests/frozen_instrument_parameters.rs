@@ -226,21 +226,18 @@ fn detached_vector_freezes_latest_target_across_pause_bypass_removal_and_revisio
         .unwrap();
 }
 
-#[test]
-fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_release() {
-    use hex_devices::{
-        modulation::lfo::{Rate, Settings, Waveform},
-        operator_state::OPERATOR_TYPE_ID,
-    };
-    use hex_lattice_contract::HostGain;
+fn map_vector_output(
+    editor: &mut Editor,
+    device: hex_project::DeviceId,
+    state: hex_lattice_contract::NativeDeviceState,
+) {
+    use hex_devices::operator_state::OPERATOR_TYPE_ID;
     use hex_project::{
         DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, ModulationAmount,
         ModulationDestination, ModulationOutputId, ModulationRange, ModulationRouteId,
         ModulationSourceId, Modulator,
     };
 
-    let (mut editor, track, device) = fixture();
-    let mut plain = Editor::new(editor.project().clone(), 16).unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     editor
@@ -253,14 +250,7 @@ fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_relea
                         id: source,
                         color: Default::default(),
                         enabled: true,
-                        state: Settings {
-                            rate: Rate::Hertz(1000.0),
-                            phase: 0.0,
-                            waveform: Waveform::Square,
-                            ..Default::default()
-                        }
-                        .encode()
-                        .unwrap(),
+                        state,
                     }],
                     vec![DeviceModulationRoute {
                         id: ModulationRouteId::new(next + 1).unwrap(),
@@ -280,6 +270,105 @@ fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_relea
             },
         ))
         .unwrap();
+}
+
+#[test]
+fn vector_song_modulation_uses_the_loop_position_inside_and_between_chunks() {
+    use hex_devices::modulation::lfo::{Rate, Settings, Trigger, Waveform};
+    let settings = Settings {
+        rate: Rate::Hertz(1000.),
+        waveform: Waveform::Square,
+        trigger: Trigger::Song,
+        ..Default::default()
+    };
+    check_vector_loop_modulation(settings.encode().unwrap(), |frame| Some(frame % 8 < 4));
+}
+
+#[test]
+fn vector_curve_reads_the_returned_beat_after_each_wrap() {
+    use hex_devices::modulation::curve::{CURVE_POINTS, Settings};
+    let mut points = [-127; CURVE_POINTS];
+    points[..2].fill(127);
+    let curve = Settings {
+        sixteenths: 1,
+        points,
+    };
+    // Test the plateaus on either side of the ramp. The partition comparison
+    // also covers every interpolated sample in the transition.
+    check_vector_loop_modulation(curve.encode().unwrap(), |frame| match frame {
+        0..=10 => Some(true),
+        38.. => Some(false),
+        _ => None,
+    });
+}
+
+fn check_vector_loop_modulation(
+    state: hex_lattice_contract::NativeDeviceState,
+    high: impl Fn(usize) -> Option<bool>,
+) {
+    use hex_lattice_contract::HostGain;
+    let (mut editor, _track, device) = fixture();
+    const LEN: usize = 53;
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: LEN as u64,
+            enabled: true,
+        }))
+        .unwrap();
+    let run = |editor: &Editor, chunk| {
+        let mut runtime = playback(editor);
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        render(&mut runtime, LEN * 3, chunk)
+    };
+    let plain = run(&editor, 19);
+    assert!(
+        plain[LEN..]
+            .iter()
+            .flatten()
+            .any(|sample| sample.abs() > 1e-4)
+    );
+    let boost = HostGain::from_millidb(6000).unwrap().linear();
+    let cut = HostGain::from_millidb(-6000).unwrap().linear();
+    map_vector_output(&mut editor, device, state);
+    let scalar = run(&editor, 1);
+    for block in [7, 79] {
+        let wet = run(&editor, block);
+        assert_eq!(wet, scalar, "block size {block}");
+        for (frame, (actual, dry)) in wet.iter().zip(&plain).enumerate() {
+            let Some(high) = high(frame % LEN) else {
+                continue;
+            };
+            let gain = if high { boost } else { cut };
+            for (&rendered, reference) in actual.iter().zip(dry) {
+                let expected = reference * gain;
+                assert!(
+                    (rendered - expected).abs() < 1e-6,
+                    "{frame} at {block}: {rendered} != {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_release() {
+    use hex_devices::modulation::lfo::{Rate, Settings, Waveform};
+    use hex_lattice_contract::HostGain;
+    let (mut editor, track, device) = fixture();
+    let mut plain = Editor::new(editor.project().clone(), 16).unwrap();
+    map_vector_output(
+        &mut editor,
+        device,
+        Settings {
+            rate: Rate::Hertz(1000.),
+            phase: 0.,
+            waveform: Waveform::Square,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap(),
+    );
     const DETACH: usize = 53;
     let run = |editor: &mut Editor| {
         let mut old = playback(editor);

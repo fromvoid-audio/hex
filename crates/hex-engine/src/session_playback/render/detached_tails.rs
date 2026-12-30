@@ -165,6 +165,7 @@ pub(super) fn process_mutable_tail<T: MidiTiming + ?Sized>(
                                     track: Some(track),
                                     performance: performance_frame,
                                     clock: Some(&InstrumentClock {
+                                        arrangement: None,
                                         timing,
                                         start: performance_frame,
                                     }),
