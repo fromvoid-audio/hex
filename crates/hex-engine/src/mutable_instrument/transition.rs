@@ -566,6 +566,23 @@ impl MutableInstrumentTrackRuntime {
         self.retained_at_latency_cut == Some(frame)
     }
 
+    /// Different auditions can reserve the same asset number before either
+    /// is committed. A fresh, fully bound original is a replacement even
+    /// when the serialized device states are equal. Missing leases still
+    /// fail the normal inheritance check.
+    pub(crate) fn replaces_sampler_original(&self, previous: &Self) -> bool {
+        let (Some(current), Some(old)) = (&self.resources, &previous.resources) else {
+            return false;
+        };
+        let sampler = |runtime: &Self| {
+            runtime
+                .pair
+                .inline_storage_for_type::<hex_devices::sampler::SamplerRuntime>()
+                .is_some()
+        };
+        !current.compatible(old) && sampler(self) && sampler(previous)
+    }
+
     /// Runtime history may carry only the same physical original-source bindings.
     fn resource_history_matches(&self, previous: &Self) -> bool {
         match (&self.resources, &previous.resources) {
