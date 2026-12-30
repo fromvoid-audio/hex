@@ -141,6 +141,14 @@ pub enum Request {
         scene: hex_project::SceneId,
         alias: bool,
     },
+    /// Captured Console block to copy as one edit.
+    DuplicateSessionCells {
+        project_generation: u64,
+        revision: u64,
+        tracks: Vec<hex_project::TrackId>,
+        scenes: Vec<hex_project::SceneId>,
+        alias: bool,
+    },
     /// Captured Arrangement selection to consolidate as one clip. The project
     /// command validates track and media-kind representability atomically.
     GroupClips {

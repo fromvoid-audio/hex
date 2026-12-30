@@ -238,18 +238,11 @@ pub(crate) fn duplicate_console(
     scene: SceneId,
     alias: bool,
 ) -> Result<Created, Invalid> {
-    let original = project
-        .session
-        .cells
-        .iter()
-        .find(|cell| cell.track == track && cell.scene == scene)
-        .map(|cell| cell.content.clone())
-        .ok_or(Invalid("console cell is empty"))?;
-    let clip = match &original {
-        SessionCellContent::Audio(clip) => clip.id,
-        SessionCellContent::Midi(clip) => clip.id,
-        SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
-    };
+    match project.session_cell(track, scene) {
+        Some(SessionCellContent::Stop) => return Err(Invalid("cannot duplicate a stop cell")),
+        Some(_) => {}
+        None => return Err(Invalid("console cell is empty")),
+    }
     let index = project
         .session
         .scenes
@@ -282,6 +275,25 @@ pub(crate) fn duplicate_console(
             Created::Scene(scene) => scene,
             _ => return Err(Invalid("scene creation returned no scene")),
         },
+    };
+    copy_console_clip(project, track, scene, destination, alias)
+}
+/// Copy one Console clip to a known empty cell of the same track.
+pub(crate) fn copy_console_clip(
+    project: &mut Project,
+    track: TrackId,
+    scene: SceneId,
+    destination: SceneId,
+    alias: bool,
+) -> Result<Created, Invalid> {
+    let original = project
+        .session_cell(track, scene)
+        .cloned()
+        .ok_or(Invalid("console cell is empty"))?;
+    let clip = match &original {
+        SessionCellContent::Audio(clip) => clip.id,
+        SessionCellContent::Midi(clip) => clip.id,
+        SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
     };
     if !alias {
         return project.apply(match original {

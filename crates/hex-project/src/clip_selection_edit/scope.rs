@@ -187,6 +187,7 @@ impl Command {
                 | ClipCommand::MakeClipsUnique(_)
                 | ClipCommand::ApplyClipSettingsToAliases(_)
                 | ClipCommand::DuplicateSessionCell { .. }
+                | ClipCommand::DuplicateSessionCells { .. }
                 | ClipCommand::ReverseClips(_)
                 | ClipCommand::RemoveClipSilence { .. } => ClipCommandScope::Explicit,
                 ClipCommand::ImportAudioTrack { .. }
@@ -221,6 +222,7 @@ impl Command {
                 | ClipCommand::DuplicateSessionMidiCell { .. }
                 | ClipCommand::DuplicateSessionAudioCell { .. }
                 | ClipCommand::ClearSessionCell { .. }
+                | ClipCommand::ClearSessionCells { .. }
                 | ClipCommand::SetSessionStopCell { .. } => ClipCommandScope::Unrelated,
             },
             Self::Midi(c) => match c.as_ref() {

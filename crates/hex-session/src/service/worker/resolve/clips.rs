@@ -224,6 +224,30 @@ impl WorkerLoop {
                     ))
                 },
             ),
+            Request::DuplicateSessionCells {
+                project_generation: captured_generation,
+                revision: captured_revision,
+                tracks,
+                scenes,
+                alias,
+            } => Some(
+                if *captured_generation != project_generation || *captured_revision != revision {
+                    Err("console duplication canceled · project changed".into())
+                } else if pending_sampler_parameter.is_some()
+                    || device_gesture.snapshot().is_some()
+                    || tuning_gesture.snapshot().is_some()
+                {
+                    Err("finish or cancel the active gesture before duplicating clips".into())
+                } else {
+                    Ok(Command::from(
+                        hex_project::ClipCommand::DuplicateSessionCells {
+                            tracks: tracks.clone(),
+                            scenes: scenes.clone(),
+                            alias: *alias,
+                        },
+                    ))
+                },
+            ),
             Request::GroupClips {
                 project_generation: captured_generation,
                 revision: captured_revision,

@@ -142,6 +142,15 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("duplicate_session_cell"; ["project_generation" => project_generation, "revision" => revision, "track" => track.value(), "scene" => scene.value(), "alias" => alias]; omitted="")
         }
+        Request::DuplicateSessionCells {
+            project_generation,
+            revision,
+            tracks,
+            scenes,
+            alias,
+        } => {
+            describe!("duplicate_session_cells"; ["project_generation" => project_generation, "revision" => revision, "tracks_count" => tracks.len(), "scenes_count" => scenes.len(), "alias" => alias]; omitted="")
+        }
         Request::GroupClips {
             project_generation,
             revision,
