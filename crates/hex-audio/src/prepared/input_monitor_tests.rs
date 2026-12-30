@@ -5,6 +5,7 @@ use hex_engine::{MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES, PausedTrackMonitor};
 use hex_project::{Command, Created, Editor, Project};
 use std::collections::BTreeMap;
 
+mod keyboard;
 mod mixer_switch;
 mod recording_insert;
 
