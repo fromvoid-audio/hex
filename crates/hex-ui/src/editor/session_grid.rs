@@ -32,8 +32,6 @@ pub(super) const SESSION_TOOLBAR_HEIGHT: f32 = 26.0;
 const SCENE_ROW_HEIGHT: f32 = 31.0;
 // Shared by the pinned Return bank so scene and mixer columns stay aligned.
 pub(super) const TRACK_HEADER_HEIGHT: f32 = 28.0;
-// Eight nested ancestors fit while preserving a usable header label.
-const GROUP_BAND_HEIGHT: f32 = 1.0;
 const SCENE_HEADER_WIDTH: f32 = 110.0;
 
 /// Preserve alignment without adding cell or drop actions for a proposed

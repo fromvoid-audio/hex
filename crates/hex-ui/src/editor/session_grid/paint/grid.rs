@@ -30,11 +30,15 @@ impl EditorView {
             }
             previous_left = left;
         }
+        let band_height = self
+            .timeline_nav
+            .track_hierarchy_indent
+            .console_band_height();
         spans.into_iter().map(move |(group, (depth, color, span))| {
-            let band = depth as f32 * GROUP_BAND_HEIGHT;
+            let band = depth as f32 * band_height;
             // Separate coincident right edges even when parent and child
             // share the same color. Keep the top aligned with the header bands.
-            let side = depth as f32 * 2.0;
+            let side = depth as f32 * 3.0;
             let colors = theme::element_colors(active_theme, color);
             let line = if self.tracks.selection.contains(group) {
                 colors.selected_track
@@ -48,6 +52,8 @@ impl EditorView {
                 .top(px(band))
                 .bottom(px(band))
                 .border_1()
+                .border_l(px(2.0))
+                .border_r(px(2.0))
                 .border_color(rgb(line))
                 .debug_selector(move || format!("console-group-outline-{}", group.value()))
         })
@@ -183,6 +189,11 @@ impl EditorView {
         };
         let stop_row_context = row_context.clone();
         let active_theme = theme::ActiveTheme::get(cx);
+        let band_step = self
+            .timeline_nav
+            .track_hierarchy_indent
+            .console_band_height();
+        let separator = rgb(theme::color_in(active_theme, theme::PaletteRole::Border));
         let header = div()
             .relative()
             .w_full()
@@ -231,17 +242,21 @@ impl EditorView {
                             self.timeline_nav.track_hierarchy_indent.pixels(track_id);
                         let ancestors =
                             self.timeline_nav.track_hierarchy_indent.ancestors(track_id);
-                        let band_height = ancestors.len() as f32 * GROUP_BAND_HEIGHT;
+                        let band_height = ancestors.len() as f32 * band_step;
                         let group_bands = ancestors
                             .iter()
                             .enumerate()
                             .map(|(depth, &(ancestor, color))| {
                                 div()
                                     .absolute()
-                                    .left_0()
+                                    // Cross the column divider so the parent runs continuously.
+                                    .left(px(-1.0))
                                     .right_0()
-                                    .top(px(depth as f32 * GROUP_BAND_HEIGHT))
-                                    .h(px(GROUP_BAND_HEIGHT))
+                                    .top(px(depth as f32 * band_step))
+                                    .h(px(band_step))
+                                    .when(band_step >= 2.0, |band| {
+                                        band.border_b_1().border_color(separator)
+                                    })
                                     .debug_selector(move || {
                                         format!(
                                             "session-group-band-{}-{}",
@@ -309,6 +324,9 @@ impl EditorView {
                                     .right_0()
                                     .top(px(band_height))
                                     .h(px(4.0))
+                                    .when(band_height > 0.0 && band_step < 2.0, |strip| {
+                                        strip.border_t_1().border_color(separator)
+                                    })
                                     .debug_selector(move || {
                                         format!("session-track-color-strip-{}", track_id.value())
                                     })

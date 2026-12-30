@@ -19,6 +19,7 @@ pub(super) const RAIL_WIDTH: f32 = RAIL_FILL_WIDTH + RAIL_BORDER_WIDTH;
 #[derive(Default)]
 pub(super) struct HierarchyIndent {
     stamp: Option<(u64, u64)>,
+    max_depth: usize,
     ancestors: BTreeMap<TrackId, Vec<(TrackId, ElementColor)>>,
 }
 
@@ -28,6 +29,7 @@ impl HierarchyIndent {
             return;
         }
         self.ancestors.clear();
+        self.max_depth = 0;
         let mut ancestors = Vec::with_capacity(hex_project::MAX_GROUP_DEPTH);
         for track in project.tracks() {
             while ancestors.last().map(|(id, _)| *id) != track.parent_group()
@@ -35,6 +37,7 @@ impl HierarchyIndent {
             {
                 ancestors.pop();
             }
+            self.max_depth = self.max_depth.max(ancestors.len());
             self.ancestors.insert(track.id(), ancestors.clone());
             if track.is_group() && ancestors.len() < hex_project::MAX_GROUP_DEPTH {
                 ancestors.push((track.id(), track.color()));
@@ -42,6 +45,12 @@ impl HierarchyIndent {
         }
         self.stamp = Some((generation, revision));
     }
+    // Reserve the same rows for each ancestor across pages and folded views.
+    // The 27px header needs 14px for the label and 4px for the track strip.
+    pub(super) fn console_band_height(&self) -> f32 {
+        ((9 / self.max_depth.max(1)) as f32).min(RAIL_WIDTH)
+    }
+
     pub(super) fn pixels(&self, track: TrackId) -> f32 {
         self.ancestors(track).len() as f32 * RAIL_WIDTH
     }
