@@ -219,6 +219,109 @@ fn rollback_after_prior_chunks_restores_partial_wrapped_and_full_rings() {
 }
 
 #[test]
+fn retained_arrival_respects_mixer_boundaries_and_limits() {
+    // The single-input node sorts before its source. Its output then meets
+    // an independent input and a processor with a further two frames of delay.
+    let limits = CompensationLimits::default();
+    let graph = plan(
+        &[node(4, 2), node(3, 5), node(2, 0), node(1, 0)],
+        &[edge(8, 3, 1), edge(6, 1, 4), edge(7, 2, 4)],
+    );
+    let (held, index) = graph.with_serial_input_delay(0, 7, limits).unwrap();
+    assert_eq!(index, 2);
+    assert_eq!(held.nodes()[0].input_arrival_frames, 12);
+    assert_eq!(held.edges()[1].delay_frames, 12);
+    assert_eq!(held.max_latency_frames(), 14);
+    assert_eq!(graph.max_latency_frames(), 7);
+    for (node, delay) in [(0, 0), (1, 3), (3, 3)] {
+        assert_eq!(
+            graph.with_serial_input_delay(node, delay, limits),
+            Err(CompensationError::NonSerialInput)
+        );
+    }
+    assert_eq!(
+        held.with_serial_input_delay(0, 7, limits),
+        Err(CompensationError::NonSerialInput)
+    );
+    assert_eq!(
+        graph.with_serial_input_delay(4, 1, limits),
+        Err(CompensationError::InvalidIndex)
+    );
+    assert_eq!(
+        graph.with_serial_input_delay(0, u32::MAX, limits),
+        Err(CompensationError::ArithmeticOverflow)
+    );
+    assert_eq!(
+        graph.with_serial_input_delay(
+            0,
+            7,
+            CompensationLimits {
+                max_cumulative_frames: 13,
+                ..limits
+            }
+        ),
+        Err(CompensationError::LatencyLimit)
+    );
+    assert_eq!(
+        graph.with_serial_input_delay(
+            0,
+            7,
+            CompensationLimits {
+                max_storage_bytes: 0,
+                ..limits
+            }
+        ),
+        Err(CompensationError::StorageLimit)
+    );
+}
+
+#[test]
+fn priming_one_input_requires_exact_closed_history_and_preserves_its_neighbors() {
+    let limits = CompensationLimits::default();
+    let graph = plan(
+        &[node(1, 0), node(2, 0), node(3, 257), node(4, 0)],
+        &[edge(1, 1, 4), edge(2, 2, 4), edge(3, 3, 4)],
+    );
+    let pcm: [_; 257] = std::array::from_fn(sample);
+    let sibling: [_; 257] = std::array::from_fn(|i| sample(i + 500));
+    for direct in [false, true] {
+        let mut runtime = CompensationRuntime::new(graph.try_clone().unwrap(), limits).unwrap();
+        runtime.set_direct_commit(direct);
+        runtime.prime_edge_history(1, &[], &sibling).unwrap();
+        runtime
+            .prime_edge_history(0, &pcm[..129], &pcm[129..])
+            .unwrap();
+        assert_eq!(
+            runtime.prime_edge_history(0, &pcm[1..], &[]),
+            Err(CompensationError::BufferLength)
+        );
+        assert_eq!(
+            runtime.prime_edge_history(0, &pcm, &pcm[..1]),
+            Err(CompensationError::BufferLength)
+        );
+        assert_eq!(
+            runtime.prime_edge_history(2, &[], &[]),
+            Err(CompensationError::BufferLength)
+        );
+        assert_eq!(
+            runtime.prime_edge_history(3, &pcm, &[]),
+            Err(CompensationError::InvalidIndex)
+        );
+        runtime.begin_transaction().unwrap();
+        assert_eq!(
+            runtime.prime_edge_history(0, &sibling, &[]),
+            Err(CompensationError::TransactionActive)
+        );
+        let mut audio = [[0.; 2]; 257];
+        runtime.process_edge_in_place(0, &mut audio).unwrap();
+        assert_eq!(audio, pcm);
+        runtime.process_edge_in_place(1, &mut audio).unwrap();
+        assert_eq!(audio, sibling);
+        runtime.commit_transaction().unwrap();
+    }
+}
+
+#[test]
 fn impulses_align_through_serial_processors_and_parallel_runtime_edges() {
     let graph = plan(
         &[node(1, 3), node(2, 4), node(3, 2), node(4, 0)],

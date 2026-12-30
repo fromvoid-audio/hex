@@ -49,6 +49,7 @@ mod parallel_render_profile;
 mod phaser_sweep;
 mod pitch_multiplier_allocations;
 mod rattle_modulation_allocations;
+mod retained_track_input;
 mod retarget_release_deadline_allocations;
 mod return_feed_allocations;
 mod route_transition_allocations;

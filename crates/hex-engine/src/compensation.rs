@@ -67,6 +67,7 @@ pub enum CompensationError {
     StorageLimit,
     Allocation,
     InvalidIndex,
+    NonSerialInput,
     BufferLength,
     TransactionActive,
     TransactionInactive,
@@ -87,6 +88,9 @@ impl fmt::Display for CompensationError {
             Self::StorageLimit => "compensation storage exceeds its budget",
             Self::Allocation => "could not reserve compensation storage",
             Self::InvalidIndex => "compensation index is outside its prepared table",
+            Self::NonSerialInput => {
+                "a retained delay needs one undelayed input and a positive length"
+            }
             Self::BufferLength => "compensation input and output lengths differ",
             Self::TransactionActive => "compensation transaction is already active",
             Self::TransactionInactive => "compensation transaction is not active",
@@ -511,6 +515,36 @@ impl CompensationRuntime {
         self.stamp_history.1 = self.stamp_history.0;
         self.transaction_active = true;
         Ok(())
+    }
+
+    /// Replace the entire history of one closed delay at a live cut. The
+    /// slices follow playback order across the retiring dry ring's wrap.
+    /// Other edges and the transport stamp history stay untouched.
+    pub fn prime_edge_history(
+        &mut self,
+        edge_index: usize,
+        first: &[Frame],
+        last: &[Frame],
+    ) -> Result<(), CompensationError> {
+        if self.transaction_active {
+            return Err(CompensationError::TransactionActive);
+        }
+        let edge = self
+            .edges
+            .get_mut(edge_index)
+            .ok_or(CompensationError::InvalidIndex)?;
+        let frames = edge.delay_frames() as usize;
+        if frames == 0 || first.len().checked_add(last.len()) != Some(frames) {
+            return Err(CompensationError::BufferLength);
+        }
+        edge.begin_transaction()?;
+        // Use the ordinary write path so silence, signed zero, direct commit
+        // and rollback bookkeeping all agree with a normally filled ring.
+        let mut scratch = [[0.0; 2]; 128];
+        for chunk in first.chunks(128).chain(last.chunks(128)) {
+            edge.process(chunk, &mut scratch[..chunk.len()])?;
+        }
+        edge.commit_transaction()
     }
 
     pub fn process_edge(
