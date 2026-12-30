@@ -3,6 +3,10 @@
 //! no tuning, coupling strength or block size can introduce loop gain.
 use super::{MAX_DECAY, PI, Settings, TAU};
 
+mod preview;
+pub use preview::{ModeResponse, strike_response};
+
+const SECONDARY_GAIN: f64 = 0.65;
 const MODES: usize = 16;
 const MEMBRANE: [f64; MODES] = [
     1., 1.5933, 2.1355, 2.2954, 2.6531, 2.9173, 3.1555, 3.5001, 3.5985, 3.6526, 4.0589, 4.2304,
@@ -184,7 +188,7 @@ impl Bank {
                     y: s * a.y + c * b.y,
                 };
             }
-            out += (m.primary.y + 0.65 * m.secondary.y) * m.pickup;
+            out += (m.primary.y + SECONDARY_GAIN * m.secondary.y) * m.pickup;
         }
         out
     }
