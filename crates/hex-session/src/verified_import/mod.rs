@@ -149,6 +149,12 @@ impl Session {
                     | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
             ),
             Command::Clip(clip) => match clip.as_ref() {
+                ClipCommand::CopyArrangementClipToConsoleCell { clip: source, .. }
+                | ClipCommand::CopyArrangementAudioClipToSession { source, .. }
+                | ClipCommand::CopyArrangementAudioClipToNewSessionTrack { source, .. } => self
+                    .project()
+                    .clip(*source)
+                    .is_some_and(hex_project::Clip::requires_console_placement),
                 ClipCommand::CreateSessionMidiClip { .. }
                 | ClipCommand::ConvertAudioClipToMidi(_) => true,
                 ClipCommand::LoopTimeRange { .. } => true,

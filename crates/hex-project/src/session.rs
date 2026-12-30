@@ -318,6 +318,17 @@ impl SessionAudioClip {
         )
     }
 }
+impl crate::Clip {
+    /// Whether a raw Console source interval would change the authored read.
+    pub fn requires_console_placement(&self) -> bool {
+        self.audio_edit().is_some()
+            || self.repeats()
+            || self.source_phase() != 0
+            || self.duration() > self.source_length()
+            || crate::ClipFade::neutral(self.duration()) != Ok(self.fade())
+    }
+}
+
 impl crate::Project {
     /// Complete audio placements, excluding simple source windows and cycles.
     pub fn session_audio_placements(&self) -> impl Iterator<Item = &crate::Clip> {
@@ -597,7 +608,7 @@ pub(crate) fn apply(
             }
         }
         ClipCommand::CopyArrangementAudioClipToSession { source, scene } => {
-            copy_arrangement_audio_to_session(project, source, scene, None)
+            copy_arrangement_audio_to_session(project, source, scene)
         }
         ClipCommand::CopyArrangementMidiToSession { source, scene } => {
             copy_arrangement_midi_to_session(project, source, scene, None, false)

@@ -392,7 +392,6 @@ pub(super) fn copy_arrangement_audio_to_session(
     project: &mut crate::Project,
     source: ClipId,
     scene: SceneId,
-    destination: Option<TrackId>,
 ) -> Result<Created, Invalid> {
     let (track, original) = project
         .tracks
@@ -405,24 +404,12 @@ pub(super) fn copy_arrangement_audio_to_session(
                 .map(|clip| (track.id(), clip.clone()))
         })
         .ok_or(Invalid("arrangement audio clip no longer exists"))?;
-    // The existing source-copy actions bring the retained media interval into
-    // a one-shot, including when its Arrangement placement repeats it.
-    if original.audio_edit().is_some() {
-        return Err(Invalid(
-            "transformed or musically anchored arrangement audio cannot yet transfer to an unwarped session one-shot",
-        ));
-    }
+    // The source-copy action keeps the full retained interval of plain files.
     let source_end = original
         .source_offset()
         .checked_add(original.source_length())
         .ok_or(Invalid("source end overflow"))?;
-    insert_arrangement_audio_cell(
-        project,
-        &original,
-        destination.unwrap_or(track),
-        scene,
-        source_end,
-    )
+    insert_arrangement_audio_cell(project, &original, track, scene, source_end)
 }
 
 pub(super) fn copy_arrangement_audio_placement_to_session(
@@ -435,7 +422,10 @@ pub(super) fn copy_arrangement_audio_placement_to_session(
         .clip(source)
         .ok_or(Invalid("arrangement audio clip no longer exists"))?
         .clone();
-    let source_end = console_audio_copy_end(&original)?;
+    let source_end = original
+        .source_offset()
+        .checked_add(original.duration())
+        .ok_or(Invalid("source end overflow"))?;
     insert_arrangement_audio_cell(project, &original, track, scene, source_end)
 }
 
@@ -452,12 +442,17 @@ pub(super) fn insert_arrangement_audio_cell(
     reserve_cell(project)?;
     let id = ClipId(project.allocate_id()?);
     crate::edit::name_valid(original.name())?;
+    let audio = if original.requires_console_placement() {
+        let mut body = original.clone();
+        body.id = id;
+        SessionAudioClip::from_placement(body)
+    } else {
+        SessionAudioClip::source_window(id, original, source_end)?
+    };
     project.session.cells.push(SessionCell {
         track,
         scene,
-        content: SessionCellContent::Audio(SessionAudioClip::source_window(
-            id, original, source_end,
-        )?),
+        content: SessionCellContent::Audio(audio),
     });
     Ok(Created::SessionClip(id))
 }
@@ -575,7 +570,7 @@ pub(super) fn copy_to_new_session_track(
     if midi {
         copy_arrangement_midi_to_session(project, source, scene, Some(track), false)?;
     } else {
-        copy_arrangement_audio_to_session(project, source, scene, Some(track))?;
+        copy_arrangement_audio_placement_to_session(project, source, scene, track)?;
     }
     Ok(Created::Track(track))
 }

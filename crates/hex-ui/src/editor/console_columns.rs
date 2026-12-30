@@ -313,10 +313,9 @@ impl EditorView {
                 .state
                 .as_ref()
                 .is_some_and(|state| match drag.position {
-                    super::drag::ClipPosition::Audio { .. } => state
-                        .project
-                        .clip(drag.clip)
-                        .is_some_and(|clip| clip.audio_edit().is_none()),
+                    super::drag::ClipPosition::Audio { .. } => {
+                        state.project.clip(drag.clip).is_some()
+                    }
                     super::drag::ClipPosition::Midi { .. } => {
                         state.project.midi_clip(drag.clip).is_some()
                     }

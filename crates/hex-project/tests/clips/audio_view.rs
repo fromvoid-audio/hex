@@ -1628,7 +1628,7 @@ fn materialized_audio_view_refuses_wrong_asset_and_does_not_submit_stale_preview
 }
 
 #[test]
-fn session_audio_binding_keeps_ordinary_copy_and_refuses_unrepresented_placement_atomically() {
+fn session_audio_binding_keeps_ordinary_copy_and_preserves_placed_views_atomically() {
     for mode in [AudioViewMode::Once, AudioViewMode::Repeat] {
         let (mut e, clip) = frame_fixture(mode);
         let Created::Scene(scene) = e
@@ -1639,21 +1639,36 @@ fn session_audio_binding_keeps_ordinary_copy_and_refuses_unrepresented_placement
         else {
             panic!("scene")
         };
-        let before = e.project().snapshot();
-        assert!(
-            e.execute(Command::from(
+        let mut before = e.project().snapshot();
+        let Created::SessionClip(id) = e
+            .execute(
                 hex_project::ClipCommand::CopyArrangementAudioClipToSession {
                     source: clip,
-                    scene
+                    scene,
                 }
-            ))
-            .is_err()
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("copy")
+        };
+        let mut expected = e.project().clip(clip).unwrap().retained_snapshot();
+        expected.id = id.value();
+        assert_eq!(
+            e.project()
+                .session_audio_clip(id)
+                .unwrap()
+                .placement()
+                .unwrap()
+                .retained_snapshot(),
+            expected
         );
+        let copied = e.project().snapshot();
+        assert!(e.undo());
+        before.next_id = e.project().snapshot().next_id;
         assert_eq!(e.project().snapshot(), before);
-        assert!(e.undo(), "refusal must not consume a history entry");
-        assert!(e.project().scenes().is_empty());
         assert!(e.redo());
-        assert_eq!(e.project().snapshot(), before);
+        assert_eq!(e.project().snapshot(), copied);
     }
     let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = e
