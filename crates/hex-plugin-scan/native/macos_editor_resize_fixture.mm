@@ -440,10 +440,11 @@ static void check_focus(NSWindowStyleMask style) {
 @end
 
 static NSEvent* key_event(NSWindow* window,NSEventType type,unichar character,
-                          unsigned short code,NSEventModifierFlags modifiers=0,bool repeat=false) {
+                          unsigned short code,NSEventModifierFlags modifiers=0,bool repeat=false,
+                          NSTimeInterval timestamp=[[NSProcessInfo processInfo] systemUptime]) {
     NSString* text=[NSString stringWithCharacters:&character length:1];
     return [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:modifiers
-        timestamp:0 windowNumber:[window windowNumber] context:nil
+        timestamp:timestamp windowNumber:[window windowNumber] context:nil
         characters:text charactersIgnoringModifiers:text isARepeat:repeat keyCode:code];
 }
 
@@ -453,9 +454,12 @@ static void check_transport_space() {
     ResizeView view(window);
     EditorFrame host(window,&view);
     view.handles_keys=true;
+    bool press=false;
+    assert(host.try_reserve_transport_space(key_event(window,NSEventTypeKeyDown,' ',49),
+                                            &press,false) && !press);
+    host.begin_transport_input();
     auto* down=key_event(window,NSEventTypeKeyDown,' ',49);
     auto* up=key_event(window,NSEventTypeKeyUp,' ',49);
-    bool press=false;
     assert(!host.handle_key_event(down,&press) && !press);
     host.focus_changed(true);
     // With the option off, the plug-in can claim both halves.
@@ -464,6 +468,9 @@ static void check_transport_space() {
     // Only the first physical down toggles; repeats and release stay reserved
     // even if the user adds a modifier while still holding the key.
     assert(host.handle_key_event(down,&press) && press);
+    // A prior panel's release cannot unpair the fresh press.
+    assert(host.handle_key_event(key_event(window,NSEventTypeKeyUp,' ',49,0,false,0),&press) && !press);
+    assert(host.handle_key_event(down,&press) && !press);
     press=false;
     assert(host.handle_key_event(
         key_event(window,NSEventTypeKeyDown,' ',49,NSEventModifierFlagShift,true),&press) && !press);
@@ -937,10 +944,20 @@ static void check_plugin_cannot_steal_transport_space() {
         &transport_presses);
     auto* view=new SpaceStealingView();
     view->addRef();
+    const auto before_open=[[NSProcessInfo processInfo] systemUptime]-1.0;
     const auto opened=editor.open(view,false);
     assert(opened && *opened==EditorState::Open);
     assert(view->host_window!=nil && view->plugin_view!=nil);
     [view->host_window makeFirstResponder:view->plugin_view];
+
+    // A worker can dequeue old input only after its panel has become visible.
+    // No corresponding up is guaranteed, so the stale down must not own Space.
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49,0,false,before_open)];
+    assert(transport_presses==0);
+    [view->host_window sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49,0,false,0)];
+    assert(transport_presses==0 && view->monitor_space_events==0);
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49,0,true)];
+    assert(transport_presses==0);
 
     // 1. Nested nextEventMatchingMask: loop (or pump) preempts plug-in local monitor and views.
     auto* space_down=key_event(view->host_window,NSEventTypeKeyDown,' ',49);
@@ -1031,6 +1048,16 @@ static void check_plugin_cannot_steal_transport_space() {
     [NSApp sendEvent:space_down];
     [NSApp sendEvent:space_up];
     assert(transport_presses==6);
+
+    // Reusing a worker must also establish a new boundary for its second panel.
+    view->addRef();
+    assert(editor.open(view,false)==EditorState::Open);
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49,0,false,[space_down timestamp])];
+    assert(transport_presses==6);
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49)];
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyUp,' ',49)];
+    assert(transport_presses==7);
+    assert(editor.close());
     view->release();
 }
 
