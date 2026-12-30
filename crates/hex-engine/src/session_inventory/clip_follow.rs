@@ -93,7 +93,10 @@ pub(crate) fn prepare(project: &Project) -> BTreeMap<ClipId, PreparedClipFollow>
             SessionCellContent::Audio(clip) => {
                 let cycle = clip.loop_range();
                 let end = cycle.map_or(clip.source_end(), |cycle| cycle.end());
-                let first = end.saturating_sub(clip.source_start());
+                let first = clip.placement().map_or_else(
+                    || end.saturating_sub(clip.source_start()),
+                    hex_project::Clip::duration,
+                );
                 let length = cycle.map_or(0, |cycle| cycle.end().saturating_sub(cycle.start()));
                 (first, length, 0)
             }

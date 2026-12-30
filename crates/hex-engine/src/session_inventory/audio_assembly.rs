@@ -109,6 +109,7 @@ impl AudioTarget {
         };
         // No fallible call/destructor between source split and persistent install.
         self.clip = Some(PreparedSessionAudioClip {
+            placement: None,
             active: self.plan.active,
             id: self.plan.clip,
             track: self.plan.track,
@@ -132,7 +133,8 @@ impl AudioTarget {
             .sources
             .get(self.plan.bank_source)
             .ok_or(AudioStorageError::SourceMismatch)?;
-        if self.actual_handle != Some(self.plan.handle)
+        if clip.placement.is_some()
+            || self.actual_handle != Some(self.plan.handle)
             || *asset != self.plan.asset
             || clip.active != self.plan.active
             || clip.id != self.plan.clip

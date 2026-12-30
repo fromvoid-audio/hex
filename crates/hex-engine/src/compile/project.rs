@@ -220,7 +220,8 @@ pub(super) fn compile_project_inner<'a>(
         let mutable_instrument = built_in_limits.is_some();
         let is_frozen = track.frozen().is_some();
         let (clips, has_streamed_clips) = clips::compile_track_clips(
-            track,
+            track.frozen(),
+            track.clips(),
             clips::TrackClipsContext {
                 snapshot: assets,
                 project_rate,
@@ -675,4 +676,5 @@ pub(super) fn compile_project_inner<'a>(
 
 /// Independently valid contributor spans share one voice/event owner. Sweep
 mod clips;
+pub(crate) use clips::compile_console_placement;
 use clips::validate_shared_arrangement_density;

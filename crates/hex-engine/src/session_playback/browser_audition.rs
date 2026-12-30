@@ -727,7 +727,7 @@ impl Voices {
             }
             return;
         }
-        track.render_resident_clip(
+        crate::Track::render_resident_clip(
             clip,
             source_start,
             source_end,

@@ -191,6 +191,7 @@ impl PreparedRevision {
                 project,
                 sources,
                 crate::session_inventory::SessionSourceBankOptions {
+                    transforms,
                     sine_table,
                     previous: previous_session,
                     instruments,

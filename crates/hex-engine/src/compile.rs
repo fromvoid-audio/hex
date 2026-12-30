@@ -32,6 +32,7 @@ pub use entrypoints::{
 pub(crate) use entrypoints::{
     project_with_midi_preview_and_table_and_instrument_registry, project_with_source_bank,
 };
+pub(crate) use project::compile_console_placement;
 use project::compile_project_inner;
 use source_instruments::prepare_foreign_instrument;
 #[cfg(test)]

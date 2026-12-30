@@ -1,7 +1,9 @@
 //! Session cell compilation, routed clip assembly, and inventory finalization.
 use super::*;
+use crate::audio_transform::AudioTransformPreparation;
 
 pub(super) struct FinalizeSessionInputs<'a, 'p> {
+    pub(super) transforms: Option<&'p AudioTransformPreparation>,
     pub(super) project: &'a Project,
     pub(super) previous: Option<&'p PreparedSessionInventory>,
     pub(super) can_reuse: bool,
@@ -29,6 +31,7 @@ impl PreparedSessionInventory {
         ) -> Result<PreparedAudioSourceRef<'a>, crate::Invalid>,
     ) -> Result<Self, crate::Invalid> {
         let FinalizeSessionInputs {
+            transforms,
             project,
             previous,
             can_reuse,
@@ -92,6 +95,9 @@ impl PreparedSessionInventory {
             .iter()
             .filter(|cell| matches!(cell.content(), SessionCellContent::Audio(_)))
             .count();
+        let mut neutral_peak_budget = hex_project::MAX_AUDIO_DOMAIN_FRAMES;
+        let mut musical_peak_limit = None;
+        let mut local_transforms = None;
         let mut cells = Vec::new();
         cells
             .try_reserve_exact(project.session_cells().len())
@@ -186,7 +192,31 @@ impl PreparedSessionInventory {
                         });
                     let retained_source =
                         cached.map_or_else(|| source.clone(), |old| old.source.clone());
+                    let placement = if let Some(body) = clip.placement() {
+                        let transforms = transforms.unwrap_or_else(|| {
+                            local_transforms.get_or_insert_with(
+                                AudioTransformPreparation::new_uncached_on_control,
+                            )
+                        });
+                        let program = crate::compile::compile_console_placement(
+                            project,
+                            body,
+                            transforms,
+                            &mut resolve_source,
+                            &mut musical_peak_limit,
+                            &mut neutral_peak_budget,
+                        )?;
+                        let prior = cached
+                            .and_then(|clip| clip.placement.as_ref())
+                            .filter(|old| old.same_reads(&program));
+                        Some(prior.cloned().unwrap_or_else(|| Arc::new(program)))
+                    } else {
+                        None
+                    };
+                    contains_streamed_sources |=
+                        placement.as_ref().map_or(is_streamed, |p| p.streamed);
                     let prepared = PreparedSessionAudioClip {
+                        placement,
                         active: clip.active(),
                         id: clip.id(),
                         track: cell.track(),
@@ -199,7 +229,6 @@ impl PreparedSessionInventory {
                         gain: clip.gain().linear(),
                         source: retained_source,
                     };
-                    contains_streamed_sources |= is_streamed;
                     audio_clips.push(prepared);
                     PreparedSessionCellContent::Audio(clip.id())
                 }
