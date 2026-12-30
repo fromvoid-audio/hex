@@ -572,6 +572,9 @@ fn combined_reach<'a>(
                 | follower::TYPE_ID
         ) || (source.state.type_id() == random::TYPE_ID
             && random::Settings::decode(&source.state).is_ok_and(|settings| !settings.bipolar))
+            || (source.state.type_id() == curve::TYPE_ID
+                && curve::Settings::decode(&source.state)
+                    .is_ok_and(|settings| settings.options.positive))
             || (source.state.type_id() == steps::TYPE_ID
                 && steps::Settings::decode(&source.state)
                     .is_ok_and(|settings| settings.options.positive))

@@ -155,7 +155,8 @@ fn graph(settings: curve::Settings, accent: u32, cx: &mut Context<EditorView>) -
                     }
                     let mut line = PathBuilder::stroke(px(2.5));
                     let mut fill = PathBuilder::fill();
-                    fill.move_to(pos(0., 0.5));
+                    let zero = if settings.options.positive { 1. } else { 0.5 };
+                    fill.move_to(pos(0., zero));
                     for (i, v) in settings.points.iter().enumerate() {
                         let p = pos(
                             i as f32 / (curve::CURVE_POINTS - 1) as f32,
@@ -168,7 +169,7 @@ fn graph(settings: curve::Settings, accent: u32, cx: &mut Context<EditorView>) -
                         }
                         fill.line_to(p);
                     }
-                    fill.line_to(pos(1., 0.5));
+                    fill.line_to(pos(1., zero));
                     fill.close();
                     if let Ok(path) = fill.build() {
                         window.paint_path(path, gpui::Hsla::from(rgb(accent)).opacity(0.18));
@@ -300,9 +301,15 @@ pub(in crate::editor) fn overlay(
                 .flex()
                 .justify_between()
                 .child(theme::text("curve"))
-                .child(theme::text("drag to paint · center is zero")),
+                .child(theme::text(if settings.options.positive {
+                    "drag to paint · center is 0.5"
+                } else {
+                    "drag to paint · center is zero"
+                })),
         )
-        .child(lengths)
+        .when(settings.options.unit == curve::Unit::Beats, |panel| {
+            panel.child(lengths)
+        })
         .child(
             div()
                 .flex()
@@ -313,8 +320,16 @@ pub(in crate::editor) fn overlay(
                         .flex_col()
                         .justify_between()
                         .child(theme::text("+1"))
-                        .child(theme::text(" 0"))
-                        .child(theme::text("-1")),
+                        .child(theme::text(if settings.options.positive {
+                            "0.5"
+                        } else {
+                            " 0"
+                        }))
+                        .child(theme::text(if settings.options.positive {
+                            " 0"
+                        } else {
+                            "-1"
+                        })),
                 )
                 .child(div().flex_1().min_w_0().child(graph(settings, accent, cx))),
         )

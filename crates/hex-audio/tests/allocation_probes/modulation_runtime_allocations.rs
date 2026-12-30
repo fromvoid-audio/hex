@@ -247,6 +247,30 @@ fn probe_routed_composition(
 }
 
 #[test]
+fn curve_pitch_slew_and_note_restart_need_no_callback_allocations() {
+    use hex_lattice::{CURVE_POINTS, CurveOptions, CurveUnit, LfoTrigger};
+    let source = PreparedModulationSource::curve(
+        ModulationSourceId::new(1).unwrap(),
+        48_000,
+        std::array::from_fn::<_, CURVE_POINTS, _>(|i| i as i8),
+        4,
+    )
+    .unwrap()
+    .with_curve_options(
+        CurveOptions {
+            unit: CurveUnit::Pitch,
+            trigger: LfoTrigger::RandomNote,
+            smoothing_micros: 2500,
+            ..Default::default()
+        },
+        120.,
+        200.,
+    )
+    .unwrap();
+    probe_instrument_event_source(source, false);
+}
+
+#[test]
 fn steps_read_notes_and_shift_phase_without_allocating_or_freeing() {
     use hex_lattice::{ModulationStepDirection, StepOptions, StepTrigger};
     for trigger in [

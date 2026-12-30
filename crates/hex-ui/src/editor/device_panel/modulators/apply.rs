@@ -205,8 +205,14 @@ pub(in crate::editor) fn apply(
             }
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::Curve(id, settings) => {
-            let source = find_source(&mut sources, id)?;
+        Edit::Curve(source_id, settings) => {
+            if settings.options.needs_notes()
+                && (!hex_engine::project_device_has_modulation_note_events(project, id)
+                    || has_external_route(bank, source_id))
+            {
+                return Err(Invalid("curve note modes require local instrument notes"));
+            }
+            let source = find_source(&mut sources, source_id)?;
             if source.state.type_id() != curve::TYPE_ID {
                 return Err(Invalid("curve source changed"));
             }

@@ -30,29 +30,9 @@ use hex_lattice_contract::{DeviceContractError as Error, ModulationOutputId, Mod
 /// One ordinate per subdivision plus the right edge before wrap.
 pub const CURVE_POINTS: usize = 65;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Curve {
-    points: [i8; CURVE_POINTS],
-    beat: u64,
-    // Q32.32 beats, divided by four for sixteenths and 64 for segments.
-    shift: u32,
-}
-
-impl Curve {
-    fn render(&mut self, clock: Option<&dyn NativeInstrumentClock>, output: &mut [f32]) {
-        let span = 1u64 << self.shift;
-        for (offset, sample) in output.iter_mut().enumerate() {
-            if let Some(beat) = clock.and_then(|c| c.arrangement_beat_at_offset(offset)) {
-                self.beat = beat;
-            }
-            let index = ((self.beat >> self.shift) & 63) as usize;
-            let fraction = (self.beat & (span - 1)) as f32 / span as f32;
-            let a = f32::from(self.points[index]);
-            let b = f32::from(self.points[index + 1]);
-            *sample = (a + (b - a) * fraction) / 127.0;
-        }
-    }
-}
+mod curve;
+use curve::Curve;
+pub use curve::{CurveOptions, CurveUnit};
 
 pub const MAX_MODULATION_SOURCE_SOURCES: usize = 32;
 pub const MAX_MODULATION_SOURCE_STORAGE_BYTES: usize = 262_144;
@@ -187,10 +167,7 @@ impl SourceState {
             Self::Random { random, .. } => Some(Phase(random.last_phase())),
             Self::Steps(steps) => Some(Step(steps.last_step())),
             Self::TransportSteps(steps) => Some(Step(steps.last_step())),
-            Self::Curve(curve) => {
-                let period = 64_u64 << curve.shift;
-                Some(Phase((curve.beat % period) as f32 / period as f32))
-            }
+            Self::Curve(curve) => Some(Phase(curve.last_phase)),
             Self::NoteCounter(counter) => Some(Step(counter.step())),
             Self::NoteSnapshots(snapshot) => snapshot.note().map(Note),
             Self::Ramp(ramp) => ramp.phase().map(Phase),
@@ -204,6 +181,7 @@ impl SourceState {
 
     fn tempo_timing(self) -> Option<Timing> {
         match self {
+            Self::Curve(curve) => curve.tempo,
             Self::Lfo {
                 timing: timing @ Timing::Tempo { .. },
                 ..
@@ -240,7 +218,7 @@ impl SourceState {
                 random.inherit_history(&old)
             }
             (Self::Steps(steps), Self::Steps(old)) => steps.inherit(old),
-            (Self::Curve(curve), Self::Curve(old)) => curve.beat = old.beat,
+            (Self::Curve(curve), Self::Curve(old)) => curve.inherit(old),
             (Self::TransportSteps(steps), Self::TransportSteps(old)) => steps.inherit(old),
             _ => return false,
         }
@@ -335,6 +313,9 @@ impl PreparedModulationSource {
 
     /// True when rendering needs the instrument owner's ordered note events.
     pub fn reads_note_events(&self) -> bool {
+        if let SourceState::Curve(curve) = self.initial {
+            return curve.options.needs_notes();
+        }
         if let SourceState::Steps(steps) = self.initial {
             return steps.options.trigger != crate::StepTrigger::Free;
         }
@@ -708,12 +689,21 @@ impl PreparedModulationSource {
             id,
             output: ModulationOutputId::MAIN,
             sample_rate: f64::from(sample_rate),
-            initial: SourceState::Curve(Curve {
-                points,
-                beat: 0,
-                shift: 24 + sixteenths.trailing_zeros(),
-            }),
+            initial: SourceState::Curve(Curve::new(points, sixteenths)),
         })
+    }
+
+    pub fn with_curve_options(
+        mut self,
+        options: CurveOptions,
+        fallback_bpm: f64,
+        maximum_bpm: f64,
+    ) -> Result<Self, Error> {
+        let SourceState::Curve(curve) = &mut self.initial else {
+            return Err(Error::InvalidParameterValue);
+        };
+        curve.configure(options, self.sample_rate, fallback_bpm, maximum_bpm)?;
+        Ok(self)
     }
 
     /// Prepare a signed step pattern indexed by the host Arrangement beat.

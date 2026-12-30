@@ -95,7 +95,8 @@ impl Plot {
             }
             Curve => {
                 let curve = curve::Settings::decode(state).ok()?;
-                bipolar = true;
+                start = Some(f32::from(curve.options.phase_tenths) / 3600.);
+                bipolar = !curve.options.positive;
                 cursor = Cursor::Phase;
                 line = curve
                     .points
@@ -104,7 +105,7 @@ impl Plot {
                     .map(|(i, v)| {
                         (
                             i as f32 / (curve::CURVE_POINTS - 1) as f32,
-                            f32::from(v) / 127.,
+                            curve.options.level(f32::from(v) / 127.),
                         )
                     })
                     .collect();
@@ -240,6 +241,14 @@ mod tests {
         let wave = Plot::for_source(SourceKind::Lfo, &shaped).unwrap();
         assert_eq!(wave.line, [(0., 1.), (0.745, 1.), (0.745, 0.), (1., 0.)]);
         assert!(!wave.bipolar);
+        let mut curve = curve::Settings::default();
+        curve.options.phase_tenths = 900;
+        curve.options.positive = true;
+        let drawn = Plot::for_source(SourceKind::Curve, &curve.encode().unwrap()).unwrap();
+        assert_eq!(drawn.start, Some(0.25));
+        assert_eq!(drawn.x(Some(Position::Phase(0.75))), Some(0.75));
+        assert_eq!(drawn.line[0].1, 0.);
+        assert_eq!(drawn.line[32].1, 0.5);
         let state = steps::Settings {
             pattern: vec![0, 0, i16::MAX, -i16::MAX],
             ..Default::default()

@@ -2091,8 +2091,18 @@ mod tests {
         let err = PreparedDawModulation::validate(editor.project()).unwrap_err();
         assert!(err.0.contains("audio-input"), "unexpected error: {}", err.0);
 
-        use hex_devices::modulation::{random_hold as random, steps};
+        use hex_devices::modulation::{curve, random_hold as random, steps};
         for state in [
+            curve::Settings {
+                options: curve::Options {
+                    unit: curve::Unit::Pitch,
+                    trigger: curve::Trigger::Free,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+            .encode()
+            .unwrap(),
             steps::Settings {
                 options: steps::Options {
                     trigger: steps::Trigger::Advance,

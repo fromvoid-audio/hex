@@ -1264,6 +1264,30 @@ fn instrument_steps_advance_on_each_note_but_hold_on_release() {
     assert_vector_note_modulation(settings.encode().unwrap(), [2., 6., 6., 8., 2., 2.]);
 }
 
+#[test]
+fn instrument_curve_tracks_pitch_and_resets_to_phase_on_the_onset() {
+    use hex_devices::modulation::curve;
+    let mut points = [0; curve::CURVE_POINTS];
+    // At 20x and 48 kHz, the first sample after C4 lies between points
+    // 6 and 7. After E4 it lies between 8 and 9.
+    points[6..=7].fill(32);
+    points[8..=9].fill(64);
+    let curve = curve::Settings {
+        points,
+        options: curve::Options {
+            unit: curve::Unit::Pitch,
+            trigger: curve::Trigger::Note,
+            rate_milli: 20_000,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_vector_note_modulation(
+        curve.encode().unwrap(),
+        [2., 2., 2. + 8. * 32. / 127., 2., 2., 2. + 8. * 64. / 127.],
+    );
+}
+
 fn assert_vector_note_modulation(
     state: hex_lattice_contract::NativeDeviceState,
     expected: [f32; 6],

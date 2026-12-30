@@ -2157,7 +2157,13 @@ fn browser_modulators_follow_selection_scale_and_remap_in_one_edit(cx: &mut Test
 }
 
 #[gpui::test]
+fn modulation_panel_exposes_local_pitch_and_curve_restarts_on_vector(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::Curve);
+}
+
+#[gpui::test]
 fn modulation_panel_paints_curve_and_discards_cancelled_strokes(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, state, track, device, _, _) = actor_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -2201,4 +2207,49 @@ fn modulation_panel_paints_curve_and_discards_cancelled_strokes(cx: &mut TestApp
     let settings =
         hex_devices::modulation::curve::Settings::decode(&edited.sources()[0].state).unwrap();
     assert!(settings.points[32] > 100);
+    let key = |name| format!("curve-{}-{name}", edited.sources()[0].id.value());
+    let read = |view: &EditorView| {
+        hex_devices::modulation::curve::Settings::decode(&bank(view).sources()[0].state).unwrap()
+    };
+    let mut expected = settings;
+    for (field, text) in [
+        ("phase", "90"),
+        ("swing", "60"),
+        ("rate", "1.5"),
+        ("slew", "25"),
+    ] {
+        visual.run_until_parked();
+        type_modulator_field(&mut visual, key(field), text);
+        pump_until(&editor, cx, |v| !v.edit_pending());
+        match field {
+            "phase" => expected.options.phase_tenths = 900,
+            "swing" => expected.options.swing_percent = 60,
+            "rate" => expected.options.rate_milli = 1500,
+            "slew" => expected.options.smoothing_micros = 25000,
+            _ => unreachable!(),
+        }
+        assert_eq!(editor.read_with(cx, |v, _| read(v)), expected);
+    }
+    click(&mut visual, key("polarity"), true);
+    expected.options.positive = true;
+    pump_until(&editor, cx, |v| read(v).options.positive);
+    assert_eq!(editor.read_with(cx, |v, _| read(v)), expected);
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+        assert_eq!(&reopened, project.as_ref());
+    });
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| !read(v).options.positive);
+    expected.options.positive = false;
+    assert_eq!(editor.read_with(cx, |v, _| read(v)), expected);
+    for unit in [
+        hex_devices::modulation::curve::Unit::Hertz,
+        hex_devices::modulation::curve::Unit::Kilohertz,
+        hex_devices::modulation::curve::Unit::Hold,
+    ] {
+        visual.run_until_parked();
+        click(&mut visual, key("unit"), true);
+        pump_until(&editor, cx, |v| read(v).options.unit == unit);
+    }
 }

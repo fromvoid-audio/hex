@@ -229,6 +229,7 @@ pub(super) fn source_row(
     if let SourceKind::Curve = kind
         && let Ok(settings) = curve::Settings::decode(&source.state)
     {
+        row = super::curve_controls::controls(ctx, cx, row, source_id, settings, &source_key);
         let target = AddModulatorTarget {
             generation: ctx.generation,
             revision: ctx.revision,

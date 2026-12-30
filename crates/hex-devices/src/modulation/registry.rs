@@ -591,6 +591,11 @@ impl NativeModulatorDefinition for CurveModulator {
             context.sample_rate,
             settings.points,
             settings.sixteenths,
+        )?
+        .with_curve_options(
+            settings.options,
+            context.fallback_bpm,
+            context.maximum_bpm,
         )?;
         out.push(ModulatorPreparedOutput {
             output: ModulationOutputId::MAIN,
@@ -697,6 +702,47 @@ mod tests {
         bank.begin();
         bank.render_chunk_with_clock(5, Some(&Clock)).unwrap();
         assert_eq!(bank.samples(id).unwrap(), [-1.0, 0.0, 0.0, 1.0, -1.0]);
+    }
+
+    #[test]
+    fn extended_curve_holds_a_manual_phase_without_a_transport_clock() {
+        // Hold, free trigger, positive, straight timing, 90°, 1x, smoothing off.
+        let mut payload = vec![4, 0, 1, 0];
+        payload.extend(900_u16.to_le_bytes());
+        payload.extend(1000_u32.to_le_bytes());
+        payload.extend(0_u32.to_le_bytes());
+        payload.push(4);
+        let mut points = [0; curve::CURVE_POINTS];
+        points[0] = 127;
+        points[16] = -127i8 as u8;
+        payload.extend(points);
+        let state = NativeDeviceState::new(curve::TYPE_ID, 2, payload).unwrap();
+        let id = ModulationSourceId::new(1).unwrap();
+        let mut outputs = Vec::new();
+        native_modulator_registry()
+            .unwrap()
+            .prepare_outputs(
+                id,
+                &state,
+                ModulatorPreparationContext {
+                    sample_rate: 48000,
+                    fallback_bpm: 120.,
+                    maximum_bpm: 180.,
+                    instrument_events: false,
+                },
+                &mut outputs,
+            )
+            .unwrap();
+        let mut bank = hex_lattice::ModulationSourceBank::new(&[outputs[0].source], 8).unwrap();
+        bank.begin();
+        bank.render_chunk(8).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), [0.; 8]);
+        assert_eq!(
+            bank.reading_for_output(id, ModulationOutputId::MAIN)
+                .unwrap()
+                .position,
+            Some(hex_lattice::ModulationPosition::Phase(0.25))
+        );
     }
 
     #[test]

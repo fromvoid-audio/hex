@@ -83,7 +83,13 @@ pub(super) fn slot_preview_and_value(
             hex_widgets::HostSlotPreview::Waveform(hex_widgets::HostSlotWaveform::Envelope),
             curve::Settings::decode(&source.state).map_or_else(
                 |_| "unavailable".into(),
-                |s| curve_editor::length_label(s.sixteenths).into(),
+                |s| match s.options.unit {
+                    curve::Unit::Beats => curve_editor::length_label(s.sixteenths).into(),
+                    curve::Unit::Hertz => "hz".into(),
+                    curve::Unit::Kilohertz => "khz".into(),
+                    curve::Unit::Pitch => "pitch".into(),
+                    curve::Unit::Hold => "hold".into(),
+                },
             ),
             0.5,
         ),
