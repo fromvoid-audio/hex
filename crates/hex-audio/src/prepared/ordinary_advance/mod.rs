@@ -88,7 +88,7 @@ impl Callback {
                 self.return_rejected_graph(next);
                 return;
             }
-            let recording_insert = match self.recording_insert_transition(&next) {
+            let recording_edit = match self.recording_edit_transition(&next) {
                 Ok(transition) => transition,
                 Err(reason) => {
                     self.reject_publication(next.revision, reason);
@@ -363,7 +363,7 @@ impl Callback {
                     self.commit_ordinary_installation(
                         next,
                         OrdinaryInstallContext {
-                            recording_insert,
+                            recording_edit,
                             confirmed_insert,
                             frames,
                             monitor_handoff,

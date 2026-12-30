@@ -47,6 +47,12 @@ impl Playback {
         self.keyboard_selection = true;
     }
 
+    /// Intent only. A recorder must still verify the installed revision and
+    /// capture layout before following this input change.
+    pub fn keyboard_selection_requested(&self) -> bool {
+        self.keyboard_selection
+    }
+
     pub(super) fn can_switch_keyboard_from(&self, previous: &Self) -> bool {
         self.keyboard_selection
             && self.tuning_audition.is_none()
