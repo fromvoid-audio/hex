@@ -53,8 +53,10 @@ impl PanelRowCtx<'_> {
         let generation = self.generation;
         let revision = self.revision;
         let id = self.device_id;
-        action(&*cx, key, label).on_click(cx.listener(move |view, _, _, cx| {
+        action(&*cx, key, label).on_click(cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
+            // Return shortcuts such as Escape to the editor after a numeric edit.
+            view.focus.focus(window);
             submit(view, generation, revision, id, edit);
             cx.notify();
         }))
@@ -271,14 +273,27 @@ fn append_button_and_counter_controls(
 ) -> gpui::Div {
     let source_id = source.id;
     if matches!(kind, SourceKind::Button)
-        && let Ok(on) = manual_button::decode(&source.state)
+        && let Ok(settings) = manual_button::Settings::decode(&source.state)
     {
-        row = row.child(ctx.button(
-            cx,
-            source_key("value"),
-            theme::text(if on { "output on" } else { "output off" }),
-            Edit::ToggleButton(source_id),
-        ));
+        row = row
+            .child(ctx.button(
+                cx,
+                source_key("value"),
+                theme::text(if settings.on {
+                    "output on"
+                } else {
+                    "output off"
+                }),
+                Edit::ToggleButton(source_id),
+            ))
+            .child(ctx.envelope_time(
+                cx,
+                source_key,
+                "smooth",
+                settings.smoothing_micros,
+                0,
+                move |us| Edit::ButtonSmoothing(source_id, us),
+            ));
     }
     if let SourceKind::Buttons = kind
         && let Ok(settings) = buttons::Settings::decode(&source.state)
@@ -312,6 +327,14 @@ fn append_button_and_counter_controls(
                     )]),
             );
         }
+        row = row.child(ctx.envelope_time(
+            cx,
+            source_key,
+            "smooth",
+            settings.smoothing_micros,
+            0,
+            move |us| Edit::ButtonSmoothing(source_id, us),
+        ));
     }
     if let SourceKind::NoteCounter = kind
         && let Ok(settings) = note_counter::Settings::decode(&source.state)

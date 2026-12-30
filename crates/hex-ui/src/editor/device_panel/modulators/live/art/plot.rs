@@ -309,7 +309,12 @@ mod tests {
             Some(env.line[1].0 / 2.)
         );
         assert_eq!(env.x(Some(Position::Attack(0.))), Some(env.line[1].0));
-        let state = buttons::Settings { on: [false, true] }.encode().unwrap();
+        let state = buttons::Settings {
+            on: [false, true],
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
         assert_eq!(
             Plot::for_source(SourceKind::Buttons, &state).unwrap().idle,
             [0., 1.]

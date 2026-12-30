@@ -1254,3 +1254,33 @@ fn multi_target_and_note_driven_foreign_modulation_allocate_nothing_on_callback(
         (0, 0, 0, 0)
     );
 }
+
+#[test]
+fn button_modulation_handoff_and_reversals_do_not_allocate() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let off = PreparedModulationSource::button(id, 48_000, false, 32).unwrap();
+    let on = PreparedModulationSource::button(id, 48_000, true, 32).unwrap();
+    let previous = ModulationSourceBank::new(&[off], 32).unwrap();
+    let mut next = ModulationSourceBank::new(&[on], 32).unwrap();
+    let counts = allocation_counter::measure(|| {
+        next.inherit_committed(black_box(&previous)).unwrap();
+        next.begin();
+        next.render_chunk(16).unwrap();
+        assert_eq!(next.samples(id).unwrap()[15], 0.5);
+        next.commit().unwrap();
+        next.begin();
+        next.retarget(off).unwrap();
+        next.render_chunk(16).unwrap();
+        assert_eq!(next.samples(id).unwrap()[15], 0.25);
+        next.rollback();
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}

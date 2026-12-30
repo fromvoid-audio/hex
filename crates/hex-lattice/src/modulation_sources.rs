@@ -131,6 +131,42 @@ impl MixControls {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct Button {
+    from: f32,
+    target: f32,
+    frames: u32,
+    elapsed: u32,
+}
+
+impl Button {
+    fn level(self) -> f32 {
+        if self.elapsed == self.frames {
+            self.target
+        } else {
+            self.from + (self.target - self.from) * (self.elapsed as f32 / self.frames as f32)
+        }
+    }
+
+    fn inherit(&mut self, old: Self) {
+        if self.target == old.target && self.frames == old.frames {
+            *self = old;
+        } else if self.target != old.target || old.elapsed < old.frames {
+            self.from = old.level();
+            self.elapsed = 0;
+        }
+    }
+
+    fn render(&mut self, output: &mut [f32]) {
+        let moving = output.len().min((self.frames - self.elapsed) as usize);
+        for value in &mut output[..moving] {
+            self.elapsed += 1;
+            *value = self.level();
+        }
+        output[moving..].fill(self.target);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum SourceState {
     Lfo {
         oscillator: ModulationLfo,
@@ -140,6 +176,7 @@ enum SourceState {
     Follower(EnvelopeFollower),
     AudioRate,
     Macro(f32),
+    Button(Button),
     Math(MathControls),
     Mix(MixControls),
     NoteCounter(NoteCounter),
@@ -173,9 +210,12 @@ impl SourceState {
             Self::Ramp(ramp) => ramp.phase().map(Phase),
             Self::Adsr(adsr) => adsr.position(),
             Self::AhdRelease(envelope) => envelope.position(),
-            Self::Follower(_) | Self::AudioRate | Self::Macro(_) | Self::Math(_) | Self::Mix(_) => {
-                None
-            }
+            Self::Follower(_)
+            | Self::AudioRate
+            | Self::Button(_)
+            | Self::Macro(_)
+            | Self::Math(_)
+            | Self::Mix(_) => None,
         }
     }
 
@@ -203,6 +243,7 @@ impl SourceState {
                 },
             ) => oscillator.inherit_phase(&old),
             (Self::Follower(follower), Self::Follower(old)) => follower.inherit_envelope(&old),
+            (Self::Button(button), Self::Button(old)) => button.inherit(old),
             // The candidate's authored value is complete. There is no
             // temporal history to carry from the prior graph.
             (Self::Macro(_), Self::Macro(_))
@@ -451,6 +492,30 @@ impl PreparedModulationSource {
             id,
             output: ModulationOutputId::MAIN,
             initial: SourceState::AudioRate,
+            sample_rate: f64::from(sample_rate),
+        })
+    }
+
+    /// Start at the saved level. Only a live handoff can initiate a transition.
+    pub fn button(
+        id: ModulationSourceId,
+        sample_rate: u32,
+        on: bool,
+        frames: u32,
+    ) -> Result<Self, Error> {
+        if sample_rate == 0 || frames > sample_rate.saturating_mul(60) {
+            return Err(Error::InvalidParameterValue);
+        }
+        let target = f32::from(on);
+        Ok(Self {
+            id,
+            output: ModulationOutputId::MAIN,
+            initial: SourceState::Button(Button {
+                from: target,
+                target,
+                frames,
+                elapsed: frames,
+            }),
             sample_rate: f64::from(sample_rate),
         })
     }

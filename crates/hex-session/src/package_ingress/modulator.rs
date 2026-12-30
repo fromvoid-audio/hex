@@ -39,7 +39,11 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
         .encode(),
         Profile::AudioRate {} => audio_rate::default_state(),
         Profile::Button { on } => button::encode(on),
-        Profile::Buttons { on } => buttons::Settings { on }.encode(),
+        Profile::Buttons { on } => buttons::Settings {
+            on,
+            ..Default::default()
+        }
+        .encode(),
         Profile::EnvelopeFollower {
             attack_seconds,
             release_seconds,

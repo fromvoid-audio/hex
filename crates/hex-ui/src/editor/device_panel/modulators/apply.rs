@@ -94,8 +94,29 @@ pub(in crate::editor) fn apply(
         }
         Edit::ToggleButton(id) => {
             let source = find_source(&mut sources, id)?;
-            let on = manual_button::decode(&source.state).map_err(unsupported)?;
-            source.state = manual_button::encode(!on).map_err(unsupported)?;
+            let mut settings =
+                manual_button::Settings::decode(&source.state).map_err(unsupported)?;
+            settings.on = !settings.on;
+            source.state = settings.encode().map_err(unsupported)?;
+        }
+        Edit::ButtonSmoothing(id, micros) => {
+            let source = find_source(&mut sources, id)?;
+            source.state = match source.state.type_id() {
+                manual_button::TYPE_ID => {
+                    let mut settings =
+                        manual_button::Settings::decode(&source.state).map_err(unsupported)?;
+                    settings.smoothing_micros = micros;
+                    settings.encode()
+                }
+                buttons::TYPE_ID => {
+                    let mut settings =
+                        buttons::Settings::decode(&source.state).map_err(unsupported)?;
+                    settings.smoothing_micros = micros;
+                    settings.encode()
+                }
+                _ => return Err(Invalid("button source is unsupported")),
+            }
+            .map_err(unsupported)?;
         }
         Edit::ToggleButtons(output) => {
             let source = find_source(&mut sources, output.source)?;
