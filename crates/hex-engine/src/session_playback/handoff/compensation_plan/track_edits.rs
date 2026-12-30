@@ -122,8 +122,11 @@ pub(in super::super) fn fresh_added_audio_track(
             next_retained = retained.next();
             continue;
         }
+        // A single new audio track may bring its own insert chain. Removals
+        // must still drain existing processors, and a batch proves only PCM.
         if track.clips.is_empty()
-            || !track.device_chain.is_empty()
+            || (!track.device_chain.is_empty()
+                && (removing || candidate.len() - previous.len() != 1))
             || track.instrument_id.is_some()
             || track.source_id.is_some()
             || track.midi_source_index.is_some()

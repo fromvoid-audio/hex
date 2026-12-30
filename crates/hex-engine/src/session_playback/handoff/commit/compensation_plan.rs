@@ -320,10 +320,9 @@ impl SessionPlayback {
                                             old.delays.history_ready()
                                                 && candidate.horizon() == old.horizon()
                                         }));
-                            // Surviving hosted processors keep their exact bindings
-                            // and input clocks via foreign handoff + retained graph
-                            // proofs; the newly added plain audio tracks own no
-                            // devices or hosted processors.
+                            // Foreign handoff proves surviving processor bindings
+                            // and clocks. The retained graph separately checks that
+                            // any added inserts belong to the new isolated track.
                             fresh_added_audio_track(
                                 new,
                                 old,

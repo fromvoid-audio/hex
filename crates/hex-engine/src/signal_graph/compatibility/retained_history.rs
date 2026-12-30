@@ -123,14 +123,10 @@ impl SignalGraph {
             .is_some_and(|(from, to)| owner.contains(from) || owner.contains(to))
     }
 
-    /// Independent added/removed plain audio tracks and cold tracks may have
+    /// Independent added/removed audio tracks and cold tracks may have
     /// a Group output. Cold tracks and staged removals may have ordinary Return
     /// sends. Incoming routes, authored feeds and keys still need their own proof.
-    pub(in crate::signal_graph) fn is_independent_track(
-        &self,
-        id: TrackId,
-        owner: FreshHistory,
-    ) -> bool {
+    fn is_independent_track(&self, id: TrackId, owner: FreshHistory, new_audio: bool) -> bool {
         let cold = matches!(owner, FreshHistory::ColdTrack(_));
         let allow_group = matches!(
             owner,
@@ -139,17 +135,17 @@ impl SignalGraph {
         let allow_sends = cold || matches!(owner, FreshHistory::RemovedTrack { staged: true, .. });
         let local = self.tracks.iter().find(|track| track.id == Some(id));
         let group_edge = if let Some(track) = local {
-            // Zero-latency effects have no delayed PCM of their own. An
-            // inserted track starts fresh and a staged removal drains its
-            // fader first. Keep every device node in the timing proof.
+            // Only a new track can own new local latency. A staged removal
+            // drains its fader first and still requires zero-latency inserts.
             if !track.devices.is_empty()
                 && (!matches!(
                     owner,
                     FreshHistory::Track(_) | FreshHistory::RemovedTrack { staged: true, .. }
-                ) || track
-                    .devices
-                    .iter()
-                    .any(|&node| self.plan.nodes()[node].latency_frames != 0))
+                ) || (!new_audio
+                    && track
+                        .devices
+                        .iter()
+                        .any(|&node| self.plan.nodes()[node].latency_frames != 0)))
             {
                 return false;
             }
@@ -476,6 +472,30 @@ impl SignalGraph {
                             nb.output_arrival_frames,
                         )
                 });
+        // Only a wholly new track with fresh device identities can start its
+        // processors empty. Group, Main and every surviving edge still have
+        // to keep their arrival times and delays.
+        let inserted: &[usize] = match fresh {
+            Some(FreshHistory::Track(id)) if other.track_index(id).is_none() => {
+                let Some(index) = self.track_index(id) else {
+                    return false;
+                };
+                let track = &self.tracks[index];
+                let devices = &track.devices;
+                if devices
+                    .iter()
+                    .any(|&node| other.typed.binary_search(&self.typed[node]).is_ok())
+                {
+                    return false;
+                }
+                if track.generator.is_none() && track.printed_merge.is_none() {
+                    devices
+                } else {
+                    &[]
+                }
+            }
+            _ => &[],
+        };
         if (!same_keys && !sidechain_key_change_allowed)
             || match fresh {
                 Some(
@@ -511,13 +531,13 @@ impl SignalGraph {
                                 || !other.isolated_input_pair(source, destination)
                         }
                         FreshHistory::Track(track) | FreshHistory::ColdTrack(track) => {
-                            !self.is_independent_track(track, owner)
-                                || !other.is_independent_track(track, owner)
+                            !self.is_independent_track(track, owner, !inserted.is_empty())
+                                || !other.is_independent_track(track, owner, false)
                         }
                         FreshHistory::RemovedTrack { track, .. } => {
                             self.tracks.iter().any(|entry| entry.id == Some(track))
                                 || !other.tracks.iter().any(|entry| entry.id == Some(track))
-                                || !other.is_independent_track(track, owner)
+                                || !other.is_independent_track(track, owner, false)
                         }
                         FreshHistory::ChangedTrack { track, .. } => {
                             // Shared Group and Return inputs and their downstream nodes
@@ -719,7 +739,7 @@ impl SignalGraph {
                     j += 1;
                 }
                 (Some((a, na)), b) if b.is_none_or(|(b, _)| a < b) => {
-                    if na.latency_frames != 0 {
+                    if na.latency_frames != 0 && !inserted.contains(&i) {
                         return false;
                     }
                     i += 1;
