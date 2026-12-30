@@ -187,7 +187,7 @@ impl TrackSoloSelection {
                 }
             }
         }
-        if !project.sidechains().is_empty() {
+        if !project.sidechains().is_empty() || project.audio_modulation_inputs().next().is_some() {
             let mut audible_selected = [false; hex_project::MAX_TRACKS];
             let mut key_eligible = [false; hex_project::MAX_TRACKS];
             for (index, track) in tracks.iter().enumerate() {
@@ -221,11 +221,20 @@ impl TrackSoloSelection {
             let mut connect = |source: usize, dest: usize| {
                 inputs[dest][source / 64] |= 1 << (source % 64);
             };
-            for route in project.sidechains() {
-                let Some(source) = track_index(route.source).filter(|&i| key_eligible[i]) else {
+            for (track, device) in project
+                .sidechains()
+                .iter()
+                .map(|r| (r.source, r.device))
+                .chain(
+                    project
+                        .audio_modulation_inputs()
+                        .map(|r| (r.track, r.device)),
+                )
+            {
+                let Some(source) = track_index(track).filter(|&i| key_eligible[i]) else {
                     continue;
                 };
-                match project.sidechain_destination(route.device) {
+                match project.modulation_input_destination(device) {
                     Ok(hex_project::RoutingOwner::Main | hex_project::RoutingOwner::Return(_)) => {
                         sidechain_key_only[source] = true;
                     }

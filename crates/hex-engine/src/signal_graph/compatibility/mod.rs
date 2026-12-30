@@ -111,14 +111,15 @@ impl SignalGraph {
     }
     /// Whether `node` consumes a sidechain key tap from another track.
     pub(crate) fn stage_has_key(&self, node: usize) -> bool {
-        self.key_stages.get(node).and_then(|stage| *stage).is_some()
+        self.key_stages.get(node).is_some_and(Option::is_some)
     }
-    /// Source track index feeding `node`'s sidechain key input, if any.
-    pub(crate) fn key_source_track(&self, node: usize) -> Option<usize> {
+    /// Every source fader must finish before this stage can run.
+    pub(crate) fn key_source_tracks(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
         self.key_stages
             .get(node)
-            .and_then(|stage| *stage)
-            .map(|stage| stage.source_track)
+            .and_then(Option::as_ref)
+            .into_iter()
+            .flat_map(|stage| stage.taps.iter().map(|tap| tap.source_track))
     }
     /// Stable ID lookup is prepared off callback; the returned slot belongs to
     /// this exact immutable graph and its matching Arrangement track inventory.

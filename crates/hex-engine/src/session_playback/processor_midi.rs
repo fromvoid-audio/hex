@@ -236,7 +236,7 @@ fn build_merged_owner_schedule(
             add_edge(from, track_slot.get(feed.target).copied().flatten());
         }
         for &node in &track.devices {
-            if let Some(key_src) = graph.key_source_track(node) {
+            for key_src in graph.key_source_tracks(node) {
                 add_edge(track_slot.get(key_src).copied().flatten(), from);
             }
         }
@@ -250,7 +250,7 @@ fn build_merged_owner_schedule(
             add_edge(from, track_slot.get(feed.target).copied().flatten());
         }
         for &node in &bus.devices {
-            if let Some(key_src) = graph.key_source_track(node) {
+            for key_src in graph.key_source_tracks(node) {
                 add_edge(track_slot.get(key_src).copied().flatten(), from);
             }
         }

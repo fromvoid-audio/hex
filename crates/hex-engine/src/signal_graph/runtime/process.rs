@@ -204,12 +204,22 @@ impl SignalRuntime {
         offset: usize,
         mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
-        let key = if let Some(stage) = self.graph.key_stages.get(node).copied().flatten() {
-            *frame = self.edge(stage.main_edge, *frame)?;
-            Some(self.edge(stage.key_edge, self.key_taps[stage.source_track])?)
-        } else {
-            None
-        };
+        let mut primary = [[0.; 2]];
+        let mut bindings = None;
+        let key = super::keys::ControlRuntime {
+            graph: &self.graph,
+            delay_graph: &self.delay_graph,
+            delays: &mut self.delays,
+            key_taps: &self.key_taps,
+            extra_keys: &mut self.extra_keys,
+        }
+        .align_keys(
+            node,
+            std::slice::from_mut(frame),
+            &mut primary,
+            None,
+            &mut bindings,
+        )?;
         let planned = &self.graph.plan.nodes()[node];
         let input_stamp = self.delays.stamp_at_delay(planned.input_arrival_frames);
         let clock = OriginClock(input_stamp.as_ref());
@@ -230,7 +240,7 @@ impl SignalRuntime {
                 input_arrival: planned.input_arrival_frames,
                 output_arrival: planned.output_arrival_frames,
             },
-            io.with_key(key.as_ref().map(std::slice::from_ref)),
+            io.with_key(key),
         )?;
         if output_stamp.is_none() {
             *frame = [0.0; 2];
@@ -248,18 +258,21 @@ impl SignalRuntime {
         mut io: crate::native_parameter_input::StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
         let count = frames.len();
-        let has_key = if let Some(stage) = self.graph.key_stages.get(node).copied().flatten() {
-            self.edge_block(stage.main_edge, frames)?;
-            let source = window
-                .key_taps
-                .get(stage.source_track)
-                .ok_or(Invalid("sidechain key source is missing"))?;
-            window.key_buf[..count].copy_from_slice(&source[..count]);
-            self.edge_block(stage.key_edge, &mut window.key_buf[..count])?;
-            true
-        } else {
-            false
-        };
+        let mut bindings = None;
+        let key = super::keys::ControlRuntime {
+            graph: &self.graph,
+            delay_graph: &self.delay_graph,
+            delays: &mut self.delays,
+            key_taps: &self.key_taps,
+            extra_keys: &mut self.extra_keys,
+        }
+        .align_keys(
+            node,
+            frames,
+            &mut window.key_buf[..count],
+            Some(window.key_taps),
+            &mut bindings,
+        )?;
         let planned = &self.graph.plan.nodes()[node];
         let input_arrival = planned.input_arrival_frames;
         let output_arrival = planned.output_arrival_frames;
@@ -292,7 +305,7 @@ impl SignalRuntime {
                     input_arrival,
                     output_arrival,
                 },
-                io.with_key(has_key.then_some(&window.key_buf[..count])),
+                io.with_key(key),
             );
         }
         // Pre-roll or Play/Pause transition: partition `[0..count]` into
@@ -322,8 +335,11 @@ impl SignalRuntime {
                     input_arrival,
                     output_arrival,
                 },
-                io.reborrow()
-                    .with_key(has_key.then_some(&window.key_buf[sub_start..sub_end])),
+                io.reborrow().with_key(
+                    key.as_ref()
+                        .map(|k| k.window(sub_start..sub_end))
+                        .transpose()?,
+                ),
             )?;
             if output_missing {
                 frames[sub_start..sub_end].fill([0.0; 2]);

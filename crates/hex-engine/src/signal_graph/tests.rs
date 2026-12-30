@@ -16,6 +16,8 @@ use hex_lattice_contract::{
 use hex_project::{Command, Created, Editor};
 use std::any::Any;
 
+#[path = "tests/audio_rate.rs"]
+mod audio_rate;
 #[path = "tests/limiter_latency.rs"]
 mod limiter_latency;
 
@@ -2562,10 +2564,18 @@ fn insert_test_compressor(
     f: &mut Fixture,
     destination: CompressorDestination,
 ) -> hex_project::DeviceId {
-    let main = f.tracks[0];
     let state = hex_devices::compressor::COMPRESSOR_DEFINITION
         .default_state()
         .unwrap();
+    insert_keyed_test_effect(f, destination, state)
+}
+
+fn insert_keyed_test_effect(
+    f: &mut Fixture,
+    destination: CompressorDestination,
+    state: NativeDeviceState,
+) -> hex_project::DeviceId {
+    let main = f.tracks[0];
     let insert = match destination {
         CompressorDestination::Track => Command::from(hex_project::DeviceCommand::InsertDevice {
             track: main,

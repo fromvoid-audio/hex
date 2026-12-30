@@ -178,6 +178,9 @@ fn classify_delta(
         || previous.audio_feeds() != project.audio_feeds()
         || previous.midi_routes() != project.midi_routes()
         || previous.sidechains() != project.sidechains()
+        || previous
+            .audio_modulation_inputs()
+            .ne(project.audio_modulation_inputs())
         || previous.session() != project.session()
         || previous.native_sources() != project.native_sources()
         || previous.offline_assets().ne(project.offline_assets())
