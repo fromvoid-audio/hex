@@ -1579,6 +1579,13 @@ impl hex_session::service::DeviceInsertAudioReceipt for FixtureInsertReceipt {
 }
 
 impl WorkerAudioSink for Sink {
+    fn bound_recording_active(&mut self) -> bool {
+        self.output
+            .publication
+            .control()
+            .is_some_and(|control| control.status.bound_recording_active())
+    }
+
     fn publish_resident_transition(
         &mut self,
         request: hex_session::service::ResidentPublicationRequest<'_>,

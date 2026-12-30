@@ -157,10 +157,19 @@ pub(super) fn insertion_control(
     }
 }
 
+fn track_mix(target: GestureTarget) -> bool {
+    target.track_gain_anchor().is_some() || matches!(target, GestureTarget::TrackBalance { .. })
+}
+
 impl EditorView {
     pub(super) fn check_device_gesture_admission(&self) -> Result<(), &'static str> {
+        self.check_control_admission(false)
+    }
+
+    fn check_control_admission(&self, mixer: bool) -> Result<(), &'static str> {
         device_gesture_admission_error(
-            self.recording.audio.blocks_edits(),
+            self.recording.audio.blocks_edits()
+                && !(mixer && self.recording.audio.can_follow_source_change()),
             self.persistence.automation_close_preflight.frozen(),
             self.recording.native_automation.busy(),
         )
@@ -172,7 +181,7 @@ impl EditorView {
         target: GestureTarget,
         initial: ParameterValue,
     ) -> Result<(), &'static str> {
-        self.check_device_gesture_admission()?;
+        self.check_control_admission(track_mix(target))?;
         self.device_panel
             .gesture
             .begin(self.project_generation, target, initial)?;
@@ -249,7 +258,7 @@ impl EditorView {
         &mut self,
         group: hex_project::RelativeTrackGains,
     ) -> Result<(), &'static str> {
-        self.check_device_gesture_admission()?;
+        self.check_control_admission(true)?;
         let anchor = group.anchor();
         self.device_panel
             .gesture
@@ -396,6 +405,15 @@ impl EditorView {
                 self.stage_capture_gesture(&gesture);
                 self.device_panel.gesture.mark_submitted();
                 self.worker_submitted();
+                if gesture.phase() == GesturePhase::Commit
+                    && self.device_panel.gesture.snapshot().is_some_and(|active| {
+                        active.key == gesture.key() && track_mix(active.target)
+                    })
+                {
+                    self.recording
+                        .audio
+                        .mix_submitted(self.project_generation, self.worker_requests_pending);
+                }
                 true
             }
             Err(SubmitError::Full(_)) => false,

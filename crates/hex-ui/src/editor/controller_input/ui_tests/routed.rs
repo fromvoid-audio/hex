@@ -52,7 +52,13 @@ fn stop_with_a_pending_mute_keeps_the_routed_audio(cx: &mut gpui::TestAppContext
     play_keys_into_audio(cx, Start::MixAtStop);
 }
 
+#[gpui::test]
+fn track_faders_keep_both_recordings_in_time(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::Faders);
+}
+
 enum Start {
+    Faders,
     Mix,
     MixAtStop,
     Redirect,
@@ -69,8 +75,12 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     let redirect = matches!(start, Start::Redirect);
     let looping = matches!(start, Start::PairedLoop);
     let inserting = matches!(start, Start::Insert | Start::InsertAtStop);
-    let mixing = matches!(start, Start::Mix | Start::MixAtStop);
-    let both = looping || matches!(start, Start::Both | Start::Insert | Start::Mix);
+    let mixing = matches!(start, Start::Mix | Start::MixAtStop | Start::Faders);
+    let both = looping
+        || matches!(
+            start,
+            Start::Both | Start::Insert | Start::Mix | Start::Faders
+        );
     let immediate = !inserting && !mixing && !matches!(start, Start::Playing | Start::Both);
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("live-keyboard-print");
@@ -154,7 +164,10 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
             .unwrap();
         offset += 128;
         editor.update(cx, |view, cx| {
-            view.tick(cx);
+            if view.tick(cx) && matches!(start, Start::Faders) {
+                // The normal window poll redraws the controls on visible changes.
+                cx.notify();
+            }
             assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
             assert!(std::time::Instant::now() < deadline, "{}", view.status);
         });
@@ -392,6 +405,88 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
             )));
             assert!(view.error.take().is_some());
         });
+    }
+    if matches!(start, Start::Faders) {
+        use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        editor.update(&mut visual, |view, cx| {
+            view.mode = crate::editor::EditorMode::Arrangement;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for (control, field, cancel) in [
+            ("volume", "slider", false),
+            ("pan", "value", true),
+            ("pan", "value", false),
+        ] {
+            let previous = editor.read_with(cx, |view, _| {
+                assert!(view.is_track_armed(destination));
+                view.audio_status().unwrap().recording_source().unwrap()
+            });
+            let id =
+                Box::leak(format!("track-{control}-{}-{field}", source.value()).into_boxed_str());
+            let start = visual
+                .debug_bounds(id)
+                .expect("visible mixer control")
+                .center();
+            let end = point(start.x, start.y - px(20.0));
+            visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            editor.read_with(cx, |view, _| {
+                assert!(
+                    view.device_panel.gesture.snapshot().is_some(),
+                    "{control} drag refused (cancel={cancel}, blocked={}): {:?} {}",
+                    view.recording_blocks_track_mix(),
+                    view.error,
+                    view.status
+                );
+            });
+            loop {
+                assert!(tick(cx) > 0.001, "silent block during {control} preview");
+                held_frames += 128;
+                if editor.read_with(cx, |view, _| {
+                    let status = view.audio_status().unwrap();
+                    assert_eq!(status.recording_source(), Some(previous));
+                    assert_eq!(
+                        view.state.as_ref().unwrap().revision,
+                        previous.context.editor_revision
+                    );
+                    !view.device_panel.gesture.has_pending_requests()
+                        && !status.publication_in_flight()
+                }) {
+                    break;
+                }
+            }
+            if cancel {
+                visual.simulate_keystrokes("escape");
+            }
+            visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            loop {
+                assert!(tick(cx) > 0.001, "silent block releasing {control}");
+                held_frames += 128;
+                if editor.read_with(cx, |view, _| {
+                    assert!(view.recording.audio.capture_active_on_audio());
+                    let state = view.state.as_ref().unwrap();
+                    if view.device_panel.gesture.snapshot().is_some()
+                        || !view.recording.audio.can_follow_source_change()
+                    {
+                        return false;
+                    }
+                    assert_eq!(
+                        state.revision,
+                        previous.context.editor_revision + u64::from(!cancel)
+                    );
+                    let track = state.project.track(source).unwrap();
+                    assert!(track.gain() > 1.0);
+                    assert_eq!(track.balance() > 0.0, control == "pan" && !cancel);
+                    true
+                }) {
+                    break;
+                }
+            }
+            visual.run_until_parked();
+        }
     }
     if matches!(start, Start::Mix) {
         use gpui::{Modifiers, VisualTestContext};
@@ -677,7 +772,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 .any(|s| s.abs() > 0.001)
         );
     });
-    if matches!(start, Start::Both | Start::Mix) {
+    if matches!(start, Start::Both | Start::Mix | Start::Faders) {
         use hex_session::service::Request;
         for (request, counts) in [
             (Request::Undo, (1, 0)),

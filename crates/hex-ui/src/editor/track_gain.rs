@@ -248,6 +248,13 @@ enum MixerKey {
     ReturnGain(ReturnId),
 }
 impl MixerKey {
+    fn recording_blocked(self, view: &EditorView) -> bool {
+        match self {
+            Self::Balance(_) => view.recording_blocks_track_mix(),
+            Self::MainGain | Self::ReturnGain(_) => view.recording_blocks_device_controls(),
+        }
+    }
+
     fn target(self) -> GestureTarget {
         match self {
             Self::MainGain => GestureTarget::MainGain,
