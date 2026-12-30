@@ -820,10 +820,15 @@ struct SamplerPattern {
     budget: hex_engine::AudioStorageLedgerReservation,
 }
 
-fn sampler_pattern() -> SamplerPattern {
-    use hex_project::{DeviceCommand, MidiCommand};
-    let length = BeatTime::from_quarters(208).unwrap();
-    let (mut editor, track, other) = sampler_and_reference(140_000_000, length);
+mod clip_drag;
+
+fn sampler_with_limiter(
+    tempo: u32,
+    length: BeatTime,
+    sampler: hex_devices::sampler::state::SamplerState,
+) -> SamplerPattern {
+    use hex_project::DeviceCommand;
+    let (mut editor, track, other) = sampler_and_reference(tempo, length);
     let budget = hex_engine::AudioStorageLedgerReservation {
         data_rows: 512,
         handle_rows: 256,
@@ -841,8 +846,7 @@ fn sampler_pattern() -> SamplerPattern {
     else {
         panic!("asset")
     };
-    let state = hex_devices::sampler::state::SamplerState::for_source_frames(PATTERN_FRAMES)
-        .unwrap()
+    let state = sampler
         .to_native()
         .unwrap()
         .with_asset_references(vec![DeviceAssetReference {
@@ -863,6 +867,38 @@ fn sampler_pattern() -> SamplerPattern {
         .instrument()
         .unwrap()
         .id();
+    let limiter = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::InsertDevice {
+            track: other,
+            before: None,
+            state: limiter,
+        }))
+        .unwrap();
+
+    SamplerPattern {
+        editor,
+        track,
+        device,
+        asset,
+        budget,
+    }
+}
+
+fn sampler_pattern() -> SamplerPattern {
+    use hex_project::MidiCommand;
+    let length = BeatTime::from_quarters(208).unwrap();
+    let mut pattern = sampler_with_limiter(
+        140_000_000,
+        length,
+        hex_devices::sampler::state::SamplerState::for_source_frames(PATTERN_FRAMES).unwrap(),
+    );
+    let track = pattern.track;
+    let editor = &mut pattern.editor;
     let Created::Clip(clip) = editor
         .execute(Command::from(MidiCommand::PlaceMidiClip {
             track,
@@ -889,26 +925,7 @@ fn sampler_pattern() -> SamplerPattern {
             operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { beat: length },
         }))
         .unwrap();
-    let limiter = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Effect,
-        hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
-    )
-    .unwrap();
-    editor
-        .execute(Command::from(DeviceCommand::InsertDevice {
-            track: other,
-            before: None,
-            state: limiter,
-        }))
-        .unwrap();
-
-    SamplerPattern {
-        editor,
-        track,
-        device,
-        asset,
-        budget,
-    }
+    pattern
 }
 
 impl SamplerPattern {

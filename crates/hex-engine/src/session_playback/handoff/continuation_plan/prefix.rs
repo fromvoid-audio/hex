@@ -125,7 +125,6 @@ pub(in crate::session_playback::handoff) struct MutableCutQuery<'a> {
     pub(in crate::session_playback::handoff) track_index: usize,
     pub(in crate::session_playback::handoff) track_id: TrackId,
     pub(in crate::session_playback::handoff) owner: RouteOwner,
-    pub(in crate::session_playback::handoff) unchanged_gates: bool,
     pub(in crate::session_playback::handoff) arrangement_cut: ArrangementQueryCut,
 }
 
@@ -151,7 +150,6 @@ impl SessionPlayback {
             track_index,
             track_id,
             owner,
-            unchanged_gates,
             arrangement_cut,
         } = query;
         let mut candidates = [None; crate::mutable_instrument::MAX_MUTABLE_SPANS_PER_QUERY];
@@ -214,17 +212,13 @@ impl SessionPlayback {
                     });
                     count += 1;
                 };
-                // With identical MIDI and timing, released notes belong to the
-                // old runtime. Its actual tails transfer separately. Counting
-                // each possible tail as a new onset can fill the cut buffer
-                // with finished hits. An edited prefix still needs the full
-                // query to reconcile gates shortened to before this cut.
-                if unchanged_gates {
-                    track.visit_mutable_playback_spans(frame, end, None, None, collect)
-                } else {
-                    track.for_each_mutable_midi_span(frame, end, collect)
-                }
-                .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+                // The old runtime owns its releases. Counting every possible
+                // tail can fill the array indefinitely on a long repeating clip.
+                // Only gates at the cut can need an onset or suppression. Commit
+                // separately releases held notes trimmed to or before the cut.
+                track
+                    .visit_mutable_playback_spans(frame, end, None, None, collect)
+                    .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
                 if arithmetic_failure {
                     return Err(SessionPlaybackError::ArithmeticOverflow);
                 }

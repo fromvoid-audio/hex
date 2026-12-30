@@ -1192,7 +1192,8 @@ fn activation_time_span_shortens_mutable_prefix_and_retriggers_right_window() {
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
     let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
     let table = Arc::new(hex_devices::SineTable::new());
-    for publish in [16usize, 48] {
+    // Include the exclusive gate end and the old release window (32..40).
+    for publish in [16usize, 32, 36, 48] {
         let base = with_test_instrument(&project(0.5, 0, 1 << 28), id, 0);
         let track = base.tracks()[0].id();
         let mut old = SessionPlayback::new(revision_with_instrument_registry(
