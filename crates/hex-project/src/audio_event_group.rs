@@ -256,7 +256,7 @@ impl Clip {
 pub(crate) fn replace_sample(
     project: &Project,
     original: &Clip,
-    id: u64,
+    target: crate::AudioEventSampleTarget,
     asset: crate::AssetId,
     frames: u64,
 ) -> Result<Clip, Invalid> {
@@ -270,12 +270,6 @@ pub(crate) fn replace_sample(
     if next.sources.is_empty() {
         promote_direct_frame_root(project, original, &mut edit, &mut next)?;
     }
-    let event = next
-        .events
-        .iter_mut()
-        .find(|event| event.id == id)
-        .ok_or(Invalid("selected audio event is missing"))?;
-    let old = event.source;
     let source = next
         .sources
         .iter()
@@ -284,17 +278,55 @@ pub(crate) fn replace_sample(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or(Invalid("retained audio source identity exhausted"))?;
-    let length = event.length().min(frames);
-    event.end = event.start + length;
-    event.source_start = 0;
-    event.source = source;
-    event.fade = event
-        .fade
-        .map(|fade| fade.reanchor(0, length))
-        .transpose()?;
-    if !next.events.iter().any(|event| event.source == old) {
-        next.sources.retain(|root| root.id != old);
+    match target {
+        crate::AudioEventSampleTarget::Replace(id) => {
+            let event = next
+                .events
+                .iter_mut()
+                .find(|event| event.id == id)
+                .ok_or(Invalid("selected audio event is missing"))?;
+            let length = event.length().min(frames);
+            event.end = event.start + length;
+            event.source_start = 0;
+            event.source = source;
+            event.fade = event
+                .fade
+                .map(|fade| fade.reanchor(0, length))
+                .transpose()?;
+        }
+        crate::AudioEventSampleTarget::Place { start } => {
+            let limit = original
+                .audio_event_placement_limit()
+                .ok_or(Invalid("clip does not support free event placement"))?;
+            let lead = if start < 0 { start.unsigned_abs() } else { 0 };
+            let start = start.max(0) as u64;
+            let end = start
+                .checked_add(frames)
+                .ok_or(Invalid("sample event end overflow"))?;
+            crate::audio_event_timeline::extend_timeline(&mut edit, &mut next, lead, end, limit)?;
+            next.carve(start, end)?;
+            if next.events.len() >= MAX_AUDIO_EVENTS {
+                return Err(Invalid("audio event limit reached"));
+            }
+            let id = next.id()?;
+            let index = next.events.partition_point(|event| event.start < start);
+            next.events.insert(
+                index,
+                AudioEvent {
+                    active: true,
+                    gain: ClipGain::UNITY,
+                    source,
+                    id,
+                    start,
+                    end,
+                    source_start: 0,
+                    fade: None,
+                },
+            );
+        }
     }
+    let used: BTreeSet<_> = next.events.iter().map(|event| event.source).collect();
+    next.sources.retain(|root| used.contains(&root.id));
     let mut sample = original.clone();
     sample.asset = asset;
     sample.active = true;

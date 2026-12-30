@@ -58,6 +58,14 @@ impl Action {
                 Clip::RegroupAudioLoop(_) => "regroup audio loop",
                 Clip::GroupClips(ids) => return Self::Clips("group", ids.len()),
                 Clip::ReverseClips(ids) => return Self::Clips("reverse", ids.len()),
+                Clip::ImportAudioClipReplacement {
+                    event: Some(crate::AudioEventSampleTarget::Place { .. }),
+                    ..
+                }
+                | Clip::ReplaceAudioClipAsset {
+                    event: Some(crate::AudioEventSampleTarget::Place { .. }),
+                    ..
+                } => "add audio event",
                 Clip::ImportAudioClipReplacement { .. } | Clip::ReplaceAudioClipAsset { .. } => {
                     "replace clip sample"
                 }

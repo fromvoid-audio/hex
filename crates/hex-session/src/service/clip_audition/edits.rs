@@ -28,7 +28,7 @@ impl ArrangementFileAudition {
             project_generation: self.context.project_generation,
             revision: self.context.editor_revision,
             clip: self.clip,
-            event: self.event,
+            event: self.event.map(hex_project::AudioEventSampleTarget::Replace),
             expected_asset: self.expected_asset,
             path: self.path,
         }
@@ -50,7 +50,7 @@ impl ArrangementSampleAudition {
     pub fn command(self) -> Command {
         Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
             clip: self.clip,
-            event: self.event,
+            event: self.event.map(hex_project::AudioEventSampleTarget::Replace),
             expected_asset: self.expected_asset,
             asset: self.asset,
         })

@@ -205,7 +205,7 @@ impl Target {
         }
         if let Self::File(file) = self {
             return matches!(request, Request::ReplaceClipSampleFile {project_generation,revision,clip,event,expected_asset,path}
-                if *project_generation == file.context.project_generation && *revision == file.context.editor_revision && *clip == file.clip && *event == file.event && *expected_asset == file.expected_asset && *path == file.path);
+                if *project_generation == file.context.project_generation && *revision == file.context.editor_revision && *clip == file.clip && *event == file.event.map(hex_project::AudioEventSampleTarget::Replace) && *expected_asset == file.expected_asset && *path == file.path);
         }
         let Request::Edit(command) = request else {
             return false;
@@ -215,7 +215,7 @@ impl Target {
             Self::Sample(target) => matches!(
                 command.as_clip(),
                 Some(hex_project::ClipCommand::ReplaceAudioClipAsset {clip, event, expected_asset, asset})
-                    if *event == target.event && (*clip, *expected_asset, *asset) == (target.clip, target.expected_asset, target.asset)
+                    if *event == target.event.map(hex_project::AudioEventSampleTarget::Replace) && (*clip, *expected_asset, *asset) == (target.clip, target.expected_asset, target.asset)
             ),
             Self::Stretch(_) => matches!(
                 command.as_clip(),
