@@ -25,6 +25,20 @@ pub(super) fn append_lfo_and_follower_controls(
             lfo::Waveform::RisingRamp => ("ramp", lfo::Waveform::Square),
             lfo::Waveform::Square => ("square", lfo::Waveform::Sine),
         };
+        let note_trigger = ctx.has_notes && !has_external_route(ctx.bank, source_id);
+        let (mode, next_mode) = match settings.trigger {
+            lfo::Trigger::Free => ("free", lfo::Trigger::Song),
+            lfo::Trigger::Song => (
+                "song",
+                if note_trigger {
+                    lfo::Trigger::Note
+                } else {
+                    lfo::Trigger::Free
+                },
+            ),
+            lfo::Trigger::Note => ("note", lfo::Trigger::RandomNote),
+            lfo::Trigger::RandomNote => ("random note", lfo::Trigger::Free),
+        };
         let rate_control = ctx.field(
             cx,
             source_key("rate"),
@@ -39,8 +53,20 @@ pub(super) fn append_lfo_and_follower_controls(
             .child(ctx.button(
                 cx,
                 source_key("sync"),
-                theme::text(if units == "hz" { "free" } else { "sync" }),
+                theme::text(units),
                 Edit::Sync(source_id),
+            ))
+            .child(ctx.button(
+                cx,
+                source_key("trigger"),
+                theme::text(mode),
+                Edit::LfoSettings(
+                    source_id,
+                    lfo::Settings {
+                        trigger: next_mode,
+                        ..settings
+                    },
+                ),
             ))
             .child(
                 ctx.button(

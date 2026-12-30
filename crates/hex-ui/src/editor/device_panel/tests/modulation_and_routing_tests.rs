@@ -1,6 +1,11 @@
 use super::*;
 
 #[gpui::test]
+fn instrument_lfo_restart_modes_survive_recall_and_undo(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::LfoRestart);
+}
+
+#[gpui::test]
 fn shaped_lfo_controls_preserve_scale_and_recall_edited_sound(cx: &mut TestAppContext) {
     use hex_devices::modulation::lfo;
     cx.update(hex_widgets::bind_numeric_control_keys);
@@ -94,6 +99,12 @@ fn selected_oscillator_exposes_phase_in_degrees_and_preserves_every_other_settin
     visual.run_until_parked();
     let id = editor.read_with(cx, |v, _| bank(v).sources()[0].id.value());
     let control = |name: &str| format!("lfo-{id}-{name}");
+    // An effect has no instrument events and cycles between these two modes only.
+    for expected in [lfo::Trigger::Song, lfo::Trigger::Free] {
+        click_modulator_control(&mut visual, control("trigger"), false);
+        pump_until(&editor, cx, |v| settings(v).trigger == expected);
+        visual.run_until_parked();
+    }
     click_modulator_control(&mut visual, control("waveform"), true);
     pump_until(&editor, cx, |v| {
         settings(v).waveform == lfo::Waveform::Triangle

@@ -579,6 +579,7 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
             skew: if shaped { 0.5 } else { 0. },
             bipolar: !shaped,
             fade_micros: if shaped { 83 } else { 0 },
+            ..Default::default()
         }
         .encode()
         .unwrap(),
@@ -1200,6 +1201,39 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
 #[test]
 fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base() {
     use hex_devices::modulation::note_snapshots;
+    let mut settings = note_snapshots::Settings {
+        glide_micros: 0,
+        snapshots: Vec::new(),
+    };
+    // Offsets in normalized units, relative to the base.
+    settings.set_offset(60, 0, 0.25).unwrap();
+    settings.set_offset(64, 0, -0.25).unwrap();
+
+    // Oscillator level spans 0.0..=8.0, so base 2.0 is normalized 0.25:
+    // C3 (+0.25 -> normalized 0.50 -> 4.0), E3 (-0.25 -> normalized 0.00 -> 0.0).
+    let expected = [2.0, 4.0, 4.0, 4.0, 0.0, 0.0];
+
+    assert_vector_note_modulation(settings.encode().unwrap(), expected);
+}
+
+#[test]
+fn instrument_lfo_restarts_on_overlapping_notes_and_ignores_release() {
+    use hex_devices::modulation::lfo;
+    let settings = lfo::Settings {
+        rate: lfo::Rate::Hertz(6_000.),
+        waveform: lfo::Waveform::RisingRamp,
+        phase: 0.5,
+        trigger: lfo::Trigger::Note,
+        ..Default::default()
+    };
+    // Note onsets at 1, 3 and 4 restart at zero. The first step adds 25% of 8.
+    assert_vector_note_modulation(settings.encode().unwrap(), [2., 2., 4., 2., 2., 4.]);
+}
+
+fn assert_vector_note_modulation(
+    state: hex_lattice_contract::NativeDeviceState,
+    expected: [f32; 6],
+) {
     use hex_devices::operator_state::{OPERATOR_METADATA, OPERATOR_TYPE_ID, parameter};
     use hex_lattice::{NativeInstrumentEvent, NativeParameterAutomation};
     use hex_lattice_contract::ParameterValue;
@@ -1233,14 +1267,6 @@ fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base(
         .instrument()
         .unwrap()
         .id();
-    let mut settings = note_snapshots::Settings {
-        glide_micros: 0,
-        snapshots: Vec::new(),
-    };
-    // Offsets in normalized units, relative to the base.
-    settings.set_offset(60, 0, 0.25).unwrap();
-    settings.set_offset(64, 0, -0.25).unwrap();
-
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
@@ -1249,7 +1275,7 @@ fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base(
             id: source,
             color: Default::default(),
             enabled: true,
-            state: settings.encode().unwrap(),
+            state,
         }],
         vec![DeviceModulationRoute {
             id: ModulationRouteId::new(next + 1).unwrap(),
@@ -1309,13 +1335,13 @@ fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base(
         NativeInstrumentEvent::NoteOn {
             frame_offset: 3,
             occurrence_id: 2,
-            pitch: 62, // unmapped: stays latched at C3
+            pitch: 62, // Unmapped in the snapshot fixture.
             velocity: 100,
         },
         NativeInstrumentEvent::NoteOn {
             frame_offset: 4,
             occurrence_id: 3,
-            pitch: 64, // E3 is relative to the base, not accumulated on C3
+            pitch: 64,
             velocity: 100,
         },
     ];
@@ -1335,9 +1361,6 @@ fn note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_base(
         })
         .unwrap();
     runtime.commit().unwrap();
-    // Oscillator level spans 0.0..=8.0, so base 2.0 is normalized 0.25:
-    // C3 (+0.25 -> normalized 0.50 -> 4.0), E3 (-0.25 -> normalized 0.00 -> 0.0).
-    let expected = [2.0, 4.0, 4.0, 4.0, 0.0, 0.0];
     for (actual, expect) in observed.iter().zip(expected) {
         assert!(
             (actual - expect).abs() < 1e-3,

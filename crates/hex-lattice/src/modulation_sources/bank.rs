@@ -333,6 +333,10 @@ impl ModulationSourceBank {
         } else {
             None
         };
+        let lfo_input = LfoInput {
+            clock,
+            events: note_events,
+        };
         let gate = self
             .note_gate
             .as_mut()
@@ -349,24 +353,33 @@ impl ModulationSourceBank {
             match &mut source.scratch {
                 SourceState::Lfo {
                     oscillator,
-                    timing: Timing::Free(authored),
+                    timing,
+                    trigger,
                 } => {
-                    oscillator.set_rate(*authored);
-                    oscillator.render(output);
-                }
-                SourceState::Lfo { oscillator, timing } => {
-                    if let Some(tempo) = constant_tempo {
-                        oscillator.set_rate(timing.rate(source.sample_rate, tempo)?);
+                    let fixed = match *timing {
+                        Timing::Free(rate) => Some(rate),
+                        _ => constant_tempo
+                            .map(|tempo| timing.rate(source.sample_rate, tempo))
+                            .transpose()?,
+                    };
+                    if let Some(rate) = fixed
+                        && *trigger == LfoTrigger::Free
+                    {
+                        oscillator.set_rate(rate);
                         oscillator.render(output);
                     } else {
-                        let tempos = self
-                            .tempo_cache
-                            .get(..frames)
-                            .ok_or(Error::RuntimeBudgetExceeded)?;
-                        for (sample, &tempo) in output.iter_mut().zip(tempos) {
-                            oscillator.set_rate(timing.rate(source.sample_rate, tempo)?);
-                            *sample = oscillator.next_sample();
-                        }
+                        render_lfo(
+                            lfo_input,
+                            *timing,
+                            *trigger,
+                            oscillator,
+                            output,
+                            |frame| match fixed {
+                                Some(rate) => Ok(rate),
+                                None => timing.rate(source.sample_rate, self.tempo_cache[frame]),
+                            },
+                            |_| 0.,
+                        )?;
                     }
                 }
                 SourceState::Follower(follower) => follower
@@ -403,7 +416,7 @@ impl ModulationSourceBank {
                 SourceState::TransportSteps(steps) => steps.render(clock, output),
             }
         }
-        if let Err(error) = self.render_routed_sources(frames, routes, constant_tempo) {
+        if let Err(error) = self.render_routed_sources(frames, routes, constant_tempo, lfo_input) {
             self.rollback();
             return Err(error);
         }
@@ -418,6 +431,7 @@ impl ModulationSourceBank {
         frames: usize,
         routes: &[PreparedSourceRoute],
         constant_tempo: Option<u32>,
+        lfo_input: LfoInput<'_>,
     ) -> Result<(), Error> {
         for incoming in routes.chunk_by(|a, b| a.target == b.target) {
             let Some(route) = incoming.first() else {
@@ -499,26 +513,47 @@ impl ModulationSourceBank {
                     SourceState::Lfo {
                         oscillator,
                         timing: Timing::Free(authored),
+                        trigger,
                     },
                 ) => {
-                    render_rate_route(oscillator, output, |_| Ok(*authored), sum_at)?;
+                    render_lfo(
+                        lfo_input,
+                        Timing::Free(*authored),
+                        *trigger,
+                        oscillator,
+                        output,
+                        |_| Ok(*authored),
+                        sum_at,
+                    )?;
                 }
                 (
                     SourceModulationParameter::TempoLfoRate,
                     SourceState::Lfo {
                         oscillator,
                         timing: timing @ Timing::Tempo { .. },
+                        trigger,
                     },
                 ) => {
                     if let Some(tempo) = constant_tempo {
                         let base_rate = timing.rate(target.sample_rate, tempo)?;
-                        render_rate_route(oscillator, output, |_| Ok(base_rate), sum_at)?;
+                        render_lfo(
+                            lfo_input,
+                            *timing,
+                            *trigger,
+                            oscillator,
+                            output,
+                            |_| Ok(base_rate),
+                            sum_at,
+                        )?;
                     } else {
                         let tempos = self
                             .tempo_cache
                             .get(..frames)
                             .ok_or(Error::RuntimeBudgetExceeded)?;
-                        render_rate_route(
+                        render_lfo(
+                            lfo_input,
+                            *timing,
+                            *trigger,
                             oscillator,
                             output,
                             |frame| timing.rate(target.sample_rate, tempos[frame]),
@@ -543,7 +578,9 @@ impl ModulationSourceBank {
             .binary_search_by_key(&prepared.key(), |source| source.key)
             .map_err(|_| Error::InvalidId)?;
         let source = self.sources.get_mut(index).ok_or(Error::InvalidId)?;
-        if source.sample_rate != prepared.sample_rate {
+        if source.sample_rate != prepared.sample_rate
+            || (prepared.reads_note_events() && !self.follows_notes)
+        {
             return Err(Error::InvalidParameterValue);
         }
         let mut next = prepared.initial;

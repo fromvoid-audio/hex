@@ -1811,6 +1811,7 @@ mod tests {
                                 skew: 0.5,
                                 fade_micros: 21_333,
                                 bipolar: false,
+                                ..Default::default()
                             }
                             .encode()
                             .unwrap()
@@ -2090,39 +2091,61 @@ mod tests {
         let err = PreparedDawModulation::validate(editor.project()).unwrap_err();
         assert!(err.0.contains("audio-input"), "unexpected error: {}", err.0);
 
-        // ADSR (reads_note_events) must also be refused on DAW routes.
-        let next = editor.project().next_identity();
-        let adsr_id = ModulationSourceId::new(next).unwrap();
-        let adsr_bank = DeviceModulation::new(
-            vec![Modulator {
-                scale: Default::default(),
-                id: adsr_id,
-                color: ElementColor::default(),
-                enabled: true,
-                state: adsr::Settings::default().encode().unwrap(),
-            }],
-            vec![DeviceModulationRoute {
-                id: ModulationRouteId::new(next + 1).unwrap(),
-                source: adsr_id,
-                output: ModulationOutputId::MAIN,
-                destination: ModulationDestination::Mixer(MixerModulationTarget::MainGain),
-                amount: ModulationAmount::new(0.5).unwrap(),
-                range: ModulationRange::default(),
-                enabled: true,
-            }],
-        )
-        .unwrap();
-        editor
-            .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
-                device: util,
-                modulation: adsr_bank,
-            }))
+        for state in [
+            adsr::Settings::default().encode().unwrap(),
+            lfo::Settings {
+                trigger: lfo::Trigger::Note,
+                ..Default::default()
+            }
+            .encode()
+            .unwrap(),
+            lfo::Settings {
+                trigger: lfo::Trigger::RandomNote,
+                ..Default::default()
+            }
+            .encode()
+            .unwrap(),
+        ] {
+            let next = editor.project().next_identity();
+            let note_id = ModulationSourceId::new(next).unwrap();
+            let note_bank = DeviceModulation::new(
+                vec![Modulator {
+                    scale: Default::default(),
+                    id: note_id,
+                    color: ElementColor::default(),
+                    enabled: true,
+                    state,
+                }],
+                vec![DeviceModulationRoute {
+                    id: ModulationRouteId::new(next + 1).unwrap(),
+                    source: note_id,
+                    output: ModulationOutputId::MAIN,
+                    destination: ModulationDestination::Mixer(MixerModulationTarget::MainGain),
+                    amount: ModulationAmount::new(0.5).unwrap(),
+                    range: ModulationRange::default(),
+                    enabled: true,
+                }],
+            )
             .unwrap();
-        let err = PreparedDawModulation::validate(editor.project()).unwrap_err();
-        assert!(
-            err.0.contains("note-triggered"),
-            "unexpected error: {}",
-            err.0
-        );
+            editor
+                .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+                    device: util,
+                    modulation: note_bank,
+                }))
+                .unwrap();
+            let err = PreparedDawModulation::validate(editor.project()).unwrap_err();
+            assert!(
+                err.0.contains("note-triggered"),
+                "unexpected error: {}",
+                err.0
+            );
+            let project = editor.project();
+            let err = crate::device_modulation::EffectModulation::validate(
+                project.device(util).unwrap(),
+                project,
+            )
+            .unwrap_err();
+            assert!(err.0.contains("instrument note events"), "{}", err.0);
+        }
     }
 }

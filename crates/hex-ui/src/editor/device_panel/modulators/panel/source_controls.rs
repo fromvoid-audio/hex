@@ -39,6 +39,7 @@ pub(super) struct PanelRowCtx<'a> {
     pub(super) revision: u64,
     pub(super) bank: &'a DeviceModulation,
     pub(super) is_effect: bool,
+    pub(super) has_notes: bool,
     pub(super) multiple: MultipleSourceFlags,
 }
 

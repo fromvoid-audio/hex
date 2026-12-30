@@ -1068,6 +1068,7 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
 }
 
 enum VectorSourceFixture {
+    LfoRestart,
     Counter,
     Ramp,
     AhdRelease,
@@ -1169,6 +1170,39 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
             .modulation()
             .clone()
     };
+    if matches!(fixture, VectorSourceFixture::LfoRestart) {
+        use hex_devices::modulation::lfo::{Settings, Trigger};
+        add_modulator_from_menu(&mut visual, device, "lfo");
+        pump_until(&editor, cx, |v| bank(v).sources().len() == 1);
+        let source = editor.read_with(cx, |v, _| bank(v).sources()[0].id);
+        let setting = |v: &EditorView| Settings::decode(&bank(v).sources()[0].state).unwrap();
+        for trigger in [
+            Trigger::Song,
+            Trigger::Note,
+            Trigger::RandomNote,
+            Trigger::Free,
+        ] {
+            visual.run_until_parked();
+            click(
+                &mut visual,
+                format!("lfo-{}-trigger", source.value()),
+                false,
+            );
+            pump_until(&editor, cx, |v| setting(v).trigger == trigger);
+            editor.read_with(cx, |v, _| {
+                let project = &v.state.as_ref().unwrap().project;
+                let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+                assert_eq!(reopened.device(device).unwrap().modulation(), &bank(v));
+                assert_eq!(
+                    super::modulators::source_supports_daw_wide_targets(&bank(v).sources()[0]),
+                    !trigger.needs_notes()
+                );
+            });
+        }
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |v| setting(v).trigger == Trigger::RandomNote);
+        return;
+    }
     if matches!(fixture, VectorSourceFixture::FreeSteps) {
         click(
             &mut visual,

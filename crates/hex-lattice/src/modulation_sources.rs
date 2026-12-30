@@ -88,43 +88,6 @@ impl Timing {
     }
 }
 
-fn render_rate_route(
-    oscillator: &mut ModulationLfo,
-    output: &mut [f32],
-    base_rate: impl Fn(usize) -> Result<LfoRate, Error>,
-    contribution: impl Fn(usize) -> f64,
-) -> Result<(), Error> {
-    let mut last_depth: Option<f64> = None;
-    let mut last_scale = 1.0_f64;
-    for (frame, sample) in output.iter_mut().enumerate() {
-        let base_rate = base_rate(frame)?;
-        let raw = contribution(frame);
-        let depth = if raw.is_finite() {
-            raw.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
-        let rate = if depth == 0.0 {
-            base_rate
-        } else {
-            let scale = if last_depth == Some(depth) {
-                last_scale
-            } else {
-                let computed = (4.0 * depth).exp2();
-                last_depth = Some(depth);
-                last_scale = computed;
-                computed
-            };
-            base_rate
-                .scaled(scale)
-                .map_err(|_| Error::InvalidParameterValue)?
-        };
-        oscillator.set_rate(rate);
-        *sample = oscillator.next_sample();
-    }
-    Ok(())
-}
-
 /// Arithmetic performed after applying modulation to each signed input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModulationMathOperation {
@@ -176,6 +139,7 @@ enum SourceState {
     Lfo {
         oscillator: ModulationLfo,
         timing: Timing,
+        trigger: LfoTrigger,
     },
     Follower(EnvelopeFollower),
     AudioRate,
@@ -267,6 +231,15 @@ pub struct PreparedModulationSource {
     sample_rate: f64,
 }
 impl PreparedModulationSource {
+    /// Set how this oscillator restarts before preparing a source bank.
+    pub fn with_lfo_trigger(mut self, mode: LfoTrigger) -> Result<Self, Error> {
+        let SourceState::Lfo { trigger, .. } = &mut self.initial else {
+            return Err(Error::InvalidParameterValue);
+        };
+        *trigger = mode;
+        Ok(self)
+    }
+
     /// Apply validated source shaping before any routes read the output.
     pub fn with_lfo_shape(
         mut self,
@@ -338,7 +311,10 @@ impl PreparedModulationSource {
     pub fn reads_note_events(&self) -> bool {
         matches!(
             self.initial,
-            SourceState::NoteCounter(_)
+            SourceState::Lfo {
+                trigger: LfoTrigger::Note | LfoTrigger::RandomNote,
+                ..
+            } | SourceState::NoteCounter(_)
                 | SourceState::NoteSnapshots(_)
                 | SourceState::Ramp(_)
                 | SourceState::AhdRelease(_)
@@ -382,6 +358,7 @@ impl PreparedModulationSource {
             sample_rate,
             initial: SourceState::Lfo {
                 oscillator: lfo,
+                trigger: LfoTrigger::Free,
                 timing: Timing::Free(rate),
             },
         })
@@ -424,6 +401,7 @@ impl PreparedModulationSource {
             sample_rate,
             initial: SourceState::Lfo {
                 oscillator: lfo,
+                trigger: LfoTrigger::Free,
                 timing: Timing::Tempo {
                     beats_per_cycle,
                     fallback: rate,
@@ -734,6 +712,9 @@ impl PreparedModulationSource {
     }
 }
 
+mod oscillator;
+pub use oscillator::LfoTrigger;
+use oscillator::{LfoInput, render_lfo};
 mod bank;
 pub use bank::ModulationSourceBank;
 
