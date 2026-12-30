@@ -272,13 +272,19 @@ fn effect_input_target(
     })
 }
 
-/// Control-resolved static fader update. The callback rechecks track identity
+/// Control-resolved static channel gain update. The callback rechecks track identity
 /// at this index under the live channel's source revision fence.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackGainPreview {
     pub(crate) index: usize,
     pub(crate) track: hex_project::TrackId,
-    pub(crate) gain: f32,
+    change: FaderChange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FaderChange {
+    Gain(f32),
+    Balance(f32),
 }
 
 impl TrackGainPreview {
@@ -287,9 +293,30 @@ impl TrackGainPreview {
         track: hex_project::TrackId,
         gain: f32,
     ) -> Option<Self> {
+        if !(0.0..=2.0).contains(&gain) {
+            return None;
+        }
+        Self::for_track(revision, track, FaderChange::Gain(gain))
+    }
+
+    pub fn prepare_balance(
+        revision: &crate::PreparedRevision,
+        track: hex_project::TrackId,
+        balance: f32,
+    ) -> Option<Self> {
+        if !(-1.0..=1.0).contains(&balance) {
+            return None;
+        }
+        Self::for_track(revision, track, FaderChange::Balance(balance))
+    }
+
+    fn for_track(
+        revision: &crate::PreparedRevision,
+        track: hex_project::TrackId,
+        change: FaderChange,
+    ) -> Option<Self> {
         let arrangement = revision.arrangement();
-        if !(0.0..=2.0).contains(&gain)
-            || revision.gain_recording_track() == Some(track)
+        if revision.gain_recording_track() == Some(track)
             || arrangement
                 .daw_modulation()
                 .is_some_and(|daw| daw.affects_track(track))
@@ -304,7 +331,21 @@ impl TrackGainPreview {
         if route.has_gain_automation() {
             return None;
         }
-        Some(Self { index, track, gain })
+        Some(Self {
+            index,
+            track,
+            change,
+        })
+    }
+
+    pub(crate) fn channel_gain(self, track: &crate::Track) -> crate::Frame {
+        let (gain, balance) = match self.change {
+            FaderChange::Gain(value) => (Some(value), None),
+            FaderChange::Balance(value) => (None, Some(value)),
+        };
+        track
+            .mix_with_live_override(0, gain, balance, None)
+            .channel_gain()
     }
 }
 
