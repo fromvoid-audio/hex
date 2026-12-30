@@ -4202,6 +4202,17 @@ impl WorkerAudioSink for ResidentSink {
         input: hex_session::service::ResidentEffectPreparation<'_>,
         current: &hex_engine::PreparedRevision,
     ) -> Result<bool, String> {
+        // A definition probe explicitly exercises compilation under contention.
+        // Leave it armed for prepare_resident_effects instead of reusing the binding.
+        if self
+            .confirmation_probe
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|probe| probe.stage == ProbeStage::NativeDefinition)
+        {
+            return Ok(false);
+        }
         self.inner
             .can_reuse_resident_effects_for_incremental(input, current)
     }

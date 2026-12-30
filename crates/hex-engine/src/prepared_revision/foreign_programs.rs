@@ -272,14 +272,15 @@ impl PreparedRevision {
         received: impl FnMut(Binding) -> ForeignProgramFrontier,
     ) -> Result<Self, Invalid> {
         self.try_with_foreign_program_history_from(previous, received)?
-            .ok_or(Invalid("foreign program chain is already shared"))
+            .ok_or(Invalid("foreign program chain requires fresh compilation"))
     }
 
     /// Apply the same history checks as [`Self::with_foreign_program_history_from`].
     /// An incremental candidate may share immutable chains with the canonical
     /// graph while a newer preview owns the worker history. Return `None` if
-    /// a chain needs rewriting so the caller can prepare a fresh candidate
-    /// against that same predecessor. Invalid source or history remains an error.
+    /// a chain is shared or carries an older program so the caller can prepare
+    /// a fresh candidate against the live predecessor. Invalid bindings, ambiguous
+    /// revisions and unusable worker receipts remain errors.
     pub fn try_with_foreign_program_history_from(
         mut self,
         previous: &Self,
@@ -386,12 +387,12 @@ fn retain_node(
     previous: &PlaybackProject,
     clocks: [NonZeroU64; 2],
     received: &mut dyn FnMut(Binding) -> ForeignProgramFrontier,
-) -> Result<(), Invalid> {
+) -> Result<bool, Invalid> {
     if node_shares_unchanged_foreign_program(node, previous, clocks)? {
-        return Ok(());
+        return Ok(true);
     }
     let Some(program) = node.automation.foreign() else {
-        return Ok(());
+        return Ok(true);
     };
     let binding = program.borrow().binding;
     let effect = matches!(node.definition, Some(PreparedProcessorFactory::Foreign(facts))
@@ -411,7 +412,7 @@ fn retain_node(
             node.automation
                 .bind_foreign_effect_clock_on_control(clocks[1], false);
         }
-        return Ok(());
+        return Ok(true);
     };
     if old.next().is_some()
         || node.owner != old_node.owner
@@ -423,6 +424,16 @@ fn retain_node(
                 if a == b && a.binding() == Some(binding))
     {
         return Err(Invalid("foreign program predecessor source differs"));
+    }
+    // Changing a native stage can rebuild the chain while copying its VST3
+    // program from the canonical graph. A preview may already have advanced
+    // that same worker. Recompile instead of submitting a revision backwards.
+    if old_node
+        .automation
+        .foreign()
+        .is_some_and(|old| program.borrow().revision < old.borrow().revision)
+    {
+        return Ok(false);
     }
     if effect {
         let clock_splices = old_node
@@ -442,7 +453,7 @@ fn retain_node(
                     worker_empty: true,
                 }
         ) {
-            Ok(())
+            Ok(true)
         } else {
             Err(Invalid(
                 "first foreign program requires an observed empty worker frontier",
@@ -479,7 +490,7 @@ fn retain_node(
             "vst3 effect tempo edit exceeds the open automation block",
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn retain_project(
@@ -492,8 +503,10 @@ pub(crate) fn retain_project(
         return Err(Invalid("foreign program predecessor sample rate differs"));
     }
     for track in &mut project.tracks {
-        if let Some(instrument) = &mut track.foreign_instrument {
-            retain_node(instrument, previous, clocks, received)?;
+        if let Some(instrument) = &mut track.foreign_instrument
+            && !retain_node(instrument, previous, clocks, received)?
+        {
+            return Ok(false);
         }
     }
     for chain in project
@@ -527,7 +540,9 @@ pub(crate) fn retain_project(
             return Ok(false);
         };
         for node in nodes {
-            retain_node(node, previous, clocks, received)?;
+            if !retain_node(node, previous, clocks, received)? {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
