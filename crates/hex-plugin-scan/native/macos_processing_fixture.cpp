@@ -218,6 +218,7 @@ constexpr int channel_output_variant=174, invalid_output_channel_variant=175,
 constexpr int invalid_output_name_variant=179;
 constexpr int quiescent_restore_variant=180;
 constexpr int stopped_flush_latency_variant=181;
+constexpr int wide_instrument_variant=182, excess_instrument_variant=183;
 static bool has_note_output(int variant) {
     return (variant>=output_notes_variant && variant<=unsupported_output_event_variant) ||
         (variant>=channel_output_variant && variant<=system_output_variant);
@@ -735,7 +736,9 @@ public:
 };
 class ProcessingProcessor final : public Processor,public IAudioPresentationLatency {
     const int fault=next_fault;
-    const bool active_aux_outputs=fault==active_aux_outputs_variant || fault==double_aux_outputs_variant;
+    const bool wide_instrument=fault==wide_instrument_variant || fault==excess_instrument_variant;
+    const int32 instrument_buses=wide_instrument?(fault==wide_instrument_variant?32:33):3;
+    const bool active_aux_outputs=wide_instrument || fault==active_aux_outputs_variant || fault==double_aux_outputs_variant;
     const bool multiple_outputs=(fault>=128 && fault<=130) || active_aux_outputs || fault==invalid_output_name_variant;
     const bool multiple_aux_inputs=fault>=multiple_aux_inputs_variant && fault<=multiple_aux_mismatch_variant;
     const bool silent_input=fault==120 || fault==136;
@@ -751,7 +754,7 @@ class ProcessingProcessor final : public Processor,public IAudioPresentationLate
     bool input=false,output=false,thread_bound=false;
     bool auxiliary_disabled=false;
     unsigned inactive_aux_inputs=0;
-    unsigned configured_extra_outputs=0;
+    uint64_t configured_extra_outputs=0;
     bool event_active=false, output_event_active=false;
     float note_signal=0;
     struct Voice { int32 id=-1; float gain=0; int16 channel=-1; };
@@ -820,7 +823,7 @@ public:
         return static_cast<uint32>(frames);
     }
     tresult PLUGIN_API setAudioPresentationLatencySamples(BusDirection direction,int32 index,uint32 value) override {
-        const bool auxiliary=direction==kOutput && active_aux_outputs && index>0 && index<3;
+        const bool auxiliary=direction==kOutput && active_aux_outputs && index>0 && index<instrument_buses;
         if (!control() || !active || processing || (index!=0 && !auxiliary) ||
             (direction!=kInput && direction!=kOutput) ||
             (direction==kInput && (!inputs || fault==120)) || fault==17) return kResultFalse;
@@ -979,13 +982,13 @@ public:
         if (fault==106 && direction==kInput) return 2;
         if (fault==multiple_aux_excess_variant && direction==kInput) return 17;
         if (multiple_aux_inputs && direction==kInput) return 3;
-        if (multiple_outputs && direction==kOutput) return 3;
+        if (multiple_outputs && direction==kOutput) return instrument_buses;
         return direction==kInput && mode==1 && !silent_input?0:1;
     }
     tresult PLUGIN_API getBusInfo(MediaType media,BusDirection direction,int32 index,BusInfo& info) override {
         const bool auxiliary=(fault==106 && media==kAudio && direction==kInput && index==1) ||
             (multiple_aux_inputs && media==kAudio && direction==kInput && index>0 && index<3);
-        const bool extra_output=multiple_outputs && media==kAudio && direction==kOutput && index>0 && index<3;
+        const bool extra_output=multiple_outputs && media==kAudio && direction==kOutput && index>0 && index<instrument_buses;
         if (!control() || (index && !auxiliary && !extra_output) || !getBusCount(media,direction))
             return kInvalidArgument;
         info={};info.mediaType=media;info.direction=direction;info.busType=kMain;
@@ -996,7 +999,7 @@ public:
             info.channelCount=(multiple_aux_inputs && (index==1 || (fault==multiple_aux_mismatch_variant && index==2)))?1:2;
         }
         if (fault==136 && media==kAudio && direction==kInput) info.busType=kAux;
-        if (extra_output) {
+        if (extra_output && !wide_instrument) {
             info.busType=index==1?kAux:kMain;
             info.channelCount=index==1 && fault!=130?1:2;
         }
@@ -1008,6 +1011,8 @@ public:
         if(extra_output && index==1) std::memcpy(info.name,aux_name,sizeof(aux_name));
         else if(extra_output) std::memcpy(info.name,third_name,sizeof(third_name));
         else std::memcpy(info.name,main_name,sizeof(main_name));
+        // Exercise the full inventory packet, including the last slot's label.
+        if (wide_instrument && media==kAudio) std::fill_n(info.name,127,u'W');
         if(extra_output && index==2 && fault==invalid_output_name_variant) info.name[0]=static_cast<char16>(0xdc00);
         return kResultOk;
     }
@@ -1018,8 +1023,8 @@ public:
         if (control() && multiple_aux_inputs && direction==kInput && index>0 && index<3) {
             value=index==1?SpeakerArr::kMono:SpeakerArr::kStereo;return kResultOk;
         }
-        if (control() && multiple_outputs && direction==kOutput && index>0 && index<3) {
-            value=index==1?SpeakerArr::kMono:SpeakerArr::kStereo;return kResultOk;
+        if (control() && multiple_outputs && direction==kOutput && index>0 && index<instrument_buses) {
+            value=!wide_instrument && index==1?SpeakerArr::kMono:SpeakerArr::kStereo;return kResultOk;
         }
         if (!control() || index || !getBusCount(kAudio,direction)) return kInvalidArgument;
         value=(direction==kInput?inputs:outputs)==1?SpeakerArr::kMono:SpeakerArr::kStereo;
@@ -1071,9 +1076,9 @@ public:
             return kResultOk;
         }
         if (control() && setup && !active && !processing && multiple_outputs &&
-            media==kAudio && direction==kOutput && index>0 && index<3) {
+            media==kAudio && direction==kOutput && index>0 && index<instrument_buses) {
             if (bool(enabled)!=active_aux_outputs) return kResultFalse;
-            configured_extra_outputs|=1u<<index;
+            configured_extra_outputs|=uint64_t{1}<<index;
             return kResultOk;
         }
         if (!control() || !setup || active || processing || index || !getBusCount(media,direction)) return kResultFalse;
@@ -1088,7 +1093,7 @@ public:
         if (!control() || !setup || processing) return kResultFalse;
         if (enabled && fault==106 && !auxiliary_disabled) return kResultFalse;
         if (enabled && multiple_aux_inputs && inactive_aux_inputs!=6) return kResultFalse;
-        if (enabled && multiple_outputs && configured_extra_outputs!=6) return kResultFalse;
+        if (enabled && multiple_outputs && configured_extra_outputs!=(uint64_t{1}<<instrument_buses)-2) return kResultFalse;
         if (enabled && requires_event_input && !event_active) return kResultFalse;
         if (enabled && fault==111) {
             if (activated_once) restored_latency=7;
@@ -1308,7 +1313,7 @@ public:
         if (!processing || data.numSamples<1 || data.numSamples>maximum ||
             (requires_event_input?(!event_active || !data.inputEvents):data.inputEvents!=nullptr) ||
             data.numInputs!=((mode==1 && !silent_input) || (!input && data.numInputs==0)?0:1) ||
-            data.numOutputs!=(!output && data.numOutputs==0?0:(multiple_outputs?3:1))) return kInvalidArgument;
+            data.numOutputs!=(!output && data.numOutputs==0?0:(multiple_outputs?instrument_buses:1))) return kInvalidArgument;
         if (data.numInputs && (!data.inputs || data.inputs[0].numChannels!=inputs ||
             (precision==kSample32?!data.inputs[0].channelBuffers32:!data.inputs[0].channelBuffers64)))
             return kInvalidArgument;
@@ -1320,7 +1325,18 @@ public:
         if (data.numOutputs && (!data.outputs || data.outputs[0].numChannels!=outputs ||
             (precision==kSample32?!data.outputs[0].channelBuffers32:!data.outputs[0].channelBuffers64)))
             return kInvalidArgument;
-        if (multiple_outputs) {
+        if (wide_instrument) {
+            for (int32 i=1;i<instrument_buses;++i) {
+                const auto& bus=data.outputs[i];
+                auto** channels=bus.channelBuffers32;
+                if (bus.numChannels!=2 || !channels || !channels[0] || !channels[1]) return kInvalidArgument;
+                // Only the highest bus carries a marker. A truncated active mask loses it.
+                if (i==instrument_buses-1) {
+                    std::fill_n(channels[0],data.numSamples,0.25f);
+                    std::fill_n(channels[1],data.numSamples,-0.5f);
+                }
+            }
+        } else if (multiple_outputs) {
             const auto& mono=data.outputs[1];
             const auto& stereo=data.outputs[2];
             if (mono.numChannels!=1 || stereo.numChannels!=2) return kInvalidArgument;
@@ -1628,7 +1644,7 @@ extern "C" __attribute__((visibility("default"))) bool bundleEntry(CFBundleRef) 
     if (selected) {
         const auto length=std::strlen(selected);if (!length || length>3) return false;
         int value=0;for (size_t n=0;n<length;++n) { if (selected[n]<'0' || selected[n]>'9') return false;value=value*10+selected[n]-'0'; }
-        if (value>stopped_flush_latency_variant) return false;next_fault=value;
+        if (value>excess_instrument_variant) return false;next_fault=value;
     }
     if(!module_event('E')) return false;
     trace(1,0);

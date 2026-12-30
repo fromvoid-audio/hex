@@ -1887,8 +1887,17 @@ fn recorded_session_gesture_commits_one_take_and_reopens() {
     instrument_entrypoint(InstrumentWorkflow::Takeover);
 }
 
+// An empty sampler can process notes correctly without producing any sound.
+#[test]
+#[ignore = "requires an installed empty instrument, its catalog and a source-bound helper"]
+fn installed_sampler_loads_and_reopens_with_authored_midi() {
+    assert!(std::env::var_os("HEX_TEST_VST3_INSTRUMENT_BUNDLE").is_some());
+    instrument_entrypoint(InstrumentWorkflow::SamplerRecall);
+}
+
 #[derive(Clone, Copy)]
 enum InstrumentWorkflow {
+    SamplerRecall,
     Playback,
     ArrangementTempo,
     ArrangementTempoAutomation,
@@ -2217,6 +2226,51 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
     assert_eq!(accepted.state.project.sample_rate(), rate);
     (applied, _) = harness.applied(applied);
     let instrument = project_track.instrument().unwrap().id();
+    if matches!(workflow, InstrumentWorkflow::SamplerRecall) {
+        harness
+            .audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(PlaybackCommand::Play)
+            .unwrap();
+        for _ in 0..64 {
+            let pcm = render_completed_block(&harness);
+            assert!(pcm.iter().flatten().all(|sample| sample.is_finite()));
+        }
+        harness
+            .audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(PlaybackCommand::Pause)
+            .unwrap();
+        render_completed_block(&harness);
+        // Follow the desktop Stop protocol. A bare transport stop revokes
+        // the worker and leaves out the editor's stopped-source renewal.
+        harness.audio.as_ref().unwrap().control.stop();
+        assert_eq!(harness.render_plugin_block(), [[0.0; 2]; 256]);
+        let mut restored = harness.run(Request::RestoreStoppedPlayback);
+        if !restored.stopped_playback_restore_complete {
+            restored = restored_terminal(&mut harness);
+        }
+        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert!(harness.applied(applied).1.stopped_restore);
+        let files = Files::new();
+        let path = files.0.join("sampler.hex");
+        let saved = harness.run(Request::SaveNew(path.clone()));
+        assert!(saved.save_complete, "{:?}", saved.error);
+        // Include both the note-on and the half-beat note-off at 44.1 kHz.
+        let pcm = replay_reopened_instrument_using(&mut harness, &path, instrument, 64, |h| {
+            let frames = h.render_plugin_block();
+            // The previous installed instance can take over a second to close.
+            // The headless completion query needs the same control lock during retirement.
+            wait_for_committed_plugin_block(h, Instant::now() + Duration::from_secs(3));
+            frames
+        });
+        assert!(pcm.iter().flatten().all(|sample| sample.is_finite()));
+        return;
+    }
     if matches!(
         workflow,
         InstrumentWorkflow::PacedFive | InstrumentWorkflow::PacedFiveHistory

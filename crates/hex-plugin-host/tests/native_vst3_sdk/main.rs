@@ -434,6 +434,67 @@ fn negotiated_output_buses_preserve_sdk_slots_names_and_actual_activation() {
 
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn wide_instrument_mixes_output_32_and_refuses_33_before_activation() {
+    let build = build();
+    let prepare = |case: &Case, variant| {
+        let mut preparation = options().preparation;
+        preparation.input_channels = 0;
+        preparation.sample_rate = 44_100.0;
+        Pending::prepare(
+            &build,
+            source(),
+            preparation,
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup(variant),
+        )
+    };
+    let case = Case::new();
+    let pending = prepare(&case, 182).unwrap();
+    let buses = pending.negotiated_audio_outputs().unwrap();
+    assert_eq!(buses.len(), 32);
+    assert!(
+        buses
+            .iter()
+            .all(|b| b.channel_count == 2 && b.active && b.name.len() == 127)
+    );
+    assert_eq!(buses[31].address.index, 31);
+    let mut instance = pending
+        .complete_on_control(Some(options().presentation))
+        .unwrap();
+    assert_eq!(instance.discrete_aux_outputs_config(), None);
+    let mut block = request(instance.configuration(), 0);
+    block.pcm.fill([0.; 2]);
+    block
+        .events
+        .push(crate::transport::MidiEvent {
+            frame: 0,
+            len: 3,
+            bytes: [0x92, 60, 127],
+            note_id: None,
+            is_live: false,
+        })
+        .unwrap();
+    let output = instance.exchange_on_worker(block).unwrap();
+    // Main carries the MIDI gate at 0.5. Only the last stereo pair adds a marker.
+    assert_eq!(output.pcm[1], [0.75, 0.0]);
+    assert!(
+        instance
+            .stop_and_reap_on_control()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let case = Case::new();
+    assert!(
+        matches!(prepare(&case, 183), Err(Error::Preparation { cause, .. }) if matches!(cause.as_ref(), Error::Worker(20)))
+    );
+    let obs = case.observation().unwrap();
+    assert_eq!((obs[5], obs[6], obs[7], obs[8], obs[10]), (0, 0, 0, 0, 0));
+}
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn discrete_aux_outputs_deliver_unmixed_buses_preserve_inactive_silence_and_fail_closed() {
     use crate::protocol::{
         DiscreteAuxOutputBlock, DiscreteAuxOutputConfig, MAX_DISCRETE_AUX_STEREO_BUSES,
