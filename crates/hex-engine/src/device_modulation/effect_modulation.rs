@@ -127,6 +127,13 @@ impl EffectModulation {
                 if prepared.source.reads_note_events() && !instrument_events {
                     return Err(Invalid("this modulator requires instrument note events"));
                 }
+                if prepared.source.is_per_voice()
+                    && !voice_modulation_supported(device, source.id, None)
+                {
+                    return Err(Invalid(
+                        "per-voice modulation requires local instrument voice controls",
+                    ));
+                }
                 if source.enabled {
                     outputs.push((source.id, prepared.output));
                     sources.push(prepared.source);

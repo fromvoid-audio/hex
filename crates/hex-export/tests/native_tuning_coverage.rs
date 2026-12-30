@@ -97,7 +97,7 @@ fn tone(kind: DeviceTypeId, vector: bool) -> NativeDeviceState {
     }
     state
 }
-fn revision(kind: DeviceTypeId, vector: bool) -> Arc<PreparedRevision> {
+fn tone_editor(kind: DeviceTypeId, vector: bool) -> Editor {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -156,14 +156,12 @@ fn revision(kind: DeviceTypeId, vector: bool) -> Arc<PreparedRevision> {
             velocity: 127,
         }))
         .unwrap();
+    editor
+}
+fn prepare(project: &Project) -> Arc<PreparedRevision> {
     Arc::new(
-        PreparedRevision::prepare(
-            editor.project(),
-            &BTreeMap::new(),
-            Arc::new(SineTable::new()),
-            None,
-        )
-        .unwrap(),
+        PreparedRevision::prepare(project, &BTreeMap::new(), Arc::new(SineTable::new()), None)
+            .unwrap(),
     )
 }
 fn observed_hz(pcm: &[i16]) -> f64 {
@@ -185,7 +183,7 @@ fn native_tuning_current_generators_export_non_octave_pitch_and_exact_rendered_p
         ("dyadra", "hex.instrument.dyadra"),
     ] {
         let kind = DeviceTypeId::from_static(kind);
-        let revision = revision(kind, name == "operator");
+        let revision = prepare(tone_editor(kind, name == "operator").project());
         let scratch = Scratch::new(name);
         let path = scratch.0.join("tuned.wav");
         let report =
@@ -249,7 +247,7 @@ fn native_tuning_current_generators_export_non_octave_pitch_and_exact_rendered_p
         assert!(
             hex_export::render_prepared_new(
                 &path,
-                self::revision(kind, name == "operator"),
+                prepare(tone_editor(kind, name == "operator").project()),
                 0,
                 137
             )
@@ -267,4 +265,106 @@ fn assert_pcm16_near(actual: i16, expected: f32, context: &str) {
         (i32::from(actual) - rounded).abs() <= 1,
         "{context}: {actual} not within one lsb of {rounded}"
     );
+}
+
+#[test]
+fn recalled_note_clocks_survive_nonzero_bounce_preroll() {
+    use hex_devices::{
+        modulation::{lfo, random_hold},
+        operator_state::{OPERATOR_TYPE_ID, parameter},
+    };
+    use hex_project::{
+        DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, ModulationAmount,
+        ModulationDestination, ModulationOutputId, ModulationRange, ModulationRouteId,
+        ModulationSourceId, Modulator,
+    };
+    let scratch = Scratch::new("voices");
+    let mut editor = tone_editor(OPERATOR_TYPE_ID, true);
+    let track = &editor.project().tracks()[0];
+    let device = track.instrument().unwrap().id();
+    let clip = track.midi_clips()[0].id();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::from_raw(BeatTime::ONE.raw() / 16),
+            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+            pitch: 64,
+            channel: 0,
+            velocity: 120,
+        }))
+        .unwrap();
+    let next = editor.project().next_identity();
+    let states = [
+        lfo::Settings {
+            rate: lfo::Rate::Hertz(93.),
+            trigger: lfo::Trigger::Note,
+            per_voice: true,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap(),
+        random_hold::Settings {
+            seed: 42,
+            trigger: random_hold::Trigger::Note,
+            per_voice: true,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap(),
+    ];
+    let mut slots = Vec::new();
+    let mut routes = Vec::new();
+    for (index, state) in states.into_iter().enumerate() {
+        let source = ModulationSourceId::new(next + index as u64).unwrap();
+        slots.push(Modulator {
+            input_track: None,
+            scale: Default::default(),
+            id: source,
+            color: Default::default(),
+            enabled: true,
+            state,
+        });
+        routes.push(DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 2 + index as u64).unwrap(),
+            source,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: OPERATOR_TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(parameter::oscillator_level(1)),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.08).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        });
+    }
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(slots, routes).unwrap(),
+            },
+        ))
+        .unwrap();
+    let mut direct = hex_engine::playback::Playback::from_prepared(prepare(editor.project()));
+    direct.apply(hex_engine::playback::PlaybackCommand::Play);
+    let mut pcm = vec![[0.; 2]; 4096];
+    for chunk in pcm.chunks_mut(79) {
+        direct.render(chunk).unwrap();
+    }
+    let recalled = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    let path = scratch.0.join("voices.wav");
+    hex_export::render_bounce_new(&path, prepare(&recalled), 2048, 2048, 1.).unwrap();
+    let wav = fs::read(path).unwrap();
+    let audio = &wav[hex_export::FLOAT32_WAV_HEADER_BYTES as usize..];
+    assert!(
+        pcm[2048..]
+            .iter()
+            .flatten()
+            .any(|sample| sample.abs() > 1e-4)
+    );
+    assert_eq!(audio.len(), 2048 * 8);
+    for (actual, expected) in audio.chunks_exact(4).zip(pcm[2048..].iter().flatten()) {
+        assert_eq!(f32::from_le_bytes(actual.try_into().unwrap()), *expected);
+    }
 }

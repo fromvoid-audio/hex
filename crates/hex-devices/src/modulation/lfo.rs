@@ -2,7 +2,8 @@
 //! initial phase. Version 2 appends one non-sine shape tag to that exact
 //! payload. Version 3 appends skew, polarity and fade time after a shape
 //! tag (zero for sine). Default shaping keeps the original encodings.
-//! Version 4 adds a non-default trigger to the v3 data.
+//! Version 4 adds a non-default trigger to the v3 data. Version 5 uses
+//! that layout with one oscillator per instrument voice.
 pub use hex_lattice::{LfoTrigger as Trigger, LfoWaveform as Waveform};
 use hex_lattice::{ModulationSourceId, PreparedModulationSource};
 use hex_lattice_contract::{DeviceContractError as Error, DeviceTypeId, NativeDeviceState};
@@ -15,6 +16,7 @@ const SINE_VERSION: u32 = 1;
 const SHAPE_VERSION: u32 = 2;
 const EXTENDED_VERSION: u32 = 3;
 const TRIGGER_VERSION: u32 = 4;
+const VOICE_VERSION: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rate {
@@ -32,6 +34,7 @@ pub struct Settings {
     pub bipolar: bool,
     pub fade_micros: u32,
     pub trigger: Trigger,
+    pub per_voice: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +47,7 @@ impl Default for Settings {
             bipolar: true,
             fade_micros: 0,
             trigger: Trigger::Free,
+            per_voice: false,
         }
     }
 }
@@ -56,6 +60,7 @@ impl Settings {
         };
         if Waveform::midpoint(self.skew).is_err()
             || self.fade_micros > super::ramp::MAX_MICROS
+            || (self.per_voice && !self.trigger.needs_notes())
             || !valid_rate
             || !self.phase.is_finite()
             || !(0.0..1.0).contains(&self.phase)
@@ -104,7 +109,11 @@ impl Settings {
                     Trigger::Note => 2,
                     Trigger::RandomNote => 3,
                 });
-                TRIGGER_VERSION
+                if self.per_voice {
+                    VOICE_VERSION
+                } else {
+                    TRIGGER_VERSION
+                }
             } else {
                 EXTENDED_VERSION
             }
@@ -130,7 +139,8 @@ impl Settings {
             .split_at_checked(17)
             .ok_or(Error::MalformedState)?;
         let mut settings = Self::default();
-        let (version, extra) = if state.state_version() == TRIGGER_VERSION {
+        let (version, extra) = if matches!(state.state_version(), TRIGGER_VERSION | VOICE_VERSION) {
+            settings.per_voice = state.state_version() == VOICE_VERSION;
             let Some((&tag, extra)) = extra.split_last() else {
                 return Err(Error::MalformedState);
             };
@@ -210,11 +220,16 @@ impl Settings {
                 )
             }
         }?;
-        prepared.with_lfo_trigger(self.trigger)?.with_lfo_shape(
+        let source = prepared.with_lfo_trigger(self.trigger)?.with_lfo_shape(
             self.skew,
             self.bipolar,
             super::ramp::duration_frames(self.fade_micros, sample_rate)?,
-        )
+        )?;
+        if self.per_voice {
+            source.with_per_voice()
+        } else {
+            Ok(source)
+        }
     }
 }
 

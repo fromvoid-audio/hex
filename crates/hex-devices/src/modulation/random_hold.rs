@@ -1,5 +1,6 @@
 //! Version 1 stores a seed and an absolute rate in Hz. Version 2 extends
 //! the two little-endian words with timing, restart, polarity and slew.
+//! Version 3 uses the same layout with independent values for each note.
 pub use super::lfo::Rate;
 pub use hex_lattice::RandomTrigger as Trigger;
 use hex_lattice::{ModulationSourceId, PreparedModulationSource};
@@ -7,12 +8,14 @@ use hex_lattice_contract::{DeviceContractError as Error, DeviceTypeId, NativeDev
 pub const TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.random-hold");
 const VERSION: u32 = 1;
 const SHAPED: u32 = 2;
+const PER_VOICE: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub seed: u64,
     pub rate: Rate,
     pub trigger: Trigger,
+    pub per_voice: bool,
     pub bipolar: bool,
     /// Fraction of a cycle used to move toward the next seeded value.
     pub slew: f32,
@@ -24,6 +27,7 @@ impl Default for Settings {
             seed: 1,
             rate: Rate::Hertz(1.),
             trigger: Trigger::Free,
+            per_voice: false,
             bipolar: true,
             slew: 0.,
         }
@@ -54,7 +58,14 @@ impl Settings {
             bytes.extend([timing, mode, u8::from(self.bipolar)]);
             bytes.extend(self.slew.to_le_bytes());
         }
-        NativeDeviceState::new(TYPE_ID, if extended { SHAPED } else { VERSION }, bytes)
+        let version = if self.per_voice {
+            PER_VOICE
+        } else if extended {
+            SHAPED
+        } else {
+            VERSION
+        };
+        NativeDeviceState::new(TYPE_ID, version, bytes)
     }
 
     pub fn decode(state: &NativeDeviceState) -> Result<Self, Error> {
@@ -77,7 +88,7 @@ impl Settings {
                 rate: Rate::Hertz(value),
                 ..Self::default()
             },
-            (SHAPED, [timing @ 0..=1, mode, polarity @ 0..=1, a, b, c, d]) => Self {
+            (SHAPED | PER_VOICE, [timing @ 0..=1, mode, polarity @ 0..=1, a, b, c, d]) => Self {
                 seed,
                 rate: if *timing == 0 {
                     Rate::Hertz(value)
@@ -91,6 +102,7 @@ impl Settings {
                     _ => return Err(Error::MalformedState),
                 },
                 bipolar: *polarity == 1,
+                per_voice: state.state_version() == PER_VOICE,
                 slew: f32::from_le_bytes([*a, *b, *c, *d]),
             },
             _ => return Err(Error::MalformedState),
@@ -129,7 +141,12 @@ impl Settings {
                 maximum_bpm,
             ),
         }?;
-        prepared.with_random_shape(self.slew, self.bipolar, self.trigger)
+        let source = prepared.with_random_shape(self.slew, self.bipolar, self.trigger)?;
+        if self.per_voice {
+            source.with_per_voice()
+        } else {
+            Ok(source)
+        }
     }
 
     fn validate(self) -> Result<(), Error> {
@@ -137,7 +154,10 @@ impl Settings {
             Rate::Hertz(hz) => hz.is_finite() && hz >= 0.,
             Rate::BeatsPerCycle(beats) => beats.is_finite() && beats > 0.,
         };
-        if !valid || !(0.0..=1.0).contains(&self.slew) {
+        if !valid
+            || (self.per_voice && self.trigger != Trigger::Note)
+            || !(0.0..=1.0).contains(&self.slew)
+        {
             return Err(Error::InvalidParameterValue);
         }
         Ok(())
