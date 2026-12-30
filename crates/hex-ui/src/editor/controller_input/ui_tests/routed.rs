@@ -57,7 +57,20 @@ fn track_faders_keep_both_recordings_in_time(cx: &mut gpui::TestAppContext) {
     play_keys_into_audio(cx, Start::Faders);
 }
 
+#[gpui::test]
+fn effect_buttons_keep_a_paired_take_in_time(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    play_keys_into_audio(cx, Start::Effects);
+}
+
+#[gpui::test]
+fn stop_with_a_pending_effect_power_change_keeps_the_routed_audio(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::EffectAtStop);
+}
+
 enum Start {
+    Effects,
+    EffectAtStop,
     Faders,
     Mix,
     MixAtStop,
@@ -75,13 +88,14 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     let redirect = matches!(start, Start::Redirect);
     let looping = matches!(start, Start::PairedLoop);
     let inserting = matches!(start, Start::Insert | Start::InsertAtStop);
-    let mixing = matches!(start, Start::Mix | Start::MixAtStop | Start::Faders);
+    let effects = matches!(start, Start::Effects | Start::EffectAtStop);
+    let mix_edit = effects || matches!(start, Start::Mix | Start::MixAtStop | Start::Faders);
     let both = looping
         || matches!(
             start,
-            Start::Both | Start::Insert | Start::Mix | Start::Faders
+            Start::Both | Start::Effects | Start::Insert | Start::Mix | Start::Faders
         );
-    let immediate = !inserting && !mixing && !matches!(start, Start::Playing | Start::Both);
+    let immediate = !inserting && !mix_edit && !matches!(start, Start::Playing | Start::Both);
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("live-keyboard-print");
     std::fs::write(root.join(".hex-project"), []).unwrap();
@@ -126,6 +140,20 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 }
                 .into(),
             );
+            if effects {
+                edit(
+                    hex_project::DeviceCommand::InsertDevice {
+                        track: source,
+                        before: None,
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Effect,
+                            hex_engine::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .unwrap(),
+                    }
+                    .into(),
+                );
+            }
             if redirect || matches!(start, Start::Both) {
                 edit(
                     TrackCommand::InsertTrackWithDevice {
@@ -393,12 +421,12 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     send_controller_note(&sink, 1, 62, true);
     let peak = (0..8).map(|_| tick(cx)).fold(0.0, f32::max);
     let mut held_frames = 1024;
-    if inserting || mixing {
+    if inserting || mix_edit {
         fixture
             .observe_recording_source
             .store(true, std::sync::atomic::Ordering::Release);
     }
-    if mixing {
+    if mix_edit {
         editor.update(cx, |view, _| {
             assert!(!view.enqueue(hex_session::service::Request::Edit(
                 TrackCommand::RemoveTracks(vec![destination]).into(),
@@ -486,6 +514,93 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 }
             }
             visual.run_until_parked();
+        }
+    }
+    if matches!(start, Start::Effects) {
+        use gpui::{Modifiers, VisualTestContext};
+        editor.update(cx, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let instrument = project.track(source).unwrap().instrument().unwrap().id();
+            assert!(!view.enqueue(hex_session::service::Request::Edit(
+                hex_project::DeviceCommand::RemoveDevice(instrument).into(),
+            )));
+            assert!(view.error.take().is_some());
+        });
+        let device = cx
+            .update_window(fixture.handle, |_, window, cx| {
+                editor.update(cx, |view, cx| {
+                    view.select_track(source, window);
+                    view.device_panel.active = true;
+                    view.audio_detail.clip_view_open = true;
+                    cx.notify();
+                    let project = &view.state.as_ref().unwrap().project;
+                    project.track(source).unwrap().devices()[0].id()
+                })
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        for (action, bypass) in [
+            ("power", Some(true)),
+            ("/", Some(false)),
+            ("backspace", None),
+        ] {
+            visual.run_until_parked();
+            let previous = editor.read_with(cx, |view, _| {
+                view.audio_status().unwrap().recording_source().unwrap()
+            });
+            let selector = if action == "power" {
+                "device-bypass"
+            } else {
+                "device-drag-title"
+            };
+            let id = Box::leak(format!("{selector}-{}", device.value()).into_boxed_str());
+            let point = visual
+                .debug_bounds(id)
+                .expect("visible effect control")
+                .center();
+            visual.simulate_click(point, Modifiers::default());
+            if action != "power" {
+                visual.simulate_keystrokes(action);
+            }
+            loop {
+                let ready = editor.update(cx, |view, cx| {
+                    if view.tick(cx) {
+                        cx.notify();
+                    }
+                    assert!(
+                        view.error.is_none(),
+                        "{action}: {:?} {}",
+                        view.error,
+                        view.status
+                    );
+                    assert!(view.recording.audio.capture_active_on_audio());
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "{action}: {}",
+                        view.status
+                    );
+                    let state = view.state.as_ref().unwrap();
+                    let status = view.audio_status().unwrap();
+                    if state.revision == previous.context.editor_revision + 1
+                        && view.recording.audio.can_follow_source_change()
+                    {
+                        let applied = status.recording_source().unwrap();
+                        assert_eq!(applied.context.editor_revision, state.revision);
+                        assert_eq!(applied.output_identity, previous.output_identity);
+                        assert_eq!(state.project.device(device).map(|d| d.bypassed()), bypass);
+                        return None;
+                    }
+                    Some(status.publication_in_flight())
+                });
+                match ready {
+                    Some(true) => {
+                        assert!(tick(cx) > 0.001, "silent held note on {action}");
+                        held_frames += 128;
+                    }
+                    Some(false) => std::thread::yield_now(),
+                    None => break,
+                }
+            }
         }
     }
     if matches!(start, Start::Mix) {
@@ -666,6 +781,12 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         }
     }
     editor.update(cx, |view, cx| {
+        if matches!(start, Start::EffectAtStop) {
+            let project = &view.state.as_ref().unwrap().project;
+            let device = project.track(source).unwrap().devices()[0].id();
+            view.toggle_device_bypass(device);
+            assert!(view.error.is_none(), "power before stop: {:?}", view.error);
+        }
         if matches!(start, Start::MixAtStop) {
             view.toggle_mute(destination);
             assert!(view.error.is_none(), "mute before stop: {:?}", view.error);
@@ -697,6 +818,9 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         assert_eq!(view.is_track_armed(source), both && looping);
         if inserting {
             assert_eq!(project.track(source).unwrap().devices().len(), 1);
+        }
+        if matches!(start, Start::EffectAtStop) {
+            assert!(project.track(source).unwrap().devices()[0].bypassed());
         }
         if matches!(start, Start::MixAtStop) {
             assert!(project.track(destination).unwrap().muted());
@@ -733,10 +857,10 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         );
         let wav =
             hex_media::decode_wav_file(path, hex_media::Limits::new(1_048_576, 65536)).unwrap();
-        if both || redirect {
+        if both || redirect || effects {
             let at = (clips[0].source_offset() + onset - clips[0].start()) as usize;
             let pcm = wav.audio().frames();
-            if inserting || mixing {
+            if both && (inserting || mix_edit) {
                 assert_eq!(
                     project
                         .tempo_map()
@@ -744,6 +868,8 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                         .unwrap(),
                     held_frames
                 );
+            }
+            if inserting || mix_edit {
                 for block in pcm[at..at + held_frames as usize].chunks_exact(128) {
                     assert!(
                         block.iter().flatten().any(|s| s.abs() > 0.001),
@@ -772,7 +898,10 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 .any(|s| s.abs() > 0.001)
         );
     });
-    if matches!(start, Start::Both | Start::Mix | Start::Faders) {
+    if matches!(
+        start,
+        Start::Both | Start::Mix | Start::Faders | Start::Effects
+    ) {
         use hex_session::service::Request;
         for (request, counts) in [
             (Request::Undo, (1, 0)),

@@ -251,12 +251,23 @@ fn is_initial_observation(request: &Request) -> bool {
 }
 
 impl EditorView {
+    // Both the admission check and the recording receipt must cover the
+    // same commands. The worker confirms effect edits against the output.
+    pub(super) fn is_recording_mix_edit(&self, request: &Request) -> bool {
+        let Request::Edit(command) = request else {
+            return false;
+        };
+        hex_session::service::is_recording_track_mix(command)
+            || self.state.as_ref().is_some_and(|state| {
+                hex_session::service::recording_effect_operation(&state.project, command).is_some()
+            })
+    }
+
     pub(super) fn classify_submission(&self, request: &Request) -> Submission {
         Submission {
             kinds: PendingKinds {
                 parameter_observation: is_initial_observation(request),
-                recording_mix: matches!(request, Request::Edit(command)
-                    if hex_session::service::is_recording_track_mix(command)),
+                recording_mix: self.is_recording_mix_edit(request),
                 trim: self.pending_trim_matches(request),
                 loop_region: self.pending_loop_matches(request),
                 group_copy: self.pending_group_copy_matches(request),

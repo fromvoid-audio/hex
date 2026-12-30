@@ -393,10 +393,9 @@ impl EditorView {
             return false;
         }
         let effect_insert = is_track_effect_insert(&request);
-        let track_mix = matches!(&request, Request::Edit(command)
-            if hex_session::service::is_recording_track_mix(command));
+        let mix_edit = self.is_recording_mix_edit(&request);
         let live_midi_control = (self.midi_editor.recorder.permits_device_controls()
-            && (is_device_control(&request) || effect_insert || track_mix))
+            && (is_device_control(&request) || effect_insert || mix_edit))
             || (loop_toggle && self.midi_editor.recorder.permits_loop_toggle());
         if self.midi_editor.recorder.blocks_edits()
             && !live_midi_control
@@ -418,7 +417,7 @@ impl EditorView {
             && self.pending_loop_matches(&request)
             && self.recording.audio.permits_loop_toggle();
         let live_audio_edit =
-            (effect_insert || track_mix) && self.recording.audio.can_follow_source_change();
+            (effect_insert || mix_edit) && self.recording.audio.can_follow_source_change();
         let live_keyboard = matches!(&request, Request::PrepareComputerKeyboard {
             project_generation, revision, request_id, track, input,
         } if *project_generation == self.project_generation
