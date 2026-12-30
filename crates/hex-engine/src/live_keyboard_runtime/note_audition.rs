@@ -3,6 +3,90 @@ use super::*;
 pub(crate) use hex_live_input::AuditionGate;
 
 impl ComputerKeyboardRuntime {
+    /// A single preview on a rack uses the channel's own prepared voice and
+    /// mixer path. Hardware events stay on the original input. The rack clock
+    /// still owns the finite preview gate, including cancellation and retry.
+    pub(crate) fn stage_pad_audition(
+        &mut self,
+        revision: &crate::PreparedRevision,
+        runtimes: &mut [Option<MutableInstrumentTrackRuntime>],
+        envelopes: &[u16],
+    ) -> Result<(), crate::SessionPlaybackError> {
+        let Some(source) = self.source_input.as_mut() else {
+            return Ok(());
+        };
+        let gate = &mut self.scratch_audition_gate;
+        let tracks = revision.arrangement().tracks();
+        if let Some(previous) = source.pad {
+            if gate.active() && !gate.expired() && !gate.starting() {
+                self.desired.fill(0);
+                return Ok(());
+            }
+            if let Some(index) = tracks
+                .iter()
+                .position(|track| track.canonical_track_id() == Some(previous))
+                && let Some(runtime) = &mut runtimes[index]
+            {
+                runtime
+                    .release_live_input(source.id)
+                    .map_err(|error| error.render_error())?;
+            }
+            source.scratch_pad = None;
+        }
+        if !gate.starting() || self.desired[0] == 0 || self.desired[1] != 0 {
+            return Ok(());
+        }
+        let word = self.desired[0];
+        let key = (word as u8).saturating_sub(1);
+        let velocity = (word >> 8) as u8;
+        let Some((index, pad, pitch)) = tracks.iter().enumerate().find_map(|(index, track)| {
+            if !matches!(
+                track.midi_destination_kind,
+                hex_project::TrackKind::DrumPad { .. }
+            ) || tracks.get(track.midi_source_index?)?.canonical_track_id() != Some(self.track)
+            {
+                return None;
+            }
+            Some((
+                index,
+                track.canonical_track_id()?,
+                track.midi_destination_kind.routed_pitch(key)?,
+            ))
+        }) else {
+            return Ok(());
+        };
+        self.desired.fill(0);
+        let authored = revision
+            .source_routing()
+            .contributors(index)
+            .iter()
+            .map(|&i| usize::from(envelopes[usize::from(i)]))
+            .sum();
+        let Some(runtime) = runtimes[index].as_mut().filter(|runtime| {
+            !tracks[index].instrument_bypassed
+                && runtime.is_source_owner()
+                && runtime.live_voice_capacity(authored) > runtime.transition_live_count(true)
+                && runtime.validates_live_note(pitch, velocity)
+        }) else {
+            gate.refuse();
+            return Ok(());
+        };
+        runtime
+            .stage_live_events(
+                source.id,
+                &[NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: word,
+                    pitch,
+                    velocity,
+                }],
+                None,
+            )
+            .map_err(|error| error.render_error())?;
+        source.scratch_pad = Some(pad);
+        Ok(())
+    }
+
     /// The source can retire a quiescent instrument long before its maximum
     /// release deadline. Reconcile only released auditions of this input,
     /// leaving held keys, sounding tails and committed rollback state intact.

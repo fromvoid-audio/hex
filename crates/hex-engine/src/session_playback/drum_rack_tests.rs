@@ -1388,3 +1388,152 @@ fn dropping_a_playing_drum_clip_fades_only_when_its_placement_changes_at_the_cur
     assert!(block[0][0].abs() < 0.005);
     assert!(block[96..].iter().all(|frame| *frame == [0.0; 2]));
 }
+
+#[test]
+fn monitored_rack_audition_matches_each_mapped_pad_channel() {
+    use crate::{
+        live_keyboard_runtime::ComputerKeyboardInput,
+        playback::{Playback, PlaybackCommand},
+    };
+    use hex_project::{TrackCommand, TrackDeviceSlot};
+    let (mut editor, store, asset) = sampler_project();
+    let mut kit = DrumRackSpec::empty_grid(id(10), 36, 16).unwrap();
+    kit.pads[5].state = Some(sampler_pad_state(asset));
+    kit.pads[5].play_note = 60;
+    let Created::Track(rack) = editor
+        .execute(
+            TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: kit.encode_state().unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("rack")
+    };
+    let pads = [(36, 60), (38, 67)].map(|(receive_note, play_note)| {
+        let Created::Track(track) = editor
+            .execute(
+                TrackCommand::InsertDrumPad {
+                    rack,
+                    receive_note,
+                    play_note,
+                    name: format!("pad {receive_note}"),
+                    state: if receive_note == 36 {
+                        sampler_pad_state(asset)
+                    } else {
+                        hex_devices::operator_state::OPERATOR_METADATA
+                            .default_state()
+                            .unwrap()
+                    },
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("channel")
+        };
+        (track, receive_note, play_note)
+    });
+    let (revision, resources) = prepare_with_drum_rack(editor.project(), &store).unwrap();
+    for playing in [false, true] {
+        let make = |track| {
+            let input = Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap());
+            let mut playback = Playback::try_from_prepared_with_device_resources(
+                Arc::clone(&revision),
+                &resources,
+            )
+            .unwrap();
+            playback
+                .prepare_computer_keyboard(editor.project(), track, Arc::clone(&input))
+                .unwrap();
+            if playing {
+                playback.apply(PlaybackCommand::Play);
+            }
+            (playback, input)
+        };
+        for (track, receive, play) in pads {
+            let (mut rack_audio, monitored) = make(rack);
+            let (mut direct, target) = make(track);
+            for cancel in [false, true] {
+                monitored
+                    .trigger_live_note_audition_on_control(&[(receive, 110)], 512)
+                    .unwrap();
+                target
+                    .trigger_live_note_audition_on_control(&[(play, 110)], 512)
+                    .unwrap();
+                for block in 0..8 {
+                    if cancel && block == 2 {
+                        monitored.cancel_live_note_audition_on_control();
+                        target.cancel_live_note_audition_on_control();
+                    }
+                    let mut actual = [[0.0; 2]; 128];
+                    let mut expected = actual;
+                    direct.render(&mut expected).unwrap();
+                    rack_audio.render(&mut actual).unwrap();
+                    if block == 0 {
+                        assert!(
+                            expected.iter().flatten().any(|v| v.abs() > 1e-5),
+                            "direct pad is silent"
+                        );
+                    }
+                    assert!(
+                        actual == expected,
+                        "wrong pad output for {receive} to {play}, playing={playing}, cancel={cancel}, block {block}"
+                    );
+                    assert!(!monitored.is_cancelled() && !monitored.rejected());
+                }
+            }
+        }
+        // Hold an embedded sample from the real controller queue throughout a
+        // channel preview. The release must belong to the preview alone.
+        let (mut combined, monitored) = make(rack);
+        let (mut held, keys) = make(rack);
+        let (mut pad, direct) = make(pads[0].0);
+        for input in [&monitored, &keys] {
+            let live = input.live_notes().unwrap();
+            live.publish(
+                live.current_activation_on_control().unwrap(),
+                hex_live_input::LiveNoteEvent::NoteOn {
+                    channel: 0,
+                    pitch: 41,
+                    velocity: 68,
+                },
+            )
+            .unwrap();
+        }
+        for block in 0..8 {
+            if block == 2 {
+                monitored
+                    .trigger_live_note_audition_on_control(&[(36, 110)], 256)
+                    .unwrap();
+                direct
+                    .trigger_live_note_audition_on_control(&[(60, 110)], 256)
+                    .unwrap();
+            }
+            let mut actual = [[0.0; 2]; 128];
+            let mut key_only = actual;
+            let mut pad_only = actual;
+            held.render(&mut key_only).unwrap();
+            pad.render(&mut pad_only).unwrap();
+            combined.render(&mut actual).unwrap();
+            assert!(
+                key_only.iter().flatten().any(|v| v.abs() > 1e-5),
+                "held key lost at block {block}"
+            );
+            if block == 2 {
+                assert!(pad_only.iter().flatten().any(|v| v.abs() > 1e-5));
+            }
+            for ((frame, key), preview) in actual.into_iter().zip(key_only).zip(pad_only) {
+                assert_eq!(
+                    frame,
+                    [key[0] + preview[0], key[1] + preview[1]],
+                    "held key and preview diverged at {block}"
+                );
+            }
+        }
+    }
+}

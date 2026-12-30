@@ -72,6 +72,13 @@ impl SessionPlayback {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.begin_block();
         }
+        if let Some(keyboard) = &mut self.live_input.computer_keyboard {
+            keyboard.stage_pad_audition(
+                &self.revision,
+                &mut self.mutable_instruments,
+                &self.route_state.source_voice_envelopes,
+            )?;
+        }
         let pad_capture = self.begin_pad_capture(observer.as_deref());
         let tail_limit = self.tails.group_limit;
         for tail in self.tails.mutable_instruments[..tail_limit]

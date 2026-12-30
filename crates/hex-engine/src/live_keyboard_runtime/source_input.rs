@@ -19,6 +19,8 @@ pub(super) struct SourceInputState {
     pub(super) len: usize,
     pub(super) release: bool,
     pub(super) scratch_release: bool,
+    pub(super) pad: Option<TrackId>,
+    pub(super) scratch_pad: Option<TrackId>,
 }
 impl SourceInputState {
     pub(super) fn prepare(
@@ -53,6 +55,8 @@ impl SourceInputState {
             len: 0,
             release: false,
             scratch_release: false,
+            pad: None,
+            scratch_pad: None,
         }))
     }
 }
