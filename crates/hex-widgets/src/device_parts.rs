@@ -4,11 +4,11 @@ use gpui::{Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
 pub const DEVICE_HEADER_ACTION_SIZE: f32 = 12.0;
 
-/// A rounded trigger pad. Its owner supplies the border for selection and activity.
-pub fn device_pad(style: ActionStyle, border: u32, compact: bool) -> Div {
+/// A rounded trigger pad. A heavier outline distinguishes selection from activity.
+pub fn device_pad(style: ActionStyle, border: u32, compact: bool, selected: bool) -> Div {
     crate::action_surface(style)
         .rounded(px(if compact { 4.0 } else { 6.0 }))
-        .border_1()
+        .border(px(if selected { 2.0 } else { 1.0 }))
         .border_color(rgb(border))
 }
 

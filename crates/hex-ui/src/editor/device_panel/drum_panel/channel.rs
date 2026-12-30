@@ -68,7 +68,7 @@ pub(in crate::editor::device_panel) fn keep_grid(
     view: &EditorView,
     next: Option<DevicePanelOwner>,
 ) -> bool {
-    let (Some((device, _)), Some(state), Some(rack), Some(DevicePanelOwner::Track(owner))) = (
+    let (Some((device, _)), Some(state), Some(selected), Some(DevicePanelOwner::Track(owner))) = (
         view.device_panel.drum_pad,
         view.state.as_ref(),
         view.selected_track,
@@ -76,6 +76,12 @@ pub(in crate::editor::device_panel) fn keep_grid(
     ) else {
         return false;
     };
+    // The Console can select a channel directly while the grid still belongs
+    // to the rack. Resolve both sides before deciding to discard its state.
+    let Some(track) = state.project.track(selected) else {
+        return false;
+    };
+    let rack = track.drum_rack().unwrap_or(selected);
     state
         .project
         .track(rack)

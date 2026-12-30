@@ -528,7 +528,8 @@ pub(super) fn render_body(
             let selector = format!("drum-pad-{}-{pitch}", id.value());
             let velocity = velocities[usize::from(pitch)];
             let style = theme::device_segment_style(active, velocity != 0);
-            let border = if selected.pad_id == pad.pad_id {
+            let is_selected = selected.pad_id == pad.pad_id;
+            let border = if is_selected {
                 accent
             } else {
                 active.color(if mask & (1u128 << pitch) != 0 || velocity != 0 {
@@ -539,10 +540,8 @@ pub(super) fn render_body(
                     Role::Border
                 })
             };
-            let tile = hex_widgets::device_pad(style, border, expanded)
-                .when(!occupied && selected.pad_id != pad.pad_id, |tile| {
-                    tile.opacity(0.7)
-                })
+            let tile = hex_widgets::device_pad(style, border, expanded, is_selected)
+                .when(!occupied && !is_selected, |tile| tile.opacity(0.7))
                 .relative()
                 .items_start()
                 .id(ElementId::Name(selector.clone().into()))
@@ -1138,7 +1137,34 @@ mod tests {
             view.select_lane_track(pads[0].2);
             view.tick_midi_audition();
             assert!(view.drum_audition_track().is_none());
+            view.select_lane_track(rack);
+            view.set_test_audition_port();
         });
+        visual.run_until_parked();
+        for pitch in [36u8, 39, 38] {
+            let selector = format!("drum-pad-{}-{pitch}", device.value()).leak();
+            let point = visual.debug_bounds(selector).expect("pad tile").center();
+            visual.simulate_click(point, Modifiers::default());
+            visual.run_until_parked();
+            let (_, selected, _) = visual.rendered_border(selector).expect("selected pad");
+            let (_, idle, _) = visual
+                .rendered_border(format!("drum-pad-{}-37", device.value()).leak())
+                .expect("idle pad");
+            assert!(
+                selected.left > idle.left,
+                "clicked pad should remain distinct under the pointer"
+            );
+            editor.read_with(&visual, |v, _| {
+                assert!(v.controller_wants_live_notes());
+                assert_eq!(v.selected_track, Some(rack));
+                let (_, rows) = v.device_panel.drum_grids[&device].cache.as_ref().unwrap();
+                assert_eq!(
+                    v.device_panel.drum_pad,
+                    Some((device, rows[usize::from(pitch)].pad_id))
+                );
+                assert!(v.error.is_none(), "{:?}", v.error);
+            });
+        }
     }
 
     #[gpui::test]
@@ -1256,6 +1282,16 @@ mod tests {
         assert!(visual.debug_bounds(marker).is_none());
         click(&mut visual, toggle);
         owner(&visual, channel);
+        // Focusing a sibling mixer strip and returning to the rack keeps the grid.
+        for track in [second, rack] {
+            editor.update(&mut visual, |view, cx| {
+                view.select_lane_track(track);
+                cx.notify();
+            });
+            visual.run_until_parked();
+        }
+        owner(&visual, channel);
+        assert!(visual.debug_bounds(marker).is_some());
         // The pad owns the instrument's children even when its editor is folded.
         let drag_pad = |visual: &mut VisualTestContext, from: u8, to: u8, copy: bool| {
             let mut center = |key| {
