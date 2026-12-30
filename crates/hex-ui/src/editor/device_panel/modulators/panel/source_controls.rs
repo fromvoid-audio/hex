@@ -107,6 +107,32 @@ impl PanelRowCtx<'_> {
     }
 }
 
+/// A per-note clock must start on a note. Keep the chosen note trigger
+/// when returning to shared playback.
+fn voice_switch(source: &Modulator) -> Option<(bool, Edit)> {
+    match source.state.type_id() {
+        lfo::TYPE_ID => {
+            let mut settings = lfo::Settings::decode(&source.state).ok()?;
+            let active = settings.per_voice;
+            settings.per_voice = !active;
+            if settings.per_voice && !settings.trigger.needs_notes() {
+                settings.trigger = lfo::Trigger::Note;
+            }
+            Some((active, Edit::LfoSettings(source.id, settings)))
+        }
+        random::TYPE_ID => {
+            let mut settings = random::Settings::decode(&source.state).ok()?;
+            let active = settings.per_voice;
+            settings.per_voice = !active;
+            if settings.per_voice {
+                settings.trigger = random::Trigger::Note;
+            }
+            Some((active, Edit::RandomSettings(source.id, settings)))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn source_row(
     ctx: &PanelRowCtx<'_>,
     view: &EditorView,
@@ -235,6 +261,21 @@ pub(super) fn source_row(
         owner: view.device_panel.owner,
     };
 
+    if ctx.has_notes
+        && let Some((active, edit)) = voice_switch(source)
+        && view
+            .state
+            .as_ref()
+            .and_then(|state| state.project.device(ctx.device_id))
+            .is_some_and(|device| hex_engine::voice_modulation_supported(device, source_id, None))
+    {
+        row = row.child(ctx.button(
+            cx,
+            source_key("voices"),
+            theme::text(if active { "per note" } else { "shared" }),
+            edit,
+        ));
+    }
     if let SourceKind::AudioRate = kind {
         row = row.child(theme::text("input")).child(audio_input::button(
             view,

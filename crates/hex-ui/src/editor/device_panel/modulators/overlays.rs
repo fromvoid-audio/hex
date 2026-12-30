@@ -38,13 +38,27 @@ fn native_mapping_overlay(
     let (owner, source) = view.device_panel.mapping_source?;
     let is_peer = owner != device;
     let state = view.state.as_ref()?;
-    let bank = state.project.device(owner)?.modulation();
+    let owner_device = state.project.device(owner)?;
+    let bank = owner_device.modulation();
     let parameter = target.descriptor.id;
     let source_slot = bank.sources().iter().find(|row| source.valid_for(row))?;
     if !target.enabled
         || !target
             .semantics
             .is_some_and(|semantics| semantics.modulation == ParameterModulation::SampleRate)
+    {
+        return None;
+    }
+    if !is_peer
+        && !voice_route_allowed(
+            owner_device,
+            source.source,
+            ModulationDestination::Device {
+                device_type: owner_device.state().type_id(),
+                target: DeviceAutomationTarget::Parameter(parameter),
+                vst3_class: None,
+            },
+        )
     {
         return None;
     }

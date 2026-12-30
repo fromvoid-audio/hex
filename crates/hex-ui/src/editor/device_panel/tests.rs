@@ -1070,6 +1070,7 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
 enum VectorSourceFixture {
     Curve,
     LfoRestart,
+    Voices(&'static str),
     Counter,
     Ramp,
     AhdRelease,
@@ -1194,6 +1195,8 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
                 let bank = bank(view);
                 let source = &bank.sources()[0];
                 let expected = match kind {
+                    "lfo" => hex_devices::modulation::lfo::TYPE_ID,
+                    "random" => hex_devices::modulation::random_hold::TYPE_ID,
                     "curve" => hex_devices::modulation::curve::TYPE_ID,
                     "steps" => hex_devices::modulation::steps::TYPE_ID,
                     _ => unreachable!(),
@@ -1234,6 +1237,72 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
                 .debug_bounds(Box::leak(key("trigger").into_boxed_str()))
                 .is_none()
         );
+        return;
+    }
+    if let VectorSourceFixture::Voices(kind) = fixture {
+        use hex_devices::modulation::{lfo, random_hold};
+        let source = add_sequence_source(&mut visual, cx, kind);
+        let key = |which| format!("{kind}-{}-{which}", source.value());
+        let per_note = |v: &EditorView| {
+            let bank = bank(v);
+            let state = &bank.sources()[0].state;
+            if kind == "lfo" {
+                let setting = lfo::Settings::decode(state).unwrap();
+                assert!(!setting.per_voice || setting.trigger.needs_notes());
+                setting.per_voice
+            } else {
+                let setting = random_hold::Settings::decode(state).unwrap();
+                assert!(!setting.per_voice || setting.trigger == random_hold::Trigger::Note);
+                setting.per_voice
+            }
+        };
+        assert!(!editor.read_with(cx, |v, _| per_note(v)));
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(key("voices").leak()).is_some(),
+            "{kind} is missing the voice control"
+        );
+        click(&mut visual, key("voices"), false);
+        pump_until(&editor, cx, per_note);
+        editor.read_with(cx, |v, _| {
+            let project = &v.state.as_ref().unwrap().project;
+            let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+            assert_eq!(reopened.device(device).unwrap().modulation(), &bank(v));
+        });
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |v| !per_note(v));
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Redo)));
+        pump_until(&editor, cx, per_note);
+        visual.run_until_parked();
+        if kind == "lfo" {
+            for trigger in [lfo::Trigger::RandomNote, lfo::Trigger::Note] {
+                click(&mut visual, key("trigger"), false);
+                pump_until(&editor, cx, |v| {
+                    per_note(v)
+                        && lfo::Settings::decode(&bank(v).sources()[0].state)
+                            .unwrap()
+                            .trigger
+                            == trigger
+                });
+                visual.run_until_parked();
+            }
+        } else {
+            assert!(visual.debug_bounds(key("trigger").leak()).is_none());
+        }
+        let output = format!("map-output-gain-{}", device.value());
+        click(&mut visual, key("map"), true);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(output.clone().leak()).is_none());
+        click(&mut visual, key("map"), true);
+        visual.run_until_parked();
+        click(&mut visual, key("voices"), false);
+        pump_until(&editor, cx, |v| !per_note(v));
+        visual.run_until_parked();
+        click(&mut visual, key("map"), true);
+        click(&mut visual, output, true);
+        pump_until(&editor, cx, |v| bank(v).routes().len() == 1);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(key("voices").leak()).is_none());
         return;
     }
     if matches!(fixture, VectorSourceFixture::LfoRestart) {

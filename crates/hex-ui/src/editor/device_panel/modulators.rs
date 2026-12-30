@@ -217,6 +217,36 @@ fn has_external_route(bank: &DeviceModulation, source: ModulationSourceId) -> bo
     })
 }
 
+fn per_voice(state: &NativeDeviceState) -> bool {
+    match state.type_id() {
+        lfo::TYPE_ID => lfo::Settings::decode(state).is_ok_and(|settings| settings.per_voice),
+        random::TYPE_ID => random::Settings::decode(state).is_ok_and(|settings| settings.per_voice),
+        _ => false,
+    }
+}
+
+fn voice_source(bank: &DeviceModulation, id: ModulationSourceId) -> bool {
+    bank.sources()
+        .iter()
+        .find(|s| s.id == id)
+        .is_some_and(|s| per_voice(&s.state))
+}
+
+fn voice_route_allowed(
+    device: &Device,
+    source: ModulationSourceId,
+    destination: ModulationDestination,
+) -> bool {
+    let bank = device.modulation();
+    if let ModulationDestination::Modulator { source: input, .. } = destination
+        && voice_source(bank, input)
+    {
+        return false;
+    }
+    !voice_source(bank, source)
+        || hex_engine::voice_modulation_supported(device, source, Some(destination))
+}
+
 fn source_needs_note_events(state: &NativeDeviceState) -> bool {
     match state.type_id() {
         curve::TYPE_ID => {
@@ -533,14 +563,16 @@ fn open_add_menu(
     if !target.current(view) || !finalize_controls(view, cx) {
         return;
     }
-    let allow_note_events = view.state.as_ref().is_some_and(|state| {
-        hex_engine::project_device_has_modulation_note_events(&state.project, target.device)
-    });
-    let outputs_available = view
-        .state
-        .as_ref()
-        .and_then(|state| state.project.device(target.device))
-        .map_or(0, hex_engine::device_available_modulation_outputs);
+    let Some(state) = &view.state else {
+        return;
+    };
+    let project = &state.project;
+    let Some(device) = project.device(target.device) else {
+        return;
+    };
+    let allow_note_events =
+        hex_engine::project_device_has_modulation_note_events(project, target.device);
+    let outputs_available = hex_engine::device_available_modulation_outputs(device);
     let builtins = SourceKind::ALL
         .into_iter()
         .map(|kind| (kind.label(), SourceChoice::builtin(kind)));
@@ -555,6 +587,11 @@ fn open_add_menu(
         .filter(|(_, choice)| choice.kind.required_outputs() <= outputs_available)
         .filter(|(_, choice)| {
             allow_note_events || !choice.preset.is_some_and(source_needs_note_events)
+        })
+        .filter(|(_, choice)| {
+            !choice.preset.is_some_and(per_voice)
+                || ModulationSourceId::new(project.next_identity())
+                    .is_ok_and(|id| hex_engine::voice_modulation_supported(device, id, None))
         })
         .filter(|(_, choice)| match choice.kind {
             SourceKind::Follower | SourceKind::AudioRate => allow_audio_input,

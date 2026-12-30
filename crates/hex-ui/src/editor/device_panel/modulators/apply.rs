@@ -70,13 +70,20 @@ pub(in crate::editor) fn apply(
             {
                 return Err(Invalid("this modulator requires instrument note events"));
             }
+            let source_id =
+                ModulationSourceId::new(project.next_identity()).map_err(unsupported)?;
+            if preset.is_some_and(per_voice)
+                && !hex_engine::voice_modulation_supported(device, source_id, None)
+            {
+                return Err(Invalid("per-note presets require a compatible instrument"));
+            }
             let color = hex_project::ElementColor::TRACK_CHOICES
                 [sources.len() % hex_project::ElementColor::TRACK_CHOICES.len()];
             sources.push(Modulator {
                 input_track: None,
                 scale: Default::default(),
                 color,
-                id: ModulationSourceId::new(project.next_identity()).map_err(unsupported)?,
+                id: source_id,
                 enabled: true,
                 state: match preset {
                     Some(state) => state.clone(),
@@ -359,6 +366,13 @@ pub(in crate::editor) fn apply(
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::LfoSettings(source_id, settings) => {
+            if settings.per_voice
+                && !hex_engine::voice_modulation_supported(device, source_id, None)
+            {
+                return Err(Invalid(
+                    "per-note movement requires compatible instrument controls",
+                ));
+            }
             if settings.trigger.needs_notes()
                 && (!hex_engine::project_device_has_modulation_note_events(project, id)
                     || has_external_route(bank, source_id))
@@ -457,6 +471,13 @@ pub(in crate::editor) fn apply(
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::RandomSettings(source_id, settings) => {
+            if settings.per_voice
+                && !hex_engine::voice_modulation_supported(device, source_id, None)
+            {
+                return Err(Invalid(
+                    "per-note movement requires compatible instrument controls",
+                ));
+            }
             if settings.trigger == random::Trigger::Note
                 && (!hex_engine::project_device_has_modulation_note_events(project, id)
                     || has_external_route(bank, source_id))
@@ -769,6 +790,11 @@ fn mapping_destination(
             lfo_rate_destination(target)
         }
     };
+    if !voice_route_allowed(device, source.source, destination) {
+        return Err(Invalid(
+            "per-note movement requires compatible instrument controls",
+        ));
+    }
     if routes.iter().any(|route| {
         Some(route.id) != replacing && source.owns(route) && route.destination == destination
     }) {

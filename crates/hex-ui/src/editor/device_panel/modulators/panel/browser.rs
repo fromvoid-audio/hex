@@ -330,10 +330,11 @@ fn destinations(
     let bank = device.modulation();
     let mut targets = Vec::new();
     let mut add = |label: String, target: MappingTarget, destination: ModulationDestination| {
-        if !bank
-            .routes()
-            .iter()
-            .any(|r| choice.source.owns(r) && r.destination == destination)
+        if voice_route_allowed(device, choice.source.source, destination)
+            && !bank
+                .routes()
+                .iter()
+                .any(|r| choice.source.owns(r) && r.destination == destination)
         {
             targets.push((label, target));
         }
