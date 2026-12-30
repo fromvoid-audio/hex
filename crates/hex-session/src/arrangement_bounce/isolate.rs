@@ -3,10 +3,10 @@ use super::{console, group_instruments::InstrumentGroups};
 use crate::Project;
 use hex_project::{BounceTarget, BounceTrack, TrackContentSnapshot};
 
-/// Upstream tracks required solely as silent (`SendsOnly`) sidechain-key
+/// Upstream tracks required solely as silent (`SendsOnly`) control
 /// sources when isolating a bounce, paired with their
 /// live output destination.
-pub(super) fn sidechain_key_dependencies(
+pub(super) fn control_dependencies(
     project: &Project,
     targets: &std::collections::BTreeSet<hex_project::TrackId>,
 ) -> std::collections::BTreeMap<u64, hex_project::TrackOutputDestination> {
@@ -40,9 +40,22 @@ fn upstream_dependencies(
                 .then_some(track.id())
         })
     };
-    for route in project.sidechains() {
-        if device_owner(route.device).is_some_and(|owner| targets.contains(&owner)) {
-            enqueue(route.source, &mut dependencies, &mut frontier);
+    // A processor key and a modulator can share a source. Queue each
+    // track once, including controls of controls reached by the traversal.
+    let controls = || {
+        project
+            .sidechains()
+            .iter()
+            .map(|r| (r.device, r.source))
+            .chain(
+                project
+                    .audio_modulation_inputs()
+                    .map(|r| (r.device, r.track)),
+            )
+    };
+    for (device, track) in controls() {
+        if device_owner(device).is_some_and(|owner| targets.contains(&owner)) {
+            enqueue(track, &mut dependencies, &mut frontier);
         }
     }
     if include_track_inputs {
@@ -84,9 +97,9 @@ fn upstream_dependencies(
                 }
             }
         }
-        for route in project.sidechains() {
-            if device_owner(route.device) == Some(track_id) {
-                enqueue(route.source, &mut dependencies, &mut frontier);
+        for (device, track) in controls() {
+            if device_owner(device) == Some(track_id) {
+                enqueue(track, &mut dependencies, &mut frontier);
             }
         }
         for feed in project.audio_feeds() {
@@ -765,7 +778,7 @@ fn isolate_item(
         snapshot.track_io.clear();
     }
     if !upstream.is_empty() {
-        // Upstream sources must feed the selected track or a sidechain,
+        // Upstream sources must feed the selected track or a control input,
         // never the offline Main bus directly.
         let entries = &mut snapshot.track_io;
         for track in &snapshot.tracks {

@@ -219,3 +219,162 @@ fn an_input_freeze_ending_later_does_not_extend_the_selection() {
     assert_eq!(frames[128], [0., 0.125]);
     assert_eq!(frames[384], [0.25, 0.125]);
 }
+
+fn attach_audio_rate(session: &mut Session, target: TrackId, input: TrackId) {
+    use hex_project::{
+        DeviceModulation, DeviceModulationRoute, ModulationAmount, ModulationDestination,
+        ModulationOutputId, ModulationRouteId, ModulationSourceId, Modulator,
+    };
+    let kind = hex_devices::utility::UTILITY_TYPE_ID;
+    let Created::Device(device) = session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: target,
+            before: None,
+            state: hex_engine::default_native_device_state(kind).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("utility")
+    };
+    let next = session.project().next_identity();
+    let source = ModulationSourceId::new(next).unwrap();
+    let modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: source,
+            input_track: Some(input),
+            enabled: true,
+            scale: Default::default(),
+            color: Default::default(),
+            state: hex_devices::modulation::audio_rate::default_state().unwrap(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source,
+            enabled: true,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: kind,
+                target: hex_project::DeviceAutomationTarget::Parameter(
+                    hex_devices::utility::parameter::GAIN,
+                ),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.1).unwrap(),
+            range: Default::default(),
+        }],
+    )
+    .unwrap();
+    session
+        .command(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
+        .unwrap();
+}
+
+#[test]
+fn isolated_audio_rate_bounce_keeps_the_control_signal_and_excludes_its_dry_output() {
+    let folder = Folder::new();
+    let mut session = Session::new(8000, 32, 400_000).unwrap();
+    let input = track(&mut session, "control");
+    let target = track(&mut session, "printed");
+    audio(&mut session, &folder, input, 256, [0.5; 2]);
+    let clip = audio(&mut session, &folder, target, 0, [0., 0.125]);
+    attach_audio_rate(&mut session, target, input);
+    let printed = bounce(
+        &mut session,
+        &folder,
+        BounceTarget::Clips(vec![clip]),
+        input,
+    );
+    assert_eq!(printed.len(), 512);
+    for (i, [left, right]) in printed.into_iter().enumerate() {
+        let level = if i < 256 { 0.0 } else { 0.5 };
+        let expected = 0.125 * 10.0_f32.powf(level * 0.1 * 53.0 / 0.75 / 20.0);
+        assert!(
+            left.abs() < 1e-6 && (right - expected).abs() < 1e-6,
+            "sample {i} got {left}, {right}, expected 0, {expected}"
+        );
+    }
+}
+
+#[test]
+fn isolated_audio_rate_bounce_protects_a_group_child_used_outside_the_group() {
+    let folder = Folder::new();
+    let mut session = Session::new(8000, 32, 400_000).unwrap();
+    let input = track(&mut session, "control");
+    let target = track(&mut session, "consumer");
+    audio(&mut session, &folder, input, 0, [0.25; 2]);
+    let Created::Track(group) = session
+        .command(Command::from(TrackCommand::GroupTracks {
+            name: "bus".into(),
+            tracks: hex_project::TrackSelectionIds::new(&[input]).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let bounce = BounceTarget::Track(group);
+    session
+        .project()
+        .plan_arrangement_bounce(&bounce, true)
+        .unwrap();
+    attach_audio_rate(&mut session, target, input);
+    let reason = session
+        .project()
+        .plan_arrangement_bounce(&bounce, true)
+        .unwrap_err();
+    assert!(reason.0.contains("modulation"), "{reason:?}");
+    assert!(session.undo());
+    attach_audio_rate(&mut session, target, group);
+    let range = BounceTarget::Range(TimeRange::new(vec![group], 0, 512).unwrap());
+    session
+        .project()
+        .validate_bounce_adoption(&range, false, BounceAdoption::NewTracks)
+        .unwrap();
+    let reason = session
+        .project()
+        .validate_bounce_adoption(&range, false, BounceAdoption::NewTracksMutingSources)
+        .unwrap_err();
+    assert!(reason.0.contains("modulation"), "{reason:?}");
+}
+
+#[test]
+fn isolated_audio_rate_bounce_keeps_transitive_sources_for_merge_and_clipboard() {
+    use hex_project::{
+        BounceMergeSource, BouncePasteSource, ClipGroupPosition, TrackOutputDestination,
+    };
+    let folder = Folder::new();
+    let mut session = Session::new(8000, 32, 400_000).unwrap();
+    let control = track(&mut session, "control");
+    let middle = track(&mut session, "control two");
+    let source = track(&mut session, "selection");
+    let target = track(&mut session, "target");
+    audio(&mut session, &folder, control, 0, [0.25; 2]);
+    audio(&mut session, &folder, middle, 0, [0.125; 2]);
+    let clip = audio(&mut session, &folder, source, 0, [0.1; 2]);
+    attach_audio_rate(&mut session, middle, control);
+    attach_audio_rate(&mut session, source, middle);
+    let project = session.project();
+    let merge = BounceMergeSource::Clips {
+        clips: vec![clip],
+        anchor: clip,
+        position: ClipGroupPosition::Audio(0),
+    };
+    let plan = project.plan_merge_into_bounce(&merge, target).unwrap();
+    let copied =
+        BouncePasteSource::Clips(std::sync::Arc::new(project.capture_clips(&[clip]).unwrap()));
+    for isolated in [
+        super::super::merge_into::isolate_merge_sources(project, &merge, &plan).unwrap(),
+        super::super::paste_clipboard::isolate_paste_clipboard(project, &copied, 0).unwrap(),
+    ] {
+        assert_eq!(isolated.audio_modulation_inputs().count(), 2);
+        for id in [control, middle] {
+            let dependency = isolated.track(id).unwrap();
+            assert_eq!(
+                dependency.output_destination(),
+                TrackOutputDestination::SendsOnly
+            );
+            assert_eq!(dependency.clips(), project.track(id).unwrap().clips());
+        }
+    }
+}
