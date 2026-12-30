@@ -88,7 +88,7 @@ impl SessionPlayback {
                 "midi capture requires a playing arrangement or active console clip",
             ));
         }
-        let latency = u64::from(self.revision.arrangement().main_latency_frames());
+        let latency = u64::from(self.graph_output_latency_frames());
         binding
             .end_frame
             .checked_add(latency)
@@ -420,8 +420,7 @@ impl SessionPlayback {
             || !self.capture_loop_compatible(previous)
             || self.revision.arrangement().sample_rate()
                 != previous.revision.arrangement().sample_rate()
-            || self.revision.arrangement().main_latency_frames()
-                != previous.revision.arrangement().main_latency_frames()
+            || self.graph_output_latency_frames() != previous.graph_output_latency_frames()
         {
             return false;
         }

@@ -1017,6 +1017,7 @@ fn seek_publication_never_attributes_a_different_prepared_graph_to_current() {
         submission: None,
         first_submission: None,
         loop_predecessor: None,
+        recording_delay: None,
         prepared: Arc::clone(&current.prepared),
         continues: None,
         resources: current.resources.capture_on_control(usize::MAX).unwrap(),

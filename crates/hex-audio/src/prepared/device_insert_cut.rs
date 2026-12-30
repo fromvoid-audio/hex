@@ -128,19 +128,20 @@ impl Callback {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Some((identity, binding, frames)) = next.playback.pending_foreign_track_pass() {
             let expected_frame = active.playback.expected_foreign_pass_frame(identity);
-            if self
+            let Some(dry) = self
                 .plugins
                 .native_sources_mut()
                 .settled_route_pass(identity, binding, frames, expected_frame)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
-                .is_none()
-            {
+            else {
                 return Ok(false);
-            }
-            if !next
-                .playback
-                .stage_foreign_track_pass_delay(&active.playback, identity, binding)
-            {
+            };
+            if !next.playback.stage_foreign_track_pass_delay(
+                &active.playback,
+                identity,
+                binding,
+                dry,
+            ) {
                 return Err(PlaybackHandoffRejection::RuntimeFenceChanged);
             }
         }

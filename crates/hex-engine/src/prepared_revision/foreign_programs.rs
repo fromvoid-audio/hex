@@ -39,6 +39,27 @@ pub enum CompiledVst3DeviceState {
 }
 
 impl PreparedRevision {
+    /// The last hosted effect can supply the exact delay at the track fader.
+    /// The callback must still verify the live instance and its dry history.
+    pub fn retiring_track_input(&self, effect: hex_project::DeviceId) -> Option<(TrackId, u32)> {
+        self.arrangement.tracks().iter().find_map(|track| {
+            let node = track.device_chain.last()?;
+            if node.device_id != effect.value()
+                || node.device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                || track.instrument_position >= track.device_chain.len()
+            {
+                return None;
+            }
+            let Some(PreparedProcessorFactory::Foreign(facts)) = &node.definition else {
+                return None;
+            };
+            facts.binding()?;
+            let frames = facts.total_latency_frames();
+            (frames > 0 && frames <= hex_lattice::MAX_MAIN_PASS_DELAY_FRAMES)
+                .then_some((track.canonical_track_id()?, frames))
+        })
+    }
+
     /// Find a native stage that can leave a track without retiming any
     /// downstream effect. The live chain must still prove its actual fade,
     /// each surviving configuration and history before the edit can commit.

@@ -235,6 +235,13 @@ impl SessionPlayback {
                 .direct_hosted_effect_reorder_from(previous)
                 .ok_or(SessionPlaybackError::DeviceInsertNeedsConfirmation)?;
             Some(RemovalTransition::Reorder(index))
+        } else if self.retained_signal_graph().is_some()
+            && previous.retained_signal_graph().is_none()
+        {
+            let transition = self
+                .recording_track_pass_from(previous)
+                .ok_or(SessionPlaybackError::DeviceInsertNeedsConfirmation)?;
+            Some(RemovalTransition::Device(transition))
         } else if same_latency || fits_existing_pass_floor {
             self.native_removal_transition_from(previous)
                 .map(RemovalTransition::Device)
@@ -528,7 +535,7 @@ impl SessionPlayback {
             .device_transitions
             .native_removal
             .filter(|pending| pending.started_at.is_some())?
-            .main_pass_transition()?;
+            .device_transition()?;
         let (binding, frames) = transition.foreign_track_pass()?;
         Some((transition.identity(), binding, frames))
     }
@@ -538,6 +545,7 @@ impl SessionPlayback {
         previous: &Self,
         identity: hex_lattice::ProcessorInstanceIdentity,
         binding: hex_lattice_contract::ForeignProcessorBinding,
+        dry: (&[crate::Frame], &[crate::Frame]),
     ) -> bool {
         if !self
             .pending_foreign_track_pass()
@@ -548,6 +556,14 @@ impl SessionPlayback {
                 .is_some_and(|pending| pending.matches(previous) && pending.ready_on(previous))
         {
             return false;
+        }
+        if let Some((track, _)) = self
+            .compensation
+            .as_ref()
+            .and_then(|signal| signal.retained_track_input())
+        {
+            return identity.owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+                && self.prime_recording_input(track, dry.0, dry.1).is_ok();
         }
         let Some(needed_floor) = previous
             .main_output_latency_frames()

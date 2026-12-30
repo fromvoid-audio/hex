@@ -368,11 +368,18 @@ impl SignalRuntime {
 
     pub(crate) fn can_copy_from(&self, other: &Self, fresh: Option<FreshHistory>) -> bool {
         let cut = if fresh.is_none() {
-            self.retained_fader_cut(other)
+            self.retained_fader_cut(other, false)
         } else {
             None
         };
         self.can_copy_history_from(other, fresh, cut)
+    }
+
+    /// A removal has to prove continuity before it can start fading.
+    /// The endpoint's dry samples become available only after that fade.
+    pub(crate) fn can_preview_fader_cut(&self, other: &Self) -> bool {
+        self.retained_fader_cut(other, true)
+            .is_some_and(|cut| self.can_copy_history_from(other, None, Some(cut)))
     }
 
     fn can_copy_history_from(
@@ -514,7 +521,7 @@ impl SignalRuntime {
         fresh: Option<FreshHistory>,
     ) -> Result<(), Invalid> {
         let cut = if fresh.is_none() {
-            self.retained_fader_cut(other)
+            self.retained_fader_cut(other, false)
         } else {
             None
         };

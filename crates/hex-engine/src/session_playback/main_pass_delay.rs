@@ -315,6 +315,30 @@ impl SessionPlayback {
         if needed_floor == 0 || needed_floor > MAX_MAIN_PASS_DELAY_FRAMES {
             return None;
         }
+        self.hosted_pass_removal_from(old)
+    }
+
+    /// Retire the effect with the usual fade and instance checks, but
+    /// replace its local latency before the fader. Main may not move at all
+    /// when a parallel track determines the mix latency.
+    pub(super) fn recording_track_pass_from(&self, old: &Self) -> Option<NativeRemovalTransition> {
+        if !self.handoff_policy.recording_effect_insert
+            || old.device_transitions.main_pass_delay.is_some()
+            || self.graph_output_latency_frames() != old.graph_output_latency_frames()
+        {
+            return None;
+        }
+        let (track, frames) = self.compensation.as_ref()?.retained_track_input()?;
+        let transition = self.hosted_pass_removal_from(old)?;
+        let (_, latency) = transition.foreign_track_pass()?;
+        (transition.identity().owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+            && frames == latency)
+            .then_some(transition)
+    }
+
+    fn hosted_pass_removal_from(&self, old: &Self) -> Option<NativeRemovalTransition> {
+        let before = old.revision.arrangement();
+        let after = self.revision.arrangement();
         if self.revision.contains_streamed_sources()
             || old.revision.contains_streamed_sources()
             || before.master_mix() != after.master_mix()

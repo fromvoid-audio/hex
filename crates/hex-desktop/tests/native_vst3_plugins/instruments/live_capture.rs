@@ -37,7 +37,20 @@ fn effect_power_and_removal_before_a_hosted_stage_preserve_a_paired_recording() 
     });
 }
 
+#[test]
+#[ignore = "requires explicit source-bound SDK receipts"]
+fn held_note_stays_aligned_when_removing_the_hosted_effect() {
+    record_live_keys(Capture::RemoveHosted { parallel: false });
+}
+
+#[test]
+#[ignore = "requires explicit source-bound SDK receipts"]
+fn held_note_stays_aligned_when_a_parallel_track_sets_the_latency() {
+    record_live_keys(Capture::RemoveHosted { parallel: true });
+}
+
 enum Capture {
+    RemoveHosted { parallel: bool },
     EditChain { before_hosted: bool },
     Audio,
     Paired,
@@ -45,7 +58,9 @@ enum Capture {
 }
 
 fn record_live_keys(capture: Capture) {
-    let record_midi = matches!(capture, Capture::Paired | Capture::EditChain { .. });
+    let remove_hosted = matches!(capture, Capture::RemoveHosted { .. });
+    let record_midi =
+        matches!(capture, Capture::Paired | Capture::EditChain { .. }) || remove_hosted;
     let select_during_take = matches!(capture, Capture::SelectDuringTake);
     use hex_audio::midi_recording::{Receipt, Target};
     use hex_engine::midi_capture::{MidiCaptureBinding, MidiCaptureEvent};
@@ -69,13 +84,30 @@ fn record_live_keys(capture: Capture) {
         return;
     }
     let _native = native_fixture();
-    let mut h = ResidentHarness::with_plugins(
-        host(),
-        Some(EffectPresentation {
-            input_frames: 0,
-            output_frames: 512,
-        }),
-    );
+    // Without a catalog the fixture has to keep the last instance of
+    // each provider for future reloads. Exercise real retirement here.
+    let catalog = Files::new();
+    let presentation = Some(EffectPresentation {
+        input_frames: 0,
+        output_frames: 512,
+    });
+    let mut h = if remove_hosted {
+        let directory = catalog.0.canonicalize().unwrap();
+        hex_ui::write_plugin_effect_test_catalog(
+            &directory,
+            &signed_effect_selection("tail"),
+            "Fx",
+            0,
+        )
+        .unwrap();
+        ResidentHarness::with_plugins_and_catalog(
+            host(),
+            presentation,
+            directory.join("plugin-catalog.json"),
+        )
+    } else {
+        ResidentHarness::with_plugins(host(), presentation)
+    };
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
     let added = h.run(Request::Edit(
@@ -124,8 +156,39 @@ fn record_live_keys(capture: Capture) {
         .unwrap();
     let installed = terminal(&mut h);
     assert!(installed.error.is_none(), "{:?}", installed.error);
-    let (installed, effect) = if let Capture::EditChain { before_hosted } = capture {
+    let (installed, effect) = if matches!(capture, Capture::EditChain { .. }) || remove_hosted {
+        let before_hosted = remove_hosted
+            || matches!(
+                capture,
+                Capture::EditChain {
+                    before_hosted: true
+                }
+            );
         (applied, _) = h.applied(applied);
+        let installed = if matches!(capture, Capture::RemoveHosted { parallel: true }) {
+            // A parallel chain sets the same path latency, so removing one
+            // hosted effect need not retime the recording clock.
+            let mut bed = h.run(Request::Edit(
+                hex_project::TrackCommand::AddTrack {
+                    name: "parallel".into(),
+                }
+                .into(),
+            ));
+            let parallel = bed.state.project.tracks().last().unwrap().id();
+            (applied, _) = h.applied(applied);
+            for _ in 0..2 {
+                let mut effect = request(&bed.state, PluginEffectDestination::Track(parallel));
+                effect.selection = signed_effect_selection("tail").into();
+                h.run(Request::InsertPluginEffect(effect));
+                bed = terminal(&mut h);
+                assert!(bed.error.is_none(), "{:?}", bed.error);
+                (applied, _) = h.applied(applied);
+            }
+
+            bed
+        } else {
+            installed
+        };
         let mut insert = request(&installed.state, PluginEffectDestination::Track(track));
         insert.selection = signed_effect_selection("tail").into();
         h.run(Request::InsertPluginEffect(insert));
@@ -320,7 +383,7 @@ fn record_live_keys(capture: Capture) {
         if block == note_on + 5
             && let Some(device) = effect
         {
-            extra = edit_held_effect(&mut h, device, &mut capture_block);
+            extra = edit_held_effect(&mut h, device, remove_hosted, &mut capture_block);
             assert_eq!(
                 bound.current(),
                 h.audio
@@ -346,6 +409,19 @@ fn record_live_keys(capture: Capture) {
         assert_eq!(latency_frames, if effect.is_some() { 1024 } else { 512 });
         let audible = recorded.iter().position(|f| f[0].abs() > 0.0001).unwrap() as u64;
         assert_eq!(audible, offset);
+        if remove_hosted {
+            let end = (audible + 1536 + extra) as usize;
+            assert!(
+                recorded[audible as usize..end]
+                    .iter()
+                    .all(|f| f[0].abs() > 0.0001),
+                "gap during the held gate"
+            );
+            assert!(
+                recorded[end..].iter().all(|f| *f == [0.; 2]),
+                "retimed note release"
+            );
+        }
         for (frame, event) in [
             (
                 start + audible - offset,
@@ -400,6 +476,7 @@ fn record_live_keys(capture: Capture) {
 fn edit_held_effect(
     h: &mut ResidentHarness,
     (device, utility): (hex_project::DeviceId, hex_project::DeviceId),
+    remove_hosted: bool,
     mut capture_block: impl FnMut(&ResidentHarness, [hex_engine::Frame; 256]) -> f32,
 ) -> u64 {
     use hex_project::DeviceCommand;
@@ -414,19 +491,37 @@ fn edit_held_effect(
     let epoch = initial.transport_epoch.load(Acquire);
     let records = h.plugin_records.load(Acquire);
     let mut source = initial.recording_source().unwrap();
-    for (command, bypass) in [
-        (DeviceCommand::ToggleDeviceBypass { device }, Some(true)),
+    let mut retired = false;
+    let (removed, survivor) = if remove_hosted {
+        (device, utility)
+    } else {
+        (utility, device)
+    };
+    let toggle = |device, bypass| {
         (
+            device,
+            DeviceCommand::ToggleDeviceBypass { device },
+            Some(bypass),
+        )
+    };
+    let mut edits = vec![
+        toggle(device, true),
+        (
+            device,
             DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: false,
             },
             Some(false),
         ),
-        (DeviceCommand::ToggleDeviceBypass { device }, Some(true)),
-        (DeviceCommand::RemoveDevice(utility), None),
-        (DeviceCommand::ToggleDeviceBypass { device }, Some(false)),
-    ] {
+    ];
+    if !remove_hosted {
+        edits.push(toggle(device, true));
+    }
+    edits.push((removed, DeviceCommand::RemoveDevice(removed), None));
+    edits.push(toggle(survivor, remove_hosted));
+    for (target, command, bypass) in edits {
+        retired |= remove_hosted && bypass.is_none();
         h.service.submit(Request::Edit(command.into())).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         let installed = loop {
@@ -451,11 +546,7 @@ fn edit_held_effect(
             advance(h, render_replay_block(h));
         };
         assert_eq!(
-            installed
-                .state
-                .project
-                .device(if bypass.is_none() { utility } else { device })
-                .map(|d| d.bypassed()),
+            installed.state.project.device(target).map(|d| d.bypassed()),
             bypass
         );
         assert_eq!(installed.state.revision, source.context.editor_revision + 1);
@@ -468,11 +559,15 @@ fn edit_held_effect(
         assert!(next.audio_revision > source.audio_revision);
         assert_eq!(next.context.editor_revision, installed.state.revision);
         assert_eq!(status.transport_epoch.load(Acquire), epoch);
-        assert_eq!(
-            h.plugin_records.load(Acquire),
-            records,
-            "replaced a live worker"
-        );
+        if retired {
+            assert!(h.plugin_records.load(Acquire) <= records);
+        } else {
+            assert_eq!(
+                h.plugin_records.load(Acquire),
+                records,
+                "replaced a live worker"
+            );
+        }
         source = next;
         let sample = advance(h, render_completed_block(h));
         assert_eq!(
@@ -480,6 +575,15 @@ fn edit_held_effect(
             bypass != Some(false),
             "unexpected audio after {bypass:?}: {sample}"
         );
+    }
+    if remove_hosted {
+        // Releasing the retired worker is asynchronous. Keep monitoring
+        // and recording every block until control observes its removal.
+        wait(|| {
+            h.pump();
+            advance(h, render_completed_block(h));
+            h.plugin_records.load(Acquire) == records - 1
+        });
     }
     frames
 }
