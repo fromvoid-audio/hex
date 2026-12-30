@@ -15,7 +15,7 @@ mod tests;
 
 pub use definition::{AlloyDefinition, DEFINITION, PreparedAlloy};
 use modes::Bank;
-pub use modes::partial_ratio;
+pub use modes::{ModeResponse, partial_ratio, strike_response};
 use pitch::Keys;
 pub use runtime::AlloyRuntime;
 pub use state::{decode, parameter};
