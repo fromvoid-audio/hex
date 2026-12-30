@@ -129,41 +129,37 @@ impl SessionPlayback {
             && previous.clocks.arrangement_loop_pass == 0
             && previous.clocks.performance_frame == previous.clocks.arrangement_frame
             && old_beat == new_beat;
-        let live_scope_move = live
-            && previous.clocks.playing
-            && old_loop.is_some()
-            && new_loop.is_some()
-            && carried_cut.is_none();
+        let running_at_cursor = previous.clocks.playing && carried_cut.is_none();
+        let live_scope_move = live && running_at_cursor && old_loop.is_some() && new_loop.is_some();
         let arrangement_loop_continuity = same_base
             && old_loop != new_loop
             && (linear_first_pass || live_scope_move)
             && arrangement_voices_finish_before_loop_edit_wrap(self, previous);
-        // A live toggle changes future wrap deadlines, not the current
-        // playhead or DSP history. Use the same per-gate retiming as a
-        // continuous foreign clock, even for an all-native mix. Unmatched
-        // gates still take the bounded cut instead of retaining stale times.
-        let running_toggle = previous.clocks.playing
-            && carried_cut.is_none()
-            && old_loop.is_some() != new_loop.is_some();
-        let arrangement_loop_cut = live
-            && same_base
+        // A running toggle or a continuous foreign clock can cut unmatched
+        // gates individually. A native scope move must retain the source of
+        // each held note so a simultaneous MIDI replacement still gets chased.
+        let may_cut_unmatched = live
+            && ((running_at_cursor && old_loop.is_some() != new_loop.is_some())
+                || (foreign_handoff.requires_clock_continuity && compatible_instrument_loop_edit));
+        // Retiming at the cursor preserves queued compensation when an
+        // enabled scope moves across a held note's release deadline.
+        let arrangement_loop_cut = same_base
             && old_loop != new_loop
             && !arrangement_loop_continuity
-            && (running_toggle
-                || (foreign_handoff.requires_clock_continuity && compatible_instrument_loop_edit));
+            && (may_cut_unmatched || live_scope_move);
         // An edited base map cuts every held mutable Arrangement gate at the
         // donor's cut (`arrangement_tempo_remap` below), so a retimed loop
         // has no active gate deadline left to prove.
         if same_base
             && !arrangement_loop_continuity
-            && !arrangement_loop_cut
+            && !may_cut_unmatched
             && old_loop != new_loop
             && previous
                 .route_state
                 .routes
                 .iter()
                 .enumerate()
-                .any(|(index, _)| {
+                .any(|(index, route)| {
                     effective_midi_route(&previous.revision, &previous.route_state.routes, index)
                         .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
                         && previous
@@ -173,6 +169,10 @@ impl SessionPlayback {
                             .is_some_and(|runtime| {
                                 runtime.proofs().any(|proof| !proof.note_off_sent)
                             })
+                        && (!live_scope_move
+                            || !previous
+                                .revision
+                                .mutable_arrangement_track_matches(&self.revision, route.id))
                 })
         {
             return Err(SessionPlaybackError::MutableInstrumentLoopBoundsActive);

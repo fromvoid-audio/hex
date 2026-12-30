@@ -74,19 +74,14 @@ pub(super) fn plan(
     let frame = previous.clocks.arrangement_frame;
     let query_end = frame.checked_add(1)?;
     let performance = previous.clocks.performance_frame;
-    // Disabled loops and ends already behind the cursor are linear.
-    // Moving between two enabled scopes keeps its stricter periodic proof.
-    let old_loop = previous.loop_region();
-    let new_loop = candidate.loop_region();
-    if let (Some(old), Some(new)) = (old_loop, new_loop)
-        && (frame > old.end() || frame >= new.end())
-    {
-        return None;
-    }
-    let old_end = old_loop
+    // A donor ending exactly here may still owe its release. A new end
+    // at or behind the cursor starts a linear pass, as does a disabled loop.
+    let old_end = previous
+        .loop_region()
         .filter(|region| frame <= region.end())
         .map_or(u64::MAX, |region| region.end());
-    let new_end = new_loop
+    let new_end = candidate
+        .loop_region()
         .filter(|region| frame < region.end())
         .map_or(u64::MAX, |region| region.end());
     let mut plan = Plan {
