@@ -35,6 +35,41 @@ pub(super) fn hosted_membership_operation(
     }
 }
 
+/// Effect edits whose routing can stay bound to a take. The output must
+/// still validate the exact predecessor, capture taps, latency and transport
+/// before the staged edit may become the canonical project.
+pub fn recording_effect_operation(
+    project: &Project,
+    command: &Command,
+) -> Option<GraphEditOperation> {
+    use hex_project::DeviceCommand;
+    let (operation, devices) = match command.unwrap_auto_group_color().as_device()? {
+        DeviceCommand::ToggleDeviceBypass { device }
+        | DeviceCommand::SetDeviceBypass { device, .. } => (
+            GraphEditOperation::PowerDevice,
+            std::slice::from_ref(device),
+        ),
+        DeviceCommand::SetDevicesBypass { devices, .. } => {
+            (GraphEditOperation::PowerDevice, devices.as_slice())
+        }
+        DeviceCommand::RemoveDevice(device) => (
+            GraphEditOperation::RemoveDevice,
+            std::slice::from_ref(device),
+        ),
+        DeviceCommand::RemoveDevices { selected, .. } => {
+            (GraphEditOperation::RemoveDevice, selected.ids())
+        }
+        _ => return None,
+    };
+    (!devices.is_empty()
+        && devices.iter().all(|&id| {
+            project
+                .device_location(id)
+                .is_some_and(|location| location.class == hex_project::DeviceUnitClass::Effect)
+        }))
+    .then_some(operation)
+}
+
 pub(in crate::service) fn is_tempo_edit(command: &Command) -> bool {
     matches!(
         command.as_track(),
@@ -60,7 +95,9 @@ pub(in crate::service) fn should_stage_resident_graph_edit(
     sink.confirms_device_inserts()
         && sink.resident_publication_readiness() != ResidentPublicationReadiness::NoOutput
         && (graph_edit_operation(command) == Some(GraphEditOperation::InsertDevice)
-            || staged_resident_operation(project, command, false).is_some())
+            || staged_resident_operation(project, command, false).is_some()
+            || (sink.bound_recording_active()
+                && recording_effect_operation(project, command).is_some()))
 }
 
 /// A range edit on a hosted instrument can remove or split a gate that is

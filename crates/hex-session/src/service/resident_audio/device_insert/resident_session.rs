@@ -33,7 +33,7 @@ struct ResidentStageContext<'a> {
     plugin: Option<&'a PluginEffectControl>,
     proposal_control: Option<&'a PluginEffectControl>,
     document_intent: u64,
-    effect_insert: bool,
+    recording_effect_edit: bool,
 }
 
 /// Borrowed editor, audio, and worker inputs for [`Session::stage_resident_device_insert`].
@@ -64,6 +64,7 @@ impl Session {
             proposal_control,
             document_intent,
         } = request;
+        let effect_control = recording_effect_operation(self.project(), &command);
         let running_power_on = running_main_power_on(self.project(), &command, context, sink)
             .or_else(|| running_return_power_on(self.project(), &command, context, sink));
         let stopped_power = if running_power_on.is_none() {
@@ -126,32 +127,35 @@ impl Session {
                 plugin,
                 proposal_control,
                 document_intent,
-                effect_insert: is_recording_effect_insert(&command),
+                recording_effect_edit: effect_control.is_some()
+                    || is_recording_effect_insert(&command),
             },
             |session| {
                 crate::validate_command_media(&command)?;
-                let operation =
-                    if stopped_fence.is_some() || power_on.is_some() || running_power_off.is_some()
-                    {
-                        Operation::Device(GraphEditOperation::PowerDevice)
-                    } else if plugin.is_some() {
-                        Operation::Device(match command.as_device() {
-                            Some(
-                                hex_project::DeviceCommand::ReplaceTrackInstrument { .. }
-                                | hex_project::DeviceCommand::ReplaceTrackDevice { .. }
-                                | hex_project::DeviceCommand::ReplaceMainDevice { .. }
-                                | hex_project::DeviceCommand::ReplaceReturnDevice { .. },
-                            ) => GraphEditOperation::ReplaceDevice,
-                            _ => GraphEditOperation::InsertDevice,
-                        })
-                    } else {
-                        staged_resident_operation(
-                            session.project(),
-                            &command,
-                            proposal_control.is_some(),
-                        )
-                        .ok_or(SessionError::Invalid("unsupported staged graph edit"))?
-                    };
+                let operation = if stopped_fence.is_some()
+                    || power_on.is_some()
+                    || running_power_off.is_some()
+                    || effect_control == Some(GraphEditOperation::PowerDevice)
+                {
+                    Operation::Device(GraphEditOperation::PowerDevice)
+                } else if plugin.is_some() {
+                    Operation::Device(match command.as_device() {
+                        Some(
+                            hex_project::DeviceCommand::ReplaceTrackInstrument { .. }
+                            | hex_project::DeviceCommand::ReplaceTrackDevice { .. }
+                            | hex_project::DeviceCommand::ReplaceMainDevice { .. }
+                            | hex_project::DeviceCommand::ReplaceReturnDevice { .. },
+                        ) => GraphEditOperation::ReplaceDevice,
+                        _ => GraphEditOperation::InsertDevice,
+                    })
+                } else {
+                    staged_resident_operation(
+                        session.project(),
+                        &command,
+                        proposal_control.is_some(),
+                    )
+                    .ok_or(SessionError::Invalid("unsupported staged graph edit"))?
+                };
                 let edit = session.editor.stage_edit(command)?;
                 if (matches!(
                     operation,
@@ -310,7 +314,7 @@ impl Session {
                         plugin: None,
                         proposal_control: None,
                         document_intent,
-                        effect_insert: false,
+                        recording_effect_edit: false,
                     },
                     |session| {
                         Ok(session
@@ -342,7 +346,7 @@ impl Session {
                 plugin: None,
                 proposal_control: None,
                 document_intent,
-                effect_insert: false,
+                recording_effect_edit: false,
             },
             |session| {
                 if let Some(edge) = replacement {
@@ -443,7 +447,7 @@ impl Session {
             plugin,
             proposal_control,
             document_intent,
-            effect_insert,
+            recording_effect_edit,
         } = stage_ctx;
         let preparation_deadline = device_edit_preparation_deadline();
         let staged = (|| {
@@ -587,10 +591,10 @@ impl Session {
                     "resident graph edit preparation timed out",
                 ));
             }
-            // DeviceInsert also stages history, moves and replacements. Only a
-            // direct effect insert can preserve an active recording's routing.
+            // Only direct effect edits can follow a recording through
+            // DeviceInsert. History, moves and replacements stay unmarked.
             let mut playback = playback_with_loop(&snapshot, installed.section_loop)?;
-            if effect_insert
+            if recording_effect_edit
                 && let Some(previous) = current
                 && let Some(source) = previous.submission
                 && installed.output_identity == source.output_identity

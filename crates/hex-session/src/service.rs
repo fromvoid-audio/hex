@@ -256,6 +256,7 @@ use protocol::{
 };
 pub use resident_audio::device_insert::{
     DeviceInsertConfirmation, GraphEditOperation, VerifiedGraphEditAttempt,
+    recording_effect_operation,
 };
 pub use resident_audio::is_recording_track_mix;
 #[cfg(test)]
