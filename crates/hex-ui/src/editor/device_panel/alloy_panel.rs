@@ -1,5 +1,7 @@
-//! Modal positions relative to the first body's fundamental. The display
-//! follows the edited settings. Only the limit lamp reads audio telemetry.
+//! Hit and listen positions on the projected resonator, beside two modal
+//! spectra. Only the limit lamp reads audio telemetry.
+mod field;
+mod surface;
 use super::modulators::live_shape::{self, Shape, Subject};
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, device_meter,
@@ -34,23 +36,26 @@ fn mode_display(
     let active = theme::ActiveTheme::get(cx);
     let style = theme::device_style(active, theme::DeviceStyleRole::Display);
     let device = subject.device();
-    let mut display = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .h(px(74.))
-        .gap(px(1.))
-        .debug_selector(move || format!("alloy-modes-{}", device.value()));
+    let rate = view
+        .state
+        .as_ref()
+        .map_or(48_000, |state| state.project.sample_rate());
+    let second_color = theme::color_in(active, theme::PaletteRole::WarmAccent);
+    let response: Vec<_> = alloy::strike_response(settings, rate, rate / 60).collect();
+    let mut lanes = div().flex().flex_col().w(px(78.)).h_full().gap(px(1.));
     for second in [false, true] {
-        let color = if second {
-            theme::color_in(active, theme::PaletteRole::WarmAccent)
-        } else {
-            style.accent
-        };
+        let color = if second { second_color } else { style.accent };
         let overlay = live_shape::overlay(view, cx, subject, move |state| {
             Some(Shape::Marks(positions(&alloy::decode(state).ok()?, second)))
         });
         let modes = positions(settings, second);
+        let levels: Vec<_> = response
+            .iter()
+            .map(|mode| {
+                let gain = if second { mode.secondary } else { mode.primary };
+                (gain / 0.026).clamp(0., 1.).sqrt()
+            })
+            .collect();
         let lane = div()
             .relative()
             .flex_1()
@@ -61,14 +66,16 @@ fn mode_display(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         for (i, &x) in modes.iter().enumerate() {
-                            let top = px(if i == 0 { 2. } else { 8. });
+                            let height =
+                                px(2.) + (bounds.size.height - px(5.)).max(px(0.)) * levels[i];
+                            let top = bounds.size.height - height - px(1.);
                             let width = px(if i == 0 { 2. } else { 1. });
                             let bar = gpui::Bounds::new(
                                 gpui::point(
                                     bounds.left() + (bounds.size.width - width) * x,
                                     bounds.top() + top,
                                 ),
-                                gpui::size(width, (bounds.size.height - top - px(2.)).max(px(0.))),
+                                gpui::size(width, height),
                             );
                             window.paint_quad(gpui::fill(bar, rgb(color)));
                         }
@@ -77,7 +84,7 @@ fn mode_display(
                 .size_full(),
             )
             .children(overlay);
-        display = display.child(
+        lanes = lanes.child(
             div()
                 .flex()
                 .items_center()
@@ -98,6 +105,33 @@ fn mode_display(
                 })),
         );
     }
+    let position = |name, value: f32, color| {
+        div()
+            .text_size(px(10.))
+            .line_height(px(12.))
+            .text_color(rgb(color))
+            .child(theme::text(format!("{name} {:.0}%", value * 100.)))
+    };
+    let display = div()
+        .flex()
+        .w_full()
+        .h(px(74.))
+        .gap(px(4.))
+        .debug_selector(move || format!("alloy-modes-{}", device.value()))
+        .child(field::Field {
+            editor: cx.entity().downgrade(),
+            generation: view.project_generation,
+            device,
+            settings: *settings,
+            rate,
+            hit: style.accent,
+            listen: second_color,
+        })
+        .child(
+            lanes
+                .child(position("hit", settings.strike, style.accent))
+                .child(position("listen", settings.pickup, second_color)),
+        );
     crate::device_composition::plot(active, display)
 }
 
