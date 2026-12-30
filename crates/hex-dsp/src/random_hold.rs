@@ -98,6 +98,16 @@ impl RandomHold {
         Ok(())
     }
 
+    /// Read a note's held or slewed value directly. Each occurrence starts
+    /// from the same seed offset as `note_on`, even with a stopped clock.
+    #[inline]
+    pub fn voice_sample(&self, cycles: f64, occurrence: u64) -> Result<f32, InvalidRandomHold> {
+        let mut voice = *self;
+        voice.seed = voice.seed.wrapping_add(occurrence);
+        voice.align(cycles)?;
+        Ok(voice.next_sample())
+    }
+
     pub fn next_sample(&mut self) -> f32 {
         self.last_phase = self.phase as f32;
         let remaining = (1. - self.phase) as f32;
@@ -176,5 +186,46 @@ mod tests {
             assert!(RandomHold::new(0, 8, hz).is_err());
         }
         assert!(RandomHold::new(0, 0, 0.0).is_err());
+    }
+
+    #[test]
+    fn individual_voice_random_matches_independent_seeded_holds_through_slew() {
+        let mut source = RandomHold::new(u64::MAX - 3, 64, 4.).unwrap();
+        source.shape(0.75, false).unwrap();
+        source.render(&mut [0.; 9]);
+        let original = source;
+        let reference = |id| {
+            let mut voice = source;
+            voice.note_on(id);
+            let mut out = [0.; 52];
+            voice.render(&mut out);
+            out
+        };
+        let a = reference(4);
+        let b = reference(17);
+        assert_ne!(a, b);
+        for age in (0..52).rev() {
+            for (id, expected) in [(17, b[age]), (4, a[age])] {
+                let cycles = age as f64 / 16.;
+                let actual = source.voice_sample(cycles, id).unwrap();
+                assert_eq!(actual, expected, "age {age} note {id}");
+            }
+        }
+        let mut stopped = source;
+        stopped.set_rate(crate::LfoRate::free(64., 0.).unwrap());
+        stopped.note_on(17);
+        for _ in 0..4 {
+            assert_eq!(stopped.next_sample(), source.voice_sample(0., 17).unwrap());
+        }
+        let mut far = source;
+        far.align(1_000_000_000.5).unwrap();
+        assert_eq!(
+            source.voice_sample(1_000_000_000.5, 0).unwrap(),
+            far.next_sample()
+        );
+        for bad in [-1., f64::NAN, f64::INFINITY, u64::MAX as f64] {
+            assert!(source.voice_sample(bad, 17).is_err());
+        }
+        assert_eq!(source, original);
     }
 }
