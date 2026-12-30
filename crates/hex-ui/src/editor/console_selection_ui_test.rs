@@ -473,6 +473,7 @@ fn a_group_cell_launches_the_scene_inside_the_group(cx: &mut TestAppContext) {
 #[gpui::test]
 fn shift_click_selects_a_block_that_duplicates_and_deletes_as_one(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = live_tracks(cx, 2, false);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(900.0)));
     let run = |visual: &mut VisualTestContext, command| {
         editor.update(visual, |view, _| {
             assert!(view.enqueue(Request::Edit(Command::from(command))))
@@ -548,9 +549,10 @@ fn shift_click_selects_a_block_that_duplicates_and_deletes_as_one(cx: &mut TestA
     receive(&mut visual, &editor);
     assert_eq!(clips(&visual), 4);
 
-    // A plain click is a single cell again. The copies are in view.
-    press(&mut visual, tracks[0], after[2], Modifiers::default());
+    // A plain click is a single cell again. The last row is in view.
+    press(&mut visual, tracks[0], after[3], Modifiers::default());
     press(&mut visual, tracks[1], after[3], shift);
+    assert_eq!(block(&visual), Some((tracks.clone(), after[3..].to_vec())));
     press(&mut visual, tracks[1], after[3], Modifiers::default());
     assert_eq!(block(&visual), None);
 }
