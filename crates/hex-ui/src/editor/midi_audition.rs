@@ -536,9 +536,14 @@ impl EditorView {
             self.error = Some("pad preview requires resident audio".into());
             return;
         }
+        self.midi_editor.audition.clear();
+        // A selected rack owns the monitored keyboard. Never claim its input
+        // for a child or report an unrelated clip audition error on selection.
+        if track != rack && self.controller_wants_live_notes() {
+            return;
+        }
         let mut notes = [(0, 0); MAX_NOTE_AUDITION_NOTES];
         notes[0] = (pitch, 110);
-        self.midi_editor.audition.clear();
         self.queue_and_trigger_midi_audition(Intent {
             generation: self.project_generation,
             revision: state.revision,
