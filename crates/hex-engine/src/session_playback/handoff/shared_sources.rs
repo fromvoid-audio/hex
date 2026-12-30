@@ -380,7 +380,8 @@ impl SharedSourceHandoff {
                 && previous
                     .revision
                     .retained_source_configuration_matches(revision, source)
-                && new_runtime.midi_processor_matches(old_runtime);
+                && new_runtime.midi_processor_matches(old_runtime)
+                && !new_runtime.replaces_sampler_original(old_runtime);
             let new_receiver = routes[new_index].id;
             let tuning_continuity = previous
                 .revision

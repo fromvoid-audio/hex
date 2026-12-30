@@ -809,13 +809,19 @@ fn sampler_and_reference(
     (editor, track, other)
 }
 
-#[test]
-fn sampler_end_drag_keeps_compensated_output_continuous_across_held_gates() {
-    use hex_project::{DeviceCommand, MidiCommand};
-    use std::sync::atomic::Ordering::Acquire;
+const PATTERN_RATE: u32 = 44_100;
+const PATTERN_FRAMES: usize = 75_601;
 
-    const RATE: u32 = 44_100;
-    const FRAMES: usize = 75_601;
+struct SamplerPattern {
+    editor: Editor,
+    track: hex_project::TrackId,
+    device: hex_project::DeviceId,
+    asset: hex_project::AssetId,
+    budget: hex_engine::AudioStorageLedgerReservation,
+}
+
+fn sampler_pattern() -> SamplerPattern {
+    use hex_project::{DeviceCommand, MidiCommand};
     let length = BeatTime::from_quarters(208).unwrap();
     let (mut editor, track, other) = sampler_and_reference(140_000_000, length);
     let budget = hex_engine::AudioStorageLedgerReservation {
@@ -825,33 +831,17 @@ fn sampler_end_drag_keeps_compensated_output_continuous_across_held_gates() {
         max_retained_bytes: 20_000_000,
         max_construction_peak_bytes: 20_000_000,
     };
-    let mut store = ResidentDeviceAssets::default();
     let Created::Asset(asset) = editor
         .execute(Command::from(DeviceCommand::ImportDeviceAsset {
             path: "memory/trim.wav".into(),
-            sample_rate: RATE,
-            frames: FRAMES as u64,
+            sample_rate: PATTERN_RATE,
+            frames: PATTERN_FRAMES as u64,
         }))
         .unwrap()
     else {
         panic!("asset")
     };
-    store
-        .insert_on_control(
-            (
-                asset,
-                hex_engine::OwnedAudioSource::try_resident(RATE, vec![[0.125, 0.0]; FRAMES])
-                    .ok()
-                    .unwrap(),
-            ),
-            0,
-            budget,
-            FRAMES as u64,
-            &AtomicBool::new(false),
-            || Ok::<_, ResourcePreparationError>(()),
-        )
-        .unwrap();
-    let state = hex_devices::sampler::state::SamplerState::for_source_frames(FRAMES)
+    let state = hex_devices::sampler::state::SamplerState::for_source_frames(PATTERN_FRAMES)
         .unwrap()
         .to_native()
         .unwrap()
@@ -911,12 +901,61 @@ fn sampler_end_drag_keeps_compensated_output_continuous_across_held_gates() {
             state: limiter,
         }))
         .unwrap();
+
+    SamplerPattern {
+        editor,
+        track,
+        device,
+        asset,
+        budget,
+    }
+}
+
+impl SamplerPattern {
+    fn original(&self, level: f32) -> ResidentDeviceAssets {
+        let mut store = ResidentDeviceAssets::default();
+        store
+            .insert_on_control(
+                (
+                    self.asset,
+                    hex_engine::OwnedAudioSource::try_resident(
+                        PATTERN_RATE,
+                        vec![[level, 0.0]; PATTERN_FRAMES],
+                    )
+                    .ok()
+                    .unwrap(),
+                ),
+                0,
+                self.budget,
+                PATTERN_FRAMES as u64,
+                &AtomicBool::new(false),
+                || Ok::<_, ResourcePreparationError>(()),
+            )
+            .unwrap();
+
+        store
+    }
+}
+
+#[test]
+fn sampler_end_drag_keeps_compensated_output_continuous_across_held_gates() {
+    use hex_project::DeviceCommand;
+    use std::sync::atomic::Ordering::Acquire;
+
+    let pattern = sampler_pattern();
+    let store = pattern.original(0.125);
+    let SamplerPattern {
+        mut editor,
+        device,
+        budget,
+        ..
+    } = pattern;
     let make = |project: &Project| {
         let (revision, resources) = prepare(project, &store);
         assert!(revision.arrangement().main_latency_frames() > 0);
         Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap()
     };
-    let (mut control, mut callback) = prepared::channel(RATE).unwrap();
+    let (mut control, mut callback) = prepared::channel(PATTERN_RATE).unwrap();
     control
         .configure_device_resource_publication_on_control(budget)
         .unwrap();
@@ -945,7 +984,7 @@ fn sampler_end_drag_keeps_compensated_output_continuous_across_held_gates() {
             13 => Some(24_000),
             20 => Some(15_000),
             27 => Some(9_541),
-            34 => Some(FRAMES),
+            34 => Some(PATTERN_FRAMES),
             160 => Some(14_000),
             167 => Some(10_600),
             174 => Some(9_541),
@@ -993,6 +1032,111 @@ fn sampler_end_drag_keeps_compensated_output_continuous_across_held_gates() {
             );
         }
         assert!(actual == expected, "audio changed at block {block}");
+        control.reclaim();
+    }
+}
+
+#[test]
+fn same_length_sampler_auditions_accept_new_originals_and_later_edits() {
+    use hex_project::TrackCommand;
+    use std::sync::atomic::Ordering::Acquire;
+    // A clip audition can use the same prospective asset number for two
+    // different files. Loading the selected file also decodes a fresh owner.
+    for cut in [2_731_050 + 1024, 2_731_050 - 1024] {
+        let mut pattern = sampler_pattern();
+        let initial = pattern.original(0.125);
+        let preview = pattern.original(-0.25);
+        let loaded = pattern.original(-0.25);
+        let (mut control, mut callback) = prepared::channel(PATTERN_RATE).unwrap();
+        control
+            .configure_device_resource_publication_on_control(pattern.budget)
+            .unwrap();
+        control.set_audio_diagnostics(AudioDiagnosticsFlags::ALL);
+        let mut block = [[0.; 2]; 128];
+        for (index, store) in [&initial, &preview, &loaded, &loaded]
+            .into_iter()
+            .enumerate()
+        {
+            if index == 3 {
+                pattern
+                    .editor
+                    .execute(Command::from(TrackCommand::Gain {
+                        track: pattern.track,
+                        gain: 0.25,
+                    }))
+                    .unwrap();
+            }
+            let (revision, resources) = prepare(pattern.editor.project(), store);
+            let playback =
+                Playback::try_from_prepared_with_device_resources(revision, &resources).unwrap();
+            let publication = control
+                .publish_with_policy_and_context_generation(
+                    playback,
+                    prepared::PublicationPolicy::InheritRuntime,
+                    19,
+                )
+                .unwrap();
+            if index == 0 {
+                control
+                    .command(PlaybackCommand::PlayFrom(cut - 512))
+                    .unwrap();
+            }
+            let start = if index == 0 {
+                cut - 512
+            } else {
+                control.status.position.load(Acquire)
+            };
+            let blocks = if index == 0 { 4 } else { 24 };
+            let mut minimum = 0.0_f32;
+            let mut maximum = 0.0_f32;
+            for _ in 0..blocks {
+                zero(measure(|| {
+                    callback.begin_block();
+                    callback.render(&mut block).unwrap();
+                }));
+                while let Some(event) = control.take_audio_diagnostic() {
+                    if let AudioDiagnosticKind::StreamPreflightFailed { handoff, .. } = event.kind {
+                        panic!("cut {cut} at {index}: {handoff:?}");
+                    }
+                }
+                assert_eq!(
+                    control.status.rejected_revision(),
+                    None,
+                    "cut {cut}, publication {index}"
+                );
+                assert_eq!(control.status.applied_revision.load(Acquire), publication);
+                assert!(control.status.playing.load(Acquire));
+                for frame in block {
+                    minimum = minimum.min(frame[0] - frame[1]);
+                    maximum = maximum.max(frame[0] - frame[1]);
+                }
+                control.reclaim();
+            }
+            assert_eq!(control.status.position.load(Acquire), start + blocks * 128);
+            if index == 0 && cut > 2_731_050 {
+                assert!(maximum > 0.01, "original hit missing at {cut}");
+            }
+            if index == 1 {
+                assert!(minimum < -0.01, "preview audio missing at {cut}");
+            }
+        }
+        // Check the next complete attack after the gain change.
+        let mut level = 0.0_f32;
+        for _ in 0..120 {
+            zero(measure(|| {
+                callback.begin_block();
+                callback.render(&mut block).unwrap();
+            }));
+            for frame in block {
+                level = level.min(frame[0] - frame[1]);
+            }
+        }
+        assert!(
+            (-0.07..-0.01).contains(&level),
+            "wrong committed level {level} at {cut}"
+        );
+        control.request_shutdown();
+        callback.begin_block();
         control.reclaim();
     }
 }

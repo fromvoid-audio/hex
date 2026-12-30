@@ -450,7 +450,8 @@ impl SessionPlayback {
                             )
                     }
                     RouteOwner::SessionAudio { .. } | RouteOwner::Silence => false,
-                } && new_runtime.midi_processor_matches(old_runtime);
+                } && new_runtime.midi_processor_matches(old_runtime)
+                    && !new_runtime.replaces_sampler_original(old_runtime);
                 let retarget_proof = self
                     .revision
                     .session()
