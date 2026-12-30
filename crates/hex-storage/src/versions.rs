@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = GAIN_MODULATION_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = MODULATION_AUDIO_INPUT_SCHEMA_VERSION;
+/// Schema 196 binds individual Audio Rate sources to project tracks.
+pub const MODULATION_AUDIO_INPUT_SCHEMA_VERSION: u32 = 196;
 /// Schema 195 distinguishes constant dB reach from earlier dial movement.
 pub const GAIN_MODULATION_SCHEMA_VERSION: u32 = 195;
 /// Schema 194 stores metronome choices beyond the default or selected scene print.

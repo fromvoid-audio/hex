@@ -686,6 +686,7 @@ impl Project {
             || !self.audio_feeds.is_empty()
             || !self.midi_routes.is_empty()
             || !self.sidechains.is_empty()
+            || self.audio_modulation_inputs().next().is_some()
             || self.has_custom_track_io()
         {
             self.validate_playable_routes()?;

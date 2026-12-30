@@ -102,6 +102,7 @@ fn compressor_modulation_delivers_all_eight_controls_in_ordinary_and_sealed_play
     let source = ModulationSourceId::new(next).unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,

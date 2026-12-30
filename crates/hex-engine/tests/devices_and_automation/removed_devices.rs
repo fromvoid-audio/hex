@@ -243,6 +243,7 @@ fn a_removed_instrument_takes_its_removed_modulator_along() {
     .unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
             color: ElementColor::TRACK_CHOICES[0],

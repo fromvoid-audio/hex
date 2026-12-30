@@ -111,11 +111,30 @@ impl Default for ModulationScale {
 /// A slot in its owning device’s authored bank. Routes follow the stable ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Modulator {
+    /// A separately routed track signal for this Audio Rate slot, or the local effect input.
+    pub input_track: Option<TrackId>,
     pub scale: ModulationScale,
     pub id: ModulationSourceId,
     pub color: ElementColor,
     pub enabled: bool,
     pub state: NativeDeviceState,
+}
+
+impl Modulator {
+    pub fn input_track_from_raw(id: u64) -> Result<TrackId, Invalid> {
+        if id == 0 {
+            return Err(Invalid("modulation input track identity is invalid"));
+        }
+        Ok(TrackId(id))
+    }
+}
+
+/// A post-fader signal used only for control, independently of processor sidechains.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AudioModulationInput {
+    pub device: DeviceId,
+    pub source: ModulationSourceId,
+    pub track: TrackId,
 }
 
 /// DAW-wide mixer parameter target for a device modulation route.
@@ -238,6 +257,11 @@ impl DeviceModulation {
             return Err(Invalid("device modulation capacity reached"));
         }
         for (index, source) in sources.iter().enumerate() {
+            if source.input_track.is_some()
+                && source.state.type_id() != DeviceTypeId::from_static("hex.modulator.audio-rate")
+            {
+                return Err(Invalid("only Audio Rate supports a modulation input track"));
+            }
             // Compact large-state storage belongs to device and comparison slots.
             // A modulator retains its historical per-slot envelope bound.
             if source.state.payload().len() > hex_lattice_contract::MAX_VST3_DEVICE_STATE_BYTES {
@@ -458,6 +482,12 @@ impl DeviceModulation {
         Self::new(sources, routes)
     }
 
+    pub(crate) fn remap_input_tracks(&mut self, map: impl Fn(TrackId) -> Option<TrackId>) {
+        for source in &mut self.sources {
+            source.input_track = source.input_track.and_then(&map);
+        }
+    }
+
     pub fn sources(&self) -> &[Modulator] {
         &self.sources
     }
@@ -511,16 +541,22 @@ impl crate::Snapshot {
     pub fn retain_modulation_after_projection(&mut self) {
         use MixerModulationTarget as Mixer;
         use std::collections::BTreeSet;
-        if !self
-            .modulation_devices()
-            .any(|d| !d.modulation.routes.is_empty())
-        {
+        if !self.modulation_devices().any(|d| {
+            !d.modulation.routes.is_empty()
+                || d.modulation
+                    .sources()
+                    .iter()
+                    .any(|s| s.input_track.is_some())
+        }) {
             return;
         }
         let tracks: BTreeSet<_> = self.tracks.iter().map(|t| t.id).collect();
         let returns: BTreeSet<_> = self.return_tracks.iter().map(|t| t.id).collect();
         let devices: BTreeSet<_> = self.modulation_devices().map(|d| d.id).collect();
         for owner in self.modulation_devices() {
+            owner
+                .modulation
+                .remap_input_tracks(|id| tracks.contains(&id.value()).then_some(id));
             owner
                 .modulation
                 .routes
@@ -567,6 +603,40 @@ impl crate::Snapshot {
 }
 
 impl Project {
+    pub fn audio_modulation_inputs(&self) -> impl Iterator<Item = AudioModulationInput> + '_ {
+        self.devices().flat_map(|device| {
+            device
+                .modulation()
+                .sources()
+                .iter()
+                .filter_map(move |source| {
+                    Some(AudioModulationInput {
+                        device: device.id(),
+                        source: source.id,
+                        track: source.input_track?,
+                    })
+                })
+        })
+    }
+
+    pub fn modulation_input_destination(
+        &self,
+        device: DeviceId,
+    ) -> Result<crate::RoutingOwner, Invalid> {
+        use crate::{DeviceOwner, DeviceUnitClass, RoutingOwner};
+        let location = self
+            .device_location(device)
+            .ok_or(Invalid("modulation input device is missing"))?;
+        match (location.class, location.owner) {
+            (DeviceUnitClass::Effect, DeviceOwner::Track(id)) => Ok(RoutingOwner::Track(id)),
+            (DeviceUnitClass::Effect, DeviceOwner::Return(id)) => Ok(RoutingOwner::Return(id)),
+            (DeviceUnitClass::Effect, DeviceOwner::Main) => Ok(RoutingOwner::Main),
+            _ => Err(Invalid(
+                "track inputs require a track, return or main effect",
+            )),
+        }
+    }
+
     pub(crate) fn replace_device_modulation(
         &mut self,
         device: DeviceId,
@@ -606,12 +676,19 @@ impl Project {
         for device in self.devices() {
             let owner = device.id();
             let bank = device.modulation();
-            if !bank.routes().iter().any(|route| {
-                matches!(
-                    route.destination,
-                    ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
-                )
-            }) {
+            let lost_input = bank
+                .sources()
+                .iter()
+                .filter_map(|s| s.input_track)
+                .any(|track| self.track(track).is_none());
+            if !lost_input
+                && !bank.routes().iter().any(|route| {
+                    matches!(
+                        route.destination,
+                        ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+                    )
+                })
+            {
                 continue;
             }
             let kept: Vec<_> = bank
@@ -622,9 +699,10 @@ impl Project {
                     self.external_modulation_destination_valid(owner, route.destination)
                 })
                 .collect();
-            if kept.len() != bank.routes().len()
-                && let Ok(pruned) = DeviceModulation::new(bank.sources().to_vec(), kept)
-            {
+            if lost_input || kept.len() != bank.routes().len() {
+                let mut pruned = bank.clone();
+                pruned.routes = kept;
+                pruned.remap_input_tracks(|track| self.track(track).map(|t| t.id()));
                 updates.push((owner, pruned));
             }
         }
@@ -691,6 +769,12 @@ impl Project {
             let modulation = replacement
                 .filter(|(id, _)| *id == owner)
                 .map_or(&device.modulation, |(_, value)| value);
+            for input in modulation.sources().iter().filter_map(|s| s.input_track) {
+                self.modulation_input_destination(owner)?;
+                if self.track(input).is_none() {
+                    return Err(Invalid("modulation input track is missing"));
+                }
+            }
             if modulation
                 .sources()
                 .iter()

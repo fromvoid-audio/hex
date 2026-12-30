@@ -1940,6 +1940,7 @@ fn host_bypass_automation_works_on_all_device_classes_overrides_atomically_and_r
     let source = ModulationSourceId::new(1).unwrap();
     let bad_modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: ElementColor::Cyan,

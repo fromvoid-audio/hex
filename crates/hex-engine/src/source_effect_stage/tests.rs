@@ -1551,6 +1551,7 @@ fn authored_modulated_suffix(
     let modulator = ModulationSourceId::new(next).unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: modulator,
             enabled: true,

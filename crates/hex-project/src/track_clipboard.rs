@@ -476,6 +476,11 @@ pub(crate) fn paste(
                 })
                 .transpose()?;
             let id = DeviceId(project.allocate_id()?);
+            if clipboard.transfer.is_none() {
+                device
+                    .modulation
+                    .remap_input_tracks(|track| Some(mapped(track)));
+            }
             if let Some(&key) = clipboard.sidechains.get(&device.id) {
                 sidechains.push((id, mapped(key)));
             }

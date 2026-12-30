@@ -814,6 +814,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::device_modulation::contains_mix,
     ),
     SchemaFeature::manifest(
+        "modulation_audio_input",
+        crate::MODULATION_AUDIO_INPUT_SCHEMA_VERSION,
+        "older schema cannot save modulation input tracks",
+        crate::schema::device_modulation::contains_audio_inputs,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 196 cannot carry modulation input tracks",
+        },
+    ),
+    SchemaFeature::manifest(
         "modulation_gain_depth",
         crate::GAIN_MODULATION_SCHEMA_VERSION,
         "older schema cannot save fixed decibel modulation",

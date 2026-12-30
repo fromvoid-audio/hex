@@ -99,6 +99,7 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
         }
         let bank = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source,
                 enabled: true,
@@ -320,6 +321,7 @@ fn host_input_modulation_follows_the_unmodulated_matrix_and_shares_output_source
     .collect();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,

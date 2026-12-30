@@ -93,6 +93,7 @@ fn auto_pan_modulation_matches_independent_sample_frames_in_both_compilers() {
             .into_iter()
             .enumerate()
             .map(|(index, phase)| Modulator {
+                input_track: None,
                 scale: Default::default(),
                 color: ElementColor::default(),
                 id: source(index as u64),

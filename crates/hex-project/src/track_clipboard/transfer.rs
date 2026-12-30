@@ -33,6 +33,7 @@ impl Project {
         for source in &mut sources {
             let id = ModulationSourceId::new(self.allocate_id()?)
                 .map_err(|_| Invalid("copied modulation source identity is invalid"))?;
+            source.input_track = source.input_track.and_then(|id| tracks.get(&id).copied());
             ids.insert(source.id, id);
             source.id = id;
         }

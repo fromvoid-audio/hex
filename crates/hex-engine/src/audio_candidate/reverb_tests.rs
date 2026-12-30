@@ -197,6 +197,7 @@ fn reverb_modulation_follows_host_samples_in_the_96_khz_room() {
     let bank = |parameter: ParameterId| {
         DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source,
                 color: ElementColor::default(),

@@ -83,6 +83,7 @@ fn limiter_input_gain_modulation_case(structural: bool) {
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: Default::default(),

@@ -941,6 +941,7 @@ fn worker_restores_a_complete_unit_and_uses_it_for_new_defaults() {
                 device: root,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: slot,
                         color: ElementColor::Cyan,
@@ -1534,6 +1535,7 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
                 device: root,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: slot,
                         color: ElementColor::Cyan,

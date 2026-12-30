@@ -172,6 +172,7 @@ fn a_take_records_keys_beside_streamed_audio_and_survives_buffering() {
     while let Some(receipt) = control.midi_recording.try_receipt() {
         match receipt {
             Receipt::Armed { .. } => {}
+            Receipt::LoopChanged { .. } => panic!("a fixed take must not change its loop"),
             Receipt::Note {
                 note,
                 content_frame,

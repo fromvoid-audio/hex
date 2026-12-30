@@ -3,6 +3,7 @@ use crate::{Command, Editor};
 
 fn source(id: u64) -> Modulator {
     Modulator {
+        input_track: None,
         scale: Default::default(),
         color: Default::default(),
         id: ModulationSourceId::new(id).unwrap(),
@@ -870,4 +871,168 @@ fn daw_wide_peer_device_and_mixer_routes_validate_reject_cycles_and_prune_on_del
     );
     assert!(editor.undo());
     assert_eq!(editor.project().device(dev_a).unwrap().modulation(), &mod_a);
+}
+
+fn audio_slot(editor: &Editor, input: TrackId) -> Modulator {
+    Modulator {
+        input_track: Some(input),
+        state: NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.modulator.audio-rate"),
+            1,
+            vec![],
+        )
+        .unwrap(),
+        ..source(editor.project().next_identity())
+    }
+}
+fn assign_audio_source(
+    editor: &mut Editor,
+    device: DeviceId,
+    slot: Modulator,
+) -> Result<Created, Invalid> {
+    editor.execute(Command::from(
+        crate::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(vec![slot], vec![])?,
+        },
+    ))
+}
+fn audio_destination(editor: &mut Editor) -> (TrackId, DeviceId) {
+    let Created::Track(track) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "track".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Device(device) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: crate::test_instrument_state().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    (track, device)
+}
+
+#[test]
+fn routed_audio_sources_reject_cycles_and_clear_only_missing_tracks_with_history() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let (a, fx) = audio_destination(&mut editor);
+    let (b, other) = audio_destination(&mut editor);
+    let slot = audio_slot(&editor, b);
+    assign_audio_source(&mut editor, fx, slot.clone()).unwrap();
+    let valid = editor.project().clone();
+    assert!(valid.sidechains().is_empty());
+    for input in [a, b, TrackId(99999)] {
+        let invalid = audio_slot(&editor, input);
+        assert!(
+            assign_audio_source(&mut editor, other, invalid).is_err(),
+            "accepted {input:?}"
+        );
+        assert_eq!(editor.project(), &valid);
+    }
+    let mut invalid = source(editor.project().next_identity());
+    invalid.input_track = Some(a);
+    assert!(assign_audio_source(&mut editor, other, invalid).is_err());
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(b)))
+        .unwrap();
+    let read =
+        |editor: &Editor| editor.project().device(fx).unwrap().modulation().sources()[0].clone();
+    assert_eq!(
+        read(&editor),
+        Modulator {
+            input_track: None,
+            ..slot.clone()
+        }
+    );
+    assert!(editor.undo());
+    assert_eq!(read(&editor), slot);
+    assert!(editor.redo());
+    assert_eq!(read(&editor).input_track, None);
+}
+
+#[test]
+fn routed_audio_slot_copies_keep_local_references_and_remap_tracks_pasted_together() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let (a, fx) = audio_destination(&mut editor);
+    let (b, other) = audio_destination(&mut editor);
+    let slot = audio_slot(&editor, a);
+    assign_audio_source(&mut editor, other, slot.clone()).unwrap();
+    let project = editor.project();
+    let bank = project.device(other).unwrap().modulation();
+    let copy = bank
+        .duplicate_source(slot.id, project.next_identity())
+        .unwrap();
+    assert_eq!(copy.sources()[1].input_track, Some(a));
+    assert_eq!(
+        project.eligible_modulation_input_tracks(fx).unwrap(),
+        Vec::<TrackId>::new()
+    );
+    assert_eq!(
+        project.eligible_modulation_input_tracks(other).unwrap(),
+        vec![a]
+    );
+    let portable = crate::device_unit_template::relative_modulation(bank).unwrap();
+    assert_eq!(portable.sources()[0].input_track, None);
+    for ids in [vec![b], vec![a, b]] {
+        let tracks = crate::TrackSelectionIds::new(&ids).unwrap();
+        let Created::Tracks { first, last } = editor
+            .execute(Command::from(crate::TrackCommand::DuplicateTracks {
+                tracks,
+                without_clips: true,
+            }))
+            .unwrap()
+        else {
+            panic!("copied tracks")
+        };
+        let bank = editor.project().track(last).unwrap().devices()[0].modulation();
+        assert_eq!(
+            bank.sources()[0].input_track,
+            Some(if ids.len() == 2 { first } else { a })
+        );
+        assert!(editor.undo());
+    }
+}
+
+#[test]
+fn routed_audio_track_binding_is_local_to_effects_and_project_projections() {
+    let (mut editor, main) = fixture();
+    let Created::Track(track) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "control".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Device(instrument) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track,
+            state: crate::test_instrument_state().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("instrument")
+    };
+    let slot = audio_slot(&editor, track);
+    assert!(assign_audio_source(&mut editor, instrument, slot.clone()).is_err());
+    assign_audio_source(&mut editor, main, slot).unwrap();
+    let mut snapshot = editor.project().snapshot();
+    assert_eq!(
+        snapshot.main_devices[0].modulation.sources()[0].input_track,
+        Some(track)
+    );
+    snapshot.tracks.clear();
+    snapshot.retain_modulation_after_projection();
+    assert_eq!(
+        snapshot.main_devices[0].modulation.sources()[0].input_track,
+        None
+    );
+    assert_eq!(editor.project().audio_modulation_inputs().count(), 1);
 }

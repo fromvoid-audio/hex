@@ -62,6 +62,7 @@ fn vector_output_trim_refuses_legacy_and_input_routes() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    input_track: None,
                     scale: Default::default(),
                     id: source,
                     color: Default::default(),
@@ -144,6 +145,7 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    input_track: None,
                     scale: Default::default(),
                     color: Default::default(),
                     id: source,
@@ -283,6 +285,7 @@ fn check_button_gain_handoff(smooth: bool) {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    input_track: None,
                     scale: Default::default(),
                     color: Default::default(),
                     id: source,
@@ -452,6 +455,7 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
     let next = editor.project().next_identity();
     let source_id = |offset| ModulationSourceId::new(next + offset).unwrap();
     let macro_slot = |offset, value| Modulator {
+        input_track: None,
         scale: Default::default(),
         color: Default::default(),
         id: source_id(offset),
@@ -463,6 +467,7 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
         macro_slot(3, 0.5),
         macro_slot(1, 0.25),
         Modulator {
+            input_track: None,
             scale: Default::default(),
             color: Default::default(),
             id: source_id(2),
@@ -588,6 +593,7 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
     let manual_id = ModulationSourceId::new(next).unwrap();
     let lfo_id = ModulationSourceId::new(next + 1).unwrap();
     let manual = Modulator {
+        input_track: None,
         scale: Default::default(),
         color: Default::default(),
         id: manual_id,
@@ -595,6 +601,7 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
         state: macro_value::Settings { value: 0.25 }.encode().unwrap(),
     };
     let oscillator = |rate, shaped: bool| Modulator {
+        input_track: None,
         scale: Default::default(),
         color: Default::default(),
         id: lfo_id,
@@ -780,6 +787,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
         enabled: true,
     });
     let macro_slot = |id, values| Modulator {
+        input_track: None,
         scale: Default::default(),
         color: Default::default(),
         id: ModulationSourceId::new(id).unwrap(),
@@ -793,6 +801,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
                 vec![
                     macro_slot(next, values),
                     Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         color: Default::default(),
                         id: upstream,
@@ -1001,6 +1010,7 @@ fn check_saved_routed_source_from(
     let source = identity(0);
     let module_type = settings.type_id();
     let square = |offset, phase| Modulator {
+        input_track: None,
         scale: Default::default(),
         id: identity(offset),
         color: Default::default(),
@@ -1015,6 +1025,7 @@ fn check_saved_routed_source_from(
         .unwrap(),
     };
     let mut slots = vec![Modulator {
+        input_track: None,
         scale: Default::default(),
         id: source,
         color: Default::default(),
@@ -1161,6 +1172,7 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
             device,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    input_track: None,
                     scale: Default::default(),
                     id: source,
                     color: Default::default(),
@@ -1365,6 +1377,7 @@ fn assert_vector_note_modulation(
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: Default::default(),
@@ -1552,6 +1565,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     let mod_id = ModulationSourceId::new(next).unwrap();
     let sub_mod = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: mod_id,
             color: hex_project::ElementColor::default(),
@@ -1584,6 +1598,7 @@ fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
     let midi_mod_id = ModulationSourceId::new(next).unwrap();
     let midi_mod = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: midi_mod_id,
             color: hex_project::ElementColor::default(),
@@ -1732,6 +1747,7 @@ fn grain_echo_macro_changes_the_wet_balance_in_both_playback_graphs() {
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: Default::default(),

@@ -92,6 +92,7 @@ fn fixture(shift_ids: bool) -> (Project, DeviceId, AssetId) {
     let modulation = DeviceModulation::new(
         vec![
             Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: macro_id,
                 color: ElementColor::Cyan,
@@ -100,6 +101,7 @@ fn fixture(shift_ids: bool) -> (Project, DeviceId, AssetId) {
                     .unwrap(),
             },
             Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: lfo_id,
                 color: ElementColor::default(),

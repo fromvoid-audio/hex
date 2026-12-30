@@ -7,6 +7,8 @@ use super::*;
 
 #[derive(Serialize)]
 struct ModSourceSer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_track: Option<u64>,
     #[serde(skip_serializing_if = "crate::schema::device_modulation::is_unity")]
     scale: f32,
     id: u64,
@@ -22,6 +24,8 @@ struct ModSourceSer {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ModSourceDe<'a> {
+    #[serde(default)]
+    input_track: Option<u64>,
     #[serde(default = "crate::schema::device_modulation::unity")]
     scale: f32,
     id: u64,
@@ -134,6 +138,7 @@ impl ModulationSer {
                     .as_str()
                     .map_err(|_| StorageError::Invalid("invalid modulator provider"))?;
                 Ok(ModSourceSer {
+                    input_track: s.input_track.map(TrackId::value),
                     scale: s.scale.get(),
                     id: s.id.value(),
                     color: s.color.key(),
@@ -297,6 +302,11 @@ impl ModulationDe<'_> {
                 .and_then(|st| st.with_output_gain_millidb(s.output_gain_millidb))
                 .map_err(|_| StorageError::Invalid("invalid modulator state"))?;
             sources.push(Modulator {
+                input_track: s
+                    .input_track
+                    .map(Modulator::input_track_from_raw)
+                    .transpose()
+                    .map_err(invalid)?,
                 scale: hex_project::ModulationScale::new(s.scale).map_err(invalid)?,
                 id: ModulationSourceId::new(s.id)
                     .map_err(|_| StorageError::Invalid("invalid modulator identity"))?,

@@ -536,6 +536,7 @@ impl Project {
         if self.audio_feeds.is_empty()
             && self.midi_routes.is_empty()
             && self.sidechains.is_empty()
+            && self.audio_modulation_inputs().next().is_none()
             && self.device_output_routes.is_empty()
             && !self.has_custom_track_io()
         {
@@ -693,6 +694,12 @@ impl Project {
             // An authored additive feed may parallel the exclusive default
             // output. Preserve both signals; topology needs their union once.
             audio.insert(edge);
+        }
+        for input in self.audio_modulation_inputs() {
+            audio.insert((
+                RoutingOwner::Track(input.track),
+                self.modulation_input_destination(input.device)?,
+            ));
         }
         for route in self
             .sidechains
