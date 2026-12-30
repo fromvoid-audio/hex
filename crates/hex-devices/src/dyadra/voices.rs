@@ -136,6 +136,8 @@ struct Note {
     target: u8,
     remaining: u32,
     age: u64,
+    modulation_start: u64,
+    modulation_clock: hex_lattice::VoiceModulationClock,
     released: Option<u64>,
     expression: [f64; 3],
     b_key: f64,
@@ -172,6 +174,8 @@ impl Note {
         self.expression = key.expression;
         self.target = key.pitch;
         self.id = key.id;
+        self.modulation_start = self.age;
+        self.modulation_clock = Default::default();
         self.velocity = key.velocity;
         self.order = key.order;
         self.released = None;
@@ -408,6 +412,16 @@ impl Voices {
         tuning: &TuningTable,
         gain: impl Fn(u64) -> f64,
     ) -> [f64; 2] {
+        self.sample_with_modulation(p, rate, tuning, None, gain)
+    }
+    pub(super) fn sample_with_modulation(
+        &mut self,
+        p: &Patch,
+        rate: u32,
+        tuning: &TuningTable,
+        frame: Option<super::voice_controls::VoiceFrame<'_>>,
+        gain: impl Fn(u64) -> f64,
+    ) -> [f64; 2] {
         let mut out = [0.; 2];
         if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return out;
@@ -425,6 +439,18 @@ impl Voices {
             .zip(self.filters.chunks_exact_mut(MAX_STACK * 2))
             .filter(|(n, _)| n.id != 0)
         {
+            let mut layers = p.layers;
+            if let Some(frame) = frame {
+                frame.apply(
+                    hex_lattice::ModulationVoice {
+                        occurrence_id: n.id,
+                        age_frames: n.age.saturating_sub(n.modulation_start),
+                        clock: n.modulation_clock,
+                    },
+                    &mut layers,
+                );
+                n.modulation_clock.advance(frame.tempo);
+            }
             let keys = [
                 if p.stepped { n.key.round() } else { n.key },
                 if p.b_glide.map_or(p.stepped, |g| g.1) {
@@ -447,7 +473,7 @@ impl Voices {
                 let taps = [pair[0].taps, pair[1].taps];
                 for (j, part) in pair.iter_mut().enumerate() {
                     let key = keys[j];
-                    let mut l = p.layers[j];
+                    let mut l = layers[j];
                     if !self.routes[j].is_empty() {
                         let mut sources = [0.; super::matrix::COLS];
                         sources[..5].copy_from_slice(&taps[j]);

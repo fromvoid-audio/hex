@@ -564,3 +564,116 @@ fn live_controls_only_sample_varying_lanes_and_preserve_fallback() {
         );
     }
 }
+
+#[test]
+fn dyadra_voice_controls_match_isolated_notes_in_both_stacked_layers() {
+    use crate::voice_modulation_tests::assert_independent_notes;
+    let mut patch = DEFINITION.default_state().unwrap();
+    // Two strands per voice. Both layers use a running filter.
+    for (id, value) in [
+        (35, Value::Choice(1)),
+        (2, Value::Float(0.9)),
+        (15, Value::Float(0.9)),
+        (114, Value::Choice(1)),
+        (120, Value::Choice(1)),
+    ] {
+        patch = DEFINITION
+            .patch_parameter(&patch, ParameterId::from_static(id), value)
+            .unwrap();
+    }
+    for id in [
+        8, 21, 9, 22, 4, 17, 5, 18, 2, 15, 3, 16, 10, 23, 116, 122, 117, 123, 118, 124,
+    ] {
+        assert_independent_notes(&DEFINITION, &patch, ParameterId::from_static(id));
+    }
+}
+
+#[test]
+fn dyadra_voice_controls_reset_on_legato_without_waking_a_disabled_layer_or_losing_bend() {
+    const FINE: ParameterId = ParameterId::from_static(5);
+    const LEVEL_B: ParameterId = ParameterId::from_static(21);
+    struct PerNote(std::cell::Cell<usize>);
+    impl NativeParameterAutomation for PerNote {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &[FINE, LEVEL_B]
+        }
+        fn value_at(&self, _: ParameterId, _: usize) -> Option<Value> {
+            None
+        }
+        fn has_voice_modulation(&self) -> bool {
+            true
+        }
+        fn voice_value_at(
+            &self,
+            id: ParameterId,
+            offset: usize,
+            voice: hex_lattice::ModulationVoice,
+        ) -> Option<Value> {
+            let (occurrence, start) = if offset < 31 { (1, 0) } else { (2, 31) };
+            assert_eq!(voice.occurrence_id, occurrence);
+            assert_eq!(voice.age_frames, (offset - start) as u64);
+            self.0.set(self.0.get() + 1);
+            Some(Value::Float(if id == FINE { 25. } else { 1. }))
+        }
+    }
+    let mut patch = DEFINITION.default_state().unwrap();
+    for (id, value) in [(26, 0), (34, 0), (35, 2), (36, 1)] {
+        patch = DEFINITION
+            .patch_parameter(&patch, ParameterId::from_static(id), Value::Choice(value))
+            .unwrap();
+    }
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: TuningTable::neutral(),
+        resources: &EMPTY,
+    };
+    let make = |patch| {
+        DEFINITION
+            .prepare_instrument(patch, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime()
+    };
+    let mut subject = make(&patch);
+    let mut reference = make(
+        &DEFINITION
+            .patch_parameter(&patch, FINE, Value::Float(25.))
+            .unwrap(),
+    );
+    let events = [
+        Event::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 57,
+            velocity: 115,
+        },
+        Event::PitchBend {
+            frame_offset: 7,
+            value: 4096,
+        },
+        Event::NoteOn {
+            frame_offset: 31,
+            occurrence_id: 2,
+            pitch: 69,
+            velocity: 100,
+        },
+        Event::NotePitchBend {
+            frame_offset: 42,
+            occurrence_id: std::num::NonZeroU64::new(2).unwrap(),
+            cents: 150,
+        },
+    ];
+    let mut actual = [[0.; 2]; 96];
+    let mut expected = actual;
+    let controls = PerNote(std::cell::Cell::new(0));
+    let lane = subject.parameter_automation().unwrap();
+    lane.preflight(&events, actual.len(), None, &[], &controls, &EMPTY)
+        .unwrap();
+    lane.process(&events, &mut actual, None, &[], &controls, &EMPTY);
+    reference.process_block(&events, &mut expected, &EMPTY);
+    assert_eq!(controls.0.get(), 2 * actual.len());
+    assert!(expected[42..].iter().any(|f| f[0].abs() > 1e-4));
+    assert_eq!(actual, expected);
+}
