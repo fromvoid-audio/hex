@@ -590,9 +590,10 @@ impl Playback {
     /// Remaining delay from a validated project track tap to the Main input.
     /// A graph without compensation has no intervening alignment delay.
     pub fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
-        self.project
-            .signal_graph
-            .as_ref()
+        self.runtime
+            .session()
+            .and_then(|runtime| runtime.retained_signal_graph())
+            .or(self.project.signal_graph.as_deref())
             .and_then(|graph| graph.capture_to_pre_main_frames(track))
             .unwrap_or(0)
     }

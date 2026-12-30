@@ -4467,3 +4467,121 @@ fn locked_solo_group_and_regular_solo_in_muted_group_renders_both_through_group_
         restored_out[64]
     );
 }
+
+#[test]
+fn retained_fader_input_keeps_the_mix_and_recording_aligned_until_stop() {
+    for parallel in [&[][..], &[8][..]] {
+        let f = fixture(&[&[3], parallel], 300);
+        let revision = prepare(&f).unwrap();
+        let normal = session(Arc::clone(&revision), 308, 256);
+        let reference = prepare(&fixture(&[&[3, 5], parallel], 300)).unwrap();
+        let expected = session(reference, 308, 256);
+        for partition in [1, 63, 256] {
+            let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+            playback
+                .retain_recording_input_on_control(f.tracks[0], 5)
+                .unwrap();
+            playback
+                .prime_recording_input(f.tracks[0], &[[0.0; 2]; 5], &[])
+                .unwrap();
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            let ids = [crate::OutputCaptureId::Track(f.tracks[0])];
+            let mut main = [[0.; 2]; 308];
+            let mut recorded = [[0.; 2]; 308];
+            for (output, tap) in main
+                .chunks_mut(partition)
+                .zip(recorded.chunks_mut(partition))
+            {
+                let plan = playback.output_capture_plan(&ids, output.len()).unwrap();
+                let mut views = [tap];
+                let mut capture = crate::OutputCapture::new(&plan, &mut views);
+                playback.render_with_capture(output, &mut capture).unwrap();
+            }
+            assert_eq!(
+                recorded.iter().position(|v| *v != [0.; 2]),
+                Some(8),
+                "the fader input lost its five retained frames"
+            );
+            assert_eq!(recorded[8..], f.samples);
+            assert_eq!(main.as_slice(), expected);
+            assert_eq!(playback.main_output_latency_frames(), 8);
+            playback.apply(SessionPlaybackCommand::Stop).unwrap();
+            assert_eq!(
+                playback.main_output_latency_frames(),
+                revision.arrangement().main_latency_frames()
+            );
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            playback.render(&mut main).unwrap();
+            assert_eq!(main.as_slice(), normal);
+        }
+    }
+}
+
+#[test]
+fn retained_fader_input_accounts_for_both_plans_and_releases_only_once() {
+    use crate::audio_storage::Owner;
+
+    let f = fixture(&[&[3], &[]], 300);
+    let revision = prepare(&f).unwrap();
+    let (graph, declaration) =
+        SignalGraph::prepare_owned(revision.arrangement(), &[], f.editor.project())
+            .unwrap()
+            .into_paired_parts_on_control();
+    let mut runtime = SignalRuntime::new(Arc::clone(&graph)).unwrap();
+    let normal_bytes = runtime.storage_bytes().unwrap();
+    assert!(
+        runtime
+            .retain_input_on_control(f.tracks[0], MAX_COMPENSATION_FRAMES)
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&runtime.graph, &graph));
+    runtime.retain_input_on_control(f.tracks[0], 5).unwrap();
+    assert!(runtime.retain_input_on_control(f.tracks[1], 5).is_err());
+    assert!(
+        runtime
+            .prime_retained_input(f.tracks[1], &[[1.; 2]; 5], &[])
+            .is_err()
+    );
+    assert!(
+        runtime
+            .prime_retained_input(f.tracks[0], &[[1.; 2]; 4], &[])
+            .is_err()
+    );
+    assert_eq!(runtime.graph.track_output_arrival(0), Some(8));
+    let bytes = runtime.storage_bytes().unwrap();
+    assert!(bytes > normal_bytes);
+    {
+        let mut ledger = crate::AudioRootStorageLedger::try_new_on_control(
+            crate::AudioStorageLedgerReservation {
+                data_rows: 32,
+                handle_rows: 32,
+                root_rows: 1,
+                max_retained_bytes: usize::MAX,
+                max_construction_peak_bytes: usize::MAX,
+            },
+        )
+        .unwrap();
+        ledger
+            .shared(
+                &graph,
+                declaration.parts(&graph),
+                Owner::exclusive(&graph),
+                crate::audio_only_inputs::handle().unwrap(),
+                None,
+            )
+            .unwrap();
+        runtime
+            .visit_fresh_candidate_storage(&graph, &mut ledger)
+            .unwrap();
+        ledger.validate_closed_shared_handles().unwrap();
+    }
+    runtime.release_retained_input();
+    runtime.release_retained_input();
+    assert!(Arc::ptr_eq(&runtime.graph, &graph));
+    assert_eq!(runtime.storage_bytes(), Some(bytes));
+    assert!(
+        runtime
+            .prime_retained_input(f.tracks[0], &[[1.; 2]; 5], &[])
+            .is_err()
+    );
+}
