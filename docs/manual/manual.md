@@ -356,7 +356,7 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
-- click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. stops wait for the launch quantization too.
+- click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.
 - while a clip plays, the row above the mixer shows how many times it has repeated and its length in beats. a line moves from left to right to show where you are in the clip.
 - open an audio cell in the clip editor. set source in and out, gain and loop points on the left. the waveform shows the selected source and its playhead when the cell is playing. hold `option` while adjusting a boundary to move by one frame.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.

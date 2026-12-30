@@ -181,8 +181,8 @@ impl EditorView {
             column_width,
             scroll_sub_px,
         };
+        let stop_row_context = row_context.clone();
         let active_theme = theme::ActiveTheme::get(cx);
-        let stop_row = self.console_stop_row(&row_context, cx);
         let header = div()
             .relative()
             .w_full()
@@ -557,10 +557,17 @@ impl EditorView {
         } else {
             0.0
         };
+        let stop_row_height = hex_ui_model::console_mixer_layout::stop_row_height(
+            measured_body_height,
+            TRACK_HEADER_HEIGHT,
+            sections_above + scrollbar_height,
+        );
+        let stop_row =
+            (stop_row_height > 0.0).then(|| self.console_stop_row(&stop_row_context, cx));
         self.session_grid.mixer_resize.update_max_height(
             measured_body_height,
             TRACK_HEADER_HEIGHT,
-            sections_above + scrollbar_height + hex_ui_model::console_mixer_layout::STOP_ROW_HEIGHT,
+            sections_above + scrollbar_height + stop_row_height,
         );
         let fader_height = self.console_mixer_fader_height();
         let mixer_total_height = sections_above
@@ -758,7 +765,7 @@ impl EditorView {
                     .flex()
                     .child(scene_rows),
             )
-            .child(stop_row)
+            .children(stop_row)
             .child(self.console_mixer_row(
                 &page,
                 crate::editor::console_mixer::ConsoleMixerLayout {
