@@ -5,6 +5,7 @@ pub(crate) struct EffectModulation {
     foreign_targets: Option<(Vec<u32>, [u8; 16])>,
     foreign_routes: Vec<ForeignTargetModulationRoute>,
     routes: Vec<ModulationRoute>,
+    gain_depths: Vec<ModulationRoute>,
     host_input_routes: Vec<HostGainModulationRoute>,
     host_output_routes: Vec<HostGainModulationRoute>,
     source_routes: Vec<SourceModulationRoute>,
@@ -172,7 +173,20 @@ impl EffectModulation {
         } else {
             (provider_count, 0)
         };
-        let mut routes = reserved(native_count)?;
+        let db_count = bank
+            .routes()
+            .iter()
+            .filter(|route| {
+                route.amount.is_gain_depth()
+                    && matches!(route.destination, ModulationDestination::Device { .. })
+            })
+            .count();
+        let mut routes = reserved(
+            native_count
+                .checked_sub(db_count)
+                .ok_or(Invalid("fixed gain depth requires a native gain parameter"))?,
+        )?;
+        let mut gain_depths = reserved(db_count)?;
         let mut foreign_routes = reserved(foreign_count)?;
         let mut host_input_routes = reserved(host_input_count)?;
         let mut host_output_routes = reserved(host_output_count)?;
@@ -236,7 +250,12 @@ impl EffectModulation {
                         .provider_parameter()
                         .ok_or(Invalid("modulation destination is unsupported"))?;
                     parameters.push(parameter);
-                    routes.push(ModulationRoute {
+                    let destination = if route.amount.is_gain_depth() {
+                        &mut gain_depths
+                    } else {
+                        &mut routes
+                    };
+                    destination.push(ModulationRoute {
                         source,
                         target: parameter,
                         amount,
@@ -285,6 +304,7 @@ impl EffectModulation {
             foreign_targets,
             foreign_routes,
             routes,
+            gain_depths,
             host_input_routes,
             host_output_routes,
             source_routes,
@@ -459,9 +479,10 @@ impl EffectModulation {
         };
         let input = host_gain(state.input_gain_millidb(), &self.host_input_routes)?;
         let output = host_gain(state.output_gain_millidb(), &self.host_output_routes)?;
-        let program = PreparedModulation::with_host_gains(
+        let program = PreparedModulation::with_gain_depths(
             &targets,
             &self.routes,
+            &self.gain_depths,
             self.sources.len(),
             input.map(|base| (base, self.host_input_routes.as_slice())),
             output.map(|base| (base, self.host_output_routes.as_slice())),
@@ -502,8 +523,15 @@ impl EffectModulation {
                 factory.parameter_modulation_semantics(parameter),
             ))
         })?;
-        let program = PreparedModulation::new(&targets, &self.routes, self.sources.len())
-            .map_err(|_| Invalid("midi processor modulation program is invalid"))?;
+        let program = PreparedModulation::with_gain_depths(
+            &targets,
+            &self.routes,
+            &self.gain_depths,
+            self.sources.len(),
+            None,
+            None,
+        )
+        .map_err(|_| Invalid("midi processor modulation program is invalid"))?;
         PreparedModulationState::with_source_routes(
             self.sources,
             program,
@@ -557,9 +585,10 @@ impl EffectModulation {
                 .map_err(|_| Invalid("instrument output modulation base gain is invalid"))?;
             Some((base, self.host_output_routes.as_slice()))
         };
-        let program = PreparedModulation::with_host_gains(
+        let program = PreparedModulation::with_gain_depths(
             &targets,
             &self.routes,
+            &self.gain_depths,
             self.sources.len(),
             None,
             output,
@@ -584,7 +613,12 @@ impl EffectModulation {
         for &parameter in &self.parameters {
             let unsupported = || Invalid("provider does not grant this sample-rate parameter");
             let (descriptor, semantics) = grant(parameter).ok_or_else(unsupported)?;
-            let semantics = if self.routes.iter().any(|route| route.target == parameter) {
+            let semantics = if self
+                .routes
+                .iter()
+                .chain(&self.gain_depths)
+                .any(|route| route.target == parameter)
+            {
                 semantics.filter(|value| value.modulation == ParameterModulation::SampleRate)
             } else {
                 hex_lattice_contract::validated_parameter_semantics(metadata, state, parameter)

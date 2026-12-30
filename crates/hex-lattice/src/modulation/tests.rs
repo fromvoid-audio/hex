@@ -532,3 +532,71 @@ fn one_source_moves_gain_frequency_and_a_linear_target_in_their_own_units() {
     }
     assert_eq!(prepared.host_output_gain_base(), Some(gain));
 }
+
+#[test]
+fn fixed_db_reach_is_relative_across_the_gain_taper() {
+    for base_db in [-20.0_f32, -4.0, -76.0, 19.0, f32::NEG_INFINITY] {
+        let mut gain = target(1, 10.0_f32.powf(base_db / 20.0));
+        gain.descriptor.presentation = ParameterPresentation::LinearAmplitudeDecibels;
+        let id = gain.descriptor.id;
+        let route = ModulationRoute {
+            source: 0,
+            target: id,
+            amount: 10.0 * 0.5 / (HostGain::MAX_DB - HostGain::MIN_DB),
+            range: [-1.0, 1.0],
+        };
+        let program =
+            PreparedModulation::with_gain_depths(&[gain], &[], &[route], 1, None, None).unwrap();
+        let samples: [&[f32]; 1] = [&[-1.0, 0.0, 1.0]];
+        let block = program.block(None, &samples, 3).unwrap();
+        let mut chunk = [None; 3];
+        block.fill_target_values(id, &mut chunk).unwrap();
+        for (i, sign) in [-1.0, 0.0, 1.0].into_iter().enumerate() {
+            let expected = 10.0_f32.powf((base_db + sign * 5.0) / 20.0).min(10.);
+            let Some(ParameterValue::Float(actual)) = chunk[i] else {
+                panic!("missing gain")
+            };
+            assert!(
+                (actual - expected).abs() <= expected * 2e-6,
+                "base {base_db} dB, {actual} != {expected}"
+            );
+            assert_eq!(block.value_at(id, i), chunk[i]);
+            assert!((block.normalized_value_at(id, i).unwrap() * 10.0 - actual).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn fixed_db_reach_composes_with_legacy_dial_routes_only_on_amplitudes() {
+    let mut gain = target(1, 1.);
+    let id = gain.descriptor.id;
+    let legacy = ModulationRoute {
+        source: 0,
+        target: id,
+        amount: -0.125,
+        range: [-1., 1.],
+    };
+    let fixed = ModulationRoute {
+        amount: 10. / GAIN_DEPTH_DB,
+        ..legacy
+    };
+    assert!(PreparedModulation::with_gain_depths(&[gain], &[], &[fixed], 1, None, None).is_err());
+    gain.descriptor.presentation = ParameterPresentation::LinearAmplitudeDecibels;
+    let old = PreparedModulation::new(&[gain], &[legacy], 1).unwrap();
+    let mixed =
+        PreparedModulation::with_gain_depths(&[gain], &[legacy], &[fixed], 1, None, None).unwrap();
+    let sources: [&[f32]; 1] = [&[1.]];
+    let old = old
+        .block(None, &sources, 1)
+        .unwrap()
+        .normalized_value_at(id, 0)
+        .unwrap();
+    let mixed = mixed
+        .block(None, &sources, 1)
+        .unwrap()
+        .normalized_value_at(id, 0)
+        .unwrap();
+    assert!((20. * (mixed / old).log10() - 10.).abs() < 1e-5);
+    assert_eq!(apply_gain_depth(0., 512.), 0.);
+    assert!(apply_gain_depth(1., 512.).is_finite());
+}

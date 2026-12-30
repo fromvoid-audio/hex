@@ -814,6 +814,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::device_modulation::contains_mix,
     ),
     SchemaFeature::manifest(
+        "modulation_gain_depth",
+        crate::GAIN_MODULATION_SCHEMA_VERSION,
+        "older schema cannot save fixed decibel modulation",
+        crate::schema::device_modulation::contains_gain_depth,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 195 cannot carry fixed decibel modulation",
+        },
+    ),
+    SchemaFeature::manifest(
         "modulation_scale",
         crate::MODULATION_SCALE_SCHEMA_VERSION,
         "older schema cannot save modulator scale",

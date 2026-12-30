@@ -4127,6 +4127,35 @@ fn schema_162_daw_wide_modulation_roundtrip_and_version_gate() {
     let decoded = crate::decode(&encoded).unwrap();
     assert_eq!(&decoded, project);
 
+    let bank = project.device(dev_a).unwrap().modulation();
+    let mut routes = bank.routes().to_vec();
+    let gain = ModulationAmount::gain_depth(0.125).unwrap();
+    routes[2].amount = gain;
+    assert!(DeviceModulation::new(bank.sources().to_vec(), routes.clone()).is_err());
+    routes[2] = bank.routes()[2];
+    routes[0].range.end = gain;
+    assert!(DeviceModulation::new(bank.sources().to_vec(), routes.clone()).is_err());
+    routes[0].range = ModulationRange::default();
+    routes[0].amount = gain;
+    routes[1].amount = gain;
+    let modulation = DeviceModulation::new(bank.sources().to_vec(), routes).unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: dev_a,
+            modulation,
+        }))
+        .unwrap();
+    let revised = crate::encode(editor.project()).unwrap();
+    assert_eq!(&crate::decode(&revised).unwrap(), editor.project());
+    let mut older: Value = serde_json::from_slice(&revised).unwrap();
+    assert_eq!(older["version"], crate::GAIN_MODULATION_SCHEMA_VERSION);
+    older["version"] = crate::METRONOME_SETTINGS_SCHEMA_VERSION.into();
+    assert!(crate::decode(&serde_json::to_vec(&older).unwrap()).is_err());
+    assert!(editor.undo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), encoded);
+    assert!(editor.redo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), revised);
+
     // Downgrading schema 162 to 161 while carrying daw_wide_modulation must refuse cleanly.
     json["version"] = serde_json::json!(crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());

@@ -113,6 +113,8 @@ struct Route {
     output: u32,
     destination: Destination,
     amount: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fixed_db: bool,
     range_start: f32,
     range_end: f32,
     enabled: bool,
@@ -296,6 +298,7 @@ impl BankDto {
                     output: route.output.value(),
                     destination,
                     amount: route.amount.get(),
+                    fixed_db: route.amount.is_gain_depth(),
                     range_start: route.range.start.get(),
                     range_end: route.range.end.get(),
                     enabled: route.enabled,
@@ -367,7 +370,12 @@ impl BankDto {
                     output: ModulationOutputId::new(route.output)
                         .map_err(|_| StorageError::Invalid("invalid modulation output"))?,
                     destination,
-                    amount: ModulationAmount::new(route.amount).map_err(invalid)?,
+                    amount: if route.fixed_db {
+                        ModulationAmount::gain_depth(route.amount)
+                    } else {
+                        ModulationAmount::new(route.amount)
+                    }
+                    .map_err(invalid)?,
                     range: ModulationRange {
                         start: ModulationAmount::new(route.range_start).map_err(invalid)?,
                         end: ModulationAmount::new(route.range_end).map_err(invalid)?,
@@ -451,6 +459,16 @@ pub(crate) fn contains_extended_device_modulation(project: &Project) -> bool {
             .any(|device| !device.modulation().is_empty())
     });
     has_extended_source || has_track_midi_mod
+}
+
+pub(crate) fn contains_gain_depth(project: &Project) -> bool {
+    project.devices().any(|device| {
+        device
+            .modulation()
+            .routes()
+            .iter()
+            .any(|route| route.amount.is_gain_depth())
+    })
 }
 
 pub(crate) fn contains_scale(project: &Project) -> bool {

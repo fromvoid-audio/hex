@@ -83,6 +83,7 @@ struct Target {
     gain_scale: Option<gain::GainScale>,
     mapping: Mapping,
     route_start: usize,
+    db_start: usize,
     route_end: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,4 +144,5 @@ mod prepared;
 mod tests;
 
 pub use block::ModulationBlock;
+pub use gain::{GAIN_DEPTH_DB, apply_gain_depth};
 pub use prepared::PreparedModulation;
