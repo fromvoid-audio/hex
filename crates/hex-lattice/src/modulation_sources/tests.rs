@@ -1474,3 +1474,46 @@ fn adsr_delay_retarget_keeps_progress_when_switching_units_and_rollback_restores
         .unwrap();
     assert_eq!(bank.samples(id).unwrap(), [0., 0., 1., 1.]);
 }
+
+#[test]
+fn smoothed_switches_inherit_only_committed_history_per_output() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let a = ModulationOutputId::MAIN;
+    let b = ModulationOutputId::new(2).unwrap();
+    let switch = |on, output| {
+        PreparedModulationSource::button(id, 48_000, on, 4)
+            .unwrap()
+            .with_output(output)
+    };
+    let mut bank = ModulationSourceBank::new(&[switch(false, a), switch(true, b)], 8).unwrap();
+    bank.begin();
+    bank.retarget(switch(true, a)).unwrap();
+    bank.render_chunk(2).unwrap();
+    assert_eq!(bank.samples(id).unwrap(), &[0.25, 0.5]);
+    assert_eq!(bank.reading_for_output(id, a).unwrap().sample, 0.5);
+    bank.commit().unwrap();
+
+    bank.begin();
+    bank.render_chunk(4).unwrap();
+    bank.rollback();
+    let mut next = ModulationSourceBank::new(&[switch(true, a), switch(false, b)], 8).unwrap();
+    next.inherit_committed(&bank).unwrap();
+    next.begin();
+    next.render_chunk(1).unwrap();
+    assert_eq!(next.samples(id).unwrap(), &[0.75]);
+    assert_eq!(next.reading_for_output(id, b).unwrap().sample, 0.75);
+    next.retarget(switch(false, a)).unwrap();
+    next.render_chunk(5).unwrap();
+    assert_eq!(
+        next.samples(id).unwrap(),
+        &[0.5625, 0.375, 0.1875, 0.0, 0.0]
+    );
+    assert_eq!(
+        next.samples_for_output(id, b).unwrap(),
+        &[0.5, 0.25, 0.0, 0.0, 0.0]
+    );
+    next.retarget(PreparedModulationSource::button(id, 48_000, true, 0).unwrap())
+        .unwrap();
+    next.render_chunk(2).unwrap();
+    assert_eq!(next.samples(id).unwrap(), &[1.0; 2]);
+}

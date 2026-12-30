@@ -238,6 +238,15 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
 
 #[test]
 fn saved_button_switches_signed_gain_after_live_handoff() {
+    check_button_gain_handoff(false);
+}
+
+#[test]
+fn smoothed_button_fades_live_but_a_fresh_render_starts_at_the_saved_value() {
+    check_button_gain_handoff(true);
+}
+
+fn check_button_gain_handoff(smooth: bool) {
     use hex_devices::modulation::button;
 
     let mut editor = Editor::new(crate::audio_preparation::candidate_test_project(), 4).unwrap();
@@ -278,7 +287,14 @@ fn saved_button_switches_signed_gain_after_live_handoff() {
                     color: Default::default(),
                     id: source,
                     enabled: true,
-                    state: button::encode(on).unwrap(),
+                    state: if smooth {
+                        let mut payload = vec![u8::from(on)];
+                        payload.extend_from_slice(&125u32.to_le_bytes());
+                        hex_lattice_contract::NativeDeviceState::new(button::TYPE_ID, 2, payload)
+                            .unwrap()
+                    } else {
+                        button::encode(on).unwrap()
+                    },
                 }],
                 vec![route],
             )
@@ -326,10 +342,25 @@ fn saved_button_switches_signed_gain_after_live_handoff() {
     let mut successor = Playback::try_from_prepared_with_session(Arc::new(updated)).unwrap();
     successor.try_inherit_runtime_from(&mut playback).unwrap();
     successor.render(&mut output[3..]).unwrap();
-    assert_eq!(
-        output[3..],
-        [dry.map(|sample| sample * utility_gain_ratio(-0.5 / MAX_UTILITY_GAIN)); 5]
-    );
+    if smooth {
+        // 125 us at 48 kHz is a six-sample ramp.
+        for (i, frame) in output[3..].iter().enumerate() {
+            let level = (i + 1) as f32 / 6.;
+            let expected =
+                dry.map(|sample| sample * utility_gain_ratio(level * (-0.5 / MAX_UTILITY_GAIN)));
+            for (&actual, value) in frame.iter().zip(expected) {
+                assert!(
+                    (actual - value).abs() < 1e-6,
+                    "sample {i} was {actual} instead of {value}"
+                );
+            }
+        }
+    } else {
+        assert_eq!(
+            output[3..],
+            [dry.map(|sample| sample * utility_gain_ratio(-0.5 / MAX_UTILITY_GAIN)); 5]
+        );
+    }
     if render_sealed(editor.project(), asset, &audio, &mut output) {
         assert_eq!(
             output,
@@ -1134,7 +1165,12 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
                     id: source,
                     color: Default::default(),
                     enabled: true,
-                    state: buttons::Settings { on }.encode().unwrap(),
+                    state: buttons::Settings {
+                        on,
+                        ..Default::default()
+                    }
+                    .encode()
+                    .unwrap(),
                 }],
                 routes,
             )

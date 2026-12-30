@@ -387,6 +387,7 @@ impl ModulationSourceBank {
                         *sample = (left * 0.5 + right * 0.5).clamp(-1.0, 1.0);
                     }
                 }
+                SourceState::Button(button) => button.render(output),
                 SourceState::Macro(value) => output.fill(*value),
                 SourceState::Math(controls) => output.fill(controls.sample([0.0; 2])),
                 SourceState::Mix(controls) => output.fill(controls.sample([0.0; 3])),

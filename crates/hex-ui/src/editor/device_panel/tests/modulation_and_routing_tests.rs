@@ -1213,6 +1213,7 @@ fn modulation_panel_maps_and_toggles_a_button(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn modulation_panel_maps_and_toggles_two_independent_buttons(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     use hex_devices::modulation::buttons;
     use hex_devices::utility::parameter::GAIN;
     use hex_project::{DeviceModulation, ModulationOutputId};
@@ -1247,6 +1248,18 @@ fn modulation_panel_maps_and_toggles_two_independent_buttons(cx: &mut TestAppCon
         assert_eq!(switches(view), [false, false]);
         bank(view).sources()[0].id
     });
+    type_modulator_field(
+        &mut visual,
+        format!("buttons-{}-smooth", source.value()),
+        "35",
+    );
+    let time = |view: &EditorView| {
+        buttons::Settings::decode(&bank(view).sources()[0].state)
+            .unwrap()
+            .smoothing_micros
+    };
+    pump_until(&editor, cx, |view| time(view) == 35_000);
+    visual.run_until_parked();
     let target = format!("map-target-{}-{}", device.value(), GAIN.value());
     for output in 1..=2 {
         click(
@@ -1289,6 +1302,7 @@ fn modulation_panel_maps_and_toggles_two_independent_buttons(cx: &mut TestAppCon
     });
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
     pump_until(&editor, cx, |view| switches(view) == [true, false]);
+    assert_eq!(editor.read_with(cx, |view, _| time(view)), 35_000);
 }
 
 #[gpui::test]

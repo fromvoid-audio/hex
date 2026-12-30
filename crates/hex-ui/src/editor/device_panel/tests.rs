@@ -1934,20 +1934,31 @@ fn assert_modulation_mapping(
         );
     });
     if type_id == hex_devices::modulation::button::TYPE_ID {
-        let on = |view: &EditorView| {
+        let switch = |view: &EditorView| {
             let project = &view.state.as_ref().unwrap().project;
             let slot = &project.device(device).unwrap().modulation().sources()[0];
             assert_eq!(slot.id, source_id);
-            hex_devices::modulation::button::decode(&slot.state).unwrap()
+            hex_devices::modulation::button::Settings::decode(&slot.state).unwrap()
         };
-        assert!(!editor.read_with(cx, |view, _| on(view)));
+        assert!(!editor.read_with(cx, |view, _| switch(view).on));
+        type_modulator_field(
+            &mut visual,
+            format!("button-{}-smooth", source_id.value()),
+            "25",
+        );
+        pump_until(&editor, cx, |view| switch(view).smoothing_micros == 25_000);
+        visual.run_until_parked();
         click_modulator_control(
             &mut visual,
             format!("button-{}-value", source_id.value()),
             true,
         );
-        pump_until(&editor, cx, on);
+        pump_until(&editor, cx, |view| switch(view).on);
         visual.run_until_parked();
+        assert_eq!(
+            editor.read_with(cx, |view, _| switch(view).smoothing_micros),
+            25_000
+        );
         editor.read_with(cx, |view, _| {
             let project = &view.state.as_ref().unwrap().project;
             assert_eq!(
@@ -1967,7 +1978,11 @@ fn assert_modulation_mapping(
             );
         });
         editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
-        pump_until(&editor, cx, |view| !on(view));
+        pump_until(&editor, cx, |view| !switch(view).on);
+        assert_eq!(
+            editor.read_with(cx, |view, _| switch(view).smoothing_micros),
+            25_000
+        );
         visual.run_until_parked();
     }
     visual.simulate_keystrokes("escape");

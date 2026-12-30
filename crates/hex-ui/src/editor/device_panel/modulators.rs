@@ -443,6 +443,7 @@ enum Edit {
     ToggleSource(ModulationSourceId),
     ToggleButton(ModulationSourceId),
     ToggleButtons(MappingOutput),
+    ButtonSmoothing(ModulationSourceId, u32),
     NoteCounter(ModulationSourceId, CounterEdit),
     NoteSnapshots(ModulationSourceId, NoteSnapshotsEdit),
     Ramp(ModulationSourceId, RampEdit),
