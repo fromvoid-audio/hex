@@ -141,6 +141,15 @@ fn gain_reach_follows_the_base_and_keeps_db_units_during_preview_and_edit() {
     assert_eq!(reach.high.apply(1., scale), 1.);
     for bipolar in [true, false] {
         for state in [
+            curve::Settings {
+                options: curve::Options {
+                    positive: !bipolar,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+            .encode()
+            .unwrap(),
             steps::Settings {
                 options: steps::Options {
                     positive: !bipolar,
@@ -852,7 +861,12 @@ fn curve_edit_keeps_gain_mapping_through_history_and_reopen() {
         sixteenths: 8,
         ..Default::default()
     };
+    settings.options.positive = true;
+    settings.options.phase_tenths = 350;
     settings.points[21] = 97;
+    let mut note = settings;
+    note.options.trigger = curve::Trigger::Note;
+    assert!(apply(editor.project(), device, Edit::Curve(source, note)).is_err());
     replace(&mut editor, Edit::Curve(source, settings));
     let after = bank(&editor);
     assert_eq!(after.routes(), before.routes());

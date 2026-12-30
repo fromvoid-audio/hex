@@ -13,6 +13,7 @@ pub(super) enum Domain {
     Percent { signed: bool },
     Count(u32, u32),
     Division,
+    CurveRate { unit: &'static str, max: f64 },
     Rate { beats: bool },
     Milliseconds { min: f64, max: f64 },
 }
@@ -79,6 +80,7 @@ impl Domain {
                 );
                 (spec, value.log2())
             }
+            Self::CurveRate { unit, max } => return logarithmic(value, 0.001, max, unit),
             Self::Rate { beats: true } => (
                 NumericSpec::new(
                     0.0625,

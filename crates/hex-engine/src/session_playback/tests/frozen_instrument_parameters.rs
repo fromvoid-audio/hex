@@ -290,6 +290,7 @@ fn vector_curve_reads_the_returned_beat_after_each_wrap() {
     let mut points = [-127; CURVE_POINTS];
     points[..2].fill(127);
     let curve = Settings {
+        options: Default::default(),
         sixteenths: 1,
         points,
     };

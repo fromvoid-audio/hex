@@ -217,6 +217,9 @@ fn has_external_route(bank: &DeviceModulation, source: ModulationSourceId) -> bo
 
 fn source_needs_note_events(state: &NativeDeviceState) -> bool {
     match state.type_id() {
+        curve::TYPE_ID => {
+            curve::Settings::decode(state).is_ok_and(|settings| settings.options.needs_notes())
+        }
         steps::TYPE_ID => steps::Settings::decode(state)
             .is_ok_and(|settings| settings.options.trigger != steps::Trigger::Free),
         random::TYPE_ID => random::Settings::decode(state)

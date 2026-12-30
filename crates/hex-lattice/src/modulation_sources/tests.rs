@@ -1178,3 +1178,151 @@ fn steps_phase_rotates_the_full_traversal_and_swing_keeps_pair_boundaries() {
     bank.render_chunk_with_clock(7, Some(&Clock)).unwrap();
     assert_eq!(bank.samples(id).unwrap(), [-1., -1., -1., 0., 0., 1., -1.]);
 }
+
+fn test_curve(options: CurveOptions) -> PreparedModulationSource {
+    let mut points = [0; CURVE_POINTS];
+    points[0] = 127;
+    points[32] = -127;
+    PreparedModulationSource::curve(ModulationSourceId::new(1).unwrap(), 8800, points, 4)
+        .unwrap()
+        .with_curve_options(options, 120., 240.)
+        .unwrap()
+}
+
+#[test]
+fn curve_note_modes_restart_at_the_exact_sample_and_rollback() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let note = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 69,
+        velocity: 127,
+    };
+    for trigger in [LfoTrigger::Note, LfoTrigger::RandomNote] {
+        let source = test_curve(CurveOptions {
+            unit: CurveUnit::Pitch,
+            rate_milli: 5000,
+            trigger,
+            ..Default::default()
+        });
+        let mut bank = ModulationSourceBank::new(&[source], 8).unwrap();
+        let mut render = |split: bool| {
+            bank.begin();
+            assert!(bank.render_chunk(1).is_err());
+            let mut out = vec![];
+            let mut block = |n, events: &[NativeInstrumentEvent]| {
+                bank.render_chunk_with_routes(n, None, None, Some(events), &[], 0)
+                    .unwrap();
+                out.extend_from_slice(bank.samples(id).unwrap());
+            };
+            if split {
+                block(4, &[note(1, 1)]);
+                block(4, &[note(0, 2)]);
+            } else {
+                block(8, &[note(1, 1), note(4, 2)]);
+            }
+            let cursor = bank.reading_at_index(0).unwrap().position;
+            bank.rollback();
+            (out, cursor)
+        };
+        let (samples, cursor) = render(false);
+        assert_eq!(render(true), (samples.clone(), cursor));
+        if trigger == LfoTrigger::Note {
+            // 440 Hz x 5 at 8800 Hz. Pitch holds at the origin until the first onset.
+            assert_eq!(samples, [1., 1., 0., -1., 1., 0., -1., 0.]);
+            assert_eq!(cursor, Some(crate::ModulationPosition::Phase(0.75)));
+        } else {
+            assert_ne!(cursor, Some(crate::ModulationPosition::Phase(0.75)));
+            assert_ne!(samples[1], 1.);
+        }
+    }
+}
+
+#[test]
+fn curve_free_smoothing_continues_across_edit_and_tempo_follows_the_frame_clock() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let options = CurveOptions {
+        unit: CurveUnit::Kilohertz,
+        rate_milli: 2200,
+        trigger: LfoTrigger::Free,
+        smoothing_micros: 1000,
+        ..Default::default()
+    };
+    let mut bank = ModulationSourceBank::new(&[test_curve(options)], 2).unwrap();
+    bank.begin();
+    bank.render_chunk(2).unwrap();
+    let remaining = (-1_f32 / 8.8).exp();
+    assert_eq!(bank.samples(id).unwrap()[0], 1.);
+    assert!((bank.samples(id).unwrap()[1] - remaining).abs() < 1e-6);
+    bank.commit().unwrap();
+    let mut next = ModulationSourceBank::new(
+        &[test_curve(CurveOptions {
+            phase_tenths: 1800,
+            ..options
+        })],
+        2,
+    )
+    .unwrap();
+    next.inherit_committed(&bank).unwrap();
+    next.begin();
+    next.render_chunk(1).unwrap();
+    assert!((next.samples(id).unwrap()[0] - (remaining * remaining + 1. - remaining)).abs() < 1e-6);
+    assert_eq!(
+        next.reading_at_index(0).unwrap().position,
+        Some(crate::ModulationPosition::Phase(0.))
+    );
+
+    struct Clock;
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn tempo_micro_bpm_at_offset(&self, n: usize) -> Option<u32> {
+            Some(if n == 0 { 60_000_000 } else { 120_000_000 })
+        }
+    }
+    let source = test_curve(CurveOptions {
+        trigger: LfoTrigger::Free,
+        ..Default::default()
+    });
+    let mut bank = ModulationSourceBank::new(&[source], 3).unwrap();
+    bank.begin();
+    bank.render_chunk_with_clock(3, Some(&Clock)).unwrap();
+    assert_eq!(
+        bank.reading_at_index(0).unwrap().position,
+        Some(crate::ModulationPosition::Phase(3. / 8800.))
+    );
+}
+
+#[test]
+fn curve_song_groove_and_hertz_keep_phase_at_missing_positions() {
+    struct Clock;
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn arrangement_beat_at_offset(&self, n: usize) -> Option<u64> {
+            [Some(0), Some(3 << 30), None, Some(1 << 32), Some(0)][n]
+        }
+        fn arrangement_frame_at_offset(&self, n: usize) -> Option<u64> {
+            [Some(0), Some(110), None, Some(220), Some(0)][n]
+        }
+    }
+    let id = ModulationSourceId::new(1).unwrap();
+    for options in [
+        CurveOptions {
+            swing_percent: 100,
+            ..Default::default()
+        },
+        CurveOptions {
+            unit: CurveUnit::Hertz,
+            rate_milli: 40_000,
+            ..Default::default()
+        },
+    ] {
+        let mut bank = ModulationSourceBank::new(&[test_curve(options)], 5).unwrap();
+        bank.begin();
+        bank.render_chunk_with_clock(5, Some(&Clock)).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), [1., -1., -1., 1., 1.]);
+    }
+}

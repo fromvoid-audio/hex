@@ -1068,6 +1068,7 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
 }
 
 enum VectorSourceFixture {
+    Curve,
     LfoRestart,
     Counter,
     Ramp,
@@ -1170,6 +1171,71 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
             .modulation()
             .clone()
     };
+    let add_sequence_source =
+        |visual: &mut VisualTestContext, cx: &mut TestAppContext, kind: &str| {
+            click(visual, format!("add-modulator-{}", device.value()), false);
+            let index = editor.read_with(cx, |view, _| {
+                view.interaction
+                    .context_menu
+                    .as_ref()
+                    .unwrap()
+                    .items
+                    .iter()
+                    .position(|item| item.label == kind)
+                    .unwrap()
+            });
+            for _ in 0..index {
+                visual.simulate_keystrokes("down");
+            }
+            visual.simulate_keystrokes("enter");
+            pump_until(&editor, cx, |view| bank(view).sources().len() == 1);
+            visual.run_until_parked();
+            editor.read_with(cx, |view, _| {
+                let bank = bank(view);
+                let source = &bank.sources()[0];
+                let expected = match kind {
+                    "curve" => hex_devices::modulation::curve::TYPE_ID,
+                    "steps" => hex_devices::modulation::steps::TYPE_ID,
+                    _ => unreachable!(),
+                };
+                assert_eq!(source.state.type_id(), expected);
+                source.id
+            })
+        };
+    if matches!(fixture, VectorSourceFixture::Curve) {
+        use hex_devices::modulation::curve::{Settings, Trigger, Unit};
+        let source = add_sequence_source(&mut visual, cx, "curve");
+        let key = |which| format!("curve-{}-{which}", source.value());
+        let read = |view: &EditorView| {
+            Settings::decode(&bank(view).sources()[0].state)
+                .unwrap()
+                .options
+        };
+        for unit in [Unit::Hertz, Unit::Kilohertz, Unit::Pitch] {
+            click(&mut visual, key("unit"), true);
+            pump_until(&editor, cx, |v| read(v).unit == unit);
+            visual.run_until_parked();
+        }
+        assert_eq!(editor.read_with(cx, |v, _| read(v).trigger), Trigger::Note);
+        click(&mut visual, key("trigger"), true);
+        pump_until(&editor, cx, |v| read(v).trigger == Trigger::RandomNote);
+        visual.run_until_parked();
+        click(&mut visual, key("unit"), true);
+        pump_until(&editor, cx, |v| read(v).unit == Unit::Hold);
+        visual.run_until_parked();
+        assert_eq!(editor.read_with(cx, |v, _| read(v).trigger), Trigger::Free);
+        assert!(
+            visual
+                .debug_bounds(Box::leak(key("rate").into_boxed_str()))
+                .is_none()
+        );
+        assert!(
+            visual
+                .debug_bounds(Box::leak(key("trigger").into_boxed_str()))
+                .is_none()
+        );
+        return;
+    }
     if matches!(fixture, VectorSourceFixture::LfoRestart) {
         use hex_devices::modulation::lfo::{Settings, Trigger};
         add_modulator_from_menu(&mut visual, device, "lfo");
@@ -1204,36 +1270,7 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
         return;
     }
     if matches!(fixture, VectorSourceFixture::Steps) {
-        click(
-            &mut visual,
-            format!("add-modulator-{}", device.value()),
-            false,
-        );
-        let index = editor.read_with(cx, |view, _| {
-            view.interaction
-                .context_menu
-                .as_ref()
-                .unwrap()
-                .items
-                .iter()
-                .position(|item| item.label == "steps")
-                .unwrap()
-        });
-        for _ in 0..index {
-            visual.simulate_keystrokes("down");
-        }
-        visual.simulate_keystrokes("enter");
-        pump_until(&editor, cx, |view| bank(view).sources().len() == 1);
-        visual.run_until_parked();
-        let source = editor.read_with(cx, |view, _| {
-            let bank = bank(view);
-            let source = &bank.sources()[0];
-            assert_eq!(
-                source.state.type_id(),
-                hex_devices::modulation::steps::TYPE_ID
-            );
-            source.id
-        });
+        let source = add_sequence_source(&mut visual, cx, "steps");
         let key = |suffix| Box::leak(format!("steps-{}-{suffix}", source.value()).into_boxed_str());
         use hex_devices::modulation::steps::{Settings, Timing, Trigger};
         let read = |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();

@@ -426,7 +426,16 @@ impl ModulationSourceBank {
                     }
                 }
                 SourceState::Steps(steps) => steps.render(note_events, output)?,
-                SourceState::Curve(curve) => curve.render(clock, output),
+                SourceState::Curve(curve) => {
+                    let timing = curve.tempo;
+                    curve.render(lfo_input, output, |frame| {
+                        let tempo = constant_tempo.unwrap_or_else(|| self.tempo_cache[frame]);
+                        Ok(timing
+                            .ok_or(Error::InvalidParameterValue)?
+                            .rate(source.sample_rate, tempo)?
+                            .cycles_per_frame())
+                    })?;
+                }
                 SourceState::TransportSteps(steps) => steps.render(clock, output),
             }
         }
