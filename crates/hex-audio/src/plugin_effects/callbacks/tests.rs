@@ -1887,7 +1887,7 @@ fn settled_main_pass_copy_uses_committed_519_frame_ring_without_allocating() {
 }
 
 #[test]
-fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
+fn settled_route_pass_requires_the_exact_accepted_frame_and_owner() {
     let binding = Binding {
         root: 1,
         instance: 2,
@@ -1900,8 +1900,8 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
     let (control, transport, _worker) = channel(binding, 256).unwrap();
     let callback = NativeEffectCallback::for_test(identity, binding, state, transport);
     let mut entry = NativeEffectEntry::new(callback);
-    assert_eq!(entry.settled_return_pass(identity, 512, 768), Ok(false));
-    assert!(entry.settled_return_pass(identity, 256, 768).is_err());
+    assert_eq!(entry.settled_route_pass(identity, 512, 768), Ok(None));
+    assert!(entry.settled_route_pass(identity, 256, 768).is_err());
     // Model the exact committed endpoint facts at the public callback seam.
     // The signed pass test checks their real worker and render progression.
     entry
@@ -1913,18 +1913,23 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
     let other = ProcessorInstanceIdentity::new(ProcessorChainOwner::Return(6), 2).unwrap();
     assert_eq!(
         allocations_during(|| {
-            assert_eq!(entry.settled_return_pass(identity, 512, 768), Ok(true));
-            assert!(entry.settled_return_pass(identity, 256, 768).is_err());
-            assert!(entry.settled_return_pass(identity, 512, 769).is_err());
-            assert!(entry.settled_return_pass(other, 512, 768).is_err());
+            assert!(
+                entry
+                    .settled_route_pass(identity, 512, 768)
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(entry.settled_route_pass(identity, 256, 768).is_err());
+            assert!(entry.settled_route_pass(identity, 512, 769).is_err());
+            assert!(entry.settled_route_pass(other, 512, 768).is_err());
         }),
         [0; 4]
     );
     entry.staged = true;
-    assert!(entry.settled_return_pass(identity, 512, 768).is_err());
+    assert!(entry.settled_route_pass(identity, 512, 768).is_err());
     entry.staged = false;
     control.revoke();
-    assert!(entry.settled_return_pass(identity, 512, 768).is_err());
+    assert!(entry.settled_route_pass(identity, 512, 768).is_err());
 
     // Track and non-512 latencies (e.g. 128-frame quantum -> 256-frame dry ring)
     // settle through the same exact-frame and exact-latency boundary check.
@@ -1935,8 +1940,8 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
     let callback = NativeEffectCallback::for_test(track_identity, binding, state, transport);
     let mut track_entry = NativeEffectEntry::new(callback);
     assert_eq!(
-        track_entry.settled_return_pass(track_identity, 256, 512),
-        Ok(false)
+        track_entry.settled_route_pass(track_identity, 256, 512),
+        Ok(None)
     );
     track_entry.callback.inner.bypass.process(
         &mut [[0.0; 2]; 256],
@@ -1945,16 +1950,42 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
         48_000,
         1.0,
     );
+    // The host can retire between quanta. Keep the two channels distinct
+    // and wrap part way through the ring so a zero or stale cursor is audible.
+    let samples: [[f32; 2]; 293] = std::array::from_fn(|i| {
+        let value = (i + 1) as f32 / 1024.0;
+        [value, -value * 0.5]
+    });
+    for input in samples.chunks(128) {
+        track_entry.callback.advance_dry(input);
+    }
     track_entry.callback.inner.return_bypass_frame = std::num::NonZeroU64::new(512);
+    track_entry.callback.inner.concealed_output = true;
+    assert!(
+        track_entry
+            .settled_route_pass(track_identity, 256, 512)
+            .is_err()
+    );
+    track_entry.callback.inner.concealed_output = false;
+    let next = track_entry.callback.inner.dry_cursor;
+    track_entry.callback.inner.dry_cursor = 256;
+    assert!(
+        track_entry
+            .settled_route_pass(track_identity, 256, 512)
+            .is_err(),
+        "only a valid committed ring may cross the cut"
+    );
+    track_entry.callback.inner.dry_cursor = next;
     assert_eq!(
         allocations_during(|| {
-            assert_eq!(
-                track_entry.settled_return_pass(track_identity, 256, 512),
-                Ok(true)
-            );
+            let (first, last) = track_entry
+                .settled_route_pass(track_identity, 256, 512)
+                .unwrap()
+                .expect("settled bypass");
+            assert!(first.iter().chain(last).eq(samples[37..].iter()));
             assert!(
                 track_entry
-                    .settled_return_pass(track_identity, 512, 512)
+                    .settled_route_pass(track_identity, 512, 512)
                     .is_err()
             );
         }),
