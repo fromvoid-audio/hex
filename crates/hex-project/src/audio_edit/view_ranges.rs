@@ -642,8 +642,7 @@ mod tests {
             [Some(b(2).raw()..b(3).raw()), Some(b(5).raw()..b(6).raw())]
         );
     }
-    #[test]
-    fn retained_outer_ranges_wrap_later_cycles_and_exclude_once_silence() {
+    fn retained_repeat_fixture(tempo_change: u64) -> (Clip, TempoMap) {
         let (mut editor, id) = fixture(192_000);
         editor
             .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
@@ -656,7 +655,7 @@ mod tests {
             48_000,
             vec![
                 crate::TempoPoint::new(b(0), Tempo::new(90_000_000).unwrap()),
-                crate::TempoPoint::new(b(20), Tempo::DEFAULT),
+                crate::TempoPoint::new(b(tempo_change), Tempo::DEFAULT),
             ],
         )
         .unwrap();
@@ -679,6 +678,140 @@ mod tests {
         clip.fade = crate::ClipFade::neutral(clip.duration).unwrap();
         clip.edit = Some(Arc::new(edit.clone()));
         edit.validate(&clip, &current, 192_000).unwrap();
+        (clip, current)
+    }
+
+    #[test]
+    fn retained_repeat_capture_counts_the_section_rounding_offset_once() {
+        let (mut clip, current) = retained_repeat_fixture(16);
+        let edit = clip.audio_edit_mut().unwrap();
+        edit.placement = None;
+        edit.placement_start_offset = 1;
+        edit.placement_end_offset = 1;
+        clip.start += 1;
+        clip.duration = 96_000;
+        clip.fade = crate::ClipFade::neutral(clip.duration).unwrap();
+        clip.audio_edit()
+            .unwrap()
+            .validate(&clip, &current, 192_000)
+            .unwrap();
+        let end = clip.start + 192_000;
+        let op = AudioViewResizeOperation::RepeatOuterEnd { project_frame: end };
+        let preview = preview_view_resize(&clip, &current, op).unwrap();
+        assert_eq!((preview.frame_start, preview.frame_end), (clip.start, end));
+        let applied = preview_audio_view_resize(&clip, &current, 192_000, op).unwrap();
+        assert_eq!((applied.start, applied.duration), (clip.start, 192_000));
+        assert!(applied.repeats());
+    }
+
+    #[test]
+    fn retained_repeat_scope_and_play_start_stay_on_the_moved_clip() {
+        let (clip, current) = retained_repeat_fixture(16);
+        let mut current_clip = clip.clone();
+        for (operation, expected) in [
+            (
+                AudioViewResizeOperation::ScopeRange {
+                    start: b(4).raw(),
+                    end: b(6).raw(),
+                    looping: true,
+                },
+                b(3),
+            ),
+            (
+                AudioViewResizeOperation::PlayStart {
+                    position: b(5).raw(),
+                },
+                b(5),
+            ),
+            (
+                AudioViewResizeOperation::FollowScope {
+                    start: b(2).raw(),
+                    end: b(4).raw(),
+                },
+                b(2),
+            ),
+        ] {
+            current_clip =
+                preview_audio_view_resize(&current_clip, &current, 192_000, operation).unwrap();
+            let projected = AudioViewProjection::new(&current_clip, &current).unwrap();
+            assert_eq!(
+                projected.outer_frame_bounds(),
+                (clip.start, clip.start + clip.duration)
+            );
+            assert_eq!(
+                projected.play_start_position().unwrap(),
+                Some(expected.raw())
+            );
+        }
+    }
+
+    #[test]
+    fn retained_repeat_resize_uses_the_old_read_clock_and_new_gate() {
+        use crate::{
+            AudioViewResizeOperation as Op, preview_audio_view_resize, preview_view_resize,
+        };
+        let (clip, current) = retained_repeat_fixture(16);
+        let original = AudioViewProjection::new(&clip, &current).unwrap();
+        let start = clip.start;
+        let end = clip.start + clip.duration;
+        for (op, first, last) in [
+            (
+                Op::RepeatOuterEnd {
+                    project_frame: end + 192_000,
+                },
+                start,
+                end + 192_000,
+            ),
+            (
+                Op::OuterEnd {
+                    project_frame: end - 12_000,
+                },
+                start,
+                end - 12_000,
+            ),
+            (
+                Op::RepeatOuterStart {
+                    project_frame: start + 108_000,
+                },
+                start + 108_000,
+                end,
+            ),
+            (
+                Op::RepeatOuterStart {
+                    project_frame: start - 48_000,
+                },
+                start - 48_000,
+                end,
+            ),
+        ] {
+            let scalar = preview_view_resize(&clip, &current, op).unwrap();
+            assert_eq!((scalar.frame_start, scalar.frame_end), (first, last));
+            let resized = preview_audio_view_resize(&clip, &current, 192_000, op).unwrap();
+            let next = AudioViewProjection::new(&resized, &current).unwrap();
+            assert_eq!(next.outer_frame_bounds(), (first, last));
+            assert_eq!(
+                resized.audio_edit().unwrap().loop_bounds(),
+                (b(2).raw(), b(6).raw())
+            );
+            assert!(resized.audio_edit().unwrap().live_musical_start().is_some());
+            for frame in (start.max(first)..end.min(last)).step_by(173) {
+                assert_eq!(
+                    next.root_position_for_frame(frame).unwrap(),
+                    original.root_position_for_frame(frame).unwrap(),
+                    "{op:?} at {frame}"
+                );
+            }
+        }
+        assert!(
+            preview_view_resize(&clip, &current, Op::RepeatOuterStart { project_frame: end })
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn retained_outer_ranges_wrap_later_cycles_and_exclude_once_silence() {
+        let (mut clip, current) = retained_repeat_fixture(20);
+        let mut edit = clip.audio_edit().unwrap().clone();
         let projection = AudioViewProjection::new(&clip, &current).unwrap();
         assert_eq!(
             projection

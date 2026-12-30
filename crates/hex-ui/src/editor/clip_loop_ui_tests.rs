@@ -1004,92 +1004,150 @@ fn warped_looping_clip_right_edge_extends_by_repeats_instead_of_cancelling(
     // edge submitted nothing. A warped trim cannot grow past its retained
     // audio, so the edge of a repeating clip must use the outer repeat.
     for dx in [40.0, 250.0] {
-        let mut f = fixture(cx, false);
-        let clip = f.clip;
-        f.editor.update(&mut f.visual, |v, _| {
-            let state = v.state.as_ref().unwrap();
-            let settings = hex_project::default_audio_warp(
-                state.project.clip(clip).unwrap(),
-                state.project.tempo_map(),
-                hex_project::WarpMode::RePitch,
-            )
-            .unwrap();
-            assert!(v.enqueue(Request::Edit(Command::from(
-                hex_project::ClipCommand::SetAudioClipWarp {
-                    clip,
-                    settings: Some(settings)
-                }
-            ))));
-        });
-        pump(&f.editor, &mut f.visual);
-        f.editor.update(&mut f.visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::from(
-                hex_project::ClipCommand::SetClipLooping {
-                    clip,
-                    looping: true
-                }
-            ))));
-        });
-        pump(&f.editor, &mut f.visual);
-        f.visual.run_until_parked();
-        let (end, rate) = f.editor.read_with(&f.visual, |v, _| {
-            let state = v.state.as_ref().unwrap();
-            let clip = state.project.clip(clip).unwrap();
-            (clip.start() + clip.duration(), state.project.sample_rate())
-        });
-        let edge = f
-            .visual
-            .debug_bounds(Box::leak(
-                format!("clip-trim-right-{}", clip.value()).into_boxed_str(),
-            ))
-            .unwrap()
-            .center();
-        f.visual
-            .simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
-        f.visual.simulate_mouse_move(
-            point(edge.x + px(12.0), edge.y),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        f.visual.run_until_parked();
-        let target = point(edge.x + px(dx), edge.y);
-        f.visual
-            .simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
-        f.visual.run_until_parked();
-        f.editor.read_with(&f.visual, |v, _| {
-            let drag = v.interaction.active_trim_drag.as_ref().expect("held edge");
-            let preview = drag.preview.borrow();
-            let preview = preview
-                .as_ref()
-                .expect("a growing repeat preview, not none");
-            assert!(preview.clip.start() + preview.clip.duration() > end);
-        });
-        f.visual
-            .simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
-        f.visual.run_until_parked();
-        let edit = f
-            .editor
-            .read_with(&f.visual, |v, _| v.test_probes.last_enqueued_edit.clone());
-        let Some(hex_project::ClipCommand::ResizeAudioClipView {
-            clip: edited,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame },
-        }) = edit.as_ref().and_then(Command::as_clip).cloned()
-        else {
-            panic!("expected one outer repeat edit, got {edit:?}")
+        drag_warped_repeat_right_edge(cx, dx, false);
+    }
+}
+
+#[gpui::test]
+fn warped_looping_clip_right_edge_after_a_section_edit(cx: &mut TestAppContext) {
+    drag_warped_repeat_right_edge(cx, 250., true);
+}
+
+fn drag_warped_repeat_right_edge(cx: &mut TestAppContext, dx: f32, after_section_edit: bool) {
+    let mut f = fixture(cx, false);
+    let clip = f.clip;
+    f.editor.update(&mut f.visual, |v, _| {
+        let state = v.state.as_ref().unwrap();
+        let settings = hex_project::default_audio_warp(
+            state.project.clip(clip).unwrap(),
+            state.project.tempo_map(),
+            hex_project::WarpMode::RePitch,
+        )
+        .unwrap();
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings)
+            }
+        ))));
+    });
+    pump(&f.editor, &mut f.visual);
+    f.editor.update(&mut f.visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: true
+            }
+        ))));
+    });
+    pump(&f.editor, &mut f.visual);
+    if after_section_edit {
+        use hex_project::SectionCommand;
+        let edit_section = |f: &mut Fixture, command: SectionCommand| {
+            f.editor.update(&mut f.visual, |v, _| {
+                assert!(v.enqueue(Request::EditArrangementSection {
+                    project_generation: v.project_generation,
+                    revision: v.state.as_ref().unwrap().revision,
+                    command: Command::from(command),
+                }));
+            });
+            pump(&f.editor, &mut f.visual);
+            f.editor.read_with(&f.visual, |v, _| {
+                assert!(v.error.is_none(), "section edit failed: {:?}", v.error)
+            });
         };
-        assert_eq!(edited, clip);
-        assert!(
-            project_frame > end + u64::from(rate) / 100,
-            "{project_frame} vs {end}"
+        let sections = f.editor.read_with(&f.visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_sections()
+                .to_vec()
+        });
+        for section in sections {
+            edit_section(
+                &mut f,
+                SectionCommand::RemoveArrangementSection(section.id()),
+            );
+        }
+        // Removing the beat before the repeat moves its gate while retaining
+        // the processing origin on the old tempo map.
+        edit_section(
+            &mut f,
+            SectionCommand::AddArrangementSection {
+                name: "intro".into(),
+                color: hex_project::ElementColor::default(),
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+            },
         );
-        pump(&f.editor, &mut f.visual);
+        let section = f.editor.read_with(&f.visual, |v, _| {
+            v.state.as_ref().unwrap().project.arrangement_sections()[0].id()
+        });
+        edit_section(&mut f, SectionCommand::DeleteArrangementSection(section));
         f.editor.read_with(&f.visual, |v, _| {
-            let state = v.state.as_ref().unwrap();
-            let canonical = state.project.clip(clip).unwrap();
-            assert_eq!(canonical.start() + canonical.duration(), project_frame);
-            assert!(loop_handles::audio_repeats(canonical));
+            let source = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+            assert!(source.audio_edit().unwrap().processing_projection.is_some());
         });
     }
+    f.visual.run_until_parked();
+    let (end, rate) = f.editor.read_with(&f.visual, |v, _| {
+        let state = v.state.as_ref().unwrap();
+        let clip = state.project.clip(clip).unwrap();
+        (clip.start() + clip.duration(), state.project.sample_rate())
+    });
+    let edge = f
+        .visual
+        .debug_bounds(Box::leak(
+            format!("clip-trim-right-{}", clip.value()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    f.visual
+        .simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    f.visual.simulate_mouse_move(
+        point(edge.x + px(12.0), edge.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    f.visual.run_until_parked();
+    let target = point(edge.x + px(dx), edge.y);
+    f.visual
+        .simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+    f.visual.run_until_parked();
+    f.editor.read_with(&f.visual, |v, _| {
+        let drag = v.interaction.active_trim_drag.as_ref().expect("held edge");
+        let preview = drag.preview.borrow();
+        let preview = preview
+            .as_ref()
+            .expect("a growing repeat preview, not none");
+        assert!(preview.clip.start() + preview.clip.duration() > end);
+    });
+    f.visual
+        .simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    f.visual.run_until_parked();
+    let edit = f
+        .editor
+        .read_with(&f.visual, |v, _| v.test_probes.last_enqueued_edit.clone());
+    let Some(hex_project::ClipCommand::ResizeAudioClipView {
+        clip: edited,
+        operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame },
+    }) = edit.as_ref().and_then(Command::as_clip).cloned()
+    else {
+        panic!("expected one outer repeat edit, got {edit:?}")
+    };
+    assert_eq!(edited, clip);
+    assert!(
+        project_frame > end + u64::from(rate) / 100,
+        "{project_frame} vs {end}"
+    );
+    pump(&f.editor, &mut f.visual);
+    f.editor.read_with(&f.visual, |v, _| {
+        let state = v.state.as_ref().unwrap();
+        let canonical = state.project.clip(clip).unwrap();
+        assert_eq!(canonical.start() + canonical.duration(), project_frame);
+        assert!(loop_handles::audio_repeats(canonical));
+    });
 }
 
 #[gpui::test]

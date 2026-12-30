@@ -185,27 +185,34 @@ pub fn preview_view_resize(
             "audio scope markers are read-only on a leading one-shot",
         ));
     }
-    if clip
-        .audio_edit()
-        .is_some_and(|edit| edit.processing_projection.is_some())
-    {
-        return Err(Invalid(
-            "outer audio view edits after section reorder require an unsupported processing rebase; undo the reorder first",
-        ));
-    }
     AudioViewProjection::new(clip, tempo)?;
-    let displacement = clip
+    // A section move translates the old processing clock to the current
+    // onset. Resolve the pointer in that same clock, including when a first
+    // repeat is being created from a retained crop.
+    let retained = clip
         .audio_edit()
-        .map_or(Ok(0), |edit| edit.destination_displacement(clip))?;
-    let tempo = clip
-        .audio_edit()
-        .map_or(tempo, |edit| edit.effective_tempo(tempo));
-    let (clock, view_start, mut view_end, reference_start_raw, old) = clip.audio_edit().map_or(
+        .filter(|edit| edit.processing_projection.is_some());
+    let (tempo, displacement, reference_start_raw) = if let Some(edit) = retained {
+        let clock = edit.processing_tempo(tempo);
+        let reference = edit.reference_for_processing_origin(edit.processing_origin()?)?;
+        let shift = i128::from(clip.start)
+            .checked_sub(audio_projection_frame(clock, reference)?)
+            .ok_or(Invalid("retained audio displacement overflow"))?;
+        (clock, shift, Some(reference))
+    } else if let Some(edit) = clip.audio_edit() {
+        (
+            edit.effective_tempo(tempo),
+            edit.destination_displacement(clip)?,
+            edit.reference_start_raw(),
+        )
+    } else {
+        (tempo, 0, None)
+    };
+    let (clock, view_start, mut view_end, old) = clip.audio_edit().map_or(
         (
             AudioDomainClock::Frames(clip.duration),
             0,
             clip.duration,
-            None,
             None,
         ),
         |edit| {
@@ -213,7 +220,6 @@ pub fn preview_view_resize(
                 edit.domain.clock,
                 edit.view_start,
                 edit.view_end,
-                edit.reference_start_raw(),
                 edit.placement,
             )
         },
@@ -238,7 +244,8 @@ pub fn preview_view_resize(
         if position >= view_end {
             return Err(Invalid("play start must precede clip end"));
         }
-        let position = if matches!(clock, AudioDomainClock::Beats(_))
+        let position = if retained.is_none()
+            && matches!(clock, AudioDomainClock::Beats(_))
             && clip
                 .audio_edit()
                 .is_some_and(|edit| matches!(edit.timing, AudioClipTiming::Musical(_)))
@@ -279,7 +286,7 @@ pub fn preview_view_resize(
         let mut start = start;
         let mut displacement = displacement;
         if let Some(edit) = clip.audio_edit()
-            && matches!(edit.timing, AudioClipTiming::Frozen { .. })
+            && (retained.is_some() || matches!(edit.timing, AudioClipTiming::Frozen { .. }))
         {
             if was_looping {
                 let end = clip
@@ -542,7 +549,7 @@ pub fn preview_view_resize(
             cycle_phase,
         };
         if let Some(edit) = clip.audio_edit()
-            && matches!(edit.timing, AudioClipTiming::Frozen { .. })
+            && (retained.is_some() || matches!(edit.timing, AudioClipTiming::Frozen { .. }))
         {
             let end = clip
                 .start()
@@ -1018,13 +1025,34 @@ fn materialize_view_resize(
     value.view_end = next.view_end;
     value.loop_range = next.loop_range;
     value.repeat_lead_in = next.repeat_lead_in;
-    value.set_reference_start_raw(next.reference_start_raw)?;
     value.placement = Some(next.placement);
     value.repeat_period = next.repeat_period;
     if let Some(content) = next.content_override {
         value.content_view = Some(content);
     } else {
         value.rebase_content()?;
+    }
+    if value.processing_projection.is_some() {
+        // The scalar reference belongs to the old clock. Only the live
+        // gate moves in the project tempo map. Recover the old root origin
+        // after changing the phase, including a wrap past the first cycle.
+        let reference = next
+            .reference_start_raw
+            .ok_or(Invalid("retained audio needs a reference"))?;
+        let origin = reference
+            .checked_sub(value.reference_for_processing_origin(0)?)
+            .ok_or(Invalid("retained audio origin overflow"))?;
+        if let Some(projection) = &mut value.processing_projection
+            && projection.origin_beat_raw != origin
+        {
+            Arc::make_mut(projection).origin_beat_raw = origin;
+        }
+        if next.frame_start != original.start {
+            value.timing = AudioClipTiming::Musical(tempo.frame_to_beat(next.frame_start)?);
+        }
+        value.retain_frame_bounds(next.frame_start, next.frame_end, tempo)?;
+    } else {
+        value.set_reference_start_raw(next.reference_start_raw)?;
     }
     clip.edit = Some(edit);
     super::commands::project_clip(&mut clip, tempo)?;

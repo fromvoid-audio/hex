@@ -1215,6 +1215,88 @@ section_outer_placement_tests! {
 }
 
 #[test]
+fn resized_section_repeat_preserves_the_render_across_tempo_seams() {
+    let (mut editor, _, media) = musical_placement(WarpMode::RePitch);
+    let Created::ArrangementSection(section) = editor
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "source".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: BeatTime::ZERO,
+                end: BeatTime::from_quarters(2).unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("section")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section),
+        ))
+        .unwrap();
+    let copy = editor.project().tracks()[0]
+        .clips()
+        .iter()
+        .max_by_key(|clip| clip.start())
+        .unwrap();
+    assert!(copy.audio_edit().unwrap().processing_projection.is_some());
+    let id = copy.id();
+    let old_end = copy.start() + copy.duration();
+    let new_end = old_end + 512;
+    let context = AudioTransformPreparation::default();
+    let before = render(
+        &prepare(&editor, &media, &context),
+        0,
+        new_end as usize,
+        113,
+    );
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: new_end,
+                },
+            },
+        ))
+        .unwrap();
+    let after = render(&prepare(&editor, &media, &context), 0, new_end as usize, 31);
+    assert_eq!(&after[..old_end as usize], &before[..old_end as usize]);
+    assert!(
+        after[old_end as usize..]
+            .iter()
+            .flatten()
+            .any(|sample| sample.abs() > 1e-5)
+    );
+    assert!(editor.undo());
+    assert_eq!(
+        render(
+            &prepare(&editor, &media, &context),
+            0,
+            new_end as usize,
+            211
+        ),
+        before
+    );
+    assert!(editor.redo());
+    let reopened = Editor::new(
+        Project::from_snapshot(editor.project().snapshot()).unwrap(),
+        4,
+    )
+    .unwrap();
+    assert_eq!(
+        render(
+            &prepare(&reopened, &media, &context),
+            0,
+            new_end as usize,
+            171
+        ),
+        after
+    );
+}
+
+#[test]
 fn section_repeat_seam_keeps_global_tempo_editable_and_undo_restores_exact_pcm() {
     let (mut editor, _, media) = musical_placement(WarpMode::RePitch);
     let mut add = |start, end| {
