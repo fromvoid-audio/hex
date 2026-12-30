@@ -55,8 +55,22 @@ impl PreparedModulation {
         input: HostGainRoutes<'_>,
         output: HostGainRoutes<'_>,
     ) -> Result<Self, Error> {
+        Self::with_gain_depths(targets, routes, &[], source_count, input, output)
+    }
+
+    /// Keep fixed dB reaches separate from existing dial positions. Both
+    /// lists share the same source indices, route count and prepared storage.
+    pub fn with_gain_depths(
+        targets: &[ModulationTarget],
+        routes: &[ModulationRoute],
+        db_routes: &[ModulationRoute],
+        source_count: usize,
+        input: HostGainRoutes<'_>,
+        output: HostGainRoutes<'_>,
+    ) -> Result<Self, Error> {
         let route_count = routes
             .len()
+            .saturating_add(db_routes.len())
             .saturating_add(input.map_or(0, |(_, routes)| routes.len()))
             .saturating_add(output.map_or(0, |(_, routes)| routes.len()));
         if targets.len() > hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE
@@ -108,6 +122,7 @@ impl PreparedModulation {
                 gain_scale,
                 mapping,
                 route_start: 0,
+                db_start: 0,
                 route_end: 0,
             });
         }
@@ -115,7 +130,7 @@ impl PreparedModulation {
         prepared_routes
             .try_reserve_exact(route_count)
             .map_err(|_| Error::RuntimeAllocation)?;
-        for (order, route) in routes.iter().enumerate() {
+        for (order, route) in routes.iter().chain(db_routes).enumerate() {
             if route.source >= source_count {
                 return Err(Error::InvalidParameterValue);
             }
@@ -128,6 +143,9 @@ impl PreparedModulation {
                 .change_impact
                 != ParameterChangeImpact::ValueOnly
             {
+                return Err(Error::InvalidDescriptor);
+            }
+            if order >= routes.len() && prepared_targets[target_index].gain_scale.is_none() {
                 return Err(Error::InvalidDescriptor);
             }
             let contribution = RangeContribution::prepare(route.amount, route.range)?;
@@ -151,6 +169,9 @@ impl PreparedModulation {
                 next += 1;
             }
             target.route_end = next;
+            target.db_start = target.route_start
+                + prepared_routes[target.route_start..next]
+                    .partition_point(|route| route.order < routes.len());
         }
         let mut append_host_routes = |stage: HostGainRoutes<'_>| -> Result<_, Error> {
             let Some((base, routes)) = stage.filter(|(_, routes)| !routes.is_empty()) else {

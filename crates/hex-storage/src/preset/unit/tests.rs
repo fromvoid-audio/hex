@@ -85,6 +85,26 @@ pub(in crate::preset) fn fixture() -> PortableDeviceUnit {
 }
 
 #[test]
+fn modulation_gain_depth_survives_portable_unit_storage() {
+    let unit = fixture();
+    let mut nodes = unit.nodes().to_vec();
+    let bank = &nodes[0].modulation;
+    let mut routes = bank.routes().to_vec();
+    let ModulationDestination::Device { target, .. } = &mut routes[0].destination else {
+        panic!("missing device route")
+    };
+    *target = DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
+    routes[0].amount = ModulationAmount::gain_depth(-0.25).unwrap();
+    nodes[0].modulation = DeviceModulation::new(bank.sources().to_vec(), routes).unwrap();
+    let revised = PortableDeviceUnit::new(unit.class(), nodes, unit.assets().to_vec()).unwrap();
+    let bytes = encode_unit(&revised).unwrap();
+    assert_eq!(
+        decode_contents(&bytes).unwrap(),
+        PresetContents::Unit(revised)
+    );
+}
+
+#[test]
 fn complete_unit_preserves_nested_state_relative_assets_and_colored_mappings() {
     let unit = fixture();
     let bytes = encode_unit(&unit).unwrap();

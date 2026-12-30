@@ -35,16 +35,33 @@ impl ModulationRouteId {
 
 /// A finite signed normalized offset. Negative amounts reverse modulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ModulationAmount(u32);
+pub struct ModulationAmount {
+    bits: u32,
+    fixed_db: bool,
+}
 impl ModulationAmount {
     pub fn new(value: f32) -> Result<Self, Invalid> {
         if !value.is_finite() || !(-1.0..=1.0).contains(&value) {
             return Err(Invalid("modulation amount must be finite and within -1..1"));
         }
-        Ok(Self(if value == 0.0 { 0 } else { value.to_bits() }))
+        Ok(Self {
+            bits: if value == 0.0 { 0 } else { value.to_bits() },
+            fixed_db: false,
+        })
+    }
+
+    /// Keep a signed reach in the host gain span when the amplitude base changes.
+    pub fn gain_depth(value: f32) -> Result<Self, Invalid> {
+        Ok(Self {
+            fixed_db: true,
+            ..Self::new(value)?
+        })
+    }
+    pub fn is_gain_depth(self) -> bool {
+        self.fixed_db
     }
     pub fn get(self) -> f32 {
-        f32::from_bits(self.0)
+        f32::from_bits(self.bits)
     }
 }
 
@@ -58,8 +75,14 @@ pub struct ModulationRange {
 impl Default for ModulationRange {
     fn default() -> Self {
         Self {
-            start: ModulationAmount((-1.0_f32).to_bits()),
-            end: ModulationAmount(1.0_f32.to_bits()),
+            start: ModulationAmount {
+                bits: (-1.0_f32).to_bits(),
+                fixed_db: false,
+            },
+            end: ModulationAmount {
+                bits: 1.0_f32.to_bits(),
+                fixed_db: false,
+            },
         }
     }
 }
@@ -235,6 +258,33 @@ impl DeviceModulation {
             }
             if !sources.iter().any(|source| source.id == route.source) {
                 return Err(Invalid("modulation route source is missing"));
+            }
+            if route.range.start.is_gain_depth() || route.range.end.is_gain_depth() {
+                return Err(Invalid("modulation range endpoints must be normalized"));
+            }
+            // The provider confirms the amplitude descriptor when preparing its routes.
+            if route.amount.is_gain_depth()
+                && !matches!(
+                    route.destination,
+                    ModulationDestination::Device {
+                        target: DeviceAutomationTarget::Parameter(_),
+                        vst3_class: None,
+                        ..
+                    } | ModulationDestination::PeerDevice {
+                        target: DeviceAutomationTarget::Parameter(_),
+                        vst3_class: None,
+                        ..
+                    } | ModulationDestination::Mixer(
+                        MixerModulationTarget::TrackGain(_)
+                            | MixerModulationTarget::TrackSend { .. }
+                            | MixerModulationTarget::ReturnGain(_)
+                            | MixerModulationTarget::MainGain
+                    )
+                )
+            {
+                return Err(Invalid(
+                    "decibel modulation requires an amplitude destination",
+                ));
             }
             match route.destination {
                 ModulationDestination::Device { target, .. }

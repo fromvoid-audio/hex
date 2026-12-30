@@ -91,6 +91,8 @@ struct ModRouteDto {
     output: u32,
     destination: ModDestinationDto,
     amount: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fixed_db: bool,
     range_start: f32,
     range_end: f32,
     enabled: bool,
@@ -262,6 +264,7 @@ impl ModulationSer {
                     output: r.output.value(),
                     destination,
                     amount: r.amount.get(),
+                    fixed_db: r.amount.is_gain_depth(),
                     range_start: r.range.start.get(),
                     range_end: r.range.end.get(),
                     enabled: r.enabled,
@@ -413,7 +416,12 @@ impl ModulationDe<'_> {
                 output: ModulationOutputId::new(r.output)
                     .map_err(|_| StorageError::Invalid("invalid modulation output id"))?,
                 destination,
-                amount: ModulationAmount::new(r.amount).map_err(invalid)?,
+                amount: if r.fixed_db {
+                    ModulationAmount::gain_depth(r.amount)
+                } else {
+                    ModulationAmount::new(r.amount)
+                }
+                .map_err(invalid)?,
                 range: ModulationRange {
                     start: ModulationAmount::new(r.range_start).map_err(invalid)?,
                     end: ModulationAmount::new(r.range_end).map_err(invalid)?,

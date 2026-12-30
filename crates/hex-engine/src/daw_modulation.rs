@@ -43,13 +43,23 @@ const MAIN_GAIN_MAX: f64 = 2.0;
 struct ScalarContribution {
     source: usize,
     transfer: hex_lattice::ModulationContribution,
+    fixed_db: bool,
 }
 
 impl ScalarContribution {
-    fn prepare(source: usize, amount: f32, range: [f32; 2]) -> Result<Self, Invalid> {
+    fn prepare(
+        source: usize,
+        amount: f32,
+        range: [f32; 2],
+        fixed_db: bool,
+    ) -> Result<Self, Invalid> {
         let transfer = hex_lattice::ModulationContribution::prepare(amount, range)
             .map_err(|_| Invalid("daw modulation route amount or range is invalid"))?;
-        Ok(Self { source, transfer })
+        Ok(Self {
+            source,
+            transfer,
+            fixed_db,
+        })
     }
 }
 
@@ -134,12 +144,21 @@ impl PreparedMixerTarget {
     #[inline]
     fn evaluate(&self, sources: &[&[f32]], offset: usize) -> f32 {
         let mut sum = 0.0_f64;
+        let mut depth = 0.;
         for route in &self.routes {
             if let Some(&sample) = sources.get(route.source).and_then(|s| s.get(offset)) {
-                sum += route.transfer.sample(sample);
+                let contribution = route.transfer.sample(sample);
+                if route.fixed_db {
+                    depth += contribution;
+                } else {
+                    sum += contribution;
+                }
             }
         }
-        self.scale.denormalize(self.base_normalized + sum)
+        self.scale.denormalize(hex_lattice::apply_gain_depth(
+            (self.base_normalized + sum).clamp(0., 1.),
+            depth,
+        ))
     }
 }
 
@@ -332,6 +351,7 @@ impl PreparedDawModulation {
             source_index: usize,
             target: DeviceAutomationTarget,
             amount: f32,
+            fixed_db: bool,
             range: [f32; 2],
         }
         let mut peer_route_map: BTreeMap<DeviceId, Vec<RawPeerRoute>> = BTreeMap::new();
@@ -402,6 +422,7 @@ impl PreparedDawModulation {
                                 source_index,
                                 target,
                                 amount: bank.scaled_amount(route),
+                                fixed_db: route.amount.is_gain_depth(),
                                 range,
                             });
                     }
@@ -410,6 +431,7 @@ impl PreparedDawModulation {
                             source_index,
                             bank.scaled_amount(route),
                             range,
+                            route.amount.is_gain_depth(),
                         )?;
                         mixer_route_map
                             .entry(mixer_target)
@@ -435,6 +457,7 @@ impl PreparedDawModulation {
                 .ok_or(Invalid("cross-device modulation target no longer exists"))?;
             let mut provider_params: Vec<ParameterId> = Vec::new();
             let mut provider_routes: Vec<ModulationRoute> = Vec::new();
+            let mut gain_depths = Vec::new();
             let mut host_in_routes: Vec<HostGainModulationRoute> = Vec::new();
             let mut host_out_routes: Vec<HostGainModulationRoute> = Vec::new();
             let mut host_in_scalar: Vec<ScalarContribution> = Vec::new();
@@ -462,6 +485,7 @@ impl PreparedDawModulation {
                             raw.source_index,
                             raw.amount,
                             raw.range,
+                            raw.fixed_db,
                         )?);
                     }
                     DeviceAutomationTarget::HostOutputGain => {
@@ -479,6 +503,7 @@ impl PreparedDawModulation {
                             raw.source_index,
                             raw.amount,
                             raw.range,
+                            raw.fixed_db,
                         )?);
                     }
                     DeviceAutomationTarget::Parameter(param_id) => {
@@ -500,7 +525,12 @@ impl PreparedDawModulation {
                             ));
                         }
                         provider_params.push(param_id);
-                        provider_routes.push(ModulationRoute {
+                        let routes = if raw.fixed_db {
+                            &mut gain_depths
+                        } else {
+                            &mut provider_routes
+                        };
+                        routes.push(ModulationRoute {
                             source: raw.source_index,
                             target: param_id,
                             amount: raw.amount,
@@ -577,9 +607,10 @@ impl PreparedDawModulation {
                 .map_err(|_| Invalid("peer device input gain is invalid"))?;
             let output_base = HostGain::from_db(peer.state().output_gain_db())
                 .map_err(|_| Invalid("peer device output gain is invalid"))?;
-            let program = PreparedModulation::with_host_gains(
+            let program = PreparedModulation::with_gain_depths(
                 &mod_targets,
                 &provider_routes,
+                &gain_depths,
                 source_count,
                 (!host_in_routes.is_empty()).then_some((input_base, host_in_routes.as_slice())),
                 (!host_out_routes.is_empty()).then_some((output_base, host_out_routes.as_slice())),
@@ -1684,6 +1715,116 @@ mod tests {
                             "{target:?} block {block} frame {i}: {frame:?} vs {reference:?}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_db_depth_moves_local_peer_and_mixer_from_their_current_amplitude() {
+        use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+        for db in [-20.0_f32, -4.0] {
+            for destination in ["local", "peer", "mixer"] {
+                let (mut editor, track, assets) = constant_audio_project(1024, 0.125);
+                let base = 10.0_f32.powf(db / 20.);
+                let mut insert = |gain| {
+                    let state = hex_devices::utility::UTILITY_DEFINITION
+                        .patch_parameter(
+                            &utility_state(),
+                            utility_param::GAIN,
+                            ParameterValue::Float(gain),
+                        )
+                        .unwrap();
+                    let Created::Device(id) = editor
+                        .execute(Command::from(DeviceCommand::InsertDevice {
+                            track,
+                            before: None,
+                            state,
+                        }))
+                        .unwrap()
+                    else {
+                        panic!("missing utility")
+                    };
+                    id
+                };
+                let host = insert(if destination == "local" { base } else { 1. });
+                let target = DeviceAutomationTarget::Parameter(utility_param::GAIN);
+                let route = match destination {
+                    "local" => ModulationDestination::Device {
+                        device_type: UTILITY_TYPE_ID,
+                        target,
+                        vst3_class: None,
+                    },
+                    "peer" => ModulationDestination::PeerDevice {
+                        device: insert(base),
+                        device_type: UTILITY_TYPE_ID,
+                        target,
+                        vst3_class: None,
+                    },
+                    _ => {
+                        editor
+                            .execute(Command::from(TrackCommand::Gain { track, gain: base }))
+                            .unwrap();
+                        ModulationDestination::Mixer(MixerModulationTarget::TrackGain(track))
+                    }
+                };
+                let baseline = render_project(editor.project(), &assets, 512)[511][0];
+                assert!(baseline > 0.);
+                let next = editor.project().next_identity();
+                let source = ModulationSourceId::new(next).unwrap();
+                let high = ModulationAmount::new(1.).unwrap();
+                let sign = if db == -20.0 { 1.0 } else { -1.0 };
+                let modulation = DeviceModulation::new(
+                    vec![Modulator {
+                        id: source,
+                        scale: hex_project::ModulationScale::new(0.5).unwrap(),
+                        color: ElementColor::default(),
+                        enabled: true,
+                        state: lfo_state(24.),
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(next + 1).unwrap(),
+                        source,
+                        output: ModulationOutputId::MAIN,
+                        destination: route,
+                        amount: ModulationAmount::gain_depth(
+                            sign * 10.0 / hex_lattice::GAIN_DEPTH_DB,
+                        )
+                        .unwrap(),
+                        range: ModulationRange {
+                            start: high,
+                            end: high,
+                        },
+                        enabled: true,
+                    }],
+                )
+                .unwrap();
+                editor
+                    .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+                        device: host,
+                        modulation,
+                    }))
+                    .unwrap();
+                let output = render_project(editor.project(), &assets, 512)[511][0];
+                let change_db = 20. * (output / baseline).log10();
+                assert!(
+                    (change_db - sign * 5.).abs() < 0.001,
+                    "{destination} base {db}, measured change {change_db} dB"
+                );
+                if destination == "mixer" {
+                    let mut playback = prepared_playback(editor.project(), &assets);
+                    playback.apply(SessionPlaybackCommand::Play).unwrap();
+                    let mut block = [[0.; 2]; 384];
+                    playback.render(&mut block).unwrap();
+                    let gain = if db == -20. { 0.5 } else { 0.1 };
+                    editor
+                        .execute(Command::from(TrackCommand::Gain { track, gain }))
+                        .unwrap();
+                    let mut next = prepared_playback(editor.project(), &assets);
+                    next.try_inherit_state_from(&mut playback).unwrap();
+                    next.render(&mut block).unwrap();
+                    let expected = output * gain / base;
+                    assert!((block[383][0] / expected - 1.).abs() < 1e-4);
                 }
             }
         }

@@ -4,6 +4,21 @@
 use super::*;
 use hex_lattice_contract::{ParameterKind, ParameterNormalization, ParameterPresentation};
 
+/// Full signed gain reach uses the same dB span as the host trim controls.
+pub const GAIN_DEPTH_DB: f32 = HostGain::MAX_DB - HostGain::MIN_DB;
+
+/// Apply the sum of fixed dB reaches to a linear amplitude, including a
+/// normalized amplitude. The caller applies its target limits once afterwards.
+#[inline]
+pub fn apply_gain_depth(amplitude: f64, depth: f64) -> f64 {
+    if depth == 0.0 || amplitude <= 0.0 {
+        return amplitude;
+    }
+    // Even the largest bank stays finite and subnormal-free. Outside
+    // this range the result is beyond the positive f32 amplitude domain.
+    amplitude * 10.0_f64.powf((depth * f64::from(GAIN_DEPTH_DB) / 20.0).clamp(-100.0, 100.0))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct GainScale {
     max: f64,
@@ -70,12 +85,17 @@ impl Target {
         }
     }
 
-    pub(super) fn composed(&self, base: f32, sum: f64) -> f32 {
-        if sum == 0.0 {
+    pub(super) fn composed(&self, base: f32, sum: f64, depth: f64) -> f32 {
+        if sum == 0.0 && depth == 0.0 {
             return base;
         }
-        let position = (self.position(base) + sum).clamp(0.0, 1.0);
-        self.gain_scale
-            .map_or(position, |scale| scale.normalized(position)) as f32
+        let current = if sum == 0.0 {
+            f64::from(base)
+        } else {
+            let position = (self.position(base) + sum).clamp(0.0, 1.0);
+            self.gain_scale
+                .map_or(position, |scale| scale.normalized(position))
+        };
+        apply_gain_depth(current, depth).clamp(0.0, 1.0) as f32
     }
 }

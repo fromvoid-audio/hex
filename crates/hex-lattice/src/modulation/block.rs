@@ -136,8 +136,9 @@ impl ModulationBlock<'_> {
             .get(index)
             .ok_or(Error::UnknownParameter)?;
         let authored = target.authored;
-        let sum = self.sum_routes(target.route_start..target.route_end, offset)?;
-        if sum == 0.0 {
+        let sum = self.sum_routes(target.route_start..target.db_start, offset)?;
+        let depth = self.sum_routes(target.db_start..target.route_end, offset)?;
+        if sum == 0.0 && depth == 0.0 {
             let base = self.selected_value(target, offset).unwrap_or(authored.base);
             authored.descriptor.validate(base)?;
             return Ok(base);
@@ -145,7 +146,7 @@ impl ModulationBlock<'_> {
         let normalized = self
             .selected_normalized(target, offset)?
             .unwrap_or(target.normalized_base);
-        let final_value = target.composed(normalized, sum);
+        let final_value = target.composed(normalized, sum, depth);
         target
             .mapping
             .value(final_value)?
@@ -173,6 +174,12 @@ impl ModulationBlock<'_> {
         let valid_len = output.len().min(self.frames);
         if valid_len < output.len() {
             output[valid_len..].fill(None);
+        }
+        if target.db_start < target.route_end {
+            for (offset, out) in output[..valid_len].iter_mut().enumerate() {
+                *out = Some(self.sample(index, offset)?);
+            }
+            return Ok(());
         }
         let routes = self
             .program
@@ -234,7 +241,7 @@ impl ModulationBlock<'_> {
                     self.selected_normalized(target, offset)?
                         .unwrap_or(target.normalized_base)
                 };
-                let final_value = target.composed(normalized, sum);
+                let final_value = target.composed(normalized, sum, 0.);
                 *slot = Some(
                     target
                         .mapping
@@ -259,9 +266,12 @@ impl NativeParameterAutomation for ModulationBlock<'_> {
             .ok()?
             .unwrap_or(target.normalized_base);
         let sum = self
-            .sum_routes(target.route_start..target.route_end, offset)
+            .sum_routes(target.route_start..target.db_start, offset)
             .ok()?;
-        Some(target.composed(base, sum))
+        let depth = self
+            .sum_routes(target.db_start..target.route_end, offset)
+            .ok()?;
+        Some(target.composed(base, sum, depth))
     }
 
     fn fill_values(

@@ -37,6 +37,41 @@ fn gain_target() -> ModulationTarget {
         base: ParameterValue::Float(0.5),
     }
 }
+
+#[test]
+fn fixed_gain_reach_renders_scalar_and_block_without_allocating_or_freeing() {
+    let mut target = gain_target();
+    target.descriptor.presentation = ParameterPresentation::LinearAmplitudeDecibels;
+    let id = target.descriptor.id;
+    let route = ModulationRoute {
+        source: 0,
+        target: id,
+        amount: 5. / hex_lattice::GAIN_DEPTH_DB,
+        range: [-1., 1.],
+    };
+    let program =
+        PreparedModulation::with_gain_depths(&[target], &[], &[route], 1, None, None).unwrap();
+    let mut values = [None; 128];
+    let sources: [&[f32]; 1] = [&[1.; 128]];
+    let counts = allocation_counter::measure(|| {
+        let block = program.block(None, &sources, 128).unwrap();
+        block.fill_target_values(id, &mut values).unwrap();
+        assert_eq!(block.value_at(id, 127), values[127]);
+    });
+    assert!(
+        matches!(values[127], Some(ParameterValue::Float(amplitude)) if (amplitude - 0.8891397).abs() < 1e-6)
+    );
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}
+
 fn prepared() -> ModulationRuntime {
     let target = gain_target();
     let id = target.descriptor.id;
