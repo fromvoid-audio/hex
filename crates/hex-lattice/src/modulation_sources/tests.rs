@@ -322,6 +322,50 @@ fn replacement_matches_identity_and_retains_candidate_rates() {
 }
 
 #[test]
+fn replacing_lfo_offset_moves_the_running_phase_once_and_rolls_back() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let bank = |offset| {
+        let signal = PreparedModulationSource::free_with_waveform(
+            id,
+            8.,
+            1.,
+            offset,
+            LfoWaveform::RisingRamp,
+        )
+        .unwrap();
+        ModulationSourceBank::new(&[signal], 4).unwrap()
+    };
+    let mut previous = bank(0.75);
+    previous.begin();
+    previous.render_chunk(2).unwrap();
+    previous.commit().unwrap();
+    let mut current = bank(0.25);
+    current.inherit_committed(&previous).unwrap();
+    for pass in 0..2 {
+        current.begin();
+        current.render_chunk(2).unwrap();
+        // Two frames of free-running time plus the new quarter-cycle offset.
+        assert_eq!(current.samples(id).unwrap(), &[0., 0.25]);
+        if pass == 0 {
+            current.rollback();
+        } else {
+            current.commit().unwrap();
+        }
+    }
+    let mut replacement = bank(0.25);
+    replacement.inherit_committed(&current).unwrap();
+    replacement.begin();
+    replacement.render_chunk(1).unwrap();
+    assert_eq!(replacement.samples(id).unwrap(), &[0.5]);
+    replacement.commit().unwrap();
+    let mut undo = bank(0.75);
+    undo.inherit_committed(&replacement).unwrap();
+    undo.begin();
+    undo.render_chunk(1).unwrap();
+    assert_eq!(undo.samples(id).unwrap(), &[-0.25]);
+}
+
+#[test]
 fn waveform_replacement_keeps_phase_through_tempo_and_rollback() {
     let id = ModulationSourceId::new(1).unwrap();
     let sine = PreparedModulationSource::tempo(id, 8.0, 60.0, 1.0, 0.0).unwrap();

@@ -18,6 +18,7 @@ pub(super) struct Plot {
     pub(super) line: Line,
     pub(super) idle: Vec<f32>,
     pub(super) bipolar: bool,
+    pub(super) start: Option<f32>,
     cursor: Cursor,
 }
 
@@ -60,9 +61,11 @@ impl Plot {
         let mut line = Vec::new();
         let mut cursor = Cursor::Level;
         let mut bipolar = false;
+        let mut start = None;
         match kind {
             Lfo => {
                 let settings = lfo::Settings::decode(state).ok()?;
+                start = Some(settings.phase as f32);
                 bipolar = true;
                 cursor = Cursor::Phase;
                 line = match settings.waveform {
@@ -159,6 +162,7 @@ impl Plot {
             line,
             idle,
             bipolar,
+            start,
             cursor,
         })
     }

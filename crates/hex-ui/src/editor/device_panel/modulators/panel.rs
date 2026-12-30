@@ -256,7 +256,15 @@ pub(in crate::editor) fn panel_with_targets(
         multiple: MultipleSourceFlags::from_bank(bank),
     };
     if let Some((slot, source, kind)) = current {
-        body = body.child(source_row(&row_ctx, view, cx, slot, source, kind));
+        body = body.child(source_row(
+            &row_ctx,
+            view,
+            cx,
+            slot,
+            source,
+            kind,
+            selected.is_some(),
+        ));
         body = append_source_route_rows(&row_ctx, view, cx, body, view_data, source, kind);
     }
     if let Some(source) = selected {
@@ -389,19 +397,14 @@ pub(in crate::editor) fn panel_with_targets(
         });
     }
     if current.is_some() || selected.is_some() {
-        // Keep the keyboard, Glide and all eight output controls reachable together.
-        let width = if matches!(current, Some((_, _, SourceKind::NoteSnapshots))) {
-            216.
-        } else {
-            104.
-        };
         slot_cfg.detail = Some(
             div()
                 .id("device-modulator-scroll")
                 .debug_selector(|| "device-modulator-scroll".into())
                 .flex()
                 .flex_col()
-                .w(px(width))
+                // Give the destination controls their space back during mapping.
+                .w(px(if selected.is_some() { 104. } else { 272. }))
                 .h_full()
                 .occlude()
                 .overflow_y_scroll()

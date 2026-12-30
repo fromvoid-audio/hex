@@ -279,6 +279,12 @@ pub(in crate::editor) fn apply(
             };
             source.state = settings.encode().map_err(unsupported)?;
         }
+        Edit::LfoPhase(id, degrees) => {
+            let source = find_source(&mut sources, id)?;
+            let mut settings = lfo::Settings::decode(&source.state).map_err(unsupported)?;
+            settings.phase = if degrees == 360. { 0. } else { degrees / 360. };
+            source.state = settings.encode().map_err(unsupported)?;
+        }
         Edit::LfoShape(id, waveform) => {
             let source = find_source(&mut sources, id)?;
             let mut settings = lfo::Settings::decode(&source.state).map_err(unsupported)?;
