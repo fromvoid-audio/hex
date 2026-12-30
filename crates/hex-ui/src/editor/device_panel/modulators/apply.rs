@@ -436,6 +436,16 @@ pub(in crate::editor) fn apply(
             settings.operation = operation;
             source.state = settings.encode().map_err(unsupported)?;
         }
+        Edit::AudioInputTrack(source_id, input) => {
+            let source = find_source(&mut sources, source_id)?;
+            audio_rate::Settings::decode(&source.state).map_err(unsupported)?;
+            if input.is_some() && !audio_input::available(project, id) {
+                return Err(Invalid(
+                    "this effect cannot use an external modulation input",
+                ));
+            }
+            source.input_track = input;
+        }
         Edit::AudioInput(id, settings) => {
             let source = find_source(&mut sources, id)?;
             audio_rate::Settings::decode(&source.state).map_err(unsupported)?;

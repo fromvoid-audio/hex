@@ -228,16 +228,26 @@ pub(super) fn source_row(
         .flex_wrap()
         .items_center()
         .gap(px(4.));
+    let target = ModulatorTarget {
+        generation: ctx.generation,
+        revision: ctx.revision,
+        device: ctx.device_id,
+        owner: view.device_panel.owner,
+    };
+
+    if let SourceKind::AudioRate = kind {
+        row = row.child(theme::text("input")).child(audio_input::button(
+            view,
+            cx,
+            target,
+            source,
+            source_key("input"),
+        ));
+    }
     if let SourceKind::Curve = kind
         && let Ok(settings) = curve::Settings::decode(&source.state)
     {
         row = super::curve_controls::controls(ctx, cx, row, source_id, settings, &source_key);
-        let target = AddModulatorTarget {
-            generation: ctx.generation,
-            revision: ctx.revision,
-            device: ctx.device_id,
-            owner: view.device_panel.owner,
-        };
         row = row.child(
             action(&*cx, source_key("edit"), theme::text("edit curve")).on_click(cx.listener(
                 move |view, _, window, cx| {

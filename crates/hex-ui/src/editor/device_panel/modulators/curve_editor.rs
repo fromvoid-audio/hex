@@ -4,7 +4,7 @@ use gpui::{FocusHandle, PathBuilder, canvas, point};
 use theme::PaletteRole;
 
 pub(in crate::editor::device_panel) struct Draft {
-    target: AddModulatorTarget,
+    target: ModulatorTarget,
     source: ModulationSourceId,
     settings: curve::Settings,
     previous: Option<(usize, i8)>,
@@ -14,7 +14,7 @@ pub(in crate::editor::device_panel) struct Draft {
 
 pub(super) fn open(
     view: &mut EditorView,
-    target: AddModulatorTarget,
+    target: ModulatorTarget,
     source: ModulationSourceId,
     settings: curve::Settings,
     window: &mut Window,

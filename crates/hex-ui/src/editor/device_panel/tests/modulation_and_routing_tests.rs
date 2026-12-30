@@ -2267,3 +2267,105 @@ fn modulation_panel_paints_curve_and_discards_cancelled_strokes(cx: &mut TestApp
         pump_until(&editor, cx, |v| read(v).options.unit == unit);
     }
 }
+
+#[gpui::test]
+fn audio_rate_input_menu_routes_a_named_track_and_restores_local_input(cx: &mut TestAppContext) {
+    let (service, _, track, device) =
+        actor_native_effect_fixture(hex_devices::utility::UTILITY_TYPE_ID);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrack {
+                name: "Key Pulse".into(),
+                before_track: None,
+            },
+        )))
+        .unwrap();
+    let event = receive_service_event(&service);
+    let Created::Track(input) = event.created.unwrap() else {
+        panic!("input track")
+    };
+    let (handle, editor) = actor_editor_window(cx, service, event.state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.), px(640.)));
+    visual.run_until_parked();
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    add_modulator_from_menu(&mut visual, device, "audio rate");
+    let source = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .sources()
+            .get(1)
+            .cloned()
+    };
+    pump_until(&editor, cx, |v| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .sources()
+            .len()
+            == 1
+    });
+    visual.run_until_parked();
+    add_modulator_from_menu(&mut visual, device, "audio rate");
+    pump_until(&editor, cx, |view| source(view).is_some());
+    let original = editor.read_with(cx, |v, _| source(v).unwrap());
+    assert_eq!(original.input_track, None);
+    let key = format!("audio rate-{}-input", original.id.value());
+    let open = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        click_modulator_control(visual, key.clone(), true);
+        visual
+            .debug_bounds("context-menu-panel")
+            .expect("input picker");
+    };
+    open(&mut visual);
+    editor.read_with(cx, |v, _| {
+        let menu = v.interaction.context_menu.as_ref().unwrap();
+        assert_eq!(menu.items.len(), 2, "must exclude the effect's own track");
+        assert!(menu.items[0].checked);
+        assert!(
+            crate::editor::context_menu::context_item_label(&menu.items[1]).contains("Key Pulse")
+        );
+    });
+    visual.simulate_keystrokes("down enter");
+    pump_until(&editor, cx, |v| {
+        source(v).is_some_and(|s| s.input_track == Some(input))
+    });
+    editor.read_with(cx, |v, _| {
+        assert!(v.state.as_ref().unwrap().project.sidechains().is_empty());
+        assert_eq!(source(v).unwrap().id, original.id);
+        assert_eq!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .modulation()
+                .sources()[0]
+                .input_track,
+            None
+        );
+    });
+    open(&mut visual);
+    editor.read_with(cx, |v, _| {
+        let menu = v.interaction.context_menu.as_ref().unwrap();
+        assert_eq!(menu.selected, 1);
+        assert!(menu.items[1].checked);
+    });
+    visual.simulate_keystrokes("up enter");
+    pump_until(&editor, cx, |v| source(v).as_ref() == Some(&original));
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| {
+        source(v).is_some_and(|s| s.input_track == Some(input))
+    });
+}

@@ -1,10 +1,11 @@
 //! Acknowledged key selection and clipped track-header drop targets.
+use super::super::track_input_label;
 use crate::{editor::EditorView, theme};
 use gpui::{
     Bounds, Context, Div, Entity, Pixels, Point, Stateful, Subscription, canvas, div, prelude::*,
     px, rgb,
 };
-use hex_project::{Command, DeviceId, Project, TrackId};
+use hex_project::{Command, DeviceId, TrackId};
 use hex_session::service::Request;
 use hex_widgets::{Selector, SelectorAppearance, SelectorChanged, SelectorConfig};
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
@@ -104,7 +105,7 @@ pub(in crate::editor::device_panel) fn control(
         let selected = sources.iter().position(|&source| source == committed)?;
         let labels = sources.iter().map(|source| {
             source
-                .and_then(|id| track_label(project, id))
+                .and_then(|id| track_input_label(project, id))
                 .map_or_else(|| theme::text("internal"), theme::text)
         });
         let config = SelectorConfig::new(
@@ -186,19 +187,6 @@ pub(in crate::editor::device_panel) fn control(
                     .child(drop_target(view, cx, device, drag)),
             ),
     )
-}
-
-fn track_label(project: &Project, source: TrackId) -> Option<String> {
-    let (index, track) = project
-        .tracks()
-        .iter()
-        .enumerate()
-        .find(|(_, track)| track.id() == source)?;
-    Some(format!(
-        "{} {}",
-        index + 1,
-        hex_session::service::text::verbatim(track.name())
-    ))
 }
 
 fn eligible(view: &mut EditorView, device: DeviceId, source: TrackId) -> bool {
@@ -288,7 +276,8 @@ pub(super) fn drop_button(
     let accent = rgb(theme::color_in(&*cx, role));
     let label = if let Some((_, allowed)) = drag {
         theme::text(if allowed { "drop here" } else { "blocked" })
-    } else if let Some(name) = source.and_then(|id| track_label(&view.state.as_ref()?.project, id))
+    } else if let Some(name) =
+        source.and_then(|id| track_input_label(&view.state.as_ref()?.project, id))
     {
         theme::text(format!("sc {name}"))
     } else {

@@ -318,6 +318,7 @@ impl EditorView {
                 self.perform_device_comparison(target, cx)
             }
             EditorContextAction::AddModulator(action) => action.perform(self),
+            EditorContextAction::AudioRateInput(action) => action.perform(self),
             EditorContextAction::DevicePreset(target) => {
                 self.perform_device_preset_action(target, window, cx)
             }
@@ -741,6 +742,7 @@ impl EditorView {
                     !super::super::device_comparison::current(self, target)
                 }
                 EditorContextAction::AddModulator(action) => !action.current(self),
+                EditorContextAction::AudioRateInput(action) => !action.current(self),
                 EditorContextAction::DevicePreset(target) => {
                     !super::super::device_preset::current(self, target)
                 }
@@ -1073,6 +1075,7 @@ pub(in super::super) fn context_item_label(
             ..
         } => label.clone(),
         EditorContextAction::Tags(action) => action.label(),
+        EditorContextAction::AudioRateInput(action) => action.label.clone(),
         EditorContextAction::SceneLeadIn(action) => {
             action.label().unwrap_or_else(|| item.label.into())
         }

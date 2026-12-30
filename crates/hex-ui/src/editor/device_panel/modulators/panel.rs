@@ -381,7 +381,7 @@ pub(in crate::editor) fn panel_with_targets(
     if bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
         && hex_engine::device_available_modulation_outputs(device) > 0
     {
-        let target = AddModulatorTarget {
+        let target = ModulatorTarget {
             generation,
             revision,
             owner: view.device_panel.owner,
