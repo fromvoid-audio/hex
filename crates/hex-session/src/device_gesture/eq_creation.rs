@@ -1,12 +1,14 @@
-//! Typed node creation on the existing keyed preview lane. Requests carry one
-//! node, never an opaque state blob. Existing queue/coalescer capacities and the
+//! Typed node creation on the keyed preview lane. Only a recorded terminal
+//! also carries a bounded pair of automation axes. Queue/coalescer capacities and the
 //! 832-byte request envelope remain unchanged. Control reconstructs the normal
 //! native state and uses the canonical identity-reservation command; callbacks
 //! receive only the existing prepared playback/identity metadata.
+mod recording;
 use super::*;
 use hex_devices::eq::{EqState, Node, NodeId};
 use hex_lattice_contract::NativeDeviceState;
 use hex_project::{Command, DeviceVariant};
+pub use recording::EqCreationRecording;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EqNodeCreationSnapshot {
@@ -47,6 +49,16 @@ impl EqNodeCreationSnapshot {
         device: DeviceId,
         sequence: u64,
     ) -> Result<Command, SessionError> {
+        self.creation_command(project, device, sequence, None)
+    }
+
+    fn creation_command(
+        &self,
+        project: &Project,
+        device: DeviceId,
+        sequence: u64,
+        automation: Option<hex_project::DeviceAutomationReplacement>,
+    ) -> Result<Command, SessionError> {
         let entry = project
             .device(device)
             .ok_or(SessionError::Invalid("eq no longer exists"))?;
@@ -78,7 +90,7 @@ impl EqNodeCreationSnapshot {
             .map_err(|_| SessionError::Invalid("eq creation state is unsupported"))?;
         Ok(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
-                automation: None,
+                automation,
                 device,
                 expected_state: entry.state().clone(),
                 expected_variant: self.variant,
@@ -118,19 +130,55 @@ impl GestureClient {
         &mut self,
         snapshot: EqNodeCreationSnapshot,
     ) -> Result<u64, &'static str> {
-        self.update_eq_creation(snapshot, false)
+        let (key, sequence) = self.update_eq_creation(snapshot)?;
+        self.latest_change = Some(GestureRequest::ChangeEqCreation {
+            key,
+            sequence,
+            snapshot,
+        });
+        Ok(sequence)
     }
     pub fn finish_eq_creation(
         &mut self,
         snapshot: EqNodeCreationSnapshot,
     ) -> Result<(), &'static str> {
-        self.update_eq_creation(snapshot, true).map(|_| ())
+        let (key, sequence) = self.update_eq_creation(snapshot)?;
+        self.latest_change = None;
+        self.terminal = Some(GestureRequest::CommitEqCreation {
+            key,
+            sequence,
+            snapshot,
+        });
+        Ok(())
     }
+    pub fn finish_recorded_eq_creation(
+        &mut self,
+        snapshot: EqNodeCreationSnapshot,
+        recording: EqCreationRecording,
+        end: crate::automation_pass::AutomationPassClock,
+    ) -> Result<(), &'static str> {
+        if self
+            .snapshot()
+            .is_none_or(|active| active.key != recording.key)
+        {
+            return Err("recording belongs to another eq gesture");
+        }
+        let (key, sequence) = self.update_eq_creation(snapshot)?;
+        self.latest_change = None;
+        self.terminal = Some(GestureRequest::CommitRecordedEqCreation {
+            key,
+            sequence,
+            snapshot,
+            recording: Arc::new(recording),
+            end,
+        });
+        Ok(())
+    }
+
     fn update_eq_creation(
         &mut self,
         snapshot: EqNodeCreationSnapshot,
-        terminal: bool,
-    ) -> Result<u64, &'static str> {
+    ) -> Result<(GestureKey, u64), &'static str> {
         if self.has_pending_terminal() {
             return Err("eq creation gesture is finishing");
         }
@@ -148,21 +196,7 @@ impl GestureClient {
         active.sequence = active.sequence.saturating_add(1).max(1);
         active.creation = Some(snapshot);
         self.stranded_commit = None;
-        if terminal {
-            self.latest_change = None;
-            self.terminal = Some(GestureRequest::CommitEqCreation {
-                key: active.key,
-                sequence: active.sequence,
-                snapshot,
-            });
-        } else {
-            self.latest_change = Some(GestureRequest::ChangeEqCreation {
-                key: active.key,
-                sequence: active.sequence,
-                snapshot,
-            });
-        }
-        Ok(active.sequence)
+        Ok((active.key, active.sequence))
     }
 }
 
@@ -225,6 +259,9 @@ impl GestureMachine {
             GestureRequest::ChangeEqCreation {
                 sequence, snapshot, ..
             }
+            | GestureRequest::CommitRecordedEqCreation {
+                sequence, snapshot, ..
+            }
             | GestureRequest::CommitEqCreation {
                 sequence, snapshot, ..
             } => {
@@ -251,15 +288,30 @@ impl GestureMachine {
                     ..active
                 };
                 let before = session.project_arc();
-                let (project, prepared) = prepare(
-                    session,
-                    if terminal {
-                        GesturePreparation::Commit(draft)
-                    } else {
-                        GesturePreparation::Preview(draft)
-                    },
-                )?
-                .ok_or(SessionError::Invalid("eq creation produced no revision"))?;
+                let operation = if let GestureRequest::CommitRecordedEqCreation {
+                    recording,
+                    end,
+                    ..
+                } = request
+                {
+                    let GestureTarget::EqNodeCreation { device } = draft.target else {
+                        return Err(SessionError::Invalid("eq recording target changed"));
+                    };
+                    let project = session.project();
+                    let entry = project
+                        .device(device)
+                        .ok_or(SessionError::Invalid("eq no longer exists"))?;
+                    let automation = recording.replacement(project, entry, key, snapshot, end)?;
+                    let command =
+                        snapshot.creation_command(project, device, sequence, automation)?;
+                    GesturePreparation::CommitRecordedEq(Box::new(command))
+                } else if terminal {
+                    GesturePreparation::Commit(draft)
+                } else {
+                    GesturePreparation::Preview(draft)
+                };
+                let (project, prepared) = prepare(session, operation)?
+                    .ok_or(SessionError::Invalid("eq creation produced no revision"))?;
                 outcome.playback = Some(prepared);
                 if terminal {
                     outcome.canonical_changed = session.project_changed_since(&before);

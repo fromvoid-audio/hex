@@ -21,7 +21,7 @@ use targets::*;
 mod plugin_parameter;
 pub(crate) use plugin_parameter::plugin_snapshot;
 mod preparation;
-pub use eq_creation::EqNodeCreationSnapshot;
+pub use eq_creation::{EqCreationRecording, EqNodeCreationSnapshot};
 pub use plugin_parameter::PluginGesturePreparation;
 pub use plugin_parameter::{PluginParameterOrigin, PluginParameterValue};
 #[cfg(test)]
@@ -249,6 +249,13 @@ pub enum GestureRequest {
         key: GestureKey,
         sequence: u64,
         snapshot: EqNodeCreationSnapshot,
+    },
+    CommitRecordedEqCreation {
+        key: GestureKey,
+        sequence: u64,
+        snapshot: EqNodeCreationSnapshot,
+        recording: Arc<EqCreationRecording>,
+        end: crate::automation_pass::AutomationPassClock,
     },
     CommitEqCreation {
         key: GestureKey,

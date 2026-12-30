@@ -575,12 +575,15 @@ impl Session {
         context: hex_engine::AudioSourceContext,
         sink: &mut dyn WorkerAudioSink,
     ) -> crate::device_gesture::PreparedGesture {
-        match operation {
-            crate::device_gesture::GesturePreparation::Plugin(_) => Err(SessionError::Invalid(
-                "plugin gestures require native host preparation",
-            )),
-            crate::device_gesture::GesturePreparation::Preview(draft)
-            | crate::device_gesture::GesturePreparation::UnchangedPairPreview(draft) => {
+        use crate::device_gesture::GesturePreparation;
+        let command = match operation {
+            GesturePreparation::Plugin(_) => {
+                return Err(SessionError::Invalid(
+                    "plugin gestures require native host preparation",
+                ));
+            }
+            GesturePreparation::Preview(draft)
+            | GesturePreparation::UnchangedPairPreview(draft) => {
                 let command = crate::device_gesture::command_for_snapshot(self, draft)?;
                 self.validate_prepared_command(&command)?;
                 let candidate = self.stage_preview(command)?;
@@ -591,28 +594,29 @@ impl Session {
                     None,
                     sink,
                 )?;
-                Ok(Some((candidate, Arc::new(prepared))))
+                return Ok(Some((candidate, Arc::new(prepared))));
             }
-            crate::device_gesture::GesturePreparation::Commit(draft) => {
-                let command = crate::device_gesture::command_for_snapshot(self, draft)?;
-                self.validate_prepared_command(&command)?;
-                let edit = self.editor.stage_edit(command)?;
-                let prepared = self.prepare_verified_edit_revision(
-                    edit.project(),
-                    previous.map(Arc::as_ref),
-                    hex_engine::AudioSourceContext {
-                        editor_revision: context.editor_revision.saturating_add(1),
-                        ..context
-                    },
-                    None,
-                    sink,
-                )?;
-                self.editor.commit_staged_edit(edit)?;
-                Ok(Some((self.project_arc(), Arc::new(prepared))))
+            GesturePreparation::Commit(draft) => {
+                crate::device_gesture::command_for_snapshot(self, draft)?
             }
-            crate::device_gesture::GesturePreparation::Restore(_) => {
-                Ok(previous.map(|prepared| (self.project_arc(), Arc::clone(prepared))))
+            GesturePreparation::CommitRecordedEq(command) => *command,
+            GesturePreparation::Restore(_) => {
+                return Ok(previous.map(|prepared| (self.project_arc(), Arc::clone(prepared))));
             }
-        }
+        };
+        self.validate_prepared_command(&command)?;
+        let edit = self.editor.stage_edit(command)?;
+        let prepared = self.prepare_verified_edit_revision(
+            edit.project(),
+            previous.map(Arc::as_ref),
+            hex_engine::AudioSourceContext {
+                editor_revision: context.editor_revision.saturating_add(1),
+                ..context
+            },
+            None,
+            sink,
+        )?;
+        self.editor.commit_staged_edit(edit)?;
+        Ok(Some((self.project_arc(), Arc::new(prepared))))
     }
 }

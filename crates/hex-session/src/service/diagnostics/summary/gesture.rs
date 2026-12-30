@@ -95,6 +95,11 @@ pub(in super::super) fn gesture(value: &crate::device_gesture::GestureRequest) -
         crate::device_gesture::GestureRequest::ChangeEqCreation { key, sequence, .. } => {
             describe!("change_eq_creation"; ["key_generation" => key.generation, "key_token" => key.token, "sequence" => sequence]; omitted="snapshot")
         }
+        crate::device_gesture::GestureRequest::CommitRecordedEqCreation {
+            key, sequence, ..
+        } => {
+            describe!("commit_recorded_eq_creation"; ["key_generation" => key.generation, "key_token" => key.token, "sequence" => sequence]; omitted="snapshot recording")
+        }
         crate::device_gesture::GestureRequest::CommitEqCreation { key, sequence, .. } => {
             describe!("commit_eq_creation"; ["key_generation" => key.generation, "key_token" => key.token, "sequence" => sequence]; omitted="snapshot")
         }

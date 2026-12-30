@@ -348,6 +348,9 @@ pub(super) fn observed_device_operation(
         GesturePreparation::Preview(draft) => {
             preview_device_draft(session, draft, context, target, phases)
         }
+        GesturePreparation::CommitRecordedEq(command) => {
+            commit_preview(session, *command, context, target, phases)
+        }
         GesturePreparation::Commit(draft) => commit_preview(
             session,
             command_for_snapshot(session, draft)?,

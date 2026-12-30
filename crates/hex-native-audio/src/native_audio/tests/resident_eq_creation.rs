@@ -30,6 +30,126 @@ fn level(h: &ResidentHarness) -> f32 {
 }
 
 #[test]
+fn recorded_eq_creation_replays_the_drag_through_the_callback() {
+    use hex_session::{automation_pass::AutomationPassClock, device_gesture::EqCreationRecording};
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(131_072);
+    assert!(h.next().error.is_none());
+    let (applied, _) = h.applied(0);
+    let imported = h.run(Request::Import(periodic_source(&files, 65_536)));
+    let (applied, _) = h.applied(applied);
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: imported.state.project.tracks()[0].id(),
+            before: None,
+            state: EqState::default().encode().unwrap(),
+        },
+    )));
+    let Some(Created::Device(device)) = added.created else {
+        panic!("eq device")
+    };
+    let (applied, _) = h.applied(applied);
+    let cursor = added.state.project.next_identity();
+    let mut draft = EqNodeCreationSnapshot::new(
+        Node::new(NodeId::new(cursor).unwrap(), 750., 12., 0).unwrap(),
+        added.state.project.device(device).unwrap().active_variant(),
+        cursor,
+    )
+    .unwrap();
+    let key = GestureKey {
+        generation: 0,
+        token: 1,
+    };
+    let clock = |frame| AutomationPassClock {
+        performance_frame: frame,
+        content_frame: frame,
+        loop_pass: 0,
+    };
+    let mut take = EqCreationRecording::new(key, draft);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let dry = level(&h);
+    assert!(dry > 0.01);
+    let begin = h.run(Request::device_gesture(GestureRequest::BeginEqCreation {
+        key,
+        device,
+        snapshot: draft,
+    }));
+    assert!(begin.gesture_ack.unwrap().accepted);
+    let preview = h.run(Request::device_gesture(GestureRequest::ChangeEqCreation {
+        key,
+        sequence: 1,
+        snapshot: draft,
+    }));
+    assert!(preview.gesture_ack.unwrap().accepted);
+    let (applied, _) = h.applied(applied);
+    // Hold each position for a few thousand frames so the 750 Hz input
+    // settles before measuring. The last move takes the cut far off-frequency.
+    for (frame, hz, db) in [
+        (2048, 750., 12.),
+        (6144, 750., 12.),
+        (8192, 750., -12.),
+        (12288, 750., -12.),
+        (14336, 8000., -12.),
+        (18432, 8000., -12.),
+    ] {
+        draft.node.frequency_hz = hz;
+        draft.node.gain_db = db;
+        take.push(draft, clock(frame)).unwrap();
+    }
+    let committed = h.run(Request::device_gesture(
+        GestureRequest::CommitRecordedEqCreation {
+            key,
+            sequence: 2,
+            snapshot: draft,
+            recording: std::sync::Arc::new(take),
+            end: clock(18433),
+        },
+    ));
+    let ack = committed.gesture_ack.unwrap();
+    assert!(ack.accepted, "{ack:?}");
+    let (applied, metadata) = h.applied(applied);
+    assert!(metadata.device_preview.is_none());
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Stop)
+        .unwrap();
+    h.render();
+    let mut replay = |frame| {
+        h.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(PlaybackCommand::PlayFrom(frame))
+            .unwrap();
+        level(&h)
+    };
+    let boost = replay(3072);
+    let cut = replay(9216);
+    let away = replay(15360);
+    assert!(
+        boost > 3. * dry && cut < 0.4 * dry && (away - dry).abs() < 0.1 * dry,
+        "dry={dry} boost={boost} cut={cut} away={away}"
+    );
+    let undone = h.run(Request::Undo);
+    let (applied, _) = h.applied(applied);
+    assert_eq!(
+        undone.state.project.device(device),
+        added.state.project.device(device)
+    );
+    let redone = h.run(Request::Redo);
+    h.applied(applied);
+    assert_eq!(redone.state.project, committed.state.project);
+}
+
+#[test]
 fn eq_curve_drag_and_burst_reach_the_actual_callback() {
     let _native = native_fixture();
     let files = Files::new();

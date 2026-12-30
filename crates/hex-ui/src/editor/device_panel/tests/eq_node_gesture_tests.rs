@@ -2712,6 +2712,115 @@ fn check_solo_during_eq_take(cx: &mut TestAppContext, immediate: bool) {
 }
 
 #[gpui::test]
+fn creating_an_eq_node_records_both_axes_before_the_first_preview_receipt(cx: &mut TestAppContext) {
+    check_creation_recording(cx, false);
+}
+
+#[gpui::test]
+fn stopping_at_eq_creation_release_preserves_the_unacknowledged_drag(cx: &mut TestAppContext) {
+    check_creation_recording(cx, true);
+}
+
+fn check_creation_recording(cx: &mut TestAppContext, immediate_stop: bool) {
+    use hex_devices::eq::NodeParameter;
+    use hex_lattice_contract::DeviceAutomationTarget;
+    let original = EqState::default().encode().unwrap();
+    let (mut fixture, device) = open_recording_eq(cx, original.clone());
+    let editor = fixture.editor.clone();
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    let start = plot(&mut visual, device, 0.42, 0.45);
+    let mid = plot(&mut visual, device, 0.67, 0.75);
+    let end = plot(&mut visual, device, 0.52, 0.33);
+    let mods = Modifiers::default();
+    let frame = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| v.current_pass_clock().unwrap().content_frame)
+    };
+    let first = frame(&visual);
+    eq_double_click_down(&mut visual, start);
+    // Advance the actual applied clock without servicing the gesture reply.
+    for _ in 0..8 {
+        fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+    }
+    let turn = frame(&visual);
+    visual.simulate_mouse_move(mid, Some(MouseButton::Left), mods);
+    for _ in 0..8 {
+        fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+    }
+    let release = frame(&visual);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), mods);
+    visual.simulate_mouse_up(end, MouseButton::Left, mods);
+    if !immediate_stop {
+        drain_recording_eq(&editor, &mut visual, &mut fixture.backend, true);
+    }
+    editor.update(&mut visual, |v, _| v.toggle_play());
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    let id = editor.read_with(&visual, |v, _| {
+        let eq = v.state.as_ref().unwrap().project.device(device).unwrap();
+        let state = EqState::from_editor(eq.state()).unwrap();
+        assert_eq!(state.nodes.len(), 1);
+        let id = state.nodes[0].id;
+        assert_eq!(
+            eq.automation().len(),
+            2,
+            "a single creation drag must record frequency and gain"
+        );
+        for field in [NodeParameter::Frequency, NodeParameter::Gain] {
+            let axis = DeviceAutomationTarget::Parameter(id.parameter(field).unwrap());
+            let lane = eq.automation_target(axis).expect("recorded new EQ axis");
+            let project = &v.state.as_ref().unwrap().project;
+            for (at, x, y) in [
+                (first, 0.42, 0.45),
+                (turn, 0.67, 0.75),
+                (release, 0.52, 0.33),
+            ] {
+                let value = if field == NodeParameter::Frequency {
+                    hex_ui_model::eq_panel::group_move::frequency_from_x(x, project.sample_rate())
+                } else {
+                    y * 48. - 24.
+                };
+                let expected = field
+                    .normalized(hex_lattice_contract::ParameterValue::Float(value))
+                    .unwrap();
+                // Permit sub-pixel rounding of the simulated pointer.
+                assert!(
+                    lane.points.iter().any(|point| project
+                        .tempo_map()
+                        .beat_to_frame(point.beat)
+                        .unwrap()
+                        == at
+                        && (point.value.get() - expected).abs() < 0.001),
+                    "{field:?} did not reach {expected} at frame {at}: {:?}",
+                    lane.points
+                );
+            }
+        }
+        id
+    });
+    for field in [NodeParameter::Frequency, NodeParameter::Gain] {
+        let parameter = id.parameter(field).unwrap().value();
+        assert!(
+            [true, false].into_iter().any(|main| {
+                let selector = Box::leak(
+                    format!("automation-plot-{}-{parameter}-{main}", device.value())
+                        .into_boxed_str(),
+                );
+                visual.debug_bounds(selector).is_some()
+            }),
+            "the new {field:?} lane should be visible after release"
+        );
+    }
+    replay_recorded_eq(&editor, &mut visual, &mut fixture.backend);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    editor.read_with(&visual, |v, _| {
+        let eq = v.state.as_ref().unwrap().project.device(device).unwrap();
+        assert_eq!(eq.state(), &original);
+        assert!(eq.automation().is_empty());
+    });
+}
+
+#[gpui::test]
 fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContext) {
     use hex_devices::eq::{Node, NodeId, NodeParameter};
     use hex_lattice_contract::DeviceAutomationTarget;
