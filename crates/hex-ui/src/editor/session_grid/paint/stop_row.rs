@@ -72,7 +72,7 @@ impl EditorView {
                 if recording {
                     "finish recording and play the clip"
                 } else {
-                    "record a new midi clip"
+                    "record a new clip"
                 },
                 ElementId::Name(name.into()),
                 cx.listener(move |view, _, window, cx| {

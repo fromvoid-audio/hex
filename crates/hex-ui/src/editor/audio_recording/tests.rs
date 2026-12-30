@@ -133,6 +133,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
                     output_identity: 2,
                 },
                 track: first,
+                cell: None,
                 context,
             },
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
@@ -249,6 +250,7 @@ fn monitored_fixture(
             Binding {
                 source,
                 track,
+                cell: None,
                 context,
             },
             reader,
@@ -658,6 +660,79 @@ fn check_input_preview(cx: &mut TestAppContext, action: InputAction) {
     std::fs::remove_file(path).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_console_cell_keeps_the_whole_input_across_arrangement_loops(cx: &mut TestAppContext) {
+    let (mut fixture, observer, path) = monitored_fixture(cx, true);
+    let editor = fixture.editor.clone();
+    let (track, scene) = editor.update(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let cell = (project.tracks()[0].id(), project.scenes()[0].id());
+        let Stage::Capturing { binding, .. } = &mut view.recording.audio.stage else {
+            panic!("the fixture is not capturing")
+        };
+        binding.cell = Some(cell.1);
+        assert_eq!(view.recording_cell(), Some(cell));
+        cell
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
+    // The input fixture holds 1,024 frames, four passes of the 256 frame loop.
+    let captured = |view: &mut EditorView| {
+        view.tick_audio_recording();
+        let audio = &view.recording.audio;
+        assert!(
+            audio
+                .live_waveform(view.project_generation, track)
+                .is_none()
+        );
+        let preview = audio.preview.as_ref();
+        preview.and_then(|preview| preview.peaks.timeline_start()) == Some(0)
+            && preview.is_some_and(|preview| {
+                preview.peaks.frames() == (u64::from(offset - 1536 + 128) + 1024 - 1) % 256 + 1
+            })
+    };
+    while !editor.update(cx, |view, _| captured(view)) {
+        assert!(Instant::now() < deadline, "the input was not captured");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    editor.update(cx, |view, _| {
+        assert!(!view.recording.audio.preparing());
+        view.toggle_audio_recording();
+    });
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        let filled = editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            assert!(project.tracks()[0].clips().is_empty());
+            let Some(hex_project::SessionCellContent::Audio(clip)) =
+                project.session_cell(track, scene)
+            else {
+                return false;
+            };
+            let cycle = clip.loop_range().unwrap();
+            assert_eq!((clip.source_start(), clip.source_end()), (0, 1024));
+            assert_eq!((cycle.start(), cycle.end()), (0, 1024));
+            true
+        });
+        if filled {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the take did not reach its cell");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_fixture_take(&path);
+    assert_monitor_reusable(&mut fixture, cx);
+    fixture.finish(cx);
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui::test]
 fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestAppContext) {
     let (mut fixture, observer, path) = monitored_fixture(cx, false);
@@ -868,6 +943,7 @@ fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppC
                     output_identity: 2,
                 },
                 track,
+                cell: None,
                 context,
             },
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
@@ -1123,6 +1199,7 @@ fn close_is_refused_during_audio_preparation(cx: &mut TestAppContext) {
                         output_identity: 2,
                     },
                     track,
+                    cell: None,
                     context,
                 },
                 setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
@@ -1156,6 +1233,7 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
                 output_identity: 2,
             },
             track,
+            cell: None,
             context: AudioBatchContext {
                 project_generation: view.project_generation,
                 revision: view.state.as_ref().unwrap().revision,
@@ -1312,6 +1390,7 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
         let binding = Binding {
             source,
             track,
+            cell: None,
             context: AudioBatchContext {
                 project_generation: view.project_generation,
                 revision: state.revision,
@@ -1642,6 +1721,7 @@ fn recorded_binding(view: &EditorView, track: hex_project::TrackId) -> Binding {
             output_identity: 2,
         },
         track,
+        cell: None,
         context,
     }
 }
@@ -1886,6 +1966,7 @@ fn recording_lanes_comp_three_committed_passes_and_undo(cx: &mut TestAppContext)
                     output_identity: 2,
                 },
                 track: lane,
+                cell: None,
                 context,
             };
             v.commit_audio_take(binding, path, 128, 0);

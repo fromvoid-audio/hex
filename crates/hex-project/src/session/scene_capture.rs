@@ -313,6 +313,7 @@ pub(crate) fn publish_timeline(
                 conversion_version: crate::IDENTITY_CONVERSION,
                 source_start: 0,
                 source_end: file.frames,
+                looping: false,
             },
         ))?
         else {
