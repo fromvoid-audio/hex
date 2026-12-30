@@ -7,6 +7,7 @@ impl ComputerKeyboardRuntime {
     }
     pub(crate) fn has_performance_voices(&self) -> bool {
         self.primary.iter().any(Option::is_some)
+            || self.source_input.as_ref().is_some_and(|s| s.pad.is_some())
     }
 
     fn preserves_input_identity(&self, previous: &Self) -> bool {
@@ -201,6 +202,8 @@ impl ComputerKeyboardRuntime {
             next.id = old.id;
             next.release = old.release;
             next.scratch_release = old.release;
+            next.pad = old.pad;
+            next.scratch_pad = old.pad;
         }
         self.primary = voices;
         self.scratch = voices;

@@ -221,6 +221,7 @@ impl ComputerKeyboardRuntime {
         self.boundary = true;
         if let Some(source) = &mut self.source_input {
             source.scratch_release = source.release;
+            source.scratch_pad = source.pad;
             source.len = 0;
         }
         if let Some(runtime) = &mut self.mutable {
@@ -235,6 +236,7 @@ impl ComputerKeyboardRuntime {
     pub(crate) fn commit(&mut self) {
         if let Some(source) = &mut self.source_input {
             source.release = false;
+            source.pad = source.scratch_pad;
         }
         if let Some(capture) = &mut self.capture {
             if let Some((queue, batch)) = self
@@ -359,6 +361,10 @@ impl ComputerKeyboardRuntime {
                 NativeInstrumentRuntimePair::max_events_per_block,
             );
             let refused_chord = self.scratch_audition_gate.starting()
+                && self
+                    .source_input
+                    .as_ref()
+                    .is_none_or(|s| s.scratch_pad.is_none())
                 && self
                     .input
                     .lease()

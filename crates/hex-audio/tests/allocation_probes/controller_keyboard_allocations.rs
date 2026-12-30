@@ -366,3 +366,75 @@ fn switch_keyboard(playing: bool, bend: Option<i16>) -> Result<[[f32; 2]; 128], 
     }
     Ok(output)
 }
+
+#[test]
+fn rack_pad_preview_switch_and_release_use_only_prepared_storage() -> Result<(), Box<dyn Error>> {
+    use hex_project::{TrackCommand, TrackDeviceSlot};
+    let mut editor = Editor::new(Project::new(44_100)?, 8)?;
+    let Created::Track(rack) = editor.execute(
+        TrackCommand::InsertTrackWithDevice {
+            name: "kit".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: hex_engine::default_native_device_state_for_class(
+                NativeDeviceClass::Instrument,
+                hex_lattice_contract::DRUM_RACK_TYPE_ID,
+            )?,
+        }
+        .into(),
+    )?
+    else {
+        return Err("missing rack".into());
+    };
+    for key in [36, 38] {
+        editor.execute(
+            TrackCommand::InsertDrumPad {
+                rack,
+                receive_note: key,
+                play_note: key + 24,
+                name: "channel".into(),
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::Instrument,
+                    DeviceTypeId::from_static("hex.instrument.operator"),
+                )?,
+            }
+            .into(),
+        )?;
+    }
+    let revision = Arc::new(PreparedRevision::prepare(
+        editor.project(),
+        &BTreeMap::new(),
+        Arc::new(SineTable::new()),
+        None,
+    )?);
+    let input = Arc::new(ComputerKeyboardInput::default().with_live_notes()?);
+    let mut playback = Playback::try_from_prepared_with_session(revision)?;
+    playback.prepare_computer_keyboard(editor.project(), rack, Arc::clone(&input))?;
+    let (mut control, mut callback) = prepared::channel(44_100)?;
+    control.publish(playback).map_err(|error| error.reason)?;
+    for key in [Some(36), Some(38), Some(38), None] {
+        if let Some(key) = key {
+            input.trigger_live_note_audition_on_control(&[(key, 110)], 512)?;
+        } else {
+            input.cancel_live_note_audition_on_control();
+        }
+        let mut frames = [[0.0; 2]; 128];
+        let counts = measure(|| {
+            callback.begin_block();
+            callback.render(&mut frames).unwrap();
+        });
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        assert!(frames.iter().flatten().any(|sample| sample.abs() > 1e-6));
+        assert!(!input.is_cancelled() && !input.rejected());
+    }
+    control.reclaim();
+    Ok(())
+}
