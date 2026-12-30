@@ -34,12 +34,14 @@ fn plan_layout(
         .last()
         .map(|s| s.end)
         .unwrap_or(BeatTime::ZERO);
-    let needs_gap = at > last_end;
+    // Repeated scenes bring their own gaps along.
+    let needs_gap = at > last_end && clipboard.scenes.is_empty();
     let split_index = project
         .arrangement_sections
         .iter()
         .position(|s| s.start < at && at < s.end);
-    let additional = 1 + usize::from(needs_gap || split_index.is_some());
+    let additional =
+        clipboard.scenes.len().max(1) + usize::from(needs_gap || split_index.is_some());
     if project
         .arrangement_sections
         .len()
@@ -114,14 +116,26 @@ fn plan_layout(
             linked_scene: None,
         });
     }
-    sections.push(ArrangementSection {
-        id: pasted_id,
-        name: clipboard.name.clone(),
-        color: clipboard.color,
-        start: at,
-        end,
-        linked_scene: None,
-    });
+    if clipboard.scenes.is_empty() {
+        sections.push(ArrangementSection {
+            id: pasted_id,
+            name: clipboard.name.clone(),
+            color: clipboard.color,
+            start: at,
+            end,
+            linked_scene: None,
+        });
+    }
+    for (index, scene) in clipboard.scenes.iter().enumerate() {
+        // Inside the pasted interval, whose end was checked above.
+        let placed = |beat: BeatTime| BeatTime::from_raw(at.raw() + beat.raw());
+        sections.push(ArrangementSection {
+            id: if index == 0 { pasted_id } else { alloc()? },
+            start: placed(scene.start),
+            end: placed(scene.end),
+            ..scene.clone()
+        });
+    }
     sections.sort_by_key(|marker| marker.start);
 
     let tempo_map = pasted_tempo(&project.tempo_map, clipboard, at, end)?;

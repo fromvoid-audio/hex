@@ -47,23 +47,33 @@ impl Project {
         start: BeatTime,
         end: BeatTime,
     ) -> Result<SceneTimeClipboard, Invalid> {
-        let scenes = covered(&self.arrangement_sections, start, end)?;
+        let scenes = captured(self, start, end)?;
         if scenes.is_empty() {
             return Err(Invalid("the selection has no scenes"));
         }
         Ok(SceneTimeClipboard {
             length: BeatTime::from_raw(end.raw() - start.raw()),
-            scenes: scenes
-                .into_iter()
-                .map(|scene| ArrangementSection {
-                    id: UNASSIGNED,
-                    start: BeatTime::from_raw(scene.start.raw() - start.raw()),
-                    end: BeatTime::from_raw(scene.end.raw() - start.raw()),
-                    ..scene
-                })
-                .collect(),
+            scenes,
         })
     }
+}
+
+/// The covered parts without identities, placed from the start of the span.
+pub(super) fn captured(
+    project: &Project,
+    start: BeatTime,
+    end: BeatTime,
+) -> Result<Vec<ArrangementSection>, Invalid> {
+    let scenes = covered(&project.arrangement_sections, start, end)?;
+    Ok(scenes
+        .into_iter()
+        .map(|scene| ArrangementSection {
+            id: UNASSIGNED,
+            start: BeatTime::from_raw(scene.start.raw() - start.raw()),
+            end: BeatTime::from_raw(scene.end.raw() - start.raw()),
+            ..scene
+        })
+        .collect())
 }
 
 /// The parts inside the span. A part keeps its identity only when it is whole.
