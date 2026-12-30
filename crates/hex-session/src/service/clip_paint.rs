@@ -59,7 +59,7 @@ mod tests {
         let service = Service::new(48_000, 32, 0).unwrap();
         next_event(&service);
         // Match New's initial scenes so replacement can reuse the same track ID.
-        for number in 1..=crate::service::project_rate::BLANK_PROJECT_SCENES {
+        for number in 1..=crate::service::BLANK_PROJECT_SCENES {
             run(
                 &service,
                 Request::Edit(Command::from(hex_project::ClipCommand::AddScene {

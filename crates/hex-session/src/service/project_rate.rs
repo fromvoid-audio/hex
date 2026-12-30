@@ -15,7 +15,7 @@ pub enum ProjectSampleRate {
 
 /// Empty Console rows in the built-in blank project. A saved default template
 /// replaces the blank project, so its own scene count (including zero) wins.
-pub(super) const BLANK_PROJECT_SCENES: usize = 5;
+pub const BLANK_PROJECT_SCENES: usize = 5;
 
 /// Desktop startup and New share this blank project. Seed the scenes before
 /// rebuilding the editor so they never become the user's first undo steps.
