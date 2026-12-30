@@ -79,6 +79,11 @@ impl EditorView {
             key @ BrowserItemKey::ProjectSample(..) => self.browser_history_index(&key, cx),
         };
         if let Some(index) = index {
+            if self.browser.selected_index != index {
+                // Clicked row numbers do not follow rows that moved.
+                self.browser.selected_indices.clear();
+                self.browser.selection_anchor = None;
+            }
             self.browser.selected_index = index;
         } else {
             self.reset_browser_results();
@@ -206,6 +211,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let base_depth = self.browser.tree.depth(ancestor);
+        // An open folder that does not list the next child is out of date or failed.
+        self.browser.tree.reload(ancestor);
         let chain = state::ancestor_chain(ancestor, target);
         for (offset, dir) in chain.into_iter().enumerate() {
             if base_depth.saturating_add(offset) >= MAX_DEPTH {

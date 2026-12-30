@@ -243,6 +243,7 @@ impl EditorView {
             self.browser.places_status = Some("browser history field limit reached".into());
         }
         self.reset_browser_results();
+        self.browser.tree.status = None;
         // A type/delete round trip retains the predecessor's saved identity and
         // ends this text transaction; subsequent typing starts a new branch.
         self.browser.history.pending = restored;
