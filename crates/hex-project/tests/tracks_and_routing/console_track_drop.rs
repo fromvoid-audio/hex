@@ -357,7 +357,7 @@ fn invalid_column_gain_does_not_create_a_track_scene_or_history() {
 }
 
 #[test]
-fn stale_anchors_wrong_source_kind_and_transformed_audio_refuse_without_partial_births() {
+fn stale_anchors_and_wrong_source_kind_refuse_but_warped_audio_creates_a_column() {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let owner = track(&mut e, "source");
     let clip = audio(&mut e, owner);
@@ -417,17 +417,29 @@ fn stale_anchors_wrong_source_kind_and_transformed_audio_refuse_without_partial_
         edit: ClipEdit::WarpEnabled { enabled: true },
     }))
     .unwrap();
-    let before = e.project().clone();
-    assert!(
-        e.execute(Command::from(
+    let Created::Track(track) = e
+        .execute(
             hex_project::ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
                 initial_gain: None,
                 source: clip,
                 before_track: None,
-                scene: SessionSceneTarget::Insert { before: None }
+                scene: SessionSceneTarget::Insert { before: None },
             }
-        ))
-        .is_err()
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let scene = e.project().scenes()[0].id();
+    let Some(SessionCellContent::Audio(cell)) = e.project().session_cell(track, scene) else {
+        panic!("audio")
+    };
+    assert_eq!(
+        cell.placement().unwrap().audio_edit(),
+        e.project().clip(clip).unwrap().audio_edit()
     );
-    assert_eq!(e.project(), &before);
+    assert!(e.undo());
+    assert!(e.project().track(track).is_none());
+    assert!(e.project().scenes().is_empty());
 }

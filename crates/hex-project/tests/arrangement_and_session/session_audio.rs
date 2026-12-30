@@ -98,7 +98,7 @@ fn session_audio_is_available_on_hybrid_tracks_and_protects_referenced_assets() 
 }
 
 #[test]
-fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_refuses_fades() {
+fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_fades() {
     let (mut editor, audio, instrument, scene, asset) = fixture();
     let Created::Clip(clip) = editor
         .execute(
@@ -132,12 +132,58 @@ fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_refus
             .into(),
         )
         .unwrap();
-    let faded = editor.project().snapshot();
-    let error = editor.execute(drop.clone()).unwrap_err();
-    assert!(error.to_string().contains("fade"));
-    assert_eq!(editor.project().snapshot(), faded);
-
+    let faded = editor.project().clip(clip).unwrap().clone();
+    let Created::SessionClip(id) = editor.execute(drop.clone()).unwrap() else {
+        panic!("faded clip")
+    };
+    let placed = editor
+        .project()
+        .session_audio_clip(id)
+        .unwrap()
+        .placement()
+        .unwrap();
+    let mut expected = editor.project().clip(clip).unwrap().retained_snapshot();
+    expected.id = id.value();
+    assert_eq!(placed.retained_snapshot(), expected);
     assert!(editor.undo());
+    assert_eq!(editor.project().clip(clip), Some(&faded));
+    assert!(editor.project().session_cell(instrument, scene).is_none());
+    assert!(editor.redo());
+    assert_eq!(
+        editor
+            .project()
+            .session_audio_clip(id)
+            .unwrap()
+            .placement()
+            .unwrap()
+            .retained_snapshot(),
+        expected
+    );
+    let start = hex_project::BeatTime::from_quarters(2).unwrap();
+    let Created::Clip(returned) = editor
+        .execute(
+            hex_project::ClipCommand::CopyConsoleClipToArrangement {
+                source_track: instrument,
+                scene,
+                clip: id,
+                track: audio,
+                start,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    expected.id = returned.value();
+    expected.start = editor.project().tempo_map().beat_to_frame(start).unwrap();
+    assert_eq!(
+        editor.project().clip(returned).unwrap().retained_snapshot(),
+        expected
+    );
+    assert!(editor.undo(), "return");
+    assert!(editor.undo(), "drop");
+    assert!(editor.undo(), "fade edit");
     let Created::SessionClip(copied) = editor.execute(drop).unwrap() else {
         panic!("console audio clip");
     };

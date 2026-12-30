@@ -1589,9 +1589,7 @@ fn console_column_browser_devices_create_only_explicit_device_and_one_atomic_tra
 }
 
 #[gpui::test]
-fn console_column_real_arrangement_audio_copies_plain_source_and_refuses_processing(
-    cx: &mut TestAppContext,
-) {
+fn console_column_real_arrangement_audio_copies_plain_and_processed_audio(cx: &mut TestAppContext) {
     let (handle, editor, track, scene, path) = fixture(cx);
     // Let the real asynchronous import-preference load finish before admission.
     VisualTestContext::from_window(handle, cx).run_until_parked();
@@ -1662,20 +1660,23 @@ fn console_column_real_arrangement_audio_copies_plain_source_and_refuses_process
     .center();
     release(&mut visual, at);
     receive_worker(&editor, cx);
-    assert_eq!(
-        project(&editor, cx),
-        processed,
-        "processed source is refused with no empty column"
-    );
+    let after = project(&editor, cx);
+    assert_eq!(after.tracks().len(), 2);
+    let Some(hex_project::SessionCellContent::Audio(copy)) =
+        after.session_cell(after.tracks()[1].id(), scene)
+    else {
+        panic!("processed copy")
+    };
+    let mut expected = processed.clip(source).unwrap().retained_snapshot();
+    expected.id = copy.id().value();
+    assert_eq!(copy.placement().unwrap().retained_snapshot(), expected);
+    assert_eq!(after.clip(source), processed.clip(source));
     editor.read_with(cx, |view, _| {
         assert!(view.interaction.active_clip_drag.is_none());
-        assert!(
-            view.error
-                .as_ref()
-                .unwrap()
-                .contains("processed arrangement audio")
-        );
+        assert!(view.error.is_none(), "{:?}", view.error);
     });
+    history(&editor, cx, Request::Undo);
+    restored(&project(&editor, cx), &processed, after.next_identity());
 }
 
 #[gpui::test]

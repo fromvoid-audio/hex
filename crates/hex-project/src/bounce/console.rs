@@ -45,7 +45,7 @@ pub(super) fn plan(project: &Project, track: TrackId) -> Result<Vec<BounceTrack>
         .iter()
         .filter(|cell| cell.track() == track)
     {
-        let (clip, end, loop_range) = match cell.content() {
+        let (clip, start, duration, loop_range) = match cell.content() {
             SessionCellContent::Stop => continue,
             SessionCellContent::Midi(clip) => {
                 let length = clip.bounce_length()?;
@@ -60,28 +60,31 @@ pub(super) fn plan(project: &Project, track: TrackId) -> Result<Vec<BounceTrack>
                 } else {
                     None
                 };
-                (clip.id(), end, range)
+                (clip.id(), 0, end, range)
             }
             SessionCellContent::Audio(clip) => {
-                let (end, range) = if let Some(range) = clip.loop_range() {
+                if let Some(body) = clip.placement() {
+                    (clip.id(), body.start(), body.duration(), None)
+                } else if let Some(range) = clip.loop_range() {
                     let first = range.end() - clip.source_start();
                     let end = first
                         .checked_add(range.end() - range.start())
                         .ok_or(Invalid("console bounce length overflows"))?;
-                    (end, Some(SessionAudioLoop::new(first, end)?))
+                    (clip.id(), 0, end, Some(SessionAudioLoop::new(first, end)?))
                 } else {
-                    (clip.source_end() - clip.source_start(), None)
-                };
-                (clip.id(), end, range)
+                    (clip.id(), 0, clip.source_end() - clip.source_start(), None)
+                }
             }
         };
-        if end == 0 || end > MAX_ARRANGEMENT_BOUNCE_FRAMES {
+        if duration == 0 || duration > MAX_ARRANGEMENT_BOUNCE_FRAMES {
             return Err(Invalid("console bounce exceeds its finite frame budget"));
         }
         items.push(BounceTrack {
             track,
-            start: 0,
-            end,
+            start,
+            end: start
+                .checked_add(duration)
+                .ok_or(Invalid("console bounce length overflows"))?,
             clips: vec![clip],
             source: BounceSource::Console { clip, loop_range },
         });

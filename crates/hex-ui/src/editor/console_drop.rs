@@ -194,7 +194,6 @@ impl EditorView {
             scene,
         } = target
         {
-            let unsupported_source = current && !self.console_column_clip_valid(drag);
             let valid = current
                 && self.console_target_exists(target)
                 && self.console_column_clip_valid(drag)
@@ -227,11 +226,8 @@ impl EditorView {
                     self.error = None;
                 }
             } else {
-                self.error = Some(if unsupported_source {
-                    "processed arrangement audio cannot yet copy to console · keep it in arrangement"
-                } else {
-                    "clip drop canceled · console target changed or editing is busy"
-                }.into());
+                self.error =
+                    Some("clip drop canceled · console target changed or editing is busy".into());
             }
             cx.notify();
             return;

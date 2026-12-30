@@ -3933,3 +3933,86 @@ fn capture_and_compare(hybrid: bool) {
 }
 
 mod routed_inputs;
+
+#[test]
+fn console_bounce_prints_the_finite_placement_with_its_original_fades_and_repeat_phase() {
+    let folder = Folder::new();
+    let (mut session, track, cells) = console_fixture(&folder, false);
+    let asset = session
+        .project()
+        .session_audio_clip(cells[1])
+        .unwrap()
+        .asset();
+    let Created::Clip(clip) = session
+        .command(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: 127,
+                duration: 95,
+                source_offset: 3,
+                source_length: 23,
+                looping: true,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("placement")
+    };
+    session
+        .command(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 11,
+                fade_out: 19,
+            }
+            .into(),
+        )
+        .unwrap();
+    let Created::Scene(scene) = session
+        .command(
+            hex_project::ClipCommand::AddScene {
+                name: "repeat".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(id) = session
+        .command(
+            hex_project::ClipCommand::CopyArrangementClipToConsoleCell { clip, scene, track }
+                .into(),
+        )
+        .unwrap()
+    else {
+        panic!("Console clip")
+    };
+    session
+        .command(hex_project::ClipCommand::RemoveClip(clip).into())
+        .unwrap();
+    let expected = console_pcm(&session, id, 95);
+    assert!(expected[69..80].iter().any(|frame| frame[0] != 0.0));
+    let target = BounceTarget::Track(track);
+    let plan = session
+        .project()
+        .plan_arrangement_bounce(&target, true)
+        .unwrap();
+    let item = plan.iter().find(|item| item.clips == [id]).unwrap();
+    assert_eq!((item.start, item.end), (127, 222));
+    session
+        .bounce_arrangement(
+            target,
+            true,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let printed = console_pcm(&session, id, 95);
+    for (a, b) in printed.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((a - b).abs() < 1e-5, "printed {a} differs from {b}");
+    }
+}
