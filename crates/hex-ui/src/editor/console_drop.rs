@@ -108,16 +108,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let current = self.mode == EditorMode::Session
-            && self.browser_audio_drag_is_current(drag)
             && self.console_target_exists(target)
-            && !self.edit_pending()
-            && !self.has_blocking_overlay()
-            && !self.any_recording_blocks_edits()
-            && !self.persistence.save_dialog_open
-            && !self.persistence.export_dialog_open
-            && self.persistence.audio_batch.is_none()
-            && !self.device_panel.has_pending_draft(cx)
-            && self.settings.tuning.client.snapshot().is_none();
+            && self.can_commit_browser_audio_drop(drag, cx);
         // The worker control owns cancellation after admission. The paint is
         // copied before retiring the pointer payload.
         if !current {

@@ -23,6 +23,8 @@ mod playhead_tests;
 mod pointer;
 mod projection;
 mod random_gain;
+#[cfg(all(test, feature = "ui-test-support"))]
+mod sample_drop_tests;
 mod selection;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;

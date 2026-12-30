@@ -4,6 +4,7 @@ mod events;
 mod gestures;
 mod markers_layer;
 mod overlays;
+mod sample_drop;
 mod toolbar;
 
 use super::*;
@@ -265,6 +266,7 @@ pub(in crate::editor) fn view(
         render_window,
         cx,
     )?;
+    let body = sample_drop::attach(body, view, &frame, cx);
     let body = gestures::attach_pointer_handlers(body, cx);
     let toolbar = toolbar.child(toolbar::event_controls(view, preview, cx));
     let body = body.children(view.time_selection_cursor_layer());

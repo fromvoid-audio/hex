@@ -130,6 +130,10 @@ pub(in crate::editor) struct NativeDeviceDrag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum BrowserDropDestination {
     Console(hex_session::import_batch::ConsoleDestination),
+    AudioEvent {
+        clip: hex_project::ClipId,
+        start: i64,
+    },
     ExistingTrack {
         track: TrackId,
         start: u64,

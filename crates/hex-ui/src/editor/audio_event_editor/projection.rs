@@ -172,7 +172,11 @@ impl EditorView {
             .ok()
     }
 
-    fn event_pointer_frame(&self, window: SignedFrameViewport, x: f32) -> Option<(i128, f32)> {
+    pub(super) fn event_pointer_frame(
+        &self,
+        window: SignedFrameViewport,
+        x: f32,
+    ) -> Option<(i128, f32)> {
         let bounds = self.audio_detail.event.bounds?;
         let width = f32::from(bounds.size.width);
         if !x.is_finite() || !width.is_finite() || width <= 0.0 {

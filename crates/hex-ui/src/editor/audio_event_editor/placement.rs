@@ -664,7 +664,12 @@ impl EditorView {
     }
     // The admitted frame clock continues beyond its old extent. Do not call
     // root_position_at here: its ordinary read contract clamps to that extent.
-    fn free_event_snap(&self, root: &AudioClipEdit, raw: i128, platform: bool) -> Option<i128> {
+    pub(super) fn free_event_snap(
+        &self,
+        root: &AudioClipEdit,
+        raw: i128,
+        platform: bool,
+    ) -> Option<i128> {
         let state = self.state.as_ref()?;
         let clip = state.project.clip(self.detail_clip_id()?)?;
         let frame = i128::from(clip.start()) + raw;
