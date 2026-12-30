@@ -5,6 +5,7 @@
 //!
 //! Submodules:
 //! - `preview`: realtime Arrangement lane and piano-roll live take preview.
+//! - `console_cell`: open-ended takes into empty Console cells and their launch.
 //! - `lifecycle`: recording start/stop/discard/commit commands and disconnect handling.
 //! - `poll`: prepared take arming and bounded callback receipt draining.
 //! - `pressure_fixture` (`ui-test-support`): deterministic MIDI pressure fixture.
@@ -156,10 +157,15 @@ impl Recorder {
     }
 }
 
+mod console_cell;
 mod lifecycle;
 mod poll;
 mod preview;
 
+pub(super) use console_cell::CellRecording;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod console_cell_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod lifecycle_tests;
 #[cfg(all(test, feature = "ui-test-support"))]

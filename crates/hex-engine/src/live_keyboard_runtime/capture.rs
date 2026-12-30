@@ -1179,6 +1179,63 @@ mod tests {
     }
 
     #[test]
+    fn a_console_cell_take_survives_arrangement_loops_and_track_stops() {
+        let (project, track) = fixture();
+        let mut editor = hex_project::Editor::new(project, 4).unwrap();
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 0,
+                    end: 96,
+                    enabled: true,
+                },
+            ))
+            .unwrap();
+        let clock = Arc::new(KeyboardActivationClock::default());
+        let input = ComputerKeyboardInput::with_output_activation(Arc::clone(&clock)).unwrap();
+        let input = Arc::new(input.with_recording_support().unwrap());
+        let mut runtime = playback(editor.project(), track, &input);
+        runtime.apply(PlaybackCommand::Play);
+        runtime.render(&mut [[0.0; 2]; 64]).unwrap();
+        let keys = input.begin_ordered_keys_on_control().unwrap();
+        let cell = |clock_anchor, loop_region| MidiCaptureBinding {
+            first_frame: 32,
+            end_frame: crate::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME,
+            loop_region,
+            route: MidiCaptureRoute::SessionCell { clock_anchor },
+            ..binding(editor.project(), track, &input, keys)
+        };
+        // Another clock would place the notes at the wrong beat.
+        let beat = hex_project::BeatTime::ONE;
+        let stale = crate::SessionClockAnchor {
+            cut_frame: 0,
+            old_beat: beat,
+            new_beat: beat,
+        };
+        for refused in [cell(Some(stale), None), cell(None, Some((0, 96)))] {
+            assert!(runtime.arm_midi_capture(refused, &clock).is_err());
+        }
+        let armed = runtime.arm_midi_capture(cell(None, None), &clock).unwrap();
+        assert_eq!((armed.content_frame, armed.loop_pass), (64, 0));
+        runtime
+            .try_apply_action(crate::playback::PlaybackAction::Session(
+                crate::SessionPlaybackCommand::StopTrack {
+                    track,
+                    quantization: crate::LaunchQuantization::Immediate,
+                },
+            ))
+            .unwrap();
+        // The arrangement wraps every 96 frames; the take's clock does not.
+        for block in 1..=8 {
+            runtime.render(&mut [[0.0; 2]; 64]).unwrap();
+            let render = runtime.midi_capture_render(1).unwrap().unwrap();
+            assert_eq!(render.clock.content_frame, block * 64);
+            assert_eq!(render.clock.loop_pass, 0);
+        }
+        assert_eq!(runtime.midi_capture_fault(1), None);
+    }
+
+    #[test]
     fn overlapping_hardware_notes_capture_distinct_occurrence_owned_expression() {
         let (project, track, clock, input, mut runtime) = setup(true);
         let live = input.live_notes().unwrap();

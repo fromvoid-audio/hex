@@ -55,10 +55,8 @@ impl Target {
                 .capture
                 .loop_region
                 .is_none_or(|(start, end)| start < end)
-            && !(matches!(
-                self.capture.route,
-                hex_engine::midi_capture::MidiCaptureRoute::SessionMidi { .. }
-            ) && self.capture.loop_region.is_some())
+            && (self.capture.route == MidiCaptureRoute::Arrangement
+                || self.capture.loop_region.is_none())
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

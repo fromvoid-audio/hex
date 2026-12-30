@@ -1,5 +1,6 @@
 mod binding;
 mod console;
+mod console_cell;
 mod delivery;
 mod expression;
 mod overdubbing;

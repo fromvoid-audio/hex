@@ -6,6 +6,7 @@ impl EditorView {
         if !self.recording.computer_keyboard.prepared || !self.controller_capture_ready() {
             return Ok(false);
         }
+        let route_snapshot = self.current_route_snapshot();
         let binding = self
             .midi_editor
             .recorder
@@ -36,6 +37,23 @@ impl EditorView {
         }) else {
             return Ok(false);
         };
+        // Preparing the input can replace the graph, so punch in on its clock.
+        let punched = if binding.new_session_cell().is_some() {
+            let Some(snapshot) =
+                route_snapshot.filter(|snapshot| snapshot.audio_revision == source.audio_revision)
+            else {
+                return Ok(false);
+            };
+            let state = self.state.as_ref().ok_or("midi recording project closed")?;
+            Some(Arc::new(binding.repunch_session_cell(
+                &state.project,
+                snapshot.clock_anchor,
+                status.performance_frame.load(Acquire),
+            )?))
+        } else {
+            None
+        };
+        let binding = punched.as_ref().unwrap_or(binding);
         let Some(take_id) = self
             .midi_editor
             .recorder
@@ -74,6 +92,9 @@ impl EditorView {
         if let Err(reason) = audio.control.midi_begin(target) {
             let _ = input.seal_ordered_keys_on_control(keys);
             return Err(reason);
+        }
+        if punched.is_some() {
+            self.midi_editor.recorder.binding = punched;
         }
         self.midi_editor.recorder.serial = take_id;
         self.midi_editor.recorder.keys = Some(keys);
