@@ -2,6 +2,18 @@
 use super::*;
 pub(crate) use hex_live_input::AuditionGate;
 
+#[derive(Clone, Copy)]
+pub(crate) struct HostedPadAudition {
+    pub(crate) track: TrackId,
+    pub(crate) word: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PadAudition {
+    Native(TrackId),
+    Hosted(HostedPadAudition),
+}
+
 impl ComputerKeyboardRuntime {
     /// A single preview on a rack uses the channel's own prepared voice and
     /// mixer path. Hardware events stay on the original input. The rack clock
@@ -11,20 +23,24 @@ impl ComputerKeyboardRuntime {
         revision: &crate::PreparedRevision,
         runtimes: &mut [Option<MutableInstrumentTrackRuntime>],
         envelopes: &[u16],
-    ) -> Result<(), crate::SessionPlaybackError> {
+    ) -> Result<Option<HostedPadAudition>, crate::SessionPlaybackError> {
         let Some(source) = self.source_input.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         let gate = &mut self.scratch_audition_gate;
         let tracks = revision.arrangement().tracks();
         if let Some(previous) = source.pad {
             if gate.active() && !gate.expired() && !gate.starting() {
                 self.desired.fill(0);
-                return Ok(());
+                return Ok(match previous {
+                    PadAudition::Hosted(pad) => Some(pad),
+                    PadAudition::Native(_) => None,
+                });
             }
-            if let Some(index) = tracks
-                .iter()
-                .position(|track| track.canonical_track_id() == Some(previous))
+            if let PadAudition::Native(previous) = previous
+                && let Some(index) = tracks
+                    .iter()
+                    .position(|track| track.canonical_track_id() == Some(previous))
                 && let Some(runtime) = &mut runtimes[index]
             {
                 runtime
@@ -34,7 +50,7 @@ impl ComputerKeyboardRuntime {
             source.scratch_pad = None;
         }
         if !gate.starting() || self.desired[0] == 0 || self.desired[1] != 0 {
-            return Ok(());
+            return Ok(None);
         }
         let word = self.desired[0];
         let key = (word as u8).saturating_sub(1);
@@ -53,9 +69,19 @@ impl ComputerKeyboardRuntime {
                 track.midi_destination_kind.routed_pitch(key)?,
             ))
         }) else {
-            return Ok(());
+            return Ok(None);
         };
         self.desired.fill(0);
+        if tracks[index].foreign_instrument.is_some() && !tracks[index].instrument_bypassed {
+            // The rack gate owns the lifetime. Forward only the mapped key,
+            // retaining its trigger token and velocity for the worker ledger.
+            let hosted = HostedPadAudition {
+                track: pad,
+                word: (word & !0xff) | (u64::from(pitch) + 1),
+            };
+            source.scratch_pad = Some(PadAudition::Hosted(hosted));
+            return Ok(Some(hosted));
+        }
         let authored = revision
             .source_routing()
             .contributors(index)
@@ -69,7 +95,7 @@ impl ComputerKeyboardRuntime {
                 && runtime.validates_live_note(pitch, velocity)
         }) else {
             gate.refuse();
-            return Ok(());
+            return Ok(None);
         };
         runtime
             .stage_live_events(
@@ -83,8 +109,8 @@ impl ComputerKeyboardRuntime {
                 None,
             )
             .map_err(|error| error.render_error())?;
-        source.scratch_pad = Some(pad);
-        Ok(())
+        source.scratch_pad = Some(PadAudition::Native(pad));
+        Ok(None)
     }
 
     /// The source can retire a quiescent instrument long before its maximum

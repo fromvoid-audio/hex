@@ -185,3 +185,95 @@ fn ordinary_routed_instrument_is_still_refused() {
         ))
     ));
 }
+
+#[test]
+fn monitored_rack_targets_only_the_selected_hosted_pad_across_quanta() {
+    use crate::{
+        live_keyboard_runtime::ComputerKeyboardInput,
+        playback::{Playback, PlaybackCommand},
+    };
+    let (editor, [first, second], _) = kit();
+    let revision = prepare_instruments(&editor, first, Some(second), true, 1).unwrap();
+    let project = editor.project();
+    let rack = project.tracks()[0].id();
+    for playing in [false, true] {
+        let mut playback = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+        let input = Arc::new(ComputerKeyboardInput::default().with_live_notes().unwrap());
+        playback
+            .prepare_computer_keyboard(project, rack, Arc::clone(&input))
+            .unwrap();
+        let queue = input.live_notes().unwrap();
+        let activation = queue.current_activation_on_control().unwrap();
+        if playing {
+            playback.apply(PlaybackCommand::Play);
+        }
+        let mut endpoint = MultiEndpoint::default();
+        let mut render = |count| {
+            endpoint.notes.clear();
+            playback
+                .render_with_foreign_processors(
+                    &mut vec![[0.; 2]; count],
+                    None,
+                    None,
+                    None,
+                    &mut endpoint,
+                )
+                .unwrap();
+            assert!(queue.same_current_activation(activation));
+            assert!(!input.is_cancelled() && !input.rejected());
+            endpoint.notes.clone()
+        };
+        // At the first onset the arranged kick and the preview use the
+        // same pitch but must have separate occurrence IDs and note offs.
+        input
+            .trigger_live_note_audition_on_control(&[(36, 110)], 16)
+            .unwrap();
+        let onset = render(5);
+        assert_eq!(
+            onset.len(),
+            1 + usize::from(playing),
+            "first pad, playing={playing}"
+        );
+        let preview = onset.iter().find(|(_, _, e)| e.value == 110).unwrap();
+        assert_eq!(
+            (preview.0, preview.2.pitch, preview.2.kind),
+            (first.device_id(), 60, On)
+        );
+        let authored = onset
+            .iter()
+            .find(|(_, _, e)| e.value == 101)
+            .map(|e| e.2.note_id);
+        assert_ne!(authored, Some(preview.2.note_id));
+        assert!(render(11).is_empty());
+        let release = render(8);
+        let [(device, _, off)] = release[..] else {
+            panic!("preview must release exactly once")
+        };
+        assert_eq!(
+            (device, off.kind, off.note_id),
+            (first.device_id(), Off, preview.2.note_id)
+        );
+        input
+            .trigger_live_note_audition_on_control(&[(38, 87)], 128)
+            .unwrap();
+        let second_on = render(8);
+        let [(device, _, on)] = second_on[..] else {
+            panic!("second pad onset")
+        };
+        assert_eq!(
+            (device, on.kind, on.pitch, on.value),
+            (second.device_id(), On, 72, 87)
+        );
+        input.cancel_live_note_audition_on_control();
+        let rest = render(160);
+        assert!(rest.iter().any(|(id, _, e)| *id == second.device_id()
+            && e.kind == Off
+            && e.note_id == on.note_id));
+        assert_eq!(rest.len(), if playing { 4 } else { 1 });
+        if playing {
+            assert!(rest.iter().any(|(id, _, e)| *id == first.device_id()
+                && e.kind == Off
+                && Some(e.note_id) == authored));
+        }
+    }
+}

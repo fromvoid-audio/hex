@@ -5,6 +5,7 @@ use hex_engine::native_device_resources::{PreparedDeviceResources, ResidentDevic
 use std::collections::BTreeMap;
 
 mod capture;
+mod drum_pad;
 mod editor_delivery;
 mod fenced_inheritance;
 mod manual_base;
@@ -104,23 +105,7 @@ fn fixture_with_rate(
     rate: u32,
     restored_state: Option<NativeDeviceState>,
 ) -> OrdinaryFixture {
-    let (mut control, mut callback) = channel(rate).unwrap();
-    control
-        .configure_plugin_callback_quantum(&mut callback, quantum)
-        .unwrap();
-    let (mut data, errors, terminals) =
-        crate::native_callback_owner::reserve_native(callback, Arc::clone(&control.status));
-    let retirement = NativeRetirement::new(terminals, control.native_candidate_root());
-    control.enable_native_custody().unwrap();
-    control
-        .configure_device_resource_publication_on_control(limits())
-        .unwrap();
-    control
-        .configure_ordinary_streaming_on_control(domain_for_sources(source_capacity), 3, 4096)
-        .unwrap();
-    control
-        .configure_native_source_preparation(source_capacity, source_reservation())
-        .unwrap();
+    let mut backend = ordinary_backend(rate, quantum, source_capacity);
     let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
         .execute(if instrument {
@@ -164,7 +149,7 @@ fn fixture_with_rate(
     let identity = ProcessorInstanceIdentity::new(owner, editor.project().next_identity()).unwrap();
     use crate::plugin_effects::PluginProfile;
     let binding = source_for_profile_with_authored_mode(
-        &mut control,
+        &mut backend.control,
         identity,
         profile,
         quantum,
@@ -176,7 +161,7 @@ fn fixture_with_rate(
             PluginProfile::Effect
         },
     );
-    let state = control.native_source_prepared_state(binding).unwrap();
+    let state = backend.control.native_source_prepared_state(binding).unwrap();
     let Created::Device(device) = editor
         .execute(if instrument {
             Command::from(hex_project::DeviceCommand::InsertInstrument { track, state })
@@ -267,30 +252,81 @@ fn fixture_with_rate(
             hex_engine::Audio::new(rate, vec![[0.25, -0.5]; frames as usize]).unwrap(),
         )])
     };
-    let resources = PreparedDeviceResources::prepare_on_control(
-        &ResidentDeviceAssets::default(),
-        editor.project(),
-        1_000_000,
-        &AtomicBool::new(false),
-    )
-    .unwrap();
-    control.publish_native_source_endpoint(binding).unwrap();
-    allocation_free(|| {
-        data.owner_mut()
-            .unwrap()
-            .run(|callback, _| callback.begin_block())
-    });
-    OrdinaryFixture {
+    backend.finish_fixture(binding, editor, media)
+}
+
+struct OrdinaryBackend {
+    control: Control,
+    data: Guard<NativeCallbackOwner>,
+    errors: Guard<ErrorCallbackOwner>,
+    retirement: NativeRetirement,
+}
+
+fn ordinary_backend(rate: u32, quantum: u16, source_capacity: usize) -> OrdinaryBackend {
+    let (mut control, mut callback) = channel(rate).unwrap();
+    control
+        .configure_plugin_callback_quantum(&mut callback, quantum)
+        .unwrap();
+    let (data, errors, terminals) =
+        crate::native_callback_owner::reserve_native(callback, Arc::clone(&control.status));
+    let retirement = NativeRetirement::new(terminals, control.native_candidate_root());
+    control.enable_native_custody().unwrap();
+    control
+        .configure_device_resource_publication_on_control(limits())
+        .unwrap();
+    control
+        .configure_ordinary_streaming_on_control(domain_for_sources(source_capacity), 3, 4096)
+        .unwrap();
+    control
+        .configure_native_source_preparation(source_capacity, source_reservation())
+        .unwrap();
+    OrdinaryBackend {
         control,
         data,
         errors,
         retirement,
-        binding,
-        editor,
-        media,
-        resources,
     }
 }
+
+impl OrdinaryBackend {
+    fn finish_fixture(
+        self,
+        binding: Binding,
+        editor: Editor,
+        media: BTreeMap<hex_project::AssetId, hex_engine::Audio>,
+    ) -> OrdinaryFixture {
+        let Self {
+            mut control,
+            mut data,
+            errors,
+            retirement,
+        } = self;
+        let resources = PreparedDeviceResources::prepare_on_control(
+            &ResidentDeviceAssets::default(),
+            editor.project(),
+            1_000_000,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        control.publish_native_source_endpoint(binding).unwrap();
+        allocation_free(|| {
+            data.owner_mut()
+                .unwrap()
+                .run(|callback, _| callback.begin_block())
+        });
+        OrdinaryFixture {
+            control,
+            data,
+            errors,
+            retirement,
+            binding,
+            editor,
+            media,
+            resources,
+        }
+    }
+}
+
 fn compile(f: &OrdinaryFixture, with_native: bool) -> Playback {
     compile_with_bindings(
         f,
@@ -1162,9 +1198,7 @@ fn physical_block<const FRAMES: usize>(f: &mut OrdinaryFixture) -> [Frame; FRAME
     output
 }
 
-#[test]
-#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
-fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
+fn in_instrument_driver() -> bool {
     const CHILD: &str = "HEX_PAUSED_VST3_INSTRUMENT_SDK_DRIVER";
     if std::env::var_os(CHILD).is_none() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1184,6 +1218,29 @@ fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
+        return false;
+    }
+    true
+}
+
+fn instrument_block<const QUANTUM: usize>(f: &mut OrdinaryFixture) -> [Frame; QUANTUM] {
+    let root = f.control.native_candidate_root();
+    let output = physical_block::<QUANTUM>(f);
+    let mut committed = None;
+    f.data.owner_mut().unwrap().run(|callback, _| {
+        committed = callback
+            .plugins
+            .native_sources()
+            .test_committed_frames(f.binding);
+    });
+    replacement::wait_for_blocks(&root, f.binding, committed.unwrap() / QUANTUM as u64);
+    output
+}
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
+    if !in_instrument_driver() {
         return;
     }
     use hex_live_input::ComputerKeyboardInput;
@@ -1231,19 +1288,7 @@ fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
         .prepare_resident_paused_source_monitor(Some(&f.resources))
         .unwrap();
     publish(&mut f.control, playback, PublicationPolicy::InheritRuntime);
-    let root = f.control.native_candidate_root();
-    let render = |f: &mut OrdinaryFixture| {
-        let output = physical_block::<QUANTUM>(f);
-        let mut committed = None;
-        f.data.owner_mut().unwrap().run(|callback, _| {
-            committed = callback
-                .plugins
-                .native_sources()
-                .test_committed_frames(f.binding);
-        });
-        replacement::wait_for_blocks(&root, f.binding, committed.unwrap() / QUANTUM as u64);
-        output
-    };
+    let render = instrument_block::<QUANTUM>;
     f.control.command(PlaybackCommand::Play).unwrap();
     let mut authored = false;
     for _ in 0..6 {

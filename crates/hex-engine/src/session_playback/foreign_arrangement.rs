@@ -5,6 +5,7 @@ use super::{PreparedRevision, RouteOwner, SessionPlaybackError};
 use crate::Track;
 use crate::live_keyboard_runtime::{
     COMPUTER_KEY_COUNT, ComputerKeyboardInput, KeyboardActivationClock,
+    note_audition::HostedPadAudition,
 };
 use crate::mutable_instrument::{
     MutableInstrumentRuntimeError, MutableOccurrence, authored_gate::MAX_FOREIGN_NOTES,
@@ -130,6 +131,7 @@ pub(super) struct ForeignArrangement {
     generators: Vec<Option<Generator>>,
     events: Vec<ForeignNote>,
     keyboard: Option<live_keys::Input>,
+    pub(super) pad_audition: Option<HostedPadAudition>,
     hardware_batch: hardware::Batch,
     capture: Option<Box<crate::midi_capture::CaptureStorage>>,
 }
@@ -187,6 +189,7 @@ impl ForeignArrangement {
             generators,
             events,
             keyboard: None,
+            pad_audition: None,
             hardware_batch: hardware::Batch::default(),
             capture: None,
         })
@@ -349,6 +352,7 @@ impl ForeignArrangement {
     }
 
     pub(super) fn begin(&mut self) {
+        self.pad_audition = None;
         if self.generators.is_empty()
             && self.keyboard.is_none()
             && self.capture.is_none()

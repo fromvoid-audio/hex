@@ -1,5 +1,6 @@
 //! Input-only scheduling. No source DSP or analytic context is constructed;
 //! the receiver owns synthesis while this owner retains ingress and capture.
+use super::note_audition::PadAudition;
 use super::*;
 use crate::mutable_instrument::{LiveInputId, MutableInstrumentTrackRuntime};
 
@@ -19,8 +20,8 @@ pub(super) struct SourceInputState {
     pub(super) len: usize,
     pub(super) release: bool,
     pub(super) scratch_release: bool,
-    pub(super) pad: Option<TrackId>,
-    pub(super) scratch_pad: Option<TrackId>,
+    pub(super) pad: Option<PadAudition>,
+    pub(super) scratch_pad: Option<PadAudition>,
 }
 impl SourceInputState {
     pub(super) fn prepare(
