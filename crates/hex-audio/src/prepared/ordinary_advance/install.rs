@@ -63,7 +63,10 @@ impl Callback {
         let stale = PlaybackHandoffRejection::RuntimeFenceChanged;
         let predecessor = match next.policy {
             PublicationPolicy::DeviceInsert { predecessor, .. } => predecessor,
-            PublicationPolicy::InheritRuntime if next.playback.keyboard_selection_requested() => {
+            PublicationPolicy::InheritRuntime
+                if next.playback.keyboard_selection_requested()
+                    || next.playback.recording_mix_source().is_some() =>
+            {
                 let Some(source) = self.recording_source() else {
                     return Ok(None);
                 };
@@ -90,12 +93,21 @@ impl Callback {
                     && active.explicit_control_context
                     && next.control_context_generation == context.project_generation
                     && active.control_context_generation == context.project_generation
-                    && predecessor.context == context
                     && next.revision > predecessor.audio_revision
-                    && old
-                        .prepared_revision()
-                        .zip(next.playback.prepared_revision())
-                        .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+                    && if let Some(source) = next.playback.recording_mix_source() {
+                        source.context == predecessor.context
+                            && source.output_identity == predecessor.output_identity
+                            && source.audio_revision == predecessor.audio_revision
+                            && predecessor.context.project_generation == context.project_generation
+                            && predecessor.context.editor_revision.checked_add(1)
+                                == Some(context.editor_revision)
+                    } else {
+                        predecessor.context == context
+                            && old
+                                .prepared_revision()
+                                .zip(next.playback.prepared_revision())
+                                .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+                    }
             }
             _ => {
                 next.playback.recording_effect_insert()

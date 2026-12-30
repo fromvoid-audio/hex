@@ -42,7 +42,19 @@ fn select_instruments_after_record_keeps_the_armed_audio_tap(cx: &mut gpui::Test
     play_keys_into_audio(cx, Start::Redirect);
 }
 
+#[gpui::test]
+fn track_switches_keep_both_recordings_in_time(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::Mix);
+}
+
+#[gpui::test]
+fn stop_with_a_pending_mute_keeps_the_routed_audio(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::MixAtStop);
+}
+
 enum Start {
+    Mix,
+    MixAtStop,
     Redirect,
     Insert,
     InsertAtStop,
@@ -57,8 +69,9 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     let redirect = matches!(start, Start::Redirect);
     let looping = matches!(start, Start::PairedLoop);
     let inserting = matches!(start, Start::Insert | Start::InsertAtStop);
-    let both = looping || matches!(start, Start::Both | Start::Insert);
-    let immediate = !inserting && !matches!(start, Start::Playing | Start::Both);
+    let mixing = matches!(start, Start::Mix | Start::MixAtStop);
+    let both = looping || matches!(start, Start::Both | Start::Insert | Start::Mix);
+    let immediate = !inserting && !mixing && !matches!(start, Start::Playing | Start::Both);
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("live-keyboard-print");
     std::fs::write(root.join(".hex-project"), []).unwrap();
@@ -367,10 +380,89 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
     send_controller_note(&sink, 1, 62, true);
     let peak = (0..8).map(|_| tick(cx)).fold(0.0, f32::max);
     let mut held_frames = 1024;
-    if inserting {
+    if inserting || mixing {
         fixture
             .observe_recording_source
             .store(true, std::sync::atomic::Ordering::Release);
+    }
+    if mixing {
+        editor.update(cx, |view, _| {
+            assert!(!view.enqueue(hex_session::service::Request::Edit(
+                TrackCommand::RemoveTracks(vec![destination]).into(),
+            )));
+            assert!(view.error.take().is_some());
+        });
+    }
+    if matches!(start, Start::Mix) {
+        use gpui::{Modifiers, VisualTestContext};
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        editor.update(&mut visual, |view, cx| {
+            view.mode = crate::editor::EditorMode::Arrangement;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for (control, muted, soloed) in [
+            ("mute", true, true),
+            ("mute", false, true),
+            ("solo", false, false),
+        ] {
+            let previous = editor.read_with(cx, |view, _| {
+                assert!(view.is_track_armed(destination));
+                view.audio_status().unwrap().recording_source().unwrap()
+            });
+            let id = Box::leak(format!("track-{control}-{}", destination.value()).into_boxed_str());
+            let button = visual
+                .debug_bounds(id)
+                .expect("visible mix control")
+                .center();
+            visual.simulate_click(button, Modifiers::default());
+            editor.read_with(cx, |view, _| {
+                assert!(view.error.is_none(), "{control} refused: {:?}", view.error);
+            });
+            // Deliver the editor receipt first on mute. On unmute let the
+            // callback apply the new source before the editor sees the edit.
+            loop {
+                let ready = editor.update(cx, |view, cx| {
+                    let status = view.audio_status().unwrap();
+                    let playing_old = status.recording_source() == Some(previous);
+                    let pending = status.publication_in_flight();
+                    if muted || !playing_old {
+                        view.tick(cx);
+                    } else {
+                        view.tick_audio_recording();
+                    }
+                    assert!(
+                        view.error.is_none(),
+                        "{control}: {:?} {}",
+                        view.error,
+                        view.status
+                    );
+                    assert!(view.recording.audio.capture_active_on_audio());
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "{control}: {}",
+                        view.status
+                    );
+                    let state = view.state.as_ref().unwrap();
+                    let changed = state.revision == previous.context.editor_revision + 1;
+                    if changed && !playing_old && view.recording.audio.can_follow_source_change() {
+                        let track = state.project.track(destination).unwrap();
+                        assert_eq!((track.muted(), track.soloed()), (muted, soloed));
+                        return None;
+                    }
+                    Some(pending && (!muted || changed))
+                });
+                match ready {
+                    Some(true) => {
+                        assert!(tick(cx) > 0.001, "held note became silent on {control}");
+                        held_frames += 128;
+                    }
+                    Some(false) => std::thread::yield_now(),
+                    None => break,
+                }
+            }
+            visual.run_until_parked();
+        }
     }
     if matches!(start, Start::Insert) {
         // Keep the worker behind a gate while the writer advances. Then
@@ -479,6 +571,10 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         }
     }
     editor.update(cx, |view, cx| {
+        if matches!(start, Start::MixAtStop) {
+            view.toggle_mute(destination);
+            assert!(view.error.is_none(), "mute before stop: {:?}", view.error);
+        }
         if matches!(start, Start::InsertAtStop) {
             insert(view, cx);
         }
@@ -506,6 +602,9 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         assert_eq!(view.is_track_armed(source), both && looping);
         if inserting {
             assert_eq!(project.track(source).unwrap().devices().len(), 1);
+        }
+        if matches!(start, Start::MixAtStop) {
+            assert!(project.track(destination).unwrap().muted());
         }
         let midi = project.track(source).unwrap().midi_clips();
         assert_eq!(midi.len(), usize::from(both), "{}", view.status);
@@ -542,7 +641,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         if both || redirect {
             let at = (clips[0].source_offset() + onset - clips[0].start()) as usize;
             let pcm = wav.audio().frames();
-            if inserting {
+            if inserting || mixing {
                 assert_eq!(
                     project
                         .tempo_map()
@@ -578,7 +677,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 .any(|s| s.abs() > 0.001)
         );
     });
-    if matches!(start, Start::Both) {
+    if matches!(start, Start::Both | Start::Mix) {
         use hex_session::service::Request;
         for (request, counts) in [
             (Request::Undo, (1, 0)),

@@ -102,6 +102,9 @@ impl EditorView {
         let sampler_load_complete = event.sampler_load_complete;
         let sampler_load_succeeded = event.error.is_none();
         self.reconcile_time_duplicate_history(&event);
+        self.recording
+            .audio
+            .observe_mix(self.project_generation, &event);
         let crate::editor::pending_edit_custody::PendingEditOutcomes {
             audio_placement_selection,
             retry_clip_resize,

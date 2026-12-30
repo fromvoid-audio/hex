@@ -153,17 +153,22 @@ fn try_live_parameter_preview(
     if draft.creation.is_some() || draft.track_gains.is_some() {
         return false;
     }
-    if let GestureTarget::TrackGain { track } = draft.target {
-        let ParameterValue::Float(gain) = draft.value else {
-            return false;
+    if let ParameterValue::Float(value) = draft.value {
+        let preview = match draft.target {
+            GestureTarget::TrackGain { track } => {
+                hex_engine::TrackGainPreview::prepare(&canonical.prepared, track, value)
+            }
+            GestureTarget::TrackBalance { track } => {
+                hex_engine::TrackGainPreview::prepare_balance(&canonical.prepared, track, value)
+            }
+            _ => None,
         };
-        return target.sink.resident_playing()
-            && hex_engine::TrackGainPreview::prepare(&canonical.prepared, track, gain)
-                .is_some_and(|preview| {
-                    target
-                        .sink
-                        .set_track_gain_preview(context, draft.key, preview)
-                });
+        if let Some(preview) = preview {
+            return target.sink.resident_playing()
+                && target
+                    .sink
+                    .set_track_gain_preview(context, draft.key, preview);
+        }
     }
     let mut params = [(ParameterId::from_static(1), ParameterValue::Bool(false));
         hex_engine::MAX_TRANSIENT_BATCH];

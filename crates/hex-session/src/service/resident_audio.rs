@@ -242,6 +242,37 @@ pub(super) enum PluginParameterCommit {
     Override(Box<Command>),
 }
 
+/// Static track controls that preserve the input, routing and timing of
+/// a take. The output must still verify the graph it actually installed.
+pub fn is_recording_track_mix(command: &Command) -> bool {
+    use hex_project::TrackCommand::*;
+    matches!(
+        command.as_track(),
+        Some(
+            Mute { .. }
+                | ToggleMute(_)
+                | ToggleTracksMute(_)
+                | ToggleSolo { .. }
+                | ToggleSoloTracks { .. }
+                | IsolateSoloTracks { .. }
+                | ClearAllSolos
+                | ToggleSoloLock { .. }
+                | ToggleSoloLockTracks { .. }
+                | Gain { .. }
+                | GainBy { .. }
+                | SetTrackGains { .. }
+                | Balance { .. }
+                | BalanceBy { .. }
+        )
+    )
+}
+
+#[derive(Clone, Copy)]
+enum RecordingChange {
+    ToggleLoop,
+    TrackMix,
+}
+
 enum Transition {
     AutomationPass(Vec<Command>),
     Command(Box<Command>),

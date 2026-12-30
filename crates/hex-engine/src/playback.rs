@@ -98,13 +98,21 @@ pub struct Playback {
     playing: bool,
 }
 
-/// Exact preceding output named by the worker for a saved loop toggle.
+/// Exact preceding output named by the worker for a continuous recording edit.
 /// The output still has to verify its own installed graph and transport.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RecordingLoopSource {
+pub struct RecordingEditSource {
     pub output_identity: u64,
     pub audio_revision: u64,
     pub context: crate::AudioSourceContext,
+}
+
+pub type RecordingLoopSource = RecordingEditSource;
+
+#[derive(Clone, Copy)]
+pub(crate) enum RecordingEdit {
+    Loop(RecordingEditSource),
+    Mix(RecordingEditSource),
 }
 
 #[cfg(test)]

@@ -3107,6 +3107,112 @@ fn browser_insert_audition_replaces_the_voice_and_does_not_restart_after_stop() 
 }
 
 #[test]
+fn track_balance_drag_keeps_playback_on_the_same_source_until_commit() {
+    use hex_session::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterValue};
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(131_072);
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.wav(48_000, 131_072)));
+    let (applied, _) = h.applied(initial);
+    let track = imported.state.project.tracks()[0].id();
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    for _ in 0..12 {
+        h.render();
+    }
+    let mut last = h.render()[63];
+    assert_eq!(last, [0.25; 2]);
+    for (token, pan, expected) in [(1, 0.75, [0.0625, 0.25]), (2, -0.5, [0.25, 0.125])] {
+        let key = GestureKey {
+            generation: 0,
+            token,
+        };
+        for request in [
+            GestureRequest::Begin {
+                key,
+                target: GestureTarget::TrackBalance { track },
+            },
+            GestureRequest::Change {
+                key,
+                sequence: 1,
+                value: ParameterValue::Float(pan),
+            },
+        ] {
+            let event = h.run(Request::device_gesture(request));
+            assert!(event.gesture_ack.is_some_and(|ack| ack.accepted));
+            assert_eq!(event.state.project.track(track).unwrap().balance(), 0.);
+        }
+        for _ in 0..12 {
+            for frame in h.render() {
+                for lane in 0..2 {
+                    assert!(
+                        (frame[lane] - last[lane]).abs() < 0.003,
+                        "abrupt pan change"
+                    );
+                }
+                last = frame;
+            }
+        }
+        assert_eq!(
+            h.audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .applied_revision
+                .load(Acquire),
+            applied,
+            "a live pan change replaced the recording source"
+        );
+        assert_eq!(last, expected);
+        if token == 1 {
+            let event = h.run(Request::device_gesture(GestureRequest::Cancel { key }));
+            assert!(event.gesture_ack.is_some_and(|ack| ack.accepted));
+            for _ in 0..12 {
+                for frame in h.render() {
+                    assert!(
+                        (frame[0] - last[0]).abs() < 0.003,
+                        "abrupt pan cancellation"
+                    );
+                    assert_eq!(frame[1], 0.25);
+                    last = frame;
+                }
+            }
+            assert_eq!(last, [0.25; 2]);
+        } else {
+            let event = h.run(Request::device_gesture(GestureRequest::Commit {
+                manual_edit: true,
+                key,
+                sequence: 2,
+                value: ParameterValue::Float(pan),
+            }));
+            assert_eq!(event.state.project.track(track).unwrap().balance(), pan);
+            for _ in 0..12 {
+                for frame in h.render() {
+                    assert_eq!(frame, expected, "pan jumped on release");
+                }
+            }
+            assert!(
+                h.audio
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .unwrap()
+                    .applied_revision
+                    .load(Acquire)
+                    > applied
+            );
+        }
+    }
+}
+
+#[test]
 fn track_gain_gesture_reaches_callback_without_a_pcm_step() {
     use hex_session::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterValue};
 
