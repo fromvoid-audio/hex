@@ -20,7 +20,7 @@ pub(crate) use finish::finish_ordered_take;
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
-    TempoMap, TrackId,
+    SceneId, TempoMap, TrackId,
 };
 
 /// One take is bounded independently of the project's existing global note cap.
@@ -123,6 +123,13 @@ enum MidiTakeTarget {
     AutoCreateClip {
         start: BeatTime,
         overdub: bool,
+    },
+    /// An open-ended take that becomes a new looping clip in an empty Console
+    /// cell. `start` is the whole performance beat at or before the punch-in.
+    NewSession {
+        scene: SceneId,
+        clock_anchor: Option<hex_engine::SessionClockAnchor>,
+        start: BeatTime,
     },
 }
 

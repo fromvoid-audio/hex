@@ -38,7 +38,9 @@ impl EditorView {
             ElementId::Name(name.into()),
             cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                if view.session_callback_current(revision, generation) {
+                if view.finish_cell_recording_on(track) {
+                    view.focus.focus(window);
+                } else if view.session_callback_current(revision, generation) {
                     view.focus.focus(window);
                     view.stop_console_track(track, revision);
                 }
@@ -48,6 +50,56 @@ impl EditorView {
         .size(px(19.0))
         .text_color(rgb(theme::color_in(active_theme, color)))
         .debug_selector(move || selector)
+    }
+
+    /// The stop button of an empty cell while its track is armed. It keeps
+    /// working during the take, which otherwise holds back edits.
+    pub(in crate::editor::session_grid) fn console_record_button(
+        &self,
+        track: TrackId,
+        scene: SceneId,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let recording = self.recording_cell() == Some((track, scene));
+        let name = format!("console-record-cell-{}-{}", track.value(), scene.value());
+        let selector = name.clone();
+        let button = self
+            .session_icon(
+                active_theme,
+                "●",
+                if recording {
+                    "finish recording and play the clip"
+                } else {
+                    "record a new midi clip"
+                },
+                ElementId::Name(name.into()),
+                cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    if view.project_generation == generation
+                        && view.cell_still_contains(track, scene, CellExpectation::Empty)
+                    {
+                        view.focus.focus(window);
+                        view.toggle_cell_recording(track, scene);
+                    }
+                    cx.notify();
+                }),
+            )
+            .size(px(19.0))
+            .when(recording, |button| {
+                button.text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Recording,
+                )))
+            })
+            .debug_selector(move || selector);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(button)
+            .when(recording, |row| row.child(theme::text("recording")))
     }
 
     /// Stays in place while the scenes scroll. Groups have no clip of their own.

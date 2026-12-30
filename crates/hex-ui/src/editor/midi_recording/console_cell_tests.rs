@@ -1,0 +1,181 @@
+//! Record buttons in Console cells against a real audio output and worker.
+use super::*;
+use gpui::{TestAppContext, VisualTestContext};
+use hex_project::{Command, SessionCellContent};
+use std::time::Instant;
+
+#[gpui::test]
+fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
+    cx: &mut TestAppContext,
+) {
+    let instrument = hex_project::TrackCommand::InsertTrackWithDevice {
+        name: "keys".into(),
+        before_track: None,
+        slot: hex_project::TrackDeviceSlot::Instrument,
+        state: hex_project::test_instrument_state().unwrap(),
+    };
+    let commands = vec![Command::from(instrument)];
+    let mut fixture =
+        crate::editor::worker_ui_fixture::open_with_section_support(cx, commands, false, true);
+    let editor = fixture.editor.clone();
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    let track = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    let scenes = editor.update(&mut visual, |view, cx| {
+        view.mode = EditorMode::Session;
+        cx.notify();
+        let scenes = view.state.as_ref().unwrap().project.scenes();
+        [scenes[0].id(), scenes[1].id()]
+    });
+    let selector = |kind: &str, scene: usize| -> &'static str {
+        let (track, scene) = (track.value(), scenes[scene].value());
+        Box::leak(format!("console-{kind}-cell-{track}-{scene}").into_boxed_str())
+    };
+    visual.run_until_parked();
+    let toggle_arm = |visual: &mut VisualTestContext| {
+        editor.update(visual, |view, cx| {
+            view.toggle_track_arm(track, view.project_generation, false);
+            cx.notify();
+        });
+        visual.run_until_parked();
+    };
+    let shows = |visual: &mut VisualTestContext, kind| {
+        visual.debug_bounds(selector(kind, 0)).is_some()
+            && visual.debug_bounds(selector(kind, 1)).is_some()
+    };
+    assert!(shows(&mut visual, "stop"));
+    toggle_arm(&mut visual);
+    assert!(shows(&mut visual, "record"));
+    assert!(visual.debug_bounds(selector("stop", 0)).is_none());
+    toggle_arm(&mut visual);
+    assert!(shows(&mut visual, "stop"));
+    toggle_arm(&mut visual);
+
+    let mut wait = |visual: &mut VisualTestContext,
+                    cx: &mut TestAppContext,
+                    what: &str,
+                    done: &dyn Fn(&EditorView) -> bool| {
+        let deadline = crate::test_wait::hang_deadline();
+        while !editor.read_with(visual, |view, _| done(view)) {
+            let state = editor.read_with(visual, |view, _| {
+                (
+                    view.midi_editor.recorder.mode,
+                    view.error.clone(),
+                    view.status.clone(),
+                )
+            });
+            assert!(
+                Instant::now() < deadline,
+                "{what} never happened: {state:?}"
+            );
+            for _ in 0..4 {
+                // Only the direct path confirms delivery, which a take requires.
+                fixture
+                    .backend
+                    .render_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
+                    .unwrap();
+            }
+            editor.update(cx, |view, cx| {
+                if view.tick(cx) {
+                    cx.notify();
+                }
+            });
+            visual.run_until_parked();
+        }
+    };
+    let press = |visual: &mut VisualTestContext, scene| {
+        let at = visual.debug_bounds(selector("record", scene)).unwrap();
+        visual.simulate_click(at.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+    };
+    let recording = |view: &EditorView| view.midi_editor.recorder.take.is_some();
+    let performance = |view: &EditorView| {
+        view.audio_status()
+            .map_or(0, |status| status.performance_frame.load(Acquire))
+    };
+    let owner = |view: &EditorView| {
+        let snapshot = view.current_route_snapshot()?;
+        let entry = view
+            .session_grid
+            .routes
+            .entry_for_track(snapshot, true, track.value())?;
+        Some(entry.owner)
+    };
+
+    // Pressing record starts the stopped transport first.
+    press(&mut visual, 0);
+    wait(&mut visual, cx, "recording", &recording);
+    let started = editor.read_with(&visual, |view, _| {
+        assert_eq!(view.recording_cell(), Some((track, scenes[0])));
+        performance(view)
+    });
+    // Another cell cannot take over a running take.
+    press(&mut visual, 1);
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.recording_cell(), Some((track, scenes[0])));
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+    });
+    wait(&mut visual, cx, "a held note", &|view| {
+        performance(view) > started + 6_000
+    });
+    editor.update(&mut visual, |view, _| {
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+        input.set_key(0, None).unwrap();
+    });
+    // Well past one bar, so no fixed length ends the take.
+    wait(&mut visual, cx, "a long take", &|view| {
+        performance(view) > started + 110_000
+    });
+    press(&mut visual, 0);
+    let clip = |view: &EditorView| {
+        let project = &view.state.as_ref().unwrap().project;
+        match project.session_cell(track, scenes[0]) {
+            Some(SessionCellContent::Midi(clip)) => Some(clip.clone()),
+            _ => None,
+        }
+    };
+    wait(&mut visual, cx, "the launched clip", &|view| {
+        clip(view).is_some_and(|clip| {
+            owner(view)
+                == Some(hex_audio::prepared::SessionRouteOwner::Session {
+                    clip_id: clip.id().value(),
+                })
+        })
+    });
+    editor.read_with(&visual, |view, _| {
+        let clip = clip(view).unwrap();
+        let notes = clip.source().notes();
+        assert_eq!((notes.len(), notes[0].pitch()), (1, 60));
+        assert!(clip.source().looping());
+        assert_eq!(clip.source().source_start(), hex_project::BeatTime::ZERO);
+        assert!(!view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none());
+    });
+
+    // One undo removes it, and a cancelled or empty take adds nothing.
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    wait(&mut visual, cx, "the undo", &|view| {
+        clip(view).is_none() && !view.edit_pending() && !view.audio_publication_pending()
+    });
+    visual.run_until_parked();
+    press(&mut visual, 1);
+    wait(&mut visual, cx, "a second take", &recording);
+    let stop: &'static str =
+        Box::leak(format!("console-stop-track-{}", track.value()).into_boxed_str());
+    let at = visual.debug_bounds(stop).unwrap().center();
+    visual.simulate_click(at, gpui::Modifiers::default());
+    wait(&mut visual, cx, "the empty take's end", &|view| {
+        !view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none()
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .session_cells()
+                .is_empty()
+        );
+    });
+}
