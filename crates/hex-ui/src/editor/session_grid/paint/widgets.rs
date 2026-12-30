@@ -263,7 +263,9 @@ impl EditorView {
         alias: bool,
         column_width: f32,
     ) -> Vec<gpui::AnyElement> {
-        use crate::editor::playback_subviews::{CONSOLE_LOOP_LABEL_WIDTH, ConsoleLoopSlot};
+        use crate::editor::playback_subviews::{
+            CONSOLE_LOOP_LABEL_WIDTH, ConsoleLoopPlace, ConsoleLoopSlot,
+        };
         let shown = markers.iter().flatten().count();
         if shown == 0 {
             return Vec::new();
@@ -274,7 +276,9 @@ impl EditorView {
             track,
             scene,
             color,
-            label_right: padding + shown as f32 * 20.0,
+            place: ConsoleLoopPlace::Clip {
+                label_right: padding + shown as f32 * 20.0,
+            },
         };
         vec![
             div()

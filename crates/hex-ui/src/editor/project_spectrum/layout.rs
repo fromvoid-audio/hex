@@ -2,6 +2,8 @@
 use super::*;
 
 pub(super) const WAVEFORM_DIVIDER: f32 = 5.0;
+/// Height the lower panel keeps when nothing else fits.
+const MIN_DETAIL_HEIGHT: f32 = 48.0;
 
 pub(super) fn panel_widths(window: &Window, height: f32) -> (f32, f32) {
     let inner_w =
@@ -60,7 +62,9 @@ impl EditorView {
                     + super::super::return_tracks::section_height(returns)
             }
             crate::editor::EditorMode::Session => {
-                use hex_ui_model::console_mixer_layout::{MIN_FADER_HEIGHT, RESIZE_HANDLE_HEIGHT};
+                use hex_ui_model::console_mixer_layout::{
+                    MIN_FADER_HEIGHT, RESIZE_HANDLE_HEIGHT, STOP_ROW_HEIGHT,
+                };
                 let scrollbar = if self.console_max_scroll_px() > 0.5 {
                     hex_ui_model::console_mixer_layout::HORIZONTAL_SCROLLBAR_HEIGHT
                 } else {
@@ -70,6 +74,7 @@ impl EditorView {
                     + scrollbar
                     + super::super::session_grid::TRACK_HEADER_HEIGHT
                     + self.console_mixer_sections_above_fader(returns, cx)
+                    + STOP_ROW_HEIGHT
                     + RESIZE_HANDLE_HEIGHT
                     + MIN_FADER_HEIGHT
             }
@@ -119,12 +124,19 @@ impl EditorView {
         );
         // Keep complete populated details whenever a useful graph fits. At the
         // minimum window, the detail viewport scrolls instead of crushing tracks.
-        self.device_panel
-            .project_spectrum
-            .detail_height
-            .map_or(desired, |detail| {
-                desired.min((viewport - chrome - detail - 60.0).max(72.0))
-            })
+        let reserved = match self.device_panel.project_spectrum.detail_height {
+            Some(detail) => detail + 60.0,
+            None if self.mode == crate::editor::EditorMode::Session => {
+                let empty_detail = if self.audio_detail.clip_view_open {
+                    MIN_DETAIL_HEIGHT
+                } else {
+                    0.0
+                };
+                empty_detail + hex_ui_model::console_mixer_layout::MIN_SCENE_GRID_HEIGHT
+            }
+            None => return desired,
+        };
+        desired.min((viewport - chrome - reserved).max(72.0))
     }
 
     /// Empty space yields to the timeline; real controls remain scrollable.
@@ -148,7 +160,7 @@ impl EditorView {
         };
         preferred.min(
             (viewport - chrome - self.project_spectrum_height(window, chrome) - workspace)
-                .max(48.0),
+                .max(MIN_DETAIL_HEIGHT),
         )
     }
 

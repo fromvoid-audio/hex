@@ -14,6 +14,8 @@ pub const MAX_FADER_HEIGHT: f32 = 480.0;
 pub const RESIZE_HANDLE_HEIGHT: f32 = 5.0;
 /// Height of the toggleable Console track I/O section (`in` / `monitor` / `out`).
 pub const IO_SECTION_HEIGHT: f32 = 64.0;
+/// Track stop buttons between the scenes and the mixer.
+pub const STOP_ROW_HEIGHT: f32 = 23.0;
 /// Height of the toggleable Console return-sends dial band.
 pub const SENDS_SECTION_HEIGHT: f32 = 54.0;
 /// Bottom track identity color bar height.

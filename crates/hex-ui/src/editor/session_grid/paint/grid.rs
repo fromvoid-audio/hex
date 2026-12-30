@@ -182,6 +182,7 @@ impl EditorView {
             scroll_sub_px,
         };
         let active_theme = theme::ActiveTheme::get(cx);
+        let stop_row = self.console_stop_row(&row_context, cx);
         let header = div()
             .relative()
             .w_full()
@@ -559,7 +560,7 @@ impl EditorView {
         self.session_grid.mixer_resize.update_max_height(
             measured_body_height,
             TRACK_HEADER_HEIGHT,
-            sections_above + scrollbar_height,
+            sections_above + scrollbar_height + hex_ui_model::console_mixer_layout::STOP_ROW_HEIGHT,
         );
         let fader_height = self.console_mixer_fader_height();
         let mixer_total_height = sections_above
@@ -757,6 +758,7 @@ impl EditorView {
                     .flex()
                     .child(scene_rows),
             )
+            .child(stop_row)
             .child(self.console_mixer_row(
                 &page,
                 crate::editor::console_mixer::ConsoleMixerLayout {
