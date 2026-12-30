@@ -101,7 +101,8 @@ pub(super) struct NoteVoiceCoefficients {
 /// Exact-copy equality covers the complete effective law, independently of
 /// preparation identity. A retarget proof instead binds one exact prepared
 /// candidate (and its clones) while permitting gain/pan, ADS, transpose,
-/// detune and gated global tuning changes. Root key and output rate stay exact.
+/// detune, sample end and gated global tuning changes. Root key, start and
+/// output rate stay exact.
 #[derive(Clone)]
 pub struct PreparedSamplerRuntime {
     configuration: SamplerConfigurationId,
@@ -281,11 +282,16 @@ impl PreparedSamplerRuntime {
         let pitch_edit = authored_pitch.transpose_semitones
             != previous.authored_pitch.transpose_semitones
             || authored_pitch.detune_cents != previous.authored_pitch.detune_cents;
+        let end_edit = self.base_region.start == previous.base_region.start
+            && self.base_region.end != previous.base_region.end
+            && self.base_loop_region == previous.base_loop_region
+            && self.requested_loop_crossfade == previous.requested_loop_crossfade;
         *source == previous.source
             && authored_pitch.root_note == previous.authored_pitch.root_note
             && authored_pitch.output_rate == previous.authored_pitch.output_rate
             && *voices == previous.voices
-            && (*tail == previous.tail || (pitch_edit && shared.gate == GateMode::Trigger))
+            && (*tail == previous.tail
+                || ((pitch_edit || end_edit) && shared.gate == GateMode::Trigger))
             && *velocity_amount == previous.velocity_amount
             && *is_slice_mode == previous.is_slice_mode
             && *expected_frames == previous.expected_frames
@@ -295,14 +301,18 @@ impl PreparedSamplerRuntime {
                 grains: previous.v4.grains,
                 ..*v4
             } == previous.v4
-            && shared_retarget_coordinates_match(shared, &previous.shared)
+            && shared_retarget_coordinates_match(shared, &previous.shared, end_edit)
             && notes
                 .iter()
                 .zip(&previous.notes)
                 .all(|(target, source)| match (target, source) {
                     (None, None) => true,
                     (Some(target), Some(source)) => {
-                        target.region == source.region
+                        (target.region == source.region
+                            || (end_edit
+                                && target.region.start == source.region.start
+                                && target.region.end == self.base_region.end
+                                && source.region.end == previous.base_region.end))
                             && (target.step == source.step
                                 || pitch_edit
                                 || shared.gate == GateMode::Gate)
@@ -315,6 +325,7 @@ impl PreparedSamplerRuntime {
 fn shared_retarget_coordinates_match(
     target: &SharedVoiceCoefficients,
     source: &SharedVoiceCoefficients,
+    end_edit: bool,
 ) -> bool {
     let SharedVoiceCoefficients {
         expected_frames,
@@ -333,8 +344,10 @@ fn shared_retarget_coordinates_match(
     } = target;
     *expected_frames == source.expected_frames
         && *channels == source.channels
-        && *loop_offsets == source.loop_offsets
-        && *loop_crossfade == source.loop_crossfade
+        // Reverse loop offsets are relative to the moving end. An end edit
+        // has already proved the absolute loop and requested crossfade equal.
+        && ((*reverse && end_edit) || (*loop_offsets == source.loop_offsets
+        && *loop_crossfade == source.loop_crossfade))
         && *loop_mode == source.loop_mode
         && *crossfade_law == source.crossfade_law
         && *down_pitch_interp == source.down_pitch_interp
@@ -540,6 +553,7 @@ impl MidiState {
 
 #[derive(Clone, Copy)]
 struct ActiveVoice {
+    carried_end: Option<trim::CarriedEnd>,
     occurrence: u64,
     pitch: u8,
     gain: f64,
@@ -717,6 +731,7 @@ pub(super) mod grains;
 mod modulation;
 mod stretch;
 mod traits;
+mod trim;
 pub(super) use modulation::VOICE_MASK;
 use modulation::{DYNAMIC_CURSOR_MASK, FrameModulation, VoiceFrame};
 
