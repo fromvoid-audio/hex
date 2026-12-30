@@ -1656,6 +1656,7 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
         global_lfo_phase: 0.0,
     };
     runtime.active[0] = Some(ActiveVoice {
+        carried_end: None,
         modulation_clock: Default::default(),
         occurrence: 7,
         pitch: 60,
@@ -3138,3 +3139,150 @@ fn grain_scrub_keeps_the_held_note_and_crossfades_into_new_reads() {
 }
 
 mod voice_modulation;
+
+#[test]
+fn end_edits_continue_forward_hits_use_the_new_boundary_and_never_resurrect() {
+    let pcm = std::array::from_fn::<_, 64, _>(|i| i as f32 + 1.);
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = ratio_tuning(1.);
+    for mode in [
+        Mode::Classic { loop_region: None },
+        Mode::OneShot {
+            gate: GateMode::Trigger,
+        },
+    ] {
+        let prepare_end = |end| {
+            let mut s = Settings::new(Region { start: 0, end });
+            s.mode = mode;
+            prepare_retarget_settings(views[0], s, 4, 259, &tuning)
+        };
+        let mut current = pair(&prepare_end(12));
+        process(&mut current, &[on(0, 7, 60)], &mut [[0.; 2]; 4], &resources);
+        for (end, offset, count) in [(52, 4, 14), (33, 18, 18), (64, 36, 3)] {
+            let target = prepare_end(end);
+            let mut next = pair(&target);
+            next.retarget_from(&current, target_proof(&target).as_ref())
+                .unwrap();
+            let mut actual = vec![[0.; 2]; count];
+            process(&mut next, &[], &mut actual, &resources);
+            for (i, frame) in actual.iter().enumerate() {
+                let pos = offset + i;
+                assert_eq!(*frame, [if pos < 33 { pcm[pos] } else { 0. }; 2]);
+            }
+            current = next;
+        }
+    }
+}
+
+#[test]
+fn trimming_behind_a_playing_cursor_fades_the_hit_once_and_limits_new_notes() {
+    let pcm = [1.; 64];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = ratio_tuning(1.);
+    let prepare_end = |end| {
+        prepare_retarget_settings(
+            views[0],
+            Settings::new(Region { start: 0, end }),
+            4,
+            259,
+            &tuning,
+        )
+    };
+    let mut previous = pair(&prepare_end(64));
+    process(
+        &mut previous,
+        &[on(0, 7, 60)],
+        &mut [[0.; 2]; 24],
+        &resources,
+    );
+    let mut output = [[0.; 2]; 16];
+    for (end, frames) in [(12, 0..3), (10, 3..16)] {
+        let target = prepare_end(end);
+        let mut next = pair(&target);
+        next.retarget_from(&previous, target_proof(&target).as_ref())
+            .unwrap();
+        process(&mut next, &[], &mut output[frames], &resources);
+        previous = next;
+    }
+    for (i, frame) in output.iter().enumerate() {
+        assert_eq!(*frame, [(1. - i as f32 / 8.).max(0.); 2]);
+    }
+    output.fill([0.; 2]);
+    process(&mut previous, &[on(0, 8, 60)], &mut output, &resources);
+    assert_eq!(output[..10], [[1.; 2]; 10]);
+    assert_eq!(output[10..], [[0.; 2]; 6]);
+}
+
+#[test]
+fn reverse_end_edits_keep_the_old_read_origin_only_for_sounding_notes() {
+    let pcm = std::array::from_fn::<_, 64, _>(|i| i as f32 + 1.);
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = ratio_tuning(1.);
+    for loop_region in [None, Some(Region { start: 10, end: 22 })] {
+        let prepare_end = |end| {
+            let mut settings = Settings::new(Region { start: 0, end });
+            settings.reverse = true;
+            settings.mode = Mode::Classic { loop_region };
+            prepare_retarget_settings(views[0], settings, 4, 259, &tuning)
+        };
+        let mut previous = pair(&prepare_end(64));
+        let mut expected = pair(&prepare_end(64));
+        for runtime in [&mut previous, &mut expected] {
+            process(runtime, &[on(0, 7, 60)], &mut [[0.; 2]; 8], &resources);
+        }
+        let target = prepare_end(32);
+        let mut next = pair(&target);
+        next.retarget_from(&previous, target_proof(&target).as_ref())
+            .unwrap();
+        let mut heard = [[0.; 2]; 64];
+        let mut reference = heard;
+        process(&mut next, &[], &mut heard, &resources);
+        process(&mut expected, &[], &mut reference, &resources);
+        assert_eq!(heard, reference);
+        let mut first = [[0.; 2]; 1];
+        process(
+            &mut next,
+            &[off(0, 7), on(0, 8, 60)],
+            &mut first,
+            &resources,
+        );
+        // A looped predecessor can still be in its note-off release.
+        let mut tail = [[0.; 2]; 1];
+        process(&mut expected, &[off(0, 7)], &mut tail, &resources);
+        assert_eq!(first[0], tail[0].map(|level| level + 32.));
+    }
+}
+
+#[test]
+fn trim_declick_starts_at_the_existing_fade_level() {
+    let pcm = [1.; 64];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = ratio_tuning(1.);
+    let prepare_end = |end| {
+        let mut settings = Settings::new(Region { start: 0, end });
+        settings.v4.fade_out_ms = 4.;
+        prepare_retarget_settings(views[0], settings, 4, 259, &tuning)
+    };
+    for (age, level) in [(24, 1.), (48, 0.5)] {
+        let mut old = pair(&prepare_end(64));
+        process(
+            &mut old,
+            &[on(0, 7, 60)],
+            &mut vec![[0.; 2]; age],
+            &resources,
+        );
+        let target = prepare_end(12);
+        let mut next = pair(&target);
+        next.retarget_from(&old, target_proof(&target).as_ref())
+            .unwrap();
+        let mut output = [[0.; 2]; 10];
+        process(&mut next, &[], &mut output, &resources);
+        for (i, frame) in output.iter().enumerate() {
+            assert_eq!(*frame, [level * (1. - i as f32 / 8.).max(0.); 2]);
+        }
+    }
+}

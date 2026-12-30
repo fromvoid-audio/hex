@@ -10,7 +10,7 @@ impl SamplerRuntime {
         limit: usize,
         fade_start: Option<u64>,
     ) -> Result<usize, Error> {
-        let Some(note) = self.prepared.note_coefficients(voice.pitch) else {
+        let Some(note) = voice.coefficients(&self.prepared) else {
             return Ok(0);
         };
         let mut count = limit as u128;
@@ -62,7 +62,7 @@ impl SamplerRuntime {
         midi: &MidiState,
         frames: u64,
     ) -> Result<(), Error> {
-        let Some(note) = self.prepared.note_coefficients(voice.pitch) else {
+        let Some(note) = voice.coefficients(&self.prepared) else {
             return Ok(());
         };
         let next_age = voice
@@ -101,7 +101,7 @@ impl SamplerRuntime {
         midi: &MidiState,
         frames: u64,
     ) -> Result<bool, Error> {
-        let Some(note) = self.prepared.note_coefficients(voice.pitch) else {
+        let Some(note) = voice.coefficients(&self.prepared) else {
             return Ok(false);
         };
         voice.age = voice
@@ -357,7 +357,7 @@ impl SamplerRuntime {
     }
 
     fn voice_playhead(&self, voice: &ActiveVoice) -> Option<hex_lattice::SamplePlayhead> {
-        let mut note = self.prepared.note_coefficients(voice.pitch)?;
+        let mut note = voice.coefficients(&self.prepared)?;
         if let Some(region) = self.last_region {
             let frame = FrameModulation {
                 region: Some(region),
@@ -633,6 +633,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             self.last_targets = previous.last_targets;
             self.last_pitch = previous.last_pitch;
             self.global_lfo_phase = previous.global_lfo_phase;
+            self.carry_end_edit(&previous.prepared);
         }
     }
     fn fixed_storage_bytes(&self) -> usize {

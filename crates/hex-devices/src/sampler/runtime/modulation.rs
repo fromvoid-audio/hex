@@ -390,7 +390,7 @@ impl SamplerRuntime {
         let max_tail = self.prepared.tail;
         for entry in active.iter_mut() {
             let Some(voice) = *entry else { continue };
-            let Some(base_note) = self.prepared.note_coefficients(voice.pitch) else {
+            let Some(base_note) = voice.coefficients(&self.prepared) else {
                 *entry = None;
                 continue;
             };
@@ -406,7 +406,7 @@ impl SamplerRuntime {
         }
         for entry in fading.iter_mut() {
             let Some(item) = *entry else { continue };
-            let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
+            let Some(base_note) = item.voice.coefficients(&self.prepared) else {
                 *entry = None;
                 continue;
             };
@@ -434,7 +434,7 @@ impl SamplerRuntime {
             voice.released_level = Some(release_env.held(voice.age));
             voice.dsp.filter_released_level = Some(self.prepared.v4.filter_env.held(voice.age));
             if self.prepared.v4.sustain_loop_release_tail
-                && let Some(base_note) = self.prepared.note_coefficients(voice.pitch)
+                && let Some(base_note) = voice.coefficients(&self.prepared)
                 && base_note.loop_offsets.is_some()
                 && let Some((wrapped, _)) = base_note.wrap_position(voice.position)
             {
@@ -517,6 +517,9 @@ impl SamplerRuntime {
                 {
                     let old_pitch = held.pitch;
                     held.occurrence = occurrence_id;
+                    if self.prepared.is_slice_mode && held.pitch != pitch {
+                        held.carried_end = None;
+                    }
                     held.pitch = pitch;
                     if self.prepared.v4.glide_coeff > 0.0 {
                         held.dsp.glide_semitones += f32::from(old_pitch) - f32::from(pitch);
@@ -576,6 +579,7 @@ impl SamplerRuntime {
                 };
                 *last_pitch = Some(pitch);
                 *entry = Some(ActiveVoice {
+                    carried_end: None,
                     modulation_clock: Default::default(),
                     occurrence: occurrence_id,
                     pitch,
@@ -626,7 +630,7 @@ impl SamplerRuntime {
         let max_tail = self.prepared.tail;
         for entry in active.iter_mut() {
             let Some(mut cursor) = *entry else { continue };
-            let Some(base_note) = self.prepared.note_coefficients(cursor.pitch) else {
+            let Some(base_note) = cursor.coefficients(&self.prepared) else {
                 *entry = None;
                 continue;
             };
@@ -657,7 +661,7 @@ impl SamplerRuntime {
         }
         for entry in fading.iter_mut() {
             let Some(mut item) = *entry else { continue };
-            let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
+            let Some(base_note) = item.voice.coefficients(&self.prepared) else {
                 *entry = None;
                 continue;
             };
@@ -897,7 +901,7 @@ impl SamplerRuntime {
                 let max_tail = self.prepared.tail;
                 for entry in &mut active {
                     let Some(mut cursor) = *entry else { continue };
-                    let Some(base_note) = self.prepared.note_coefficients(cursor.pitch) else {
+                    let Some(base_note) = cursor.coefficients(&self.prepared) else {
                         *entry = None;
                         continue;
                     };
@@ -950,7 +954,7 @@ impl SamplerRuntime {
                 }
                 for entry in &mut fading {
                     let Some(mut item) = *entry else { continue };
-                    let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
+                    let Some(base_note) = item.voice.coefficients(&self.prepared) else {
                         *entry = None;
                         continue;
                     };
@@ -1051,7 +1055,7 @@ impl SamplerRuntime {
                 let span = end - offset;
                 for entry in &mut active {
                     let Some(voice) = *entry else { continue };
-                    let Some(base_note) = self.prepared.note_coefficients(voice.pitch) else {
+                    let Some(base_note) = voice.coefficients(&self.prepared) else {
                         *entry = None;
                         continue;
                     };
@@ -1106,7 +1110,7 @@ impl SamplerRuntime {
                 }
                 for entry in &mut fading {
                     let Some(item) = *entry else { continue };
-                    let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
+                    let Some(base_note) = item.voice.coefficients(&self.prepared) else {
                         *entry = None;
                         continue;
                     };
@@ -1187,7 +1191,7 @@ impl SamplerRuntime {
         voice: &ActiveVoice,
         gain: f64,
     ) {
-        let Some(mut note) = self.prepared.note_coefficients(voice.pitch) else {
+        let Some(mut note) = voice.coefficients(&self.prepared) else {
             return;
         };
         for channel_gain in &mut note.channel_gain {
