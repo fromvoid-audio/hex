@@ -799,6 +799,7 @@ impl Render for HorizontalSlotFixture {
                     color: palette[index % palette.len()],
                 }),
                 interactive: Some(crate::HostSlotInteraction {
+                    graphic: None,
                     body: div().size_full().into_any_element(),
                     map: div().size_full().into_any_element(),
                 }),

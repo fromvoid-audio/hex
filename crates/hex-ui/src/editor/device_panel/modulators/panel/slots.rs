@@ -37,8 +37,8 @@ pub(super) fn slot_preview_and_value(
                 .map_or(0, |s| s.on.into_iter().filter(|on| *on).count());
             (
                 hex_widgets::HostSlotPreview::Toggle(active > 0),
-                format!("{active}/4"),
-                active as f32 / 4.0,
+                format!("{active}/{}", buttons::OUTPUT_COUNT),
+                active as f32 / buttons::OUTPUT_COUNT as f32,
             )
         }
         SourceKind::Lfo => {
@@ -214,8 +214,8 @@ pub(super) fn effective_macro_slot_value(
 
 pub(super) struct SlotOverlaySpec<'a> {
     pub(super) device: DeviceId,
-    pub(super) source_id: ModulationSourceId,
-    pub(super) live_color: Option<u32>,
+    pub(super) source: &'a Modulator,
+    pub(super) color: u32,
     pub(super) kind: SourceKind,
     pub(super) slot_id: &'a str,
     pub(super) generation: u64,
@@ -229,13 +229,14 @@ pub(super) fn slot_interactive_overlay(
 ) -> hex_widgets::HostSlotInteraction {
     let SlotOverlaySpec {
         device,
-        source_id,
-        live_color,
+        source,
+        color,
         kind,
         slot_id,
         generation,
         revision,
     } = spec;
+    let source_id = source.id;
     let focus = view
         .device_panel
         .modulator_slot_focus
@@ -257,9 +258,12 @@ pub(super) fn slot_interactive_overlay(
     };
     let selector = format!("host-slot-action-{slot_id}");
     let focus_marker = theme::device_style(&*cx, theme::DeviceStyleRole::Control).focus_marker;
-    let output = MappingOutput::main(source_id);
-    let indicator = live_color
-        .map(|color| live::indicator(view, cx, device, live::Signal::Source(source_id), color));
+    let output = view
+        .device_panel
+        .mapping_source
+        .filter(|(id, key)| *id == device && key.source == source_id)
+        .map_or_else(|| MappingOutput::main(source_id), |(_, key)| key);
+    let graphic = live::graphic(view, cx, device, source, kind, color);
     let body = div()
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
@@ -270,7 +274,6 @@ pub(super) fn slot_interactive_overlay(
         .border_1()
         .border_color(gpui::transparent_black())
         .when(selected, |el| el.border_color(rgb(focus_marker)))
-        .children(indicator)
         .track_focus(&focus)
         .focus(move |slot| slot.border_color(rgb(focus_marker)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -369,22 +372,15 @@ pub(super) fn slot_interactive_overlay(
             }
         })
         .into_any_element();
-    let map = div()
-        .id(ElementId::Name(format!("slot-map-{slot_id}").into()))
-        .size_full()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |view, _, window, cx| {
-            cx.stop_propagation();
-            if view.project_generation == generation {
-                map_focus.focus(window);
-                toggle_mapping(view, device, output);
-                if is_macro_kind(kind) {
-                    window.dispatch_action(Box::new(hex_widgets::ShowModulators), cx);
-                }
-                cx.notify();
-            }
-        }))
-        .into_any_element();
-    hex_widgets::HostSlotInteraction { body, map }
+    let map = super::map_button::MapButton::new(
+        view,
+        cx,
+        device,
+        output,
+        format!("slot-map-{slot_id}"),
+        color,
+    )
+    .in_slot(map_focus)
+    .into_any_element();
+    hex_widgets::HostSlotInteraction { body, graphic, map }
 }

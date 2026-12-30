@@ -120,6 +120,8 @@ gpui::actions!(hex_device_housing, [ShowModulators]);
 /// The main slot selects the source. Its footer handles mapping separately.
 pub struct HostSlotInteraction {
     pub body: AnyElement,
+    /// A live source display inside the existing assignment ring.
+    pub graphic: Option<AnyElement>,
     pub map: AnyElement,
 }
 
@@ -269,7 +271,7 @@ pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
     container
 }
 
-fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlStyle) -> Div {
+fn render_slot(mut slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlStyle) -> Div {
     let size = layout.slot_size;
     let slot_id = slot.id.clone();
     let ring_id = slot.id.clone();
@@ -293,7 +295,8 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
     };
     let footer_height = if mapping { band_height } else { 0.0 };
     let graphic_size = (size - 2.0 * band_height - footer_height - 7.0).clamp(10.0, 42.0);
-    let preview = slot.preview;
+    let display = slot.interactive.as_mut().and_then(|i| i.graphic.take());
+    let preview = display.is_none().then_some(slot.preview);
     let ring = if slot.unsupported {
         None
     } else {
@@ -304,6 +307,7 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
 
     let graphic = div()
         .debug_selector(move || format!("host-slot-ring-{}", ring_id.as_ref()))
+        .relative()
         .w(px(graphic_size))
         .h(px(graphic_size))
         .flex_shrink_0()
@@ -315,7 +319,13 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
                 },
             )
             .size_full(),
-        );
+        )
+        .children(display.map(|graphic| {
+            div()
+                .absolute()
+                .inset(px(if ring.is_some() { 3.0 } else { 0.0 }))
+                .child(graphic)
+        }));
 
     let mut card = div()
         .debug_selector(move || format!("host-slot-{}", slot_id.as_ref()))
@@ -382,7 +392,6 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
                 .text_size(px(text_size))
                 .text_color(rgb(if slot.armed { style.rail } else { accent }))
                 .bg(rgb(if slot.armed { accent } else { style.rail }))
-                .child(style.text_case.present(label))
                 .child(div().absolute().inset_0().occlude().child(interactive.map)),
         );
     }
@@ -417,7 +426,7 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
 
 fn paint_slot_graphic(
     bounds: Bounds<Pixels>,
-    preview: HostSlotPreview,
+    preview: Option<HostSlotPreview>,
     ring: Option<HostSlotModulationRing>,
     accent: u32,
     enabled: bool,
@@ -479,6 +488,9 @@ fn paint_slot_graphic(
         outer_radius
     };
 
+    let Some(preview) = preview else {
+        return;
+    };
     match preview {
         HostSlotPreview::MacroDial(position) | HostSlotPreview::Level(position) => {
             let pos = position.clamp(0.0, 1.0);

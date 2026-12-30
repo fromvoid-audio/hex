@@ -133,7 +133,7 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         "macros must not duplicate into the modulator slot grid"
     );
 
-    // 3. Click macro 1 square slot to arm mod mode + step value via keyboard `up` + drag depth with delayed-ACK receipt (no release flicker) + verify effective-value feedback.
+    // 3. Click macro 1 map icon to arm mod mode + step value via keyboard `up` + drag depth with delayed-ACK receipt (no release flicker) + verify effective-value feedback.
     let m1_action: &'static str =
         Box::leak(format!("host-slot-action-macro-{}", macros[0].id.value()).into_boxed_str());
     let m1_armed: &'static str =
@@ -144,6 +144,17 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         ))
         .unwrap();
     assert!(map.center().y > m1.center().y && m1.contains(&map.center()));
+    assert!(
+        visual.update(|window, _| window.accessibility_nodes().any(|node| node
+            .descriptor
+            .name
+            .as_ref()
+            == "map macro · output 1"
+            && matches!(
+                node.descriptor.value,
+                gpui::AccessibilityValue::Toggle(false)
+            )))
+    );
     visual.simulate_click(map.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(
@@ -156,6 +167,17 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         ))
         .unwrap();
     assert_eq!(map, done);
+    assert!(
+        visual.update(|window, _| window.accessibility_nodes().any(|node| node
+            .descriptor
+            .name
+            .as_ref()
+            == "stop mapping macro · output 1"
+            && matches!(
+                node.descriptor.value,
+                gpui::AccessibilityValue::Toggle(true)
+            )))
+    );
 
     editor.update(cx, |view, _| view.test_probes.last_transport_command = None);
     visual.simulate_keystrokes("space");

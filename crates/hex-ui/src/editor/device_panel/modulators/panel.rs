@@ -4,6 +4,7 @@ pub(in crate::editor) use browser::BrowserRemap;
 mod field;
 mod keyboard;
 mod macro_strip;
+mod map_button;
 mod routes;
 mod slots;
 mod source_controls;
@@ -251,7 +252,6 @@ pub(in crate::editor) fn panel_with_targets(
         generation,
         revision,
         bank,
-        selected,
         is_effect,
         multiple: MultipleSourceFlags::from_bank(bank),
     };
@@ -347,8 +347,8 @@ pub(in crate::editor) fn panel_with_targets(
             cx,
             SlotOverlaySpec {
                 device: id,
-                source_id: source.id,
-                live_color: source.enabled.then_some(color),
+                source,
+                color,
                 kind,
                 slot_id: &slot_id,
                 generation,
@@ -389,13 +389,19 @@ pub(in crate::editor) fn panel_with_targets(
         });
     }
     if current.is_some() || selected.is_some() {
+        // Keep the keyboard, Glide and all eight output controls reachable together.
+        let width = if matches!(current, Some((_, _, SourceKind::NoteSnapshots))) {
+            216.
+        } else {
+            104.
+        };
         slot_cfg.detail = Some(
             div()
                 .id("device-modulator-scroll")
                 .debug_selector(|| "device-modulator-scroll".into())
                 .flex()
                 .flex_col()
-                .w(px(104.0))
+                .w(px(width))
                 .h_full()
                 .occlude()
                 .overflow_y_scroll()

@@ -1,0 +1,248 @@
+//! Source-specific geometry is prepared once per control configuration.
+//! A display refresh only moves the markers and live levels.
+use super::*;
+use hex_engine::ModulationPosition as Position;
+
+type Line = Vec<(f32, f32)>;
+
+#[derive(Clone, Copy)]
+enum Cursor {
+    Phase,
+    Steps(usize),
+    Adsr([f32; 3]),
+    Ahd([f32; 2]),
+    Level,
+}
+
+pub(super) struct Plot {
+    pub(super) line: Line,
+    pub(super) idle: Vec<f32>,
+    pub(super) bipolar: bool,
+    cursor: Cursor,
+}
+
+fn shaped(curve: ramp::Curve, t: f32) -> f32 {
+    match curve {
+        ramp::Curve::Linear => t,
+        ramp::Curve::EaseIn => t * t,
+        ramp::Curve::EaseOut => t * (2. - t),
+    }
+}
+
+// Compress the time axis to keep short transients legible beside long tails.
+fn widths(times: [u32; 3]) -> [f32; 3] {
+    let weights = times.map(|t| (t as f32).sqrt().max(1.));
+    let total = weights.iter().sum::<f32>();
+    weights.map(|t| t / total)
+}
+
+fn sampled(value: impl Fn(f32) -> f32) -> Line {
+    (0..=64)
+        .map(|i| {
+            let t = i as f32 / 64.;
+            (t, value(t))
+        })
+        .collect()
+}
+
+fn step_line(values: impl ExactSizeIterator<Item = f32>) -> Line {
+    let n = values.len() as f32;
+    values
+        .enumerate()
+        .flat_map(|(i, v)| [(i as f32 / n, v), ((i + 1) as f32 / n, v)])
+        .collect()
+}
+
+impl Plot {
+    pub(super) fn for_source(kind: SourceKind, state: &NativeDeviceState) -> Option<Self> {
+        use SourceKind::*;
+        let mut idle = Vec::new();
+        let mut line = Vec::new();
+        let mut cursor = Cursor::Level;
+        let mut bipolar = false;
+        match kind {
+            Lfo => {
+                let settings = lfo::Settings::decode(state).ok()?;
+                bipolar = true;
+                cursor = Cursor::Phase;
+                line = match settings.waveform {
+                    lfo::Waveform::Sine => sampled(|t| (std::f32::consts::TAU * t).sin()),
+                    lfo::Waveform::Triangle => vec![(0., 0.), (0.25, 1.), (0.75, -1.), (1., 0.)],
+                    lfo::Waveform::RisingRamp => vec![(0., -1.), (1., 1.)],
+                    lfo::Waveform::Square => step_line([1., -1.].into_iter()),
+                };
+            }
+            Steps => {
+                let steps = steps::Settings::decode(state).ok()?;
+                bipolar = true;
+                cursor = Cursor::Steps(steps.pattern.len());
+                line = step_line(
+                    steps
+                        .pattern
+                        .into_iter()
+                        .map(|n| f32::from(n) / f32::from(i16::MAX)),
+                );
+            }
+            Curve => {
+                let curve = curve::Settings::decode(state).ok()?;
+                bipolar = true;
+                cursor = Cursor::Phase;
+                line = curve
+                    .points
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        (
+                            i as f32 / (curve::CURVE_POINTS - 1) as f32,
+                            f32::from(v) / 127.,
+                        )
+                    })
+                    .collect();
+            }
+            Ramp => {
+                let ramp = ramp::Settings::decode(state).ok()?;
+                cursor = Cursor::Phase;
+                line = sampled(|t| {
+                    let v = shaped(ramp.curve, t);
+                    if ramp.falling { 1. - v } else { v }
+                });
+            }
+            Adsr => {
+                let settings = adsr::Settings::decode(state).ok()?;
+                let [a, d, r] = widths(settings.durations_micros).map(|t| t * 0.8);
+                let s = settings.sustain;
+                line = vec![(0., 0.), (a, 1.), (a + d, s), (1. - r, s), (1., 0.)];
+                cursor = Cursor::Adsr([a, a + d, 1. - r]);
+            }
+            AhdRelease => {
+                let settings = ahd_release::Settings::decode(state).ok()?;
+                let [a, _, d] = widths(settings.durations_micros);
+                line = sampled(|t| shaped(settings.curves[0], t))
+                    .into_iter()
+                    .map(|(x, y)| (x * a, y))
+                    .collect();
+                line.extend(
+                    sampled(|t| 1. - shaped(settings.curves[1], t))
+                        .into_iter()
+                        .map(|(x, y)| (1. - d + x * d, y)),
+                );
+                cursor = Cursor::Ahd([a, 1. - d]);
+            }
+            NoteCounter => {
+                let counter = note_counter::Settings::decode(state).ok()?;
+                cursor = Cursor::Steps(usize::from(counter.steps));
+                bipolar = counter.bipolar;
+                line = step_line((0..counter.steps).map(|i| {
+                    let value = f32::from(i) / f32::from(counter.steps - 1);
+                    if bipolar { value * 2. - 1. } else { value }
+                }));
+            }
+            NoteSnapshots => {
+                bipolar = true;
+                idle.resize(note_snapshots::OUTPUT_COUNT, 0.);
+            }
+            Button => idle.push(f32::from(manual_button::decode(state).ok()?)),
+            Buttons => idle.extend(buttons::Settings::decode(state).ok()?.on.map(f32::from)),
+            Macro => idle.push(manual::Settings::decode(state).ok()?.value),
+            MacroFour => idle.extend(macro_four::Settings::decode(state).ok()?.values),
+            Random => {
+                cursor = Cursor::Phase;
+                bipolar = true;
+            }
+            Follower => idle.push(0.),
+            AudioRate | Math | Mix => {
+                bipolar = true;
+                idle.push(0.);
+            }
+        }
+        Some(Self {
+            line,
+            idle,
+            bipolar,
+            cursor,
+        })
+    }
+
+    pub(super) fn height(&self, sample: f32) -> f32 {
+        if self.bipolar {
+            (sample + 1.) * 0.5
+        } else {
+            sample
+        }
+        .clamp(0., 1.)
+    }
+
+    pub(super) fn x(&self, position: Option<Position>) -> Option<f32> {
+        use Position::*;
+        Some(match (self.cursor, position?) {
+            (Cursor::Phase, Phase(t)) => t,
+            (Cursor::Steps(n), Step(i)) => (f32::from(i) + 0.5) / n as f32,
+            (Cursor::Adsr([a, _, _]) | Cursor::Ahd([a, _]), Attack(t)) => t * a,
+            (Cursor::Ahd([a, d]), Hold(t)) => a + t * (d - a),
+            (Cursor::Ahd([_, d]), Decay(t)) => d + t * (1. - d),
+            (Cursor::Adsr([a, d, _]), Decay(t)) => a + t * (d - a),
+            (Cursor::Adsr([_, d, r]), Sustain) => (d + r) / 2.,
+            (Cursor::Adsr([_, _, r]), Release(t)) => r + t * (1. - r),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_registered_source_has_bounded_geometry_for_its_outputs() {
+        for kind in SourceKind::ALL {
+            let state = kind.default_state(1).unwrap();
+            let plot = Plot::for_source(kind, &state).unwrap();
+            assert!(kind.required_outputs() <= MAX_OUTPUTS);
+            if kind.required_outputs() > 1 {
+                assert_eq!(plot.idle.len(), kind.required_outputs());
+            }
+            for &(x, value) in &plot.line {
+                assert!((0.0..=1.0).contains(&x), "{}", kind.label());
+                assert!((0.0..=1.0).contains(&plot.height(value)));
+            }
+        }
+    }
+
+    #[test]
+    fn authored_cycles_steps_and_envelopes_keep_their_true_positions() {
+        let lfo = lfo::Settings {
+            waveform: lfo::Waveform::Square,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
+        let wave = Plot::for_source(SourceKind::Lfo, &lfo).unwrap();
+        assert_eq!(wave.line, [(0., 1.), (0.5, 1.), (0.5, -1.), (1., -1.)]);
+        assert_eq!(wave.x(Some(Position::Phase(0.625))), Some(0.625));
+        let state = steps::Settings {
+            pattern: vec![0, 0, i16::MAX, -i16::MAX],
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
+        let steps = Plot::for_source(SourceKind::Steps, &state).unwrap();
+        assert_eq!(steps.x(Some(Position::Step(1))), Some(0.375));
+        assert_eq!(steps.line[4], (0.5, 1.));
+        let state = adsr::Settings {
+            durations_micros: [20_000; 3],
+            sustain: 0.25,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
+        let env = Plot::for_source(SourceKind::Adsr, &state).unwrap();
+        assert_eq!(env.x(None), None);
+        assert!(env.x(Some(Position::Attack(0.9))) < env.x(Some(Position::Decay(0.1))));
+        assert!(env.x(Some(Position::Sustain)) < env.x(Some(Position::Release(0.1))));
+        assert_eq!(env.line[3].1, 0.25);
+        let state = buttons::Settings { on: [false, true] }.encode().unwrap();
+        assert_eq!(
+            Plot::for_source(SourceKind::Buttons, &state).unwrap().idle,
+            [0., 1.]
+        );
+    }
+}

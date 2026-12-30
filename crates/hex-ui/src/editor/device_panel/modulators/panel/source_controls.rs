@@ -38,7 +38,6 @@ pub(super) struct PanelRowCtx<'a> {
     pub(super) generation: u64,
     pub(super) revision: u64,
     pub(super) bank: &'a DeviceModulation,
-    pub(super) selected: Option<MappingOutput>,
     pub(super) is_effect: bool,
     pub(super) multiple: MultipleSourceFlags,
 }
@@ -63,24 +62,13 @@ impl PanelRowCtx<'_> {
 
     pub(super) fn map_control(
         &self,
+        view: &EditorView,
         cx: &mut Context<EditorView>,
         key: String,
         source: MappingOutput,
-    ) -> gpui::Stateful<gpui::Div> {
-        let mapping = self.selected == Some(source);
-        let generation = self.generation;
-        let id = self.device_id;
-        action(&*cx, key, theme::text(if mapping { "done" } else { "map" })).on_click(cx.listener(
-            move |view, _, window, cx| {
-                cx.stop_propagation();
-                if view.project_generation != generation {
-                    return;
-                }
-                view.focus.focus(window);
-                toggle_mapping(view, id, source);
-                cx.notify();
-            },
-        ))
+    ) -> super::map_button::MapButton {
+        let color = source_accent_color(&*cx, self.bank, source.source);
+        super::map_button::MapButton::new(view, cx, self.device_id, source, key, color)
     }
 
     pub(super) fn envelope_time(
@@ -139,6 +127,7 @@ pub(super) fn source_row(
     let source_key = |suffix: &str| format!("{label}-{}-{suffix}", source_id.value());
     let mut row = div()
         .flex()
+        .flex_shrink_0()
         .flex_wrap()
         .items_center()
         .gap(px(3.0))
@@ -154,7 +143,7 @@ pub(super) fn source_row(
                 kind,
                 SourceKind::MacroFour | SourceKind::Buttons | SourceKind::NoteSnapshots
             ))
-            .then(|| ctx.map_control(cx, source_key("map"), MappingOutput::main(source_id))),
+            .then(|| ctx.map_control(view, cx, source_key("map"), MappingOutput::main(source_id))),
         )
         .children(
             (ctx.bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE).then(|| {
@@ -191,11 +180,11 @@ pub(super) fn source_row(
             )),
         );
     }
-    row = append_button_and_counter_controls(ctx, cx, row, source, kind, &source_key);
+    row = append_button_and_counter_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_note_snapshots_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);
     row = append_lfo_and_follower_controls(ctx, cx, row, source, kind, &source_key);
-    row = append_macro_and_composition_controls(ctx, cx, row, source, kind, &source_key);
+    row = append_macro_and_composition_controls(ctx, view, cx, row, source, kind, &source_key);
     append_random_controls(ctx, cx, row, source, kind, &source_key).child(
         div()
             .flex()
@@ -214,6 +203,7 @@ pub(super) fn source_row(
 
 fn append_button_and_counter_controls(
     ctx: &PanelRowCtx<'_>,
+    view: &EditorView,
     cx: &mut Context<EditorView>,
     mut row: gpui::Div,
     source: &hex_project::Modulator,
@@ -255,7 +245,12 @@ fn append_button_and_counter_controls(
                         theme::text(format!("{number} {label}")),
                         Edit::ToggleButtons(mapped),
                     ))
-                    .children([ctx.map_control(cx, source_key(&format!("{number}-map")), mapped)]),
+                    .children([ctx.map_control(
+                        view,
+                        cx,
+                        source_key(&format!("{number}-map")),
+                        mapped,
+                    )]),
             );
         }
     }
@@ -381,7 +376,34 @@ fn append_note_snapshots_controls(
             Edit::NoteSnapshots(source_id, NoteSnapshotsEdit::RemoveNote(snapshot.pitch)),
         ));
     }
-    row
+    let mut outputs = div()
+        .flex()
+        .flex_wrap()
+        .w_full()
+        .gap(px(2.))
+        .flex_shrink_0();
+    for index in 0..note_snapshots::OUTPUT_COUNT {
+        if let Some(output) = note_snapshots::output_for_index(index) {
+            outputs = outputs.child(
+                div()
+                    .w(px(46.))
+                    .gap(px(3.))
+                    .flex()
+                    .items_center()
+                    .child(theme::text(output.value().to_string()))
+                    .child(ctx.map_control(
+                        view,
+                        cx,
+                        source_key(&format!("{}-map", output.value())),
+                        MappingOutput {
+                            source: source_id,
+                            output,
+                        },
+                    )),
+            );
+        }
+    }
+    row.child(outputs)
 }
 
 fn append_envelope_and_step_controls(
