@@ -247,6 +247,33 @@ fn probe_routed_composition(
 }
 
 #[test]
+fn steps_read_notes_and_shift_phase_without_allocating_or_freeing() {
+    use hex_lattice::{ModulationStepDirection, StepOptions, StepTrigger};
+    for trigger in [
+        StepTrigger::Restart,
+        StepTrigger::Random,
+        StepTrigger::Advance,
+    ] {
+        let source = PreparedModulationSource::steps(
+            ModulationSourceId::new(1).unwrap(),
+            48_000,
+            &[-32767, 0, 32767],
+            3,
+            ModulationStepDirection::PingPong,
+        )
+        .unwrap()
+        .with_step_options(StepOptions {
+            phase_tenths: 925,
+            positive: true,
+            trigger,
+            ..Default::default()
+        })
+        .unwrap();
+        probe_instrument_event_source(source, false);
+    }
+}
+
+#[test]
 fn note_counter_reads_the_borrowed_events_without_allocating_or_freeing() {
     let source = PreparedModulationSource::note_counter(
         ModulationSourceId::new(1).unwrap(),

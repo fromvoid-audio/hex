@@ -38,7 +38,6 @@ pub(super) struct PanelRowCtx<'a> {
     pub(super) generation: u64,
     pub(super) revision: u64,
     pub(super) bank: &'a DeviceModulation,
-    pub(super) is_effect: bool,
     pub(super) has_notes: bool,
     pub(super) multiple: MultipleSourceFlags,
 }
@@ -604,48 +603,91 @@ fn append_envelope_and_step_controls(
             steps::Direction::Backward => "backward",
             steps::Direction::PingPong => "ping pong",
         };
-        if ctx.is_effect {
-            let mode = match settings.timing {
-                steps::Timing::FreeMicros(_) => "free",
-                steps::Timing::Arrangement { .. } => "arrangement",
+        let options = settings.options;
+        let mode = match settings.timing {
+            steps::Timing::FreeMicros(_) => "free",
+            steps::Timing::Arrangement { .. } => "arrangement",
+        };
+        row = row.child(ctx.button(
+            cx,
+            source_key("timing-mode"),
+            theme::text(mode),
+            Edit::Steps(source_id, StepsEdit::ToggleTiming),
+        ));
+        if let steps::Timing::Arrangement { .. } = settings.timing {
+            row = row.child(theme::text("swing")).child(ctx.field(
+                cx,
+                source_key("swing"),
+                Domain::Percent { signed: false },
+                f64::from(options.swing_percent),
+                move |v| Edit::Steps(source_id, StepsEdit::Swing(v.round() as u8)),
+            ));
+        } else if ctx.has_notes && !has_external_route(ctx.bank, source_id) {
+            use steps::Trigger;
+            let (label, next) = match options.trigger {
+                Trigger::Free => ("run", Trigger::Restart),
+                Trigger::Restart => ("note restart", Trigger::Random),
+                Trigger::Random => ("note random", Trigger::Advance),
+                Trigger::Advance => ("note advance", Trigger::Free),
             };
             row = row.child(ctx.button(
                 cx,
-                source_key("timing-mode"),
-                theme::text(mode),
-                Edit::Steps(source_id, StepsEdit::ToggleTiming),
+                source_key("trigger"),
+                theme::text(label),
+                Edit::Steps(source_id, StepsEdit::Trigger(next)),
             ));
         }
-        let timing = match settings.timing {
-            steps::Timing::FreeMicros(micros) => ctx
-                .envelope_time(
-                    cx,
-                    source_key,
-                    "step time",
-                    micros,
-                    ramp::MIN_MICROS,
-                    move |us| {
-                        Edit::Steps(source_id, StepsEdit::Time(steps::Timing::FreeMicros(us)))
-                    },
-                )
-                .into_any_element(),
-            steps::Timing::Arrangement { steps_per_beat } => ctx.field(
-                cx,
-                source_key("arrangement-time"),
-                Domain::Division,
-                f64::from(steps_per_beat),
-                move |v| {
-                    Edit::Steps(
-                        source_id,
-                        StepsEdit::Time(steps::Timing::Arrangement {
-                            steps_per_beat: v as u32,
-                        }),
-                    )
-                },
-            ),
-        };
         row = row
-            .children([timing])
+            .child(ctx.button(
+                cx,
+                source_key("polarity"),
+                theme::text(if options.positive {
+                    "+ positive"
+                } else {
+                    "± bipolar"
+                }),
+                Edit::Steps(source_id, StepsEdit::TogglePolarity),
+            ))
+            .child(theme::text("phase"))
+            .child(ctx.field(
+                cx,
+                source_key("phase"),
+                Domain::Phase,
+                f64::from(options.phase_tenths) / 10.,
+                move |v| Edit::Steps(source_id, StepsEdit::Phase((v * 10.).round() as u16 % 3600)),
+            ));
+        if options.trigger != steps::Trigger::Advance {
+            let timing = match settings.timing {
+                steps::Timing::FreeMicros(micros) => ctx
+                    .envelope_time(
+                        cx,
+                        source_key,
+                        "step time",
+                        micros,
+                        ramp::MIN_MICROS,
+                        move |us| {
+                            Edit::Steps(source_id, StepsEdit::Time(steps::Timing::FreeMicros(us)))
+                        },
+                    )
+                    .into_any_element(),
+                steps::Timing::Arrangement { steps_per_beat } => ctx.field(
+                    cx,
+                    source_key("arrangement-time"),
+                    Domain::Division,
+                    f64::from(steps_per_beat),
+                    move |v| {
+                        Edit::Steps(
+                            source_id,
+                            StepsEdit::Time(steps::Timing::Arrangement {
+                                steps_per_beat: v as u32,
+                            }),
+                        )
+                    },
+                ),
+            };
+            row = row.child(timing);
+        }
+        row = row
             .child(ctx.button(
                 cx,
                 source_key("direction"),
@@ -663,15 +705,18 @@ fn append_envelope_and_step_controls(
         let mut pattern = div().w_full().flex().flex_wrap().gap(px(3.0));
         for (index, value) in settings.pattern.into_iter().enumerate() {
             let number = index + 1;
-            let amount = f64::from(value) / f64::from(i16::MAX) * 100.0;
+            let amount = f64::from(options.level(value)) * 100.0;
             pattern = pattern
                 .child(theme::text(format!("step {number}")))
                 .child(ctx.field(
                     cx,
                     source_key(&format!("step-{number}")),
-                    Domain::Percent { signed: true },
+                    Domain::Percent {
+                        signed: !options.positive,
+                    },
                     amount,
                     move |v| {
+                        let v = if options.positive { v * 2. - 100. } else { v };
                         Edit::Steps(
                             source_id,
                             StepsEdit::Value {

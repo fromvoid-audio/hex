@@ -254,7 +254,6 @@ pub(in crate::editor) fn panel_with_targets(
         generation,
         revision,
         bank,
-        is_effect,
         multiple: MultipleSourceFlags::from_bank(bank),
     };
     if let Some((slot, source, kind)) = current {

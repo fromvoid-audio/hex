@@ -127,6 +127,7 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
             direction,
             pattern,
         } => steps::Settings {
+            options: Default::default(),
             timing: match timing {
                 Timing::FreeMicros(v) => steps::Timing::FreeMicros(v),
                 Timing::StepsPerBeat(steps_per_beat) => {

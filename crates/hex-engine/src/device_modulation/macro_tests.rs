@@ -891,6 +891,7 @@ fn saved_steps_reaches_utility_gain_at_the_same_sample_in_ordinary_and_closed_gr
 
     check_saved_routed_source(
         steps::Settings {
+            options: Default::default(),
             timing: steps::Timing::FreeMicros(125),
             direction: steps::Direction::Forward,
             pattern: vec![-32767, 32767],
@@ -908,6 +909,7 @@ fn saved_arrangement_steps_crosses_the_utility_boundary_after_seek() {
 
     check_saved_routed_source_from(
         steps::Settings {
+            options: Default::default(),
             timing: steps::Timing::Arrangement { steps_per_beat: 16 },
             direction: steps::Direction::Forward,
             pattern: vec![-32767, 32767],
@@ -1245,6 +1247,21 @@ fn random_note_creates_a_fresh_instrument_level_even_at_zero_rate() {
         settings.encode().unwrap(),
         [8., 3.0649843, 3.0649843, 3.459035, 0., 0.],
     );
+}
+
+#[test]
+fn instrument_steps_advance_on_each_note_but_hold_on_release() {
+    use hex_devices::modulation::steps;
+    let settings = steps::Settings {
+        pattern: vec![-32767, 0, 32767],
+        options: steps::Options {
+            trigger: steps::Trigger::Advance,
+            positive: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_vector_note_modulation(settings.encode().unwrap(), [2., 6., 6., 8., 2., 2.]);
 }
 
 fn assert_vector_note_modulation(

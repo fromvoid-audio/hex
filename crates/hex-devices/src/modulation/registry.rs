@@ -622,10 +622,6 @@ impl NativeModulatorDefinition for StepsModulator {
         out: &mut Vec<ModulatorPreparedOutput>,
     ) -> Result<(), Error> {
         let settings = steps::Settings::decode(state)?;
-        if context.instrument_events && matches!(settings.timing, steps::Timing::Arrangement { .. })
-        {
-            return Err(Error::UnsupportedProcessingClass);
-        }
         let source = settings.prepare(id, context.sample_rate)?;
         out.push(ModulatorPreparedOutput {
             output: ModulationOutputId::MAIN,
@@ -664,6 +660,44 @@ pub fn native_modulator_registry() -> Result<NativeModulatorRegistry<'static>, E
 mod tests {
     use super::*;
     use hex_lattice_contract::modulator::BUILTIN_MODULATOR_TYPES;
+
+    #[test]
+    fn instrument_steps_follow_song_position_and_hold_missing_beats() {
+        struct Clock;
+        impl hex_lattice::NativeInstrumentClock for Clock {
+            fn beat_at_offset(&self, _: usize) -> Option<u64> {
+                None
+            }
+            fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+                [Some(0), Some(1 << 30), None, Some(1 << 31), Some(0)][offset]
+            }
+        }
+        let id = ModulationSourceId::new(1).unwrap();
+        let mut outputs = Vec::new();
+        let settings = steps::Settings {
+            timing: steps::Timing::DEFAULT_ARRANGEMENT,
+            pattern: vec![-32767, 0, 32767],
+            ..Default::default()
+        };
+        native_modulator_registry()
+            .unwrap()
+            .prepare_outputs(
+                id,
+                &settings.encode().unwrap(),
+                ModulatorPreparationContext {
+                    sample_rate: 48000,
+                    fallback_bpm: 120.,
+                    maximum_bpm: 180.,
+                    instrument_events: true,
+                },
+                &mut outputs,
+            )
+            .unwrap();
+        let mut bank = hex_lattice::ModulationSourceBank::new(&[outputs[0].source], 5).unwrap();
+        bank.begin();
+        bank.render_chunk_with_clock(5, Some(&Clock)).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), [-1.0, 0.0, 0.0, 1.0, -1.0]);
+    }
 
     #[test]
     fn curve_default_ducks_on_beats_and_recovers_between_them() {

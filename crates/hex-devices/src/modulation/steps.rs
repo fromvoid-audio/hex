@@ -1,16 +1,21 @@
 //! Version 1 stores microseconds per step. Version 2 stores a power-of-two
 //! subdivision of one Arrangement quarter-note beat. Both payloads retain
 //! the traversal, count, and signed little-endian step values.
+//! Version 3 prefixes that layout with its timing kind and extended controls.
 use super::ramp::{MAX_MICROS, MIN_MICROS, duration_frames};
 use hex_lattice::{ModulationSourceId, PreparedModulationSource};
 use hex_lattice_contract::{DeviceContractError as Error, DeviceTypeId, NativeDeviceState};
 
-pub use hex_lattice::{MAX_MODULATION_STEPS, ModulationStepDirection as Direction};
+pub use hex_lattice::{
+    MAX_MODULATION_STEPS, ModulationStepDirection as Direction, StepOptions as Options,
+    StepTrigger as Trigger,
+};
 
 pub const TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.modulator.steps");
 pub const MAX_STEPS_PER_BEAT: u32 = 16;
 const FREE_VERSION: u32 = 1;
 const ARRANGEMENT_VERSION: u32 = 2;
+const EXTENDED_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timing {
@@ -28,6 +33,7 @@ pub struct Settings {
     pub timing: Timing,
     pub direction: Direction,
     pub pattern: Vec<i16>,
+    pub options: Options,
 }
 
 impl Default for Settings {
@@ -36,12 +42,15 @@ impl Default for Settings {
             timing: Timing::DEFAULT_FREE,
             direction: Direction::Forward,
             pattern: vec![-32767, 0, 32767, 0],
+            options: Options::default(),
         }
     }
 }
 
 impl Settings {
     fn validate(&self) -> Result<(), Error> {
+        self.options
+            .validate(matches!(self.timing, Timing::Arrangement { .. }))?;
         let valid_timing = match self.timing {
             Timing::FreeMicros(micros) => (MIN_MICROS..=MAX_MICROS).contains(&micros),
             Timing::Arrangement { steps_per_beat } => {
@@ -62,11 +71,26 @@ impl Settings {
         self.validate()?;
         let mut bytes = Vec::new();
         bytes
-            .try_reserve_exact(6 + 2 * self.pattern.len())
+            .try_reserve_exact(12 + 2 * self.pattern.len())
             .map_err(|_| Error::RuntimeAllocation)?;
         let (version, duration) = match self.timing {
             Timing::FreeMicros(micros) => (FREE_VERSION, micros),
             Timing::Arrangement { steps_per_beat } => (ARRANGEMENT_VERSION, steps_per_beat),
+        };
+        let version = if self.options == Options::default() {
+            version
+        } else {
+            bytes.push(version as u8);
+            bytes.extend_from_slice(&self.options.phase_tenths.to_le_bytes());
+            bytes.push(u8::from(self.options.positive));
+            bytes.push(self.options.swing_percent);
+            bytes.push(match self.options.trigger {
+                Trigger::Free => 0,
+                Trigger::Restart => 1,
+                Trigger::Random => 2,
+                Trigger::Advance => 3,
+            });
+            EXTENDED_VERSION
         };
         bytes.extend_from_slice(&duration.to_le_bytes());
         bytes.push(match self.direction {
@@ -89,11 +113,35 @@ impl Settings {
         if state.input_gain_millidb() != 0 || state.output_gain_millidb() != 0 {
             return Err(Error::MalformedState);
         }
-        let [t0, t1, t2, t3, direction, count, values @ ..] = state.payload() else {
+        let (version, options, payload) = if state.state_version() == EXTENDED_VERSION {
+            let [kind, lo, hi, positive, swing, trigger, payload @ ..] = state.payload() else {
+                return Err(Error::MalformedState);
+            };
+            let options = Options {
+                phase_tenths: u16::from_le_bytes([*lo, *hi]),
+                positive: match positive {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Error::MalformedState),
+                },
+                swing_percent: *swing,
+                trigger: match trigger {
+                    0 => Trigger::Free,
+                    1 => Trigger::Restart,
+                    2 => Trigger::Random,
+                    3 => Trigger::Advance,
+                    _ => return Err(Error::MalformedState),
+                },
+            };
+            (u32::from(*kind), options, payload)
+        } else {
+            (state.state_version(), Options::default(), state.payload())
+        };
+        let [t0, t1, t2, t3, direction, count, values @ ..] = payload else {
             return Err(Error::MalformedState);
         };
         let duration = u32::from_le_bytes([*t0, *t1, *t2, *t3]);
-        let timing = match state.state_version() {
+        let timing = match version {
             FREE_VERSION => Timing::FreeMicros(duration),
             ARRANGEMENT_VERSION => Timing::Arrangement {
                 steps_per_beat: duration,
@@ -123,6 +171,7 @@ impl Settings {
             timing,
             direction,
             pattern,
+            options,
         };
         settings.validate()?;
         Ok(settings)
@@ -149,7 +198,8 @@ impl Settings {
                 (1_u64 << 32) / u64::from(steps_per_beat),
                 self.direction,
             ),
-        }
+        }?
+        .with_step_options(self.options)
     }
 }
 
@@ -158,10 +208,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extended_steps_round_trip_and_refuse_invalid_mixed_clocks() {
+        for trigger in [Trigger::Restart, Trigger::Random, Trigger::Advance] {
+            let settings = Settings {
+                options: Options {
+                    phase_tenths: 2275,
+                    positive: true,
+                    swing_percent: 0,
+                    trigger,
+                },
+                ..Default::default()
+            };
+            let state = settings.encode().unwrap();
+            assert_eq!(state.state_version(), EXTENDED_VERSION);
+            assert_eq!(Settings::decode(&state).unwrap(), settings);
+            for (index, bad) in [(0, 0), (0, 2), (2, 255), (3, 2), (4, 25), (5, 4)] {
+                let mut payload = state.payload().to_vec();
+                payload[index] = bad;
+                let invalid = NativeDeviceState::new(TYPE_ID, EXTENDED_VERSION, payload).unwrap();
+                assert!(Settings::decode(&invalid).is_err());
+            }
+        }
+        let mut settings = Settings {
+            timing: Timing::DEFAULT_ARRANGEMENT,
+            ..Default::default()
+        };
+        settings.options.swing_percent = 100;
+        assert_eq!(
+            Settings::decode(&settings.encode().unwrap()).unwrap(),
+            settings
+        );
+        settings.options.swing_percent = 101;
+        assert!(settings.encode().is_err());
+    }
+
+    #[test]
     fn signed_values_and_traversal_round_trip_and_bad_fields_refuse() {
         let settings = Settings {
             timing: Timing::FreeMicros(125),
             direction: Direction::PingPong,
+            options: Options::default(),
             pattern: vec![-32767, -123, 32767],
         };
         let state = settings.encode().unwrap();
@@ -183,6 +269,7 @@ mod tests {
         let mut settings = Settings {
             timing: Timing::Arrangement { steps_per_beat: 16 },
             direction: Direction::Backward,
+            options: Options::default(),
             pattern: vec![-32767, 32767],
         };
         let state = settings.encode().unwrap();

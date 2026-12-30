@@ -141,6 +141,15 @@ fn gain_reach_follows_the_base_and_keeps_db_units_during_preview_and_edit() {
     assert_eq!(reach.high.apply(1., scale), 1.);
     for bipolar in [true, false] {
         for state in [
+            steps::Settings {
+                options: steps::Options {
+                    positive: !bipolar,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+            .encode()
+            .unwrap(),
             lfo::Settings {
                 bipolar,
                 skew: -0.5,
@@ -423,6 +432,19 @@ fn installed_sources_copy_settings_with_fresh_identities_and_keep_note_guards() 
         .unwrap()
     });
     assert!(add(editor.project(), triggered).is_err());
+    static ADVANCE: std::sync::OnceLock<NativeDeviceState> = std::sync::OnceLock::new();
+    let advance = ADVANCE.get_or_init(|| {
+        steps::Settings {
+            options: steps::Options {
+                trigger: steps::Trigger::Advance,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .encode()
+        .unwrap()
+    });
+    assert!(add(editor.project(), advance).is_err());
     for _ in 0..2 {
         let modulation = add(editor.project(), preset).unwrap();
         editor

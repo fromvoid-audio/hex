@@ -1074,7 +1074,7 @@ enum VectorSourceFixture {
     AhdRelease,
     Adsr,
     HostOutput,
-    FreeSteps,
+    Steps,
 }
 
 fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture) {
@@ -1203,7 +1203,7 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
         pump_until(&editor, cx, |v| setting(v).trigger == Trigger::RandomNote);
         return;
     }
-    if matches!(fixture, VectorSourceFixture::FreeSteps) {
+    if matches!(fixture, VectorSourceFixture::Steps) {
         click(
             &mut visual,
             format!("add-modulator-{}", device.value()),
@@ -1235,8 +1235,39 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
             source.id
         });
         let key = |suffix| Box::leak(format!("steps-{}-{suffix}", source.value()).into_boxed_str());
-        assert!(visual.debug_bounds(key("timing-mode")).is_none());
+        use hex_devices::modulation::steps::{Settings, Timing, Trigger};
+        let read = |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
+        assert_eq!(editor.read_with(cx, |v, _| read(v)), Settings::default());
+        assert!(visual.debug_bounds(key("timing-mode")).is_some());
         assert!(visual.debug_bounds(key("step time")).is_some());
+        for trigger in [Trigger::Restart, Trigger::Random, Trigger::Advance] {
+            click(
+                &mut visual,
+                format!("steps-{}-trigger", source.value()),
+                true,
+            );
+            pump_until(&editor, cx, |view| read(view).options.trigger == trigger);
+            visual.run_until_parked();
+            assert_eq!(
+                visual.debug_bounds(key("step time")).is_some(),
+                trigger != Trigger::Advance
+            );
+        }
+        click(
+            &mut visual,
+            format!("steps-{}-timing-mode", source.value()),
+            true,
+        );
+        pump_until(&editor, cx, |view| {
+            read(view).timing == Timing::DEFAULT_ARRANGEMENT
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(key("trigger")).is_none());
+        assert!(visual.debug_bounds(key("arrangement-time")).is_some());
+        assert_eq!(
+            editor.read_with(cx, |v, _| read(v).options.trigger),
+            Trigger::Free
+        );
         return;
     }
     let kind = if counter || ramp || ahd_release || adsr {

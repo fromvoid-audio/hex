@@ -89,14 +89,9 @@ impl Plot {
             }
             Steps => {
                 let steps = steps::Settings::decode(state).ok()?;
-                bipolar = true;
+                bipolar = !steps.options.positive;
                 cursor = Cursor::Steps(steps.pattern.len());
-                line = step_line(
-                    steps
-                        .pattern
-                        .into_iter()
-                        .map(|n| f32::from(n) / f32::from(i16::MAX)),
-                );
+                line = step_line(steps.pattern.into_iter().map(|n| steps.options.level(n)));
             }
             Curve => {
                 let curve = curve::Settings::decode(state).ok()?;
@@ -254,6 +249,12 @@ mod tests {
         let steps = Plot::for_source(SourceKind::Steps, &state).unwrap();
         assert_eq!(steps.x(Some(Position::Step(1))), Some(0.375));
         assert_eq!(steps.line[4], (0.5, 1.));
+        let mut positive = steps::Settings::decode(&state).unwrap();
+        positive.options.positive = true;
+        let positive = Plot::for_source(SourceKind::Steps, &positive.encode().unwrap()).unwrap();
+        assert!(!positive.bipolar);
+        assert_eq!(positive.line[0].1, 0.5);
+        assert_eq!(positive.line.last().unwrap().1, 0.);
         let state = adsr::Settings {
             durations_micros: [20_000; 3],
             sustain: 0.25,

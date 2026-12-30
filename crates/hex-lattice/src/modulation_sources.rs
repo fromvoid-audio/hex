@@ -335,6 +335,9 @@ impl PreparedModulationSource {
 
     /// True when rendering needs the instrument owner's ordered note events.
     pub fn reads_note_events(&self) -> bool {
+        if let SourceState::Steps(steps) = self.initial {
+            return steps.options.trigger != crate::StepTrigger::Free;
+        }
         matches!(
             self.initial,
             SourceState::Lfo {
@@ -669,6 +672,21 @@ impl PreparedModulationSource {
             initial: SourceState::Steps(Steps::new(pattern, duration, direction)?),
             sample_rate: f64::from(sample_rate),
         })
+    }
+
+    pub fn with_step_options(mut self, options: crate::StepOptions) -> Result<Self, Error> {
+        match &mut self.initial {
+            SourceState::Steps(steps) => {
+                options.validate(false)?;
+                steps.options = options;
+            }
+            SourceState::TransportSteps(steps) => {
+                options.validate(true)?;
+                steps.configure(options);
+            }
+            _ => return Err(Error::InvalidParameterValue),
+        }
+        Ok(self)
     }
 
     /// Sample a signed, piecewise linear cycle at absolute arrangement beats.

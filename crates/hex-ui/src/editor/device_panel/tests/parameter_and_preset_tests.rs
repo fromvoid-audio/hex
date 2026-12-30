@@ -628,6 +628,23 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
     let key = |suffix| Box::leak(format!("steps-{}-{suffix}", source.value()).into_boxed_str());
     assert!(visual.debug_bounds(key("arrangement-time")).is_some());
     assert!(visual.debug_bounds(key("step time")).is_none());
+    assert!(visual.debug_bounds(key("trigger")).is_none());
+    type_modulator_field(&mut visual, format!("steps-{}-phase", source.value()), "90");
+    expected.options.phase_tenths = 900;
+    pump_until(&editor, cx, |v| !v.edit_pending());
+    assert_eq!(editor.read_with(cx, |v, _| read(v)), expected);
+    click(
+        &mut visual,
+        format!("steps-{}-polarity", source.value()),
+        true,
+    );
+    expected.options.positive = true;
+    pump_until(&editor, cx, |v| !v.edit_pending());
+    assert_eq!(editor.read_with(cx, |v, _| read(v)), expected);
+    type_modulator_field(&mut visual, format!("steps-{}-swing", source.value()), "37");
+    expected.options.swing_percent = 37;
+    pump_until(&editor, cx, |v| !v.edit_pending());
+    assert_eq!(editor.read_with(cx, |v, _| read(v)), expected);
 
     type_modulator_field(
         &mut visual,
@@ -653,6 +670,14 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
     expected.timing = Timing::DEFAULT_ARRANGEMENT;
     pump_until(&editor, cx, |view| !view.edit_pending());
     assert_eq!(editor.read_with(cx, |view, _| read(view)), expected);
+    for _ in 0..3 {
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |v| !v.edit_pending());
+    }
+    assert_eq!(
+        editor.read_with(cx, |v, _| read(v).options),
+        Default::default()
+    );
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
     pump_until(&editor, cx, |view| bank(view) == free);
 }

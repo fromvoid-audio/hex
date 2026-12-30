@@ -100,7 +100,9 @@ pub use modulation_sources::{
     CURVE_POINTS, LfoTrigger, ModulationMathOperation, ModulationSourceBank,
     PreparedModulationSource, RandomTrigger,
 };
-pub use modulation_steps::{MAX_MODULATION_STEPS, ModulationStepDirection};
+pub use modulation_steps::{
+    MAX_MODULATION_STEPS, ModulationStepDirection, StepOptions, StepTrigger,
+};
 pub use modulator_registry::{
     ModulatorPreparationContext, ModulatorPreparedOutput, NativeModulatorDefinition,
     NativeModulatorRegistry,
