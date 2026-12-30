@@ -482,3 +482,63 @@ fn grouping_stays_inside_the_out_section() {
         assert_eq!(editor.project().device(out).unwrap().parent(), Some(group));
     }
 }
+
+#[test]
+fn inserting_before_a_nested_effect_keeps_its_siblings_and_section() {
+    let (mut editor, track, ret) = editor_with_track_and_return();
+    for owner in [
+        DeviceChainOwner::Track(track),
+        DeviceChainOwner::Return(ret),
+        DeviceChainOwner::Main,
+    ] {
+        for section in [DeviceChainSection::Main, DeviceChainSection::Out] {
+            let root = insert_section(&mut editor, owner, section, None, "root");
+            let mut add_child = |parent| {
+                let Created::Device(id) = editor
+                    .execute(Command::from(DeviceCommand::InsertNestedDevice {
+                        parent,
+                        state: fx("child"),
+                    }))
+                    .unwrap()
+                else {
+                    panic!("expected child")
+                };
+                id
+            };
+            let first = add_child(root);
+            let grandchild = add_child(first);
+            let last = add_child(root);
+            let mut before = editor.project().snapshot();
+            let inserted = insert_section(&mut editor, owner, section, Some(last), "sibling");
+            let deeper = insert_section(&mut editor, owner, section, Some(grandchild), "deep");
+            let project = editor.project();
+            let chain = match owner {
+                DeviceChainOwner::Track(t) => project.track(t).unwrap().devices(),
+                DeviceChainOwner::Main => project.main_devices(),
+                DeviceChainOwner::Return(_) => project.return_tracks()[0].devices(),
+            };
+            let devices: Vec<_> = chain
+                .iter()
+                .filter(|d| project.device_section(owner, d.id()) == Some(section))
+                .map(|d| (d.id(), d.parent()))
+                .collect();
+            assert_eq!(
+                devices,
+                [
+                    (root, None),
+                    (first, Some(root)),
+                    (deeper, Some(first)),
+                    (grandchild, Some(first)),
+                    (inserted, Some(root)),
+                    (last, Some(root)),
+                ]
+            );
+            let after = project.snapshot();
+            before.next_id = after.next_id;
+            assert!(editor.undo() && editor.undo());
+            assert_eq!(editor.project().snapshot(), before);
+            assert!(editor.redo() && editor.redo());
+            assert_eq!(editor.project().snapshot(), after);
+        }
+    }
+}

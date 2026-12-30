@@ -469,7 +469,13 @@ pub(super) fn destination(view: &EditorView, owner: DevicePanelOwner) -> Option<
             if let Some(index) = order.iter().position(|id| *id == after) {
                 return Some(Destination::Chain {
                     section,
-                    before: order.get(index + 1).copied(),
+                    before: order[index + 1..].iter().copied().find(|&id| {
+                        !nested::hidden_by_collapsed_ancestor(
+                            &view.device_panel.chain_expansion,
+                            &state.project,
+                            id,
+                        )
+                    }),
                 });
             }
             // Source post-instrument effects live in the retained source's child
