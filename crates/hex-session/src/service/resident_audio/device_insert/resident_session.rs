@@ -34,6 +34,7 @@ struct ResidentStageContext<'a> {
     proposal_control: Option<&'a PluginEffectControl>,
     document_intent: u64,
     recording_effect_edit: bool,
+    removed_effect: Option<hex_project::DeviceId>,
 }
 
 /// Borrowed editor, audio, and worker inputs for [`Session::stage_resident_device_insert`].
@@ -65,6 +66,16 @@ impl Session {
             document_intent,
         } = request;
         let effect_control = recording_effect_operation(self.project(), &command);
+        let removed_effect = match command.unwrap_auto_group_color().as_device() {
+            Some(hex_project::DeviceCommand::RemoveDevice(device)) => Some(*device),
+            Some(hex_project::DeviceCommand::RemoveDevices { selected, .. }) => {
+                match selected.ids() {
+                    [device] => Some(*device),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let running_power_on = running_main_power_on(self.project(), &command, context, sink)
             .or_else(|| running_return_power_on(self.project(), &command, context, sink));
         let stopped_power = if running_power_on.is_none() {
@@ -127,6 +138,7 @@ impl Session {
                 plugin,
                 proposal_control,
                 document_intent,
+                removed_effect,
                 recording_effect_edit: effect_control.is_some()
                     || is_recording_effect_insert(&command),
             },
@@ -315,6 +327,7 @@ impl Session {
                         proposal_control: None,
                         document_intent,
                         recording_effect_edit: false,
+                        removed_effect: None,
                     },
                     |session| {
                         Ok(session
@@ -347,6 +360,7 @@ impl Session {
                 proposal_control: None,
                 document_intent,
                 recording_effect_edit: false,
+                removed_effect: None,
             },
             |session| {
                 if let Some(edge) = replacement {
@@ -448,6 +462,7 @@ impl Session {
             proposal_control,
             document_intent,
             recording_effect_edit,
+            removed_effect,
         } = stage_ctx;
         let preparation_deadline = device_edit_preparation_deadline();
         let staged = (|| {
@@ -521,6 +536,14 @@ impl Session {
                 editor_revision: context.editor_revision.saturating_add(1),
                 ..context
             };
+            let effect_predecessor = current.filter(|previous| {
+                recording_effect_edit
+                    && previous.submission.is_some_and(|source| {
+                        installed.output_identity == source.output_identity
+                            && installed.audio_revision == source.audio_revision
+                            && installed.source_context == Some(source.context)
+                    })
+            });
             let inputs = Inputs {
                 preparing_edit: plugin.is_none(),
                 reload_plugin_device: None,
@@ -557,6 +580,22 @@ impl Session {
                             installed,
                         )
                         .map(audio_sink::ResidentHostedMove::Reorder)
+                    })
+                    .or_else(|| {
+                        let removed = removed_effect?;
+                        let previous = effect_predecessor?;
+                        if !sink.resident_playing()
+                            || self.project().device(removed)?.parent().is_some()
+                            || edit.project().device(removed).is_some()
+                        {
+                            return None;
+                        }
+                        let track = previous.prepared.zero_latency_removal_track(removed)?;
+                        Some(audio_sink::ResidentHostedMove::ShiftAfterRemoval {
+                            track,
+                            removed,
+                            predecessor: previous.prepared_context,
+                        })
                     }),
                 device_insert_control: proposal_control,
                 ..self.resident_seek_inputs(admission, current, None)?
@@ -594,13 +633,7 @@ impl Session {
             // Only direct effect edits can follow a recording through
             // DeviceInsert. History, moves and replacements stay unmarked.
             let mut playback = playback_with_loop(&snapshot, installed.section_loop)?;
-            if recording_effect_edit
-                && let Some(previous) = current
-                && let Some(source) = previous.submission
-                && installed.output_identity == source.output_identity
-                && installed.audio_revision == source.audio_revision
-                && installed.source_context == Some(source.context)
-            {
+            if let Some(previous) = effect_predecessor {
                 playback.mark_recording_effect_insert_on_control(&previous.prepared);
             }
             inputs.publish_tagged_playback(
