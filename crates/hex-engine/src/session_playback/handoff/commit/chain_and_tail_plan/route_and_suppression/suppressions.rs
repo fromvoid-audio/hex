@@ -157,7 +157,6 @@ impl SessionPlayback {
                     track_index: new_index,
                     track_id: route.id,
                     owner: route.owner,
-                    unchanged_gates: chase.unchanged_gates[new_index],
                     arrangement_cut: arrangement_query_cut,
                 },
                 previous,
