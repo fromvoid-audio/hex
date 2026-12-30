@@ -11,6 +11,7 @@ pub(crate) struct AhdRelease {
     curves: [ModulationRampCurve; 2],
     single_trigger: bool,
     elapsed: Option<u32>,
+    last_elapsed: Option<u32>,
 }
 
 impl AhdRelease {
@@ -36,6 +37,21 @@ impl AhdRelease {
             curves,
             single_trigger,
             elapsed: None,
+            last_elapsed: None,
+        }
+    }
+
+    pub(crate) fn position(&self) -> Option<crate::ModulationPosition> {
+        use crate::ModulationPosition::*;
+        let age = self.last_elapsed?;
+        if age < self.attack {
+            Some(Attack(age as f32 * self.attack_inverse))
+        } else if age < self.attack + self.hold {
+            Some(Hold((age - self.attack) as f32 / self.hold as f32))
+        } else {
+            Some(Decay(
+                (age - self.attack - self.hold) as f32 * self.decay_inverse,
+            ))
         }
     }
 
@@ -52,6 +68,7 @@ impl AhdRelease {
                     self.elapsed = Some(0);
                 }
             }
+            self.last_elapsed = self.elapsed;
             let Some(age) = self.elapsed else {
                 *sample = 0.0;
                 continue;

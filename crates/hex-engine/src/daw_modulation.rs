@@ -21,6 +21,7 @@ use hex_lattice::{
     NativeParameterAutomation, NormalizedAutomationValue, PreparedModulation,
     PreparedModulationSource, ProcessorInstanceIdentity,
 };
+use hex_lattice::{ModulationOutputMeter, ModulationReading};
 use hex_lattice_contract::{
     DeviceAutomationTarget, HostGain, ModulationOutputId, ModulationSourceId, ParameterId,
     ParameterModulation,
@@ -30,7 +31,6 @@ use hex_project::{
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// Maximum frames evaluated in a single DAW-wide modulation chunk.
 pub const DAW_MODULATION_CHUNK_FRAMES: usize = 256;
@@ -168,7 +168,7 @@ impl PreparedMixerTarget {
 #[derive(Debug)]
 pub struct DawModulationMeter {
     keys: Box<[(ModulationSourceId, ModulationOutputId)]>,
-    samples: Box<[AtomicU32]>,
+    samples: Box<[ModulationOutputMeter]>,
 }
 
 impl DawModulationMeter {
@@ -177,7 +177,7 @@ impl DawModulationMeter {
             keys: keys.into(),
             samples: keys
                 .iter()
-                .map(|_| AtomicU32::new(f32::NAN.to_bits()))
+                .map(|_| ModulationOutputMeter::default())
                 .collect(),
         }
     }
@@ -191,9 +191,17 @@ impl DawModulationMeter {
 
     /// `None` until the output has been rendered.
     pub fn sample(&self, source: ModulationSourceId, output: ModulationOutputId) -> Option<f32> {
+        Some(self.reading(source, output)?.sample)
+    }
+
+    /// Committed level and source position, retained when playback stops.
+    pub fn reading(
+        &self,
+        source: ModulationSourceId,
+        output: ModulationOutputId,
+    ) -> Option<ModulationReading> {
         let index = self.keys.binary_search(&(source, output)).ok()?;
-        let sample = f32::from_bits(self.samples.get(index)?.load(Relaxed));
-        sample.is_finite().then_some(sample)
+        self.samples.get(index)?.read()
     }
 }
 
@@ -1045,9 +1053,8 @@ impl DawModulationRuntime {
             if self.chunk_frames > 0 {
                 let meter = &self.prepared.meter;
                 for (&(source, output), slot) in meter.keys.iter().zip(meter.samples.iter()) {
-                    let samples = self.sources.samples_for_output(source, output);
-                    if let Some(sample) = samples.and_then(|samples| samples.last()) {
-                        slot.store(sample.to_bits(), Relaxed);
+                    if let Some(reading) = self.sources.reading_for_output(source, output) {
+                        slot.publish(reading);
                     }
                 }
             }
@@ -1415,9 +1422,12 @@ mod tests {
                 .unwrap()
                 .unwrap(),
         );
+        let meter = Arc::clone(prepared.meter());
         let mut runtime = DawModulationRuntime::new(prepared).unwrap();
+        let reading = || meter.reading(source_id, ModulationOutputId::MAIN);
         runtime.begin_block();
         runtime.render_chunk(256, 0, None).unwrap();
+        assert!(reading().is_none());
         let direct_vals = runtime
             .with_peer_modulation_block(util_b, |block| {
                 let v0 = block.normalized_value_at(utility_param::GAIN, 0);
@@ -1429,6 +1439,17 @@ mod tests {
         assert!(direct_vals.0.is_some() && direct_vals.1.is_some());
         assert_ne!(direct_vals.0, direct_vals.1);
         runtime.commit_block();
+        let committed = reading().unwrap();
+        let expected_phase = 255. * 24. / editor.project().sample_rate() as f32;
+        let Some(hex_lattice::ModulationPosition::Phase(phase)) = committed.position else {
+            panic!("missing committed oscillator phase")
+        };
+        assert!((phase - expected_phase).abs() < 1e-6);
+        assert!((committed.sample - (expected_phase * std::f32::consts::TAU).sin()).abs() < 1e-6);
+        runtime.begin_block();
+        runtime.render_chunk(20, 0, None).unwrap();
+        runtime.rollback_block();
+        assert_eq!(reading(), Some(committed));
 
         // Verify end-to-end audible PCM modulation through SessionPlayback::render.
         let modulated = render_project(editor.project(), &assets, frames);

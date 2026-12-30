@@ -194,6 +194,30 @@ enum SourceState {
 }
 
 impl SourceState {
+    // Only the meter reads these cursors. The audio path has already produced
+    // the sample, so never advance a source or sample a second oscillator here.
+    fn position(&self) -> Option<crate::ModulationPosition> {
+        use crate::ModulationPosition::{Note, Phase, Step};
+        match self {
+            Self::Lfo { oscillator, .. } => Some(Phase(oscillator.last_phase())),
+            Self::Random(random) => Some(Phase(random.last_phase())),
+            Self::Steps(steps) => Some(Step(steps.last_step())),
+            Self::TransportSteps(steps) => Some(Step(steps.last_step())),
+            Self::Curve(curve) => {
+                let period = 64_u64 << curve.shift;
+                Some(Phase((curve.beat % period) as f32 / period as f32))
+            }
+            Self::NoteCounter(counter) => Some(Step(counter.step())),
+            Self::NoteSnapshots(snapshot) => snapshot.note().map(Note),
+            Self::Ramp(ramp) => ramp.phase().map(Phase),
+            Self::Adsr(adsr) => adsr.position(),
+            Self::AhdRelease(envelope) => envelope.position(),
+            Self::Follower(_) | Self::AudioRate | Self::Macro(_) | Self::Math(_) | Self::Mix(_) => {
+                None
+            }
+        }
+    }
+
     fn tempo_timing(self) -> Option<Timing> {
         match self {
             Self::Lfo {

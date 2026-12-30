@@ -11,8 +11,12 @@ fn rendering_reusable_source_samples_does_not_allocate_or_free() {
     let mut source = ModulationLfo::new(rate, 0.0).unwrap();
     let mut samples = [0.0; 257];
     let info = allocation_counter::measure(|| {
-        for _ in 0..32 {
+        for chunk in 1..=32 {
             source.render(black_box(&mut samples));
+            // Four beats at 120 BPM take 96,000 frames. Observe the frame
+            // that produced the last sample, before the next advance.
+            let expected = (chunk * samples.len() - 1) as f32 / 96_000.;
+            assert!((source.last_phase() - expected).abs() < 1e-7);
             black_box(&samples);
         }
     });

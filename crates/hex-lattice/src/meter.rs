@@ -1,6 +1,7 @@
 //! Lock-free peak handoff. Positive finite floats preserve bit ordering.
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 mod modulation;
+pub use modulation::{ModulationOutputMeter, ModulationPosition, ModulationReading};
 mod render_work;
 pub use render_work::{BlockRenderWork, RenderWorkMeter, RenderWorkSample};
 

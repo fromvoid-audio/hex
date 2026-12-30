@@ -20,6 +20,7 @@ pub(crate) struct Adsr {
     sustain: f32,
     single_trigger: bool,
     segment: Segment,
+    last_segment: Segment,
     level: f32,
 }
 
@@ -33,7 +34,19 @@ impl Adsr {
             sustain,
             single_trigger,
             segment: Segment::Idle,
+            last_segment: Segment::Idle,
             level: 0.0,
+        }
+    }
+
+    pub(crate) fn position(&self) -> Option<crate::ModulationPosition> {
+        use crate::ModulationPosition::*;
+        match self.last_segment {
+            Segment::Idle => None,
+            Segment::Attack { age, .. } => Some(Attack(age as f32 / self.attack as f32)),
+            Segment::Decay(age) => Some(Decay(age as f32 / self.decay as f32)),
+            Segment::Sustain => Some(Sustain),
+            Segment::Release { age, .. } => Some(Release(age as f32 / self.release as f32)),
         }
     }
 
@@ -81,6 +94,7 @@ impl Adsr {
                     }
                 };
             }
+            self.last_segment = self.segment;
             let (value, next) = match self.segment {
                 Segment::Idle => (0.0, Segment::Idle),
                 Segment::Attack { from, age } => {

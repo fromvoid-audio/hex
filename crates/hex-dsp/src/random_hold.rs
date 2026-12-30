@@ -11,6 +11,7 @@ pub struct RandomHold {
     seed: u64,
     cursor: u64,
     held: f32,
+    last_phase: f32,
     phase: f64,
     increment: f64,
 }
@@ -26,6 +27,7 @@ impl RandomHold {
             seed,
             cursor,
             held: bipolar(cursor),
+            last_phase: 0.0,
             phase: 0.0,
             increment: hz / f64::from(sample_rate),
         })
@@ -38,11 +40,18 @@ impl RandomHold {
             self.cursor = previous.cursor;
             self.held = previous.held;
             self.phase = previous.phase;
+            self.last_phase = previous.last_phase;
         }
+    }
+
+    /// Cycle progress when the last held sample was emitted.
+    pub fn last_phase(&self) -> f32 {
+        self.last_phase
     }
 
     pub fn render(&mut self, output: &mut [f32]) {
         for sample in output {
+            self.last_phase = self.phase as f32;
             *sample = self.held;
             self.phase += self.increment;
             if self.phase >= 1.0 {

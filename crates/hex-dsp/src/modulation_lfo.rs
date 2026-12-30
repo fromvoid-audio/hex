@@ -71,6 +71,7 @@ pub struct ModulationLfo {
     phase: f64,
     rate: LfoRate,
     waveform: LfoWaveform,
+    last_phase: f32,
 }
 
 impl ModulationLfo {
@@ -92,6 +93,7 @@ impl ModulationLfo {
             phase,
             rate,
             waveform,
+            last_phase: phase as f32,
         })
     }
 
@@ -104,6 +106,7 @@ impl ModulationLfo {
     /// The host must first establish that both sources have the same identity.
     pub fn inherit_phase(&mut self, previous: &Self) {
         self.phase = previous.phase;
+        self.last_phase = previous.last_phase;
     }
 
     /// Explicitly retrigger at a phase in cycles, in the half-open range [0, 1).
@@ -112,12 +115,19 @@ impl ModulationLfo {
             return Err(InvalidLfo);
         }
         self.phase = phase;
+        self.last_phase = phase as f32;
         Ok(())
+    }
+
+    /// Phase at the last output frame, before the next cycle's advance.
+    pub fn last_phase(&self) -> f32 {
+        self.last_phase
     }
 
     /// Return the current sample then advance exactly one frame.
     #[inline]
     pub fn next_sample(&mut self) -> f32 {
+        self.last_phase = self.phase as f32;
         let value = match self.waveform {
             LfoWaveform::Sine => (TAU * self.phase).sin(),
             LfoWaveform::Triangle => {

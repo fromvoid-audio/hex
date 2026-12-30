@@ -572,6 +572,27 @@ impl ModulationSourceBank {
         self.samples_at_index(index)
     }
 
+    /// Capture the last frame for publication by the enclosing block's commit.
+    pub fn reading_for_output(
+        &self,
+        id: ModulationSourceId,
+        output: ModulationOutputId,
+    ) -> Option<crate::ModulationReading> {
+        let index = self
+            .sources
+            .binary_search_by_key(&(id, output), |source| source.key)
+            .ok()?;
+        self.reading_at_index(index)
+    }
+
+    pub(crate) fn reading_at_index(&self, index: usize) -> Option<crate::ModulationReading> {
+        let sample = *self.samples_at_index(index)?.last()?;
+        Some(crate::ModulationReading {
+            sample,
+            position: self.sources.get(index)?.scratch.position(),
+        })
+    }
+
     pub(crate) fn samples_at_index(&self, index: usize) -> Option<&[f32]> {
         if !self.active {
             return None;

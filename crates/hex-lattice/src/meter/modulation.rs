@@ -8,11 +8,92 @@ use std::sync::atomic::{
     fence,
 };
 
+/// Position of the frame that produced the observed sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModulationPosition {
+    Phase(f32),
+    Step(u8),
+    Note(u8),
+    Attack(f32),
+    Hold(f32),
+    Decay(f32),
+    Sustain,
+    Release(f32),
+}
+
+/// The audible output and its position, from the same committed frame.
+/// Level-only sources have no position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModulationReading {
+    pub sample: f32,
+    pub position: Option<ModulationPosition>,
+}
+
+/// One lock-free output mailbox shared by local and project-wide meters.
+/// The exact f32 sample and its playhead must always be observed together.
+#[derive(Debug)]
+pub struct ModulationOutputMeter(AtomicU64);
+
+impl Default for ModulationOutputMeter {
+    fn default() -> Self {
+        Self(AtomicU64::new(u64::from(f32::NAN.to_bits())))
+    }
+}
+
+impl ModulationOutputMeter {
+    /// Publish once when the enclosing render transaction succeeds.
+    pub fn publish(&self, reading: ModulationReading) {
+        use ModulationPosition::*;
+        // The upper word holds an 8-bit tag and either an exact index or a
+        // fixed-point fraction. Keep 1.0 representable for completed ramps.
+        let fraction = |t: f32| (t.clamp(0., 1.) * FRACTION).round() as u32;
+        let (tag, data): (u32, u32) = match reading.position {
+            None => (0, 0),
+            Some(Phase(t)) => (1, fraction(t)),
+            Some(Step(index)) => (2, index.into()),
+            Some(Note(pitch)) => (3, pitch.into()),
+            Some(Attack(t)) => (4, fraction(t)),
+            Some(Hold(t)) => (5, fraction(t)),
+            Some(Decay(t)) => (6, fraction(t)),
+            Some(Sustain) => (7, 0),
+            Some(Release(t)) => (8, fraction(t)),
+        };
+        let bits = u64::from(tag << 24 | data) << 32 | u64::from(reading.sample.to_bits());
+        self.0.store(bits, Relaxed);
+    }
+
+    /// No reading is available until the first successful render.
+    pub fn read(&self) -> Option<ModulationReading> {
+        use ModulationPosition::*;
+        let bits = self.0.load(Relaxed);
+        let sample = f32::from_bits(bits as u32);
+        if !sample.is_finite() {
+            return None;
+        }
+        let data = (bits >> 32) as u32 & 0x00ff_ffff;
+        let t = data as f32 / FRACTION;
+        let position = match bits >> 56 {
+            1 => Some(Phase(t)),
+            2 => Some(Step(data as u8)),
+            3 => Some(Note(data as u8)),
+            4 => Some(Attack(t)),
+            5 => Some(Hold(t)),
+            6 => Some(Decay(t)),
+            7 => Some(Sustain),
+            8 => Some(Release(t)),
+            _ => None,
+        };
+        Some(ModulationReading { sample, position })
+    }
+}
+
+const FRACTION: f32 = (1 << 23) as f32;
+
 #[derive(Default, Debug)]
 struct Output {
     source: AtomicU64,
     output: AtomicU32,
-    sample: AtomicU32,
+    reading: ModulationOutputMeter,
 }
 
 #[derive(Default, Debug)]
@@ -42,15 +123,12 @@ impl super::DeviceMeter {
             let Some((id, output)) = bank.source_key(index) else {
                 break;
             };
-            let Some(sample) = bank
-                .samples_at_index(index)
-                .and_then(|values| values.last())
-            else {
+            let Some(reading) = bank.reading_at_index(index) else {
                 break;
             };
             slot.source.store(id.value(), Relaxed);
             slot.output.store(output.value(), Relaxed);
-            slot.sample.store(sample.to_bits(), Relaxed);
+            slot.reading.publish(reading);
             count += 1;
         }
         meter.count.store(count, Relaxed);
@@ -64,6 +142,15 @@ impl super::DeviceMeter {
         source: ModulationSourceId,
         output: ModulationOutputId,
     ) -> Option<f32> {
+        Some(self.modulation_reading(source, output)?.sample)
+    }
+
+    /// The last committed sample and its position, if published.
+    pub fn modulation_reading(
+        &self,
+        source: ModulationSourceId,
+        output: ModulationOutputId,
+    ) -> Option<ModulationReading> {
         let meter = &self.modulation;
         let before = meter.sequence.load(Acquire);
         if before & 1 != 0 {
@@ -77,8 +164,37 @@ impl super::DeviceMeter {
                 slot.source.load(Relaxed) == source.value()
                     && slot.output.load(Relaxed) == output.value()
             })?;
-        let sample = f32::from_bits(slot.sample.load(Relaxed));
+        let reading = slot.reading.read()?;
         fence(Acquire);
-        (sample.is_finite() && before == meter.sequence.load(Relaxed)).then_some(sample)
+        (before == meter.sequence.load(Relaxed)).then_some(reading)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_levels_and_positions_share_one_observation() {
+        use ModulationPosition::*;
+        let meter = ModulationOutputMeter::default();
+        assert_eq!(meter.read(), None);
+        for position in [
+            None,
+            Some(Phase(1.)),
+            Some(Step(127)),
+            Some(Note(127)),
+            Some(Attack(0.25)),
+            Some(Hold(0.)),
+            Some(Decay(0.5)),
+            Some(Sustain),
+            Some(Release(0.75)),
+        ] {
+            let reading = ModulationReading {
+                sample: -0.123456,
+                position,
+            };
+            meter.publish(reading);
+            assert_eq!(meter.read(), Some(reading));
+        }
     }
 }
