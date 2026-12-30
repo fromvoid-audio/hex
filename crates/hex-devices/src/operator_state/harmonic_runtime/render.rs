@@ -1,5 +1,7 @@
 //! Event-free sub-block rendering entry points and shared sub-block state.
 mod non_uniform;
+mod operator_controls;
+use operator_controls::{VoiceControls, operator_controls};
 mod subblock;
 mod voice;
 
@@ -22,6 +24,7 @@ const AUTOMATED_FILTER_STRIDE: usize = 16;
 #[derive(Clone, Copy)]
 struct SubBlockSample {
     beat: Option<u64>,
+    voice_tempo: Option<u32>,
     running: Option<bool>,
     spectrum_amount: Option<f64>,
     parameters: [f64; 12],
@@ -51,6 +54,7 @@ impl Default for SubBlockSample {
     fn default() -> Self {
         Self {
             beat: None,
+            voice_tempo: None,
             running: None,
             spectrum_amount: None,
             parameters: [0.0; 12],
@@ -145,6 +149,7 @@ struct SubBlockRenderFlags {
 
 #[derive(Clone, Copy)]
 struct SubBlockSliceParams<'a> {
+    voice_controls: Option<VoiceControls<'a>>,
     envelopes: &'a [EnvelopeFrame],
     sub_start: usize,
     gains: &'a [hex_lattice::NativeInstrumentOccurrenceGain],
@@ -451,6 +456,13 @@ impl Runtime {
             base_filter_triplet,
         };
 
+        let voice_controls = values
+            .filter(|values| mask & automation::VOICE_MASK != 0 && values.has_voice_modulation())
+            .map(|values| VoiceControls {
+                values,
+                mask,
+                base: &non_uniform_base,
+            });
         let mut sub_start = 0;
         while sub_start < frames.len() {
             // Apply all MIDI events arriving at `sub_start` at their exact offset.
@@ -549,6 +561,7 @@ impl Runtime {
                 && self.filter.is_settled();
 
             let slice_params = SubBlockSliceParams {
+                voice_controls,
                 envelopes: &[],
                 sub_start,
                 gains,
@@ -559,6 +572,7 @@ impl Runtime {
             if uniform_subblock {
                 let uniform_ctx = SubBlockSample {
                     beat: None,
+                    voice_tempo: None,
                     running: None,
                     spectrum_amount: None,
                     parameters: self.factory.parameters(),

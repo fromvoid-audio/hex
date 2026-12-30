@@ -21,6 +21,15 @@ pub(super) const CORE_COUNT: usize = 33;
 pub(super) const GROUP_WIDTH: usize = 5;
 pub(super) const ENV_COUNT: usize = 7 * GROUP_WIDTH;
 pub(super) type TargetMask = u128;
+
+// The first twelve lanes are operator ratio, level and feedback. Fine
+// offsets follow the built-in LFO and pan lanes.
+pub(super) const VOICE_MASK: TargetMask = 0xfff | (0xf << FINE_OFFSET_BASE_IDX);
+
+/// Each operator has its own signal and phase for every sounding note.
+pub fn supports_voice_modulation(id: ParameterId) -> bool {
+    target_index(id).is_some_and(|index| VOICE_MASK & (1 << index) != 0)
+}
 pub(super) const TARGET_COUNT: usize = CORE_COUNT + ENV_COUNT;
 const _: () = assert!(TARGET_COUNT <= TargetMask::BITS as usize);
 use parameter::EnvelopeField::{Attack, Decay, Peak, Release, Sustain};
@@ -641,3 +650,6 @@ mod tests {
         assert_ne!(render(&serial, 0), render(&serial, 127));
     }
 }
+
+#[cfg(test)]
+mod voice_tests;

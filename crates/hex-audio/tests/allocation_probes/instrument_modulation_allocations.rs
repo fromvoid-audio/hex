@@ -14,6 +14,15 @@ use std::hint::black_box;
 
 #[test]
 fn vector_levels_follow_sample_routes_and_retry_without_allocating() {
+    vector_pair(false);
+}
+
+#[test]
+fn vector_voice_routes_overlap_and_retry_without_allocating() {
+    vector_pair(true);
+}
+
+fn vector_pair(per_voice: bool) {
     let context = DevicePreparationContext {
         sample_rate: 48_000,
         tuning: &TuningTable::default(),
@@ -72,6 +81,15 @@ fn vector_levels_follow_sample_routes_and_retry_without_allocating() {
             LfoWaveform::Square,
         )
         .unwrap();
+        let source = if per_voice {
+            source
+                .with_lfo_trigger(hex_lattice::LfoTrigger::RandomNote)
+                .unwrap()
+                .with_per_voice()
+                .unwrap()
+        } else {
+            source
+        };
         let program = PreparedModulation::new(&declared, &routes, 1).unwrap();
         PreparedModulationState::new(vec![source], program, 41)
             .unwrap()
@@ -92,33 +110,52 @@ fn vector_levels_follow_sample_routes_and_retry_without_allocating() {
         .unwrap()
     };
     let mut pair = make();
-    let on = [NativeInstrumentEvent::NoteOn {
-        frame_offset: 0,
-        occurrence_id: 1,
-        pitch: 60,
-        velocity: 127,
-    }];
+    let on = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 127,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 2,
+            pitch: 67,
+            velocity: 104,
+        },
+    ];
+    let on = if per_voice { &on[..] } else { &on[..1] };
+    let render = |modulation: &mut hex_lattice::ModulationRuntime,
+                  pair: &mut NativeInstrumentRuntimePair,
+                  events: &[NativeInstrumentEvent],
+                  output: &mut [[f32; 2]]| {
+        let frames = output.len();
+        let mut consume = |values: &dyn hex_lattice::NativeParameterAutomation| {
+            pair.process_block_with_clock_and_automation(
+                events,
+                output,
+                None,
+                &[],
+                values,
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+            Ok(())
+        };
+        if per_voice {
+            modulation.render_instrument_chunk(frames, None, None, events, |values| consume(values))
+        } else {
+            modulation.render_chunk(frames, None, consume)
+        }
+        .unwrap();
+    };
     // One uninterrupted chunk is the reference for every partition and retry.
     let mut expected = [[0.0; 2]; 41];
     let mut reference = make();
     let mut reference_modulation = modulator();
     reference.begin_block();
     reference_modulation.begin();
-    reference_modulation
-        .render_chunk(41, None, |values| {
-            reference
-                .process_block_with_clock_and_automation(
-                    &on,
-                    &mut expected,
-                    None,
-                    &[],
-                    values,
-                    &EMPTY_DEVICE_RESOURCES,
-                )
-                .unwrap();
-            Ok(())
-        })
-        .unwrap();
+    render(&mut reference_modulation, &mut reference, on, &mut expected);
     assert!(expected.iter().any(|f| f[0].abs() > 0.0001));
     let mut output = [[0.0; 2]; 41];
     let counts = allocation_counter::measure(|| {
@@ -127,22 +164,9 @@ fn vector_levels_follow_sample_routes_and_retry_without_allocating() {
             modulation.begin();
             let mut start = 0;
             for end in partitions {
-                let events = if start == 0 { &on[..] } else { &[] };
+                let events = if start == 0 { on } else { &[] };
                 let frames = &mut output[start..end];
-                modulation
-                    .render_chunk(frames.len(), None, |values| {
-                        pair.process_block_with_clock_and_automation(
-                            events,
-                            frames,
-                            None,
-                            &[],
-                            values,
-                            &EMPTY_DEVICE_RESOURCES,
-                        )
-                        .unwrap();
-                        Ok(())
-                    })
-                    .unwrap();
+                render(&mut modulation, &mut pair, events, frames);
                 start = end;
             }
             assert_eq!(black_box(output), expected);

@@ -1698,3 +1698,59 @@ fn idle_live_controls_match_scalar_envelopes_without_per_sample_queries() {
         }
     }
 }
+
+#[test]
+fn legato_restarts_note_modulation_but_a_stolen_voice_keeps_its_age() {
+    struct Positions(std::cell::RefCell<Vec<(u64, u64)>>);
+    impl NativeParameterAutomation for Positions {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &automation::TARGET_IDS[1..2]
+        }
+        fn has_voice_modulation(&self) -> bool {
+            true
+        }
+        fn value_at(&self, _: ParameterId, _: usize) -> Option<ParameterValue> {
+            None
+        }
+        fn voice_value_at(
+            &self,
+            _: ParameterId,
+            _: usize,
+            voice: hex_lattice::ModulationVoice,
+        ) -> Option<ParameterValue> {
+            self.0
+                .borrow_mut()
+                .push((voice.occurrence_id, voice.age_frames));
+            Some(ParameterValue::Float(0.5))
+        }
+    }
+    let positions = Positions(Default::default());
+    let observe = |r: &mut Runtime, event| {
+        r.process_inner(
+            &[event],
+            &mut [[0.; 2]],
+            None,
+            &[],
+            Some(&positions),
+            1 << 1,
+        );
+        let mut samples = positions.0.take();
+        samples.sort_unstable();
+        samples.dedup();
+        samples
+    };
+    let mut patch = settings();
+    patch.global.voices = 0;
+    patch.global.retrigger = false;
+    let mut mono = runtime(patch);
+    process(&mut mono, &[on(1, 60)], 80);
+    assert_eq!(observe(&mut mono, on(2, 64)), [(2, 0)]);
+    assert_eq!(mono.voices[0].age, 81);
+    assert_eq!(observe(&mut mono, off(2)), [(1, 0)]);
+
+    patch.global.voices = 2;
+    patch.global.retrigger = true;
+    let mut poly = runtime(patch);
+    process(&mut poly, &[on(1, 60)], 80);
+    assert_eq!(observe(&mut poly, on(2, 60)), [(1, 80), (2, 0)]);
+}
