@@ -241,6 +241,7 @@ impl Session {
         self.import_device_asset_prepared(
             decoded,
             cancel,
+            None,
             NativeAssetDestination::Unassigned,
             |candidate, media, table, transforms, waveforms, _stage, _media_assets| {
                 let prepared = prepare_with_waveforms(
@@ -265,6 +266,7 @@ impl Session {
         &mut self,
         decoded: DecodedAudio,
         cancel: &AtomicBool,
+        preview: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
         destination: NativeAssetDestination,
         prepare: impl FnOnce(
             &Project,
@@ -366,7 +368,11 @@ impl Session {
                         "native import candidate has no asset",
                     ))?;
                 native_assets.insert_checked_on_control(
-                    (id, source),
+                    hex_engine::native_device_resources::ResidentOriginal {
+                        asset: id,
+                        source,
+                        preview,
+                    },
                     legacy,
                     reservation.storage,
                     reservation.max_scan_frames,

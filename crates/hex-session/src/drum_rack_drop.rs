@@ -153,6 +153,7 @@ impl Session {
                 let (created, (prepared, resources)) = self.import_device_asset_prepared(
                     decoded,
                     cancel,
+                    None,
                     NativeAssetDestination::DeviceStateUpdate {
                         device: request.device,
                         expected_state,

@@ -135,6 +135,22 @@ pub struct PreparedDeviceResources {
     offline_devices: Vec<DeviceId>,
 }
 impl PreparedDeviceResources {
+    /// Select a physical loan only after the new decode has passed catalog
+    /// preparation. A path or a prospective project asset number can be reused
+    /// for entirely different auditions.
+    pub(super) fn matching_original(&self, incoming: &SourceFact) -> Option<&NativeBankLoan> {
+        self.configurations
+            .iter()
+            .flat_map(|config| &config.bindings)
+            .find_map(|binding| {
+                let original = binding.source.catalog.sources.get(binding.source_index)?;
+                (original.identity == incoming.identity
+                    && original.expected.sample_rate == incoming.expected.sample_rate
+                    && original.expected.frames == incoming.expected.frames)
+                    .then_some(&binding.source)
+            })
+    }
+
     pub fn prepare_on_control(
         store: &ResidentDeviceAssets,
         project: &Project,
