@@ -356,8 +356,8 @@ fn modulation_panel_drags_signed_depth_and_keeps_released_preview_until_ack(
     let selector = |label| -> &'static str {
         Box::leak(format!("map-depth-{}-{}-{label}", device.value(), GAIN.value()).into_boxed_str())
     };
-    let negative_depth = selector("-30%");
-    let positive_depth = selector("+30%");
+    let negative_depth = selector("-25.2 db");
+    let positive_depth = selector("+25.2 db");
     let bounds = visual.debug_bounds(target).unwrap();
     // Drag from near the lower edge, so that the pointer leaves the dial.
     let start = point(bounds.center().x, bounds.bottom() - px(10.0));
@@ -437,6 +437,7 @@ fn modulation_panel_drags_signed_depth_and_keeps_released_preview_until_ack(
         let route = bank.routes()[0];
         assert_eq!(route.id, first.id);
         assert_eq!(route.amount.get(), 0.3);
+        assert!(route.amount.is_gain_depth());
         assert_eq!(
             view.state
                 .as_ref()
@@ -607,7 +608,8 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
         assert_eq!(
             hex_storage::schema_version_for(project),
             hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
-                .max(hex_storage::STEPS_MODULATOR_SCHEMA_VERSION),
+                .max(hex_storage::STEPS_MODULATOR_SCHEMA_VERSION)
+                .max(hex_storage::GAIN_MODULATION_SCHEMA_VERSION),
         );
         let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(&reopened, project.as_ref());
@@ -642,6 +644,7 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
             hex_storage::schema_version_for(project),
             hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
                 .max(hex_storage::ARRANGEMENT_STEPS_SCHEMA_VERSION)
+                .max(hex_storage::GAIN_MODULATION_SCHEMA_VERSION)
         );
         let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(&reopened, project.as_ref());

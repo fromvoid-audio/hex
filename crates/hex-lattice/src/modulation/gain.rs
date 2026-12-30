@@ -20,7 +20,7 @@ pub fn apply_gain_depth(amplitude: f64, depth: f64) -> f64 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct GainScale {
+pub struct GainScale {
     max: f64,
     upper_db_per_turn: f64,
 }
@@ -32,10 +32,7 @@ const FLOOR: f64 = 0.000_251_188_643_150_958;
 const SPLIT: f64 = 0.125_892_541_179_416_73;
 
 impl GainScale {
-    pub(super) fn prepare(
-        descriptor: ParameterDescriptor,
-        semantics: ParameterSemantics,
-    ) -> Option<Self> {
+    pub fn prepare(descriptor: ParameterDescriptor, semantics: ParameterSemantics) -> Option<Self> {
         let ParameterKind::Float { min: 0.0, max, .. } = descriptor.kind else {
             return None;
         };
@@ -50,6 +47,23 @@ impl GainScale {
             max,
             upper_db_per_turn: (20.0 * max.log10() + 18.0) / (1.0 - SPLIT_TRAVEL),
         })
+    }
+
+    /// Project the same authored amplitude and contributions used by the
+    /// audio path to a provider-normalized value for visual feedback.
+    pub fn compose(self, base: f32, dial: f64, depth: f64) -> f32 {
+        self.compose_at(base, dial, depth, None)
+    }
+
+    fn compose_at(self, base: f32, dial: f64, depth: f64, position: Option<f64>) -> f32 {
+        let amplitude = f64::from(base);
+        let adjusted = if dial == 0. {
+            amplitude
+        } else {
+            let position = position.unwrap_or_else(|| self.position(amplitude * self.max));
+            self.normalized((position + dial).clamp(0., 1.))
+        };
+        apply_gain_depth(adjusted, depth).clamp(0., 1.) as f32
     }
 
     pub(super) fn position(self, amplitude: f64) -> f64 {
@@ -77,25 +91,14 @@ impl GainScale {
 }
 
 impl Target {
-    pub(super) fn position(&self, base: f32) -> f64 {
-        match self.gain_scale {
-            Some(_) if base == self.normalized_base => self.base_position,
-            Some(scale) => scale.position(f64::from(base) * scale.max),
-            None => f64::from(base),
-        }
-    }
-
     pub(super) fn composed(&self, base: f32, sum: f64, depth: f64) -> f32 {
-        if sum == 0.0 && depth == 0.0 {
+        if sum == 0. && depth == 0. {
             return base;
         }
-        let current = if sum == 0.0 {
-            f64::from(base)
-        } else {
-            let position = (self.position(base) + sum).clamp(0.0, 1.0);
-            self.gain_scale
-                .map_or(position, |scale| scale.normalized(position))
+        let Some(scale) = self.gain_scale else {
+            return (f64::from(base) + sum).clamp(0., 1.) as f32;
         };
-        apply_gain_depth(current, depth).clamp(0.0, 1.0) as f32
+        let position = (base == self.normalized_base).then_some(self.base_position);
+        scale.compose_at(base, sum, depth, position)
     }
 }
