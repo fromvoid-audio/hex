@@ -1,5 +1,5 @@
 //! Rendered G grouping dispatches one canonical MIDI clip edit.
-use super::super::drag::group_drag_ui_test::{click, fixture, pump};
+use super::super::drag::group_drag_ui_test::{click, fixture, pump, remove};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use hex_project::{BeatTime, Command};
 use hex_session::service::Request;
@@ -951,6 +951,7 @@ fn shift_d_extends_each_selected_clip_in_one_undo_and_refuses_a_collision(cx: &m
 fn shift_d_repeats_a_group_in_initial_steps_while_held(cx: &mut TestAppContext) {
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
+    remove(&editor, &mut visual, &clips[1..2]);
     click(&mut visual, clips[0], false);
     click(&mut visual, clips[2], true);
     visual.simulate_keystrokes("shift-d shift-d");
