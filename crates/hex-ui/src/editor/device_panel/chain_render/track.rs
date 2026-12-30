@@ -242,15 +242,25 @@ pub(in crate::editor) fn render_track(
         view.device_panel
             .operator_section_focus
             .retain(|(device, _), _| view.device_panel.operator_pages.contains_key(device));
+        let source_exists = |(device, source): &(DeviceId, hex_project::ModulationSourceId)| {
+            alive.contains(device)
+                && state
+                    .project
+                    .device(*device)
+                    .is_some_and(|d| d.modulation().sources().iter().any(|s| s.id == *source))
+        };
         view.device_panel
             .modulator_slot_focus
-            .retain(|(device, source), _| {
-                alive.contains(device)
-                    && state
-                        .project
-                        .device(*device)
-                        .is_some_and(|d| d.modulation().sources().iter().any(|s| s.id == *source))
-            });
+            .retain(|key, _| source_exists(key));
+        view.device_panel.selected_modulator =
+            view.device_panel.selected_modulator.filter(source_exists);
+        if view
+            .device_panel
+            .mapping_source
+            .is_some_and(|(device, output)| !source_exists(&(device, output.source)))
+        {
+            view.device_panel.mapping_source = None;
+        }
         let alive_operator: HashSet<_> = identities
             .iter()
             .filter_map(|(device, identity)| {

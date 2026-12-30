@@ -39,17 +39,8 @@ pub(super) struct PanelRowCtx<'a> {
     pub(super) revision: u64,
     pub(super) bank: &'a DeviceModulation,
     pub(super) selected: Option<MappingOutput>,
-    pub(super) blocked_targets: &'a [ModulationSourceId],
     pub(super) is_effect: bool,
     pub(super) multiple: MultipleSourceFlags,
-}
-
-pub(super) struct InputMappingSpec<'a> {
-    pub(super) key: String,
-    pub(super) label: &'a str,
-    pub(super) target_id: ModulationSourceId,
-    pub(super) mapping: MappingTarget,
-    pub(super) destination: ModulationDestination,
 }
 
 impl PanelRowCtx<'_> {
@@ -86,52 +77,9 @@ impl PanelRowCtx<'_> {
                     return;
                 }
                 view.focus.focus(window);
-                view.device_panel.note_snapshot_mapping = None;
-                view.device_panel.mapping_source = (!mapping).then_some((id, source));
+                toggle_mapping(view, id, source);
                 cx.notify();
             },
-        ))
-    }
-
-    pub(super) fn input_mapping_control(
-        &self,
-        view: &EditorView,
-        cx: &mut Context<EditorView>,
-        spec: InputMappingSpec<'_>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        let InputMappingSpec {
-            key,
-            label,
-            target_id,
-            mapping,
-            destination,
-        } = spec;
-        let source = self.selected.filter(|_| !self.blocked_targets.is_empty())?;
-        let route = self
-            .bank
-            .routes()
-            .iter()
-            .find(|route| source.owns(route) && route.destination == destination);
-        if target_id == source.source
-            || (route.is_none()
-                && (self.blocked_targets.contains(&target_id)
-                    || self.bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE))
-        {
-            return None;
-        }
-        let target = target_drag::Target {
-            device: self.device_id,
-            source,
-            mapping,
-        };
-        Some(mapping_button(
-            view,
-            cx,
-            key,
-            theme::text(label),
-            target,
-            route,
-            self.revision,
         ))
     }
 
@@ -246,8 +194,8 @@ pub(super) fn source_row(
     row = append_button_and_counter_controls(ctx, cx, row, source, kind, &source_key);
     row = append_note_snapshots_controls(ctx, view, cx, row, source, kind, &source_key);
     row = append_envelope_and_step_controls(ctx, cx, row, source, kind, &source_key);
-    row = append_lfo_and_follower_controls(ctx, view, cx, row, source, kind, &source_key);
-    row = append_macro_and_composition_controls(ctx, view, cx, row, source, kind, &source_key);
+    row = append_lfo_and_follower_controls(ctx, cx, row, source, kind, &source_key);
+    row = append_macro_and_composition_controls(ctx, cx, row, source, kind, &source_key);
     append_random_controls(ctx, cx, row, source, kind, &source_key).child(
         div()
             .flex()

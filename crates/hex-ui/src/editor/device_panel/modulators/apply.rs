@@ -17,12 +17,23 @@ pub(in crate::editor) fn submit(
     };
     match apply(&state.project, device, edit) {
         Ok(modulation) => {
-            view.enqueue(Request::ReplaceDeviceModulation {
+            let added = matches!(edit, Edit::Add(_) | Edit::DuplicateSource(_))
+                .then(|| ModulationSourceId::new(state.project.next_identity()).ok())
+                .flatten();
+            if view.enqueue(Request::ReplaceDeviceModulation {
                 project_generation: generation,
                 revision,
                 device,
                 modulation,
-            });
+            }) {
+                if let Some(added) = added {
+                    select_source(view, Some((device, added)));
+                } else if let Edit::RemoveSource(id) = edit
+                    && view.device_panel.selected_modulator == Some((device, id))
+                {
+                    select_source(view, None);
+                }
+            }
         }
         Err(error) => view.error = Some(error.0.into()),
     }

@@ -123,7 +123,6 @@ impl EditorView {
             revision: state.revision,
             bank,
             selected: None,
-            blocked_targets: &[],
             is_effect: class == NativeDeviceClass::Effect,
             multiple: MultipleSourceFlags::from_bank(bank),
         };
@@ -389,49 +388,7 @@ fn destinations(
             );
         }
     }
-    let blocked: Vec<_> = bank.source_route_ancestors(choice.source.source).collect();
-    for (i, slot) in bank.sources().iter().enumerate() {
-        let id = slot.id;
-        if blocked.contains(&id) {
-            continue;
-        }
-        let n = i + 1;
-        let ty = slot.state.type_id();
-        match ty {
-            manual::TYPE_ID => add(
-                format!("macro {n} value"),
-                MappingTarget::Macro(id),
-                macro_destination(id),
-            ),
-            lfo::TYPE_ID => add(
-                format!("lfo {n} rate"),
-                MappingTarget::LfoRate(id),
-                lfo_rate_destination(id),
-            ),
-            macro_four::TYPE_ID => {
-                for param in macro_four::VALUE_PARAMETERS {
-                    add(
-                        format!("macro-4 {n} control {}", param.value()),
-                        MappingTarget::MacroFour(id, param),
-                        macro_four_destination(id, param),
-                    );
-                }
-            }
-            math::TYPE_ID | mix::TYPE_ID => {
-                for param in [mix::INPUT_A, mix::INPUT_B, mix::BLEND] {
-                    if let Some(input) = composition_input_name(ty, param) {
-                        let kind = if ty == math::TYPE_ID { "math" } else { "mix" };
-                        add(
-                            format!("{kind} {n} {input}"),
-                            MappingTarget::CompositionInput(id, param),
-                            composition_destination(id, ty, param),
-                        );
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    super::visit_inputs(bank, choice.source, &mut add);
     let allows_daw = bank
         .sources()
         .iter()

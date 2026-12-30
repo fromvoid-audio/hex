@@ -798,7 +798,10 @@ impl Render for HorizontalSlotFixture {
                     delta: 0.25,
                     color: palette[index % palette.len()],
                 }),
-                interactive: Some(div().size_full().into_any_element()),
+                interactive: Some(crate::HostSlotInteraction {
+                    body: div().size_full().into_any_element(),
+                    map: div().size_full().into_any_element(),
+                }),
             });
         }
         let mut mod_cfg = crate::HostSlotPanelConfig::new("mods", "no modulators", STYLE);

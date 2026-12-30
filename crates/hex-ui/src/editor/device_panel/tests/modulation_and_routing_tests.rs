@@ -1,6 +1,80 @@
 use super::*;
 
 #[gpui::test]
+fn selecting_a_modulator_only_shows_its_own_settings(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(650.)));
+    visual.run_until_parked();
+    let bank = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .clone()
+    };
+    let click = click_modulator_control;
+    click(&mut visual, "device-modulator-toggle".into(), false);
+    assert!(visual.debug_bounds("device-modulator-scroll").is_none());
+    for (index, kind) in ["lfo", "random"].into_iter().enumerate() {
+        add_modulator_from_menu(&mut visual, device, kind);
+        pump_until(&editor, cx, |view| bank(view).sources().len() == index + 1);
+        visual.run_until_parked();
+    }
+    let before = editor.read_with(cx, |view, _| bank(view));
+    let lfo = before.sources()[0].id.value();
+    let random = before.sources()[1].id.value();
+    let body = format!("host-slot-action-mod-{lfo}");
+    let settings =
+        |kind, id| -> &'static str { Box::leak(format!("{kind}-{id}-power").into_boxed_str()) };
+    let lfo_settings = settings("lfo", lfo);
+    let random_settings = settings("random", random);
+    click(&mut visual, body.clone(), false);
+    assert!(editor.read_with(cx, |view, _| view.device_panel.mapping_source.is_none()));
+    assert!(visual.debug_bounds(lfo_settings).is_some());
+    assert!(visual.debug_bounds(random_settings).is_none());
+    click(&mut visual, body, false);
+    assert!(visual.debug_bounds(lfo_settings).is_some());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-modulator-scroll").is_none());
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(lfo_settings).is_some());
+    assert!(editor.read_with(cx, |view, _| view.device_panel.mapping_source.is_none()));
+    click(&mut visual, format!("host-slot-map-mod-{lfo}"), false);
+    assert!(editor.read_with(cx, |view, _| view.device_panel.mapping_source.is_some()));
+    click(&mut visual, format!("host-slot-action-mod-{random}"), false);
+    assert!(visual.debug_bounds(random_settings).is_some());
+    assert!(visual.debug_bounds(lfo_settings).is_none());
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.mapping_source.is_none());
+        assert_eq!(bank(view), before);
+    });
+
+    // A macro lives in the separate strip. It still opens its own settings.
+    add_modulator_from_menu(&mut visual, device, "macro");
+    pump_until(&editor, cx, |view| bank(view).sources().len() == 3);
+    visual.run_until_parked();
+    let macro_id = editor.read_with(cx, |view, _| bank(view).sources()[2].id.value());
+    click(&mut visual, format!("host-slot-action-mod-{random}"), false);
+    click(&mut visual, "device-modulator-toggle".into(), false);
+    click(&mut visual, "device-macro-toggle".into(), false);
+    click(
+        &mut visual,
+        format!("host-slot-action-macro-{macro_id}"),
+        false,
+    );
+    assert!(visual.debug_bounds(settings("macro", macro_id)).is_some());
+    assert!(editor.read_with(cx, |view, _| view.device_panel.mapping_source.is_none()));
+}
+
+#[gpui::test]
 fn closing_the_modulator_panel_ends_mapping_without_removing_routes(cx: &mut TestAppContext) {
     let (service, state, track, device, _, _) = actor_utility_fixture();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -213,6 +287,7 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
     };
     let click = click_modulator_control;
     click(&mut visual, "device-modulator-toggle".into(), false);
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
     for (index, kind) in ["macro-4", "lfo"].into_iter().enumerate() {
         add_modulator_from_menu(&mut visual, device, kind);
         pump_until(&editor, cx, |view| bank(view).sources().len() == index + 1);
@@ -221,6 +296,11 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
     let slots = editor.read_with(cx, |view, _| bank(view));
     let source = slots.sources()[0].id;
     let lfo = slots.sources()[1].id;
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-action-macro-{}", source.value()),
+        false,
+    );
     let controls = |view: &EditorView| {
         macro_four::Settings::decode(&bank(view).sources()[0].state)
             .unwrap()
@@ -275,7 +355,11 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
         });
         visual.run_until_parked();
     }
-    click(&mut visual, format!("lfo-{}-map", lfo.value()), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-mod-{}", lfo.value()),
+        false,
+    );
     click(
         &mut visual,
         format!("map-macro-4-{}-{}-3", device.value(), source.value()),
@@ -342,6 +426,7 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
     };
     let click = click_modulator_control;
     click(&mut visual, "device-modulator-toggle".into(), false);
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
     for (index, kind) in ["lfo", "macro", "math"].into_iter().enumerate() {
         add_modulator_from_menu(&mut visual, device, kind);
         pump_until(&editor, cx, |view| bank(view).sources().len() == index + 1);
@@ -365,14 +450,14 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
     drag_modulator_field(&mut visual, key("b"), -5.0);
     pump_until(&editor, cx, |view| settings(view).inputs[1] == 0.95);
     visual.run_until_parked();
-    for (index, (name, upstream, input)) in [("lfo", lfo, "a"), ("macro", manual, "b")]
+    for (index, (name, upstream, input)) in [("mod", lfo, "a"), ("macro", manual, "b")]
         .into_iter()
         .enumerate()
     {
         click(
             &mut visual,
-            format!("{name}-{}-map", upstream.value()),
-            true,
+            format!("host-slot-map-{name}-{}", upstream.value()),
+            false,
         );
         click(
             &mut visual,
@@ -386,7 +471,11 @@ fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext)
         pump_until(&editor, cx, |view| bank(view).routes().len() == index + 1);
         visual.run_until_parked();
     }
-    click(&mut visual, key("map"), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-mod-{}", math_source.value()),
+        false,
+    );
     click(
         &mut visual,
         format!("map-target-{}-{}", device.value(), parameter::GAIN.value()),
@@ -512,6 +601,7 @@ fn modulation_panel_maps_all_three_mix_inputs_and_the_result(cx: &mut TestAppCon
     };
     let click = click_modulator_control;
     click(&mut visual, "device-modulator-toggle".into(), false);
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
     let source_kinds = ["lfo", "macro", "random", "mix"];
     for (index, kind) in source_kinds.into_iter().enumerate() {
         add_modulator_from_menu(&mut visual, device, kind);
@@ -570,8 +660,16 @@ fn modulation_panel_maps_all_three_mix_inputs_and_the_result(cx: &mut TestAppCon
         let upstream = slots.sources()[index].id;
         click(
             &mut visual,
-            format!("{}-{}-map", source_kinds[index], upstream.value()),
-            true,
+            format!(
+                "host-slot-map-{}-{}",
+                if source_kinds[index] == "macro" {
+                    "macro"
+                } else {
+                    "mod"
+                },
+                upstream.value()
+            ),
+            false,
         );
         if input == "blend" {
             drag(&mut visual, input, 30.0);
@@ -598,7 +696,11 @@ fn modulation_panel_maps_all_three_mix_inputs_and_the_result(cx: &mut TestAppCon
         bank(view).routes()[2].amount.get() == 0.3
     });
     visual.run_until_parked();
-    click(&mut visual, key("map"), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-mod-{}", mix_source.value()),
+        false,
+    );
     click(
         &mut visual,
         format!("map-target-{}-{}", device.value(), GAIN.value()),
@@ -662,6 +764,7 @@ fn modulation_panel_maps_an_lfo_into_a_macro_and_then_a_device_parameter(cx: &mu
             .clone()
     };
     click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
     for (index, kind) in ["lfo", "macro"].into_iter().enumerate() {
         add_modulator_from_menu(&mut visual, device, kind);
         pump_until(&editor, cx, |view| bank(view).sources().len() == index + 1);
@@ -670,7 +773,11 @@ fn modulation_panel_maps_an_lfo_into_a_macro_and_then_a_device_parameter(cx: &mu
     let slots = editor.read_with(cx, |view, _| bank(view));
     let lfo = slots.sources()[0].id;
     let manual = slots.sources()[1].id;
-    click_modulator_control(&mut visual, format!("lfo-{}-map", lfo.value()), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-mod-{}", lfo.value()),
+        false,
+    );
     click_modulator_control(
         &mut visual,
         format!("map-macro-{}-{}", device.value(), manual.value()),
@@ -678,7 +785,11 @@ fn modulation_panel_maps_an_lfo_into_a_macro_and_then_a_device_parameter(cx: &mu
     );
     pump_until(&editor, cx, |view| bank(view).routes().len() == 1);
     visual.run_until_parked();
-    click_modulator_control(&mut visual, format!("macro-{}-map", manual.value()), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-macro-{}", manual.value()),
+        false,
+    );
     assert!(
         visual
             .debug_bounds(Box::leak(
@@ -717,6 +828,11 @@ fn modulation_panel_maps_an_lfo_into_a_macro_and_then_a_device_parameter(cx: &mu
     editor.update(cx, |view, _| assert!(view.enqueue(Request::Redo)));
     pump_until(&editor, cx, |view| bank(view) == mapped);
     visual.run_until_parked();
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-action-mod-{}", lfo.value()),
+        false,
+    );
     click_modulator_control(&mut visual, format!("lfo-{}-remove", lfo.value()), true);
     pump_until(&editor, cx, |view| {
         let bank = bank(view);
@@ -748,6 +864,7 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
     };
     let click = click_modulator_control;
     click(&mut visual, "device-modulator-toggle".into(), false);
+    click_modulator_control(&mut visual, "device-macro-toggle".into(), false);
     for (index, kind) in ["lfo", "lfo", "macro"].into_iter().enumerate() {
         add_modulator_from_menu(&mut visual, device, kind);
         pump_until(&editor, cx, |view| bank(view).sources().len() == index + 1);
@@ -758,6 +875,11 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
     let rate_key = |source: hex_project::ModulationSourceId| {
         format!("map-lfo-rate-{}-{}", device.value(), source.value())
     };
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-action-mod-{}", synced.value()),
+        false,
+    );
     click(&mut visual, format!("lfo-{}-sync", synced.value()), true);
     pump_until(&editor, cx, |view| {
         matches!(
@@ -769,7 +891,11 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
     });
     visual.run_until_parked();
 
-    click(&mut visual, format!("macro-{}-map", manual.value()), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-macro-{}", manual.value()),
+        false,
+    );
     for (index, target) in [synced, free].into_iter().enumerate() {
         click(&mut visual, rate_key(target), true);
         pump_until(&editor, cx, |view| bank(view).routes().len() == index + 1);
@@ -788,6 +914,11 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
             .unwrap()
             .rate
     };
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-action-mod-{}", synced.value()),
+        false,
+    );
     let original_synced = editor.read_with(cx, |view, _| synced_rate(view));
     let assigned = editor.read_with(cx, |view, _| bank(view).routes().to_vec());
     for is_free in [true, false] {
@@ -824,6 +955,11 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
             parameter: lfo::RATE_PARAMETER,
         }
     );
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-action-macro-{}", manual.value()),
+        false,
+    );
     for expected in [0.05, 0.0, -0.05] {
         drag_modulator_field(
             &mut visual,
@@ -836,7 +972,11 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
         visual.run_until_parked();
     }
 
-    click(&mut visual, format!("lfo-{}-map", synced.value()), true);
+    click_modulator_control(
+        &mut visual,
+        format!("host-slot-map-mod-{}", synced.value()),
+        false,
+    );
     assert!(
         visual
             .debug_bounds(Box::leak(rate_key(synced).into_boxed_str()))

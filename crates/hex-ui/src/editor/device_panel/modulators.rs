@@ -162,7 +162,7 @@ impl SourceKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct MappingOutput {
-    source: ModulationSourceId,
+    pub(super) source: ModulationSourceId,
     output: ModulationOutputId,
 }
 
@@ -599,12 +599,25 @@ pub(super) use panel::{
 pub(super) use source_card::source_utility_gain_available;
 pub(super) use source_card::{SOURCE_EFFECT_CARD_WIDTH, source_effect_card};
 
+fn select_source(view: &mut EditorView, source: Option<(DeviceId, ModulationSourceId)>) {
+    view.cancel_modulation_target_drag();
+    view.device_panel.note_snapshot_mapping = None;
+    view.device_panel.mapping_source = None;
+    view.device_panel.selected_modulator = source;
+}
+
+fn toggle_mapping(view: &mut EditorView, device: DeviceId, output: MappingOutput) {
+    let arm = view.device_panel.mapping_source != Some((device, output));
+    select_source(view, Some((device, output.source)));
+    view.device_panel.mapping_source = arm.then_some((device, output));
+}
+
 gpui::actions!(
     hex_modulator_slot,
     [
         SlotStepUp,
         SlotStepDown,
-        SlotArmToggle,
+        SlotSelect,
         SlotExitModMode,
         SlotRemove
     ]
@@ -616,7 +629,7 @@ pub(in crate::editor) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("right", SlotStepUp, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("down", SlotStepDown, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("left", SlotStepDown, Some("hex_modulator_slot")),
-        gpui::KeyBinding::new("enter", SlotArmToggle, Some("hex_modulator_slot")),
+        gpui::KeyBinding::new("enter", SlotSelect, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("escape", SlotExitModMode, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("backspace", SlotRemove, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("delete", SlotRemove, Some("hex_modulator_slot")),
