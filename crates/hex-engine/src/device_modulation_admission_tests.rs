@@ -26,6 +26,7 @@ fn arrangement_and_session_refuse_unknown_modulator_without_committing() {
             device: id,
             modulation: DeviceModulation::new(
                 vec![Modulator {
+                    input_track: None,
                     scale: Default::default(),
                     color: Default::default(),
                     id: ModulationSourceId::new(before.next_id).unwrap(),
@@ -51,6 +52,7 @@ fn arrangement_and_session_refuse_unknown_modulator_without_committing() {
                 device: id,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         color: Default::default(),
                         id: ModulationSourceId::new(editor.project().snapshot().next_id).unwrap(),
@@ -167,6 +169,7 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
     };
     let next = editor.project().snapshot().next_id;
     let source = |offset, rate, phase| Modulator {
+        input_track: None,
         scale: Default::default(),
         color: Default::default(),
         id: ModulationSourceId::new(next + offset).unwrap(),
@@ -438,6 +441,7 @@ fn assert_utility_input_modulation(
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             color: Default::default(),
             id: source,
@@ -536,6 +540,7 @@ fn saved_square_lfo_uses_its_shape_at_each_utility_sample() {
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: source,
                         color: Default::default(),

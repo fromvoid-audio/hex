@@ -38,6 +38,7 @@ fn bank(device_type: DeviceTypeId, first: u64) -> DeviceModulation {
     let module_type = DeviceTypeId::from_static("test.original.modulator");
     let sources = (first..first + 2)
         .map(|id| Modulator {
+            input_track: None,
             scale: Default::default(),
             color: Default::default(),
             id: ModulationSourceId::new(id).unwrap(),
@@ -350,6 +351,7 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
     payload.extend(0.0_f64.to_le_bytes());
     let lfo = DeviceTypeId::from_static("hex.modulator.lfo");
     slots.push(Modulator {
+        input_track: None,
         scale: Default::default(),
         id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
         enabled: true,
@@ -442,6 +444,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(2);
     slots.push(Modulator {
+        input_track: None,
         scale: Default::default(),
         id: lfo,
         color: ElementColor::Cyan,
@@ -576,6 +579,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let mut slots = bank.sources().to_vec();
     let mut routes = bank.routes().to_vec();
     slots.push(Modulator {
+        input_track: None,
         scale: Default::default(),
         id: audio_rate,
         color: ElementColor::Cyan,
@@ -638,6 +642,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
         .clone();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: ElementColor::Cyan,
@@ -767,6 +772,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let previous_bank = extended.device(instrument_id).unwrap().modulation();
     let mut slots = previous_bank.sources().to_vec();
     slots.push(Modulator {
+        input_track: None,
         scale: Default::default(),
         id: ModulationSourceId::new(extended.next_identity()).unwrap(),
         enabled: true,
@@ -804,6 +810,7 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let bank = expression.device(instrument_id).unwrap().modulation();
     let mut slots = bank.sources().to_vec();
     slots.push(Modulator {
+        input_track: None,
         scale: Default::default(),
         id: ModulationSourceId::new(expression.next_identity()).unwrap(),
         enabled: true,
@@ -847,6 +854,7 @@ fn button_schema_preserves_effect_only_banks_and_reader_consent() {
     let prior_version = crate::schema_version_for(editor.project());
     let next = editor.project().next_identity();
     let button = Modulator {
+        input_track: None,
         scale: Default::default(),
         id: ModulationSourceId::new(next).unwrap(),
         enabled: true,
@@ -899,6 +907,7 @@ fn macro_four_schema_preserves_values_outputs_and_prior_reader_consent() {
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let module = Modulator {
+        input_track: None,
         scale: Default::default(),
         id: source,
         enabled: true,
@@ -972,6 +981,7 @@ fn loaded_sampler_bank_migrates_opaque_inventory_and_saves_with_its_new_reader_f
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,
@@ -1109,6 +1119,7 @@ fn math_schema_preserves_two_named_inputs_and_requires_reader_upgrade() {
     payload.extend_from_slice(&(-0.25_f32).to_le_bytes());
     payload.extend_from_slice(&0.625_f32.to_le_bytes());
     let slot = |id, state| Modulator {
+        input_track: None,
         scale: Default::default(),
         id,
         state,
@@ -1180,6 +1191,7 @@ fn buttons_reader_floor_round_trips_two_switches_and_distinct_outputs() {
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
     let slot = Modulator {
+        input_track: None,
         scale: Default::default(),
         id: source,
         color: ElementColor::Cyan,
@@ -1234,6 +1246,7 @@ fn mix_reader_floor_keeps_previous_buttons_and_three_input_assignments() {
     let device = editor.project().main_devices()[0].id();
     let next = editor.project().next_identity();
     let slot = |offset, type_name, payload| Modulator {
+        input_track: None,
         scale: Default::default(),
         id: ModulationSourceId::new(next + offset).unwrap(),
         color: ElementColor::Cyan,
@@ -1398,6 +1411,7 @@ fn note_event_reader_floors_preserve_settings_and_instrument_routes() {
         let bank = project.device(device).unwrap().modulation();
         let mut sources = bank.sources().to_vec();
         sources.push(Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: ElementColor::Cyan,

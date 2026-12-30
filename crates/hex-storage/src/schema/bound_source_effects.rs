@@ -148,6 +148,7 @@ mod tests {
         if counter {
             use hex_project::{DeviceModulation, ElementColor, ModulationSourceId, Modulator};
             let counter = Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: ModulationSourceId::new(editor.project().next_identity()).unwrap(),
                 color: ElementColor::Cyan,

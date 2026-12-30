@@ -946,6 +946,7 @@ fn plugin_source_selection_retains_base_lanes_as_well_as_reading_lanes() {
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: source,
                         color: Default::default(),

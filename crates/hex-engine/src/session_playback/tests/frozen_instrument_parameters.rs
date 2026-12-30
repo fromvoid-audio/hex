@@ -246,6 +246,7 @@ fn map_vector_output(
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: source,
                         color: Default::default(),

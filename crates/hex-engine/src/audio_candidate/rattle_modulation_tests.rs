@@ -72,6 +72,7 @@ fn rattle_modulation_preserves_drive_smoothing_and_aligned_bypass_in_both_graphs
     let source = ModulationSourceId::new(next).unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,

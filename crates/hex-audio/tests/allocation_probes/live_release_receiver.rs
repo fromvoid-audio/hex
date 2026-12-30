@@ -125,6 +125,7 @@ fn check(key_up: &str, block: usize, host_output: bool) {
                     device,
                     modulation: DeviceModulation::new(
                         vec![Modulator {
+                            input_track: None,
                             scale: Default::default(),
                             id: source,
                             enabled: true,

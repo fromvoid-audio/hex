@@ -2407,6 +2407,7 @@ fn saved_dense_vst3_route_renders_through_ordinary_and_closed_graphs() {
                 device: fixture.device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: source,
                         color: Default::default(),

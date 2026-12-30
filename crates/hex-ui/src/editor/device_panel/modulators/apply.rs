@@ -73,6 +73,7 @@ pub(in crate::editor) fn apply(
             let color = hex_project::ElementColor::TRACK_CHOICES
                 [sources.len() % hex_project::ElementColor::TRACK_CHOICES.len()];
             sources.push(Modulator {
+                input_track: None,
                 scale: Default::default(),
                 color,
                 id: ModulationSourceId::new(project.next_identity()).map_err(unsupported)?,

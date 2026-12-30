@@ -87,11 +87,25 @@ impl Project {
     /// destination. Use the same authored graph as validation and replace the
     /// current key instead of considering it an additional route.
     pub fn eligible_sidechain_sources(&self, device: DeviceId) -> Result<Vec<TrackId>, Invalid> {
+        self.eligible_control_tracks(self.sidechain_destination(device)?, Some(device))
+    }
+
+    pub fn eligible_modulation_input_tracks(
+        &self,
+        device: DeviceId,
+    ) -> Result<Vec<TrackId>, Invalid> {
+        self.eligible_control_tracks(self.modulation_input_destination(device)?, None)
+    }
+
+    fn eligible_control_tracks(
+        &self,
+        destination: RoutingOwner,
+        skip_sidechain: Option<DeviceId>,
+    ) -> Result<Vec<TrackId>, Invalid> {
         use std::collections::{BTreeMap, BTreeSet};
 
-        let destination = self.sidechain_destination(device)?;
         let mut outgoing = BTreeMap::<_, Vec<_>>::new();
-        for (from, to) in self.playable_audio_edges(Some(device))? {
+        for (from, to) in self.playable_audio_edges(skip_sidechain)? {
             outgoing.entry(from).or_default().push(to);
         }
         let mut reachable = BTreeSet::new();

@@ -66,6 +66,7 @@ fn root_with_media() -> PortableDeviceNode {
         bypassed: true,
         modulation: DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source,
                 color: ElementColor::Cyan,

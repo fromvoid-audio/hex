@@ -235,6 +235,11 @@ impl BankDto {
             .sources()
             .iter()
             .map(|source| {
+                if source.input_track.is_some() {
+                    return Err(StorageError::Invalid(
+                        "local modulation banks cannot store input tracks",
+                    ));
+                }
                 Ok(Source {
                     scale: source.scale.get(),
                     id: source.id.value(),
@@ -331,6 +336,7 @@ impl BankDto {
                 .and_then(|state| state.with_output_gain_millidb(source.output_gain_millidb))
                 .map_err(|_| StorageError::Invalid("invalid modulator state"))?;
                 Ok(Modulator {
+                    input_track: None,
                     scale: hex_project::ModulationScale::new(source.scale).map_err(invalid)?,
                     id: source_id(source.id)?,
                     color,
@@ -459,6 +465,10 @@ pub(crate) fn contains_extended_device_modulation(project: &Project) -> bool {
             .any(|device| !device.modulation().is_empty())
     });
     has_extended_source || has_track_midi_mod
+}
+
+pub(crate) fn contains_audio_inputs(project: &Project) -> bool {
+    project.audio_modulation_inputs().next().is_some()
 }
 
 pub(crate) fn contains_gain_depth(project: &Project) -> bool {

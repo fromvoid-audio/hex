@@ -3340,6 +3340,7 @@ fn check_routed_effect(tmp: &TempDir, def: InstalledPackageEffect) {
         .unwrap();
     let next = editor.project().snapshot().next_id;
     let lfo = Modulator {
+        input_track: None,
         scale: Default::default(),
         id: ModulationSourceId::new(next).unwrap(),
         color: Default::default(),

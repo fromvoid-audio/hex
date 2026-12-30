@@ -1388,6 +1388,7 @@ mod tests {
         let route_id = ModulationRouteId::new(next + 1).unwrap();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
@@ -1484,6 +1485,7 @@ mod tests {
         let source = ModulationSourceId::new(next).unwrap();
         let modulation = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source,
                 color: ElementColor::default(),
@@ -1563,6 +1565,7 @@ mod tests {
         let source = ModulationSourceId::new(next).unwrap();
         let modulation = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source,
                 color: ElementColor::default(),
@@ -1798,6 +1801,7 @@ mod tests {
                 let sign = if db == -20.0 { 1.0 } else { -1.0 };
                 let modulation = DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         id: source,
                         scale: hex_project::ModulationScale::new(0.5).unwrap(),
                         color: ElementColor::default(),
@@ -1906,6 +1910,7 @@ mod tests {
             .collect();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
@@ -1980,6 +1985,7 @@ mod tests {
         let source_id = ModulationSourceId::new(next).unwrap();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
@@ -2065,6 +2071,7 @@ mod tests {
         let source_id = ModulationSourceId::new(next).unwrap();
         let bank = DeviceModulation::new(
             vec![Modulator {
+                input_track: None,
                 scale: Default::default(),
                 id: source_id,
                 color: ElementColor::default(),
@@ -2136,6 +2143,7 @@ mod tests {
             let note_id = ModulationSourceId::new(next).unwrap();
             let note_bank = DeviceModulation::new(
                 vec![Modulator {
+                    input_track: None,
                     scale: Default::default(),
                     id: note_id,
                     color: ElementColor::default(),

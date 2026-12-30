@@ -1967,6 +1967,7 @@ fn note_snapshot_editor() -> Editor {
     .unwrap();
     let modulation = hex_project::DeviceModulation::new(
         vec![hex_project::Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source_id,
             color: hex_project::ElementColor::TRACK_CHOICES[0],
@@ -3853,6 +3854,7 @@ fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
     let mod_id = ModulationSourceId::new(next).unwrap();
     let sub_modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: mod_id,
             color: ElementColor::default(),
@@ -3901,6 +3903,7 @@ fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
     let midi_mod_id = ModulationSourceId::new(next).unwrap();
     let midi_modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: midi_mod_id,
             color: ElementColor::default(),
@@ -4056,6 +4059,7 @@ fn schema_162_daw_wide_modulation_roundtrip_and_version_gate() {
     };
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source_id,
             color: ElementColor::default(),
@@ -5540,4 +5544,80 @@ fn groove_links_save_reopen_and_validate_every_reference() {
         .unwrap()
         .retain(|v| v != "groove_links");
     assert!(crate::decode(&serde_json::to_vec(&old).unwrap()).is_err());
+}
+
+#[test]
+fn schema_196_preserves_per_source_audio_inputs_only_when_routed() {
+    use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
+    use hex_project::{
+        Command, Created, DeviceCommand, DeviceModulation, ModulationSourceId, Modulator,
+        TrackCommand,
+    };
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(TrackCommand::AddTrack { name: "key".into() }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Device(device) = editor
+        .execute(Command::from(DeviceCommand::InsertMainDevice {
+            before: None,
+            state: NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![])
+                .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("main effect")
+    };
+    let id = editor.project().next_identity();
+    let set = |editor: &mut Editor, input_track| {
+        let sources = (0..2)
+            .map(|i| Modulator {
+                id: ModulationSourceId::new(id + i).unwrap(),
+                color: Default::default(),
+                scale: Default::default(),
+                enabled: true,
+                input_track: if i == 0 { input_track } else { None },
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.modulator.audio-rate"),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            })
+            .collect();
+        editor
+            .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(sources, vec![]).unwrap(),
+            }))
+            .unwrap();
+    };
+    set(&mut editor, None);
+    let local = crate::encode(editor.project()).unwrap();
+    assert!(crate::schema_version_for(editor.project()) < 196);
+    assert!(
+        !std::str::from_utf8(&local)
+            .unwrap()
+            .contains("\"input_track\"")
+    );
+    set(&mut editor, Some(track));
+    let bytes = crate::encode(editor.project()).unwrap();
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(wire["version"], 196);
+    assert_eq!(&crate::decode(&bytes).unwrap(), editor.project());
+    assert_eq!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .matches("\"input_track\"")
+            .count(),
+        1
+    );
+    wire["version"] = crate::GAIN_MODULATION_SCHEMA_VERSION.into();
+    assert!(crate::decode(&serde_json::to_vec(&wire).unwrap()).is_err());
+    assert!(editor.undo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), local);
+    assert!(editor.redo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
 }

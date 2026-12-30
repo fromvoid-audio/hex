@@ -482,6 +482,7 @@ pub(crate) fn relative_modulation(bank: &DeviceModulation) -> Result<DeviceModul
     };
     let mut sources = bank.sources().to_vec();
     for (index, source) in sources.iter_mut().enumerate() {
+        source.input_track = None;
         source.id = source_key(index)?;
     }
     let mut routes: Vec<_> = bank
@@ -508,6 +509,11 @@ pub(crate) fn relative_modulation(bank: &DeviceModulation) -> Result<DeviceModul
 
 fn validate_relative_modulation(node: &PortableDeviceNode) -> Result<(), Invalid> {
     let sources = node.modulation.sources();
+    if sources.iter().any(|source| source.input_track.is_some()) {
+        return Err(Invalid(
+            "portable modulation cannot reference a project track",
+        ));
+    }
     let routes = node.modulation.routes();
     if sources
         .iter()

@@ -1700,6 +1700,7 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
+                        input_track: None,
                         scale: Default::default(),
                         id: source,
                         enabled: true,

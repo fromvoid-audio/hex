@@ -131,6 +131,7 @@ fn eq_gain_modulation_follows_every_sample() {
     const DEPTH: f32 = 0.03125;
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,
@@ -286,6 +287,7 @@ fn eq_band_modulation_matches_independent_per_frame_filter_targets() {
     let source = ModulationSourceId::new(identity).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,
@@ -430,6 +432,7 @@ fn eq_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() {
     let source = ModulationSourceId::new(identity).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             enabled: true,

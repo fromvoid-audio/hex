@@ -58,6 +58,7 @@ fn sparse_eq_output_gain_modulation_follows_the_exact_callback_samples_without_a
     let source = ModulationSourceId::new(next).unwrap();
     let modulation = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: Default::default(),

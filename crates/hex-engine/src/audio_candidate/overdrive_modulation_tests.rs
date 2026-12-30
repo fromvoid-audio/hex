@@ -124,6 +124,7 @@ fn overdrive_modulation_matches_independent_sample_frames_in_both_compilers() {
     let source = ModulationSourceId::new(next).unwrap();
     let bank = DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             color: Default::default(),
             id: source,

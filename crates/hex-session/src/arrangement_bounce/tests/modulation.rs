@@ -26,6 +26,7 @@ fn macro_bank(project: &Project, targets: &[ModulationDestination]) -> DeviceMod
         .collect();
     DeviceModulation::new(
         vec![Modulator {
+            input_track: None,
             scale: Default::default(),
             id: source,
             color: Default::default(),
