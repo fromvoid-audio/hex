@@ -1735,3 +1735,43 @@ fn factory_presets_render_distinct_audible_sounds_and_reset() {
         target
     );
 }
+
+#[test]
+fn wavetable_voice_modulation_preserves_overlapping_notes_on_default_and_layered_sounds() {
+    use crate::voice_modulation_tests::assert_independent_notes;
+
+    let def = &WAVETABLE_DEFINITION;
+    let initial = def.default_state().unwrap();
+    for id in [
+        TABLE_POSITION,
+        GAIN,
+        A_LEVEL,
+        A_PAN,
+        A_COARSE,
+        A_FINE,
+        SUB_LEVEL,
+    ] {
+        assert!(supports_voice_modulation(id));
+        assert_independent_notes(def, &initial, id);
+    }
+    for id in [ATTACK, RELEASE, A_BANK, A_WARP, INTERPOLATION, VOICE_LIMIT] {
+        assert!(!supports_voice_modulation(id));
+    }
+    let mut layered = initial;
+    for (id, value) in [
+        (B_LEVEL, ParameterValue::Float(0.6)),
+        (B_POSITION, ParameterValue::Float(0.5)),
+        (A_WARP, ParameterValue::Choice(1)),
+        (B_WARP, ParameterValue::Choice(1)),
+        (A_AMOUNT, ParameterValue::Float(0.2)),
+        (B_AMOUNT, ParameterValue::Float(0.4)),
+    ] {
+        layered = def.patch_parameter(&layered, id, value).unwrap();
+    }
+    for id in [
+        B_POSITION, B_LEVEL, B_PAN, B_COARSE, B_FINE, A_AMOUNT, B_AMOUNT,
+    ] {
+        assert!(supports_voice_modulation(id));
+        assert_independent_notes(def, &layered, id);
+    }
+}
