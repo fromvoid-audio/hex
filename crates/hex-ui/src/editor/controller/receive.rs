@@ -102,6 +102,7 @@ impl EditorView {
         let sampler_load_complete = event.sampler_load_complete;
         let sampler_load_succeeded = event.error.is_none();
         self.reconcile_time_duplicate_history(&event);
+        self.observe_graph_solos(&event);
         self.recording
             .audio
             .observe_mix(self.project_generation, &event);

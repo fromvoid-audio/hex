@@ -19,12 +19,31 @@ use super::super::truncated_import::ImportIntent;
 use super::{EditorView, Request, SubmitError, clear_rejected_scene_duplicate, replace_error};
 use hex_session::service::BusyReason;
 
+fn is_solo_edit(request: &Request) -> bool {
+    use hex_project::TrackCommand;
+    let Request::Edit(command) = request else {
+        return false;
+    };
+    matches!(
+        command.as_track(),
+        Some(
+            TrackCommand::ToggleSolo { .. }
+                | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::IsolateSoloTracks { .. }
+                | TrackCommand::ToggleSoloLock { .. }
+                | TrackCommand::ToggleSoloLockTracks { .. }
+                | TrackCommand::ClearAllSolos
+        )
+    )
+}
+
 /// Editor-owned pending custodies one request matches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct PendingKinds {
     /// Read-only host observations are polled but never block editor gestures.
     parameter_observation: bool,
     recording_mix: bool,
+    solo: bool,
     trim: bool,
     loop_region: bool,
     group_copy: bool,
@@ -74,6 +93,7 @@ impl PendingKinds {
             // Non-registry request classifications (observations or non-preview intents):
             parameter_observation: _,
             recording_mix: _,
+            solo: _,
             group_selection: _,
             gain_take: _,
             time_copy: _,
@@ -268,6 +288,7 @@ impl EditorView {
             kinds: PendingKinds {
                 parameter_observation: is_initial_observation(request),
                 recording_mix: self.is_recording_mix_edit(request),
+                solo: is_solo_edit(request),
                 trim: self.pending_trim_matches(request),
                 loop_region: self.pending_loop_matches(request),
                 group_copy: self.pending_group_copy_matches(request),
@@ -355,6 +376,11 @@ impl EditorView {
             self.worker_submitted();
             let generation = self.project_generation;
             let pending = self.worker_requests_pending;
+            if kinds.solo {
+                self.recording
+                    .console_automation
+                    .solo_submitted(generation, pending);
+            }
             if kinds.recording_mix {
                 self.recording.audio.mix_submitted(generation, pending);
             }
