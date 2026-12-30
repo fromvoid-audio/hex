@@ -76,6 +76,12 @@ pub(in crate::service) enum ResidentHostedMove {
     Instrument(ResidentHostedInstrumentMove),
     TrackEffect(ResidentHostedTrackEffectMove),
     Reorder(ResidentHostedTrackEffectReorder),
+    /// A surviving track effect shifts left past one zero-latency native stage.
+    ShiftAfterRemoval {
+        track: hex_project::TrackId,
+        removed: hex_project::DeviceId,
+        predecessor: hex_engine::AudioSourceContext,
+    },
 }
 
 /// The explicit PowerDevice command's nonowning Off predecessor.
