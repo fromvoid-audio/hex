@@ -10,6 +10,7 @@ mod held_removal;
 mod held_track_cut;
 mod held_track_move;
 mod live_capture;
+mod paused_eq;
 mod saved_clip;
 mod section_edit;
 mod section_recovery;
