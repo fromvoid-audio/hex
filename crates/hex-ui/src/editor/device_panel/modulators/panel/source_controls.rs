@@ -565,6 +565,41 @@ fn append_envelope_and_step_controls(
     if let SourceKind::Adsr = kind
         && let Ok(settings) = adsr::Settings::decode(&source.state)
     {
+        let delay = match settings.pre_delay {
+            adsr::PreDelay::Micros(micros) => {
+                ctx.envelope_time(cx, source_key, "pre-delay", micros, 0, move |us| {
+                    Edit::Adsr(source_id, AdsrEdit::PreDelay(adsr::PreDelay::Micros(us)))
+                })
+            }
+            adsr::PreDelay::Microbeats(beats) => div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(theme::text("pre-delay"))
+                .child(ctx.field(
+                    cx,
+                    source_key("delay-beats"),
+                    Domain::Rate { beats: true },
+                    f64::from(beats) / 1_000_000.,
+                    move |v| {
+                        Edit::Adsr(
+                            source_id,
+                            AdsrEdit::PreDelay(adsr::PreDelay::Microbeats(
+                                (v * 1_000_000.).round() as u32,
+                            )),
+                        )
+                    },
+                )),
+        };
+        row = row.child(delay).child(ctx.button(
+            cx,
+            source_key("delay-unit"),
+            theme::text(match settings.pre_delay {
+                adsr::PreDelay::Micros(_) => "ms",
+                adsr::PreDelay::Microbeats(_) => "beats",
+            }),
+            Edit::Adsr(source_id, AdsrEdit::ToggleDelayUnit),
+        ));
         for (segment, name) in ["attack", "decay", "release"].into_iter().enumerate() {
             let controls = ctx.envelope_time(
                 cx,

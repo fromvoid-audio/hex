@@ -1326,3 +1326,151 @@ fn curve_song_groove_and_hertz_keep_phase_at_missing_positions() {
         assert_eq!(bank.samples(id).unwrap(), [1., -1., -1., 1., 1.]);
     }
 }
+
+#[test]
+fn adsr_beat_delay_accumulates_exact_tempo_and_survives_rollback_and_handoff() {
+    use crate::{AdsrDelay, ModulationPosition};
+    struct Clock;
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn tempo_micro_bpm_at_offset(&self, frame: usize) -> Option<u32> {
+            Some(if frame < 2 { 60_000_000 } else { 120_000_000 })
+        }
+    }
+    let id = ModulationSourceId::new(1).unwrap();
+    // At 8 kHz the first two samples span 250 microbeats in total. The next
+    // three span 750. The attack should start on sample five.
+    let source = PreparedModulationSource::adsr(id, 8000, [0; 3], 1., true)
+        .unwrap()
+        .with_adsr_delay(AdsrDelay::Beats {
+            microbeats: 1000,
+            fallback_micro_bpm: 120_000_000,
+        })
+        .unwrap();
+    let mut bank = ModulationSourceBank::new(&[source], 8).unwrap();
+    let onset = NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 127,
+    };
+    bank.begin();
+    bank.render_chunk_with_routes(8, Some(&Clock), None, Some(&[onset]), &[], 0)
+        .unwrap();
+    assert_eq!(bank.samples(id).unwrap(), [0., 0., 0., 0., 0., 1., 1., 1.]);
+    bank.rollback();
+    bank.begin();
+    bank.render_chunk_with_routes(3, Some(&Clock), None, Some(&[onset]), &[], 0)
+        .unwrap();
+    assert_eq!(
+        bank.reading_at_index(0).unwrap().position,
+        Some(ModulationPosition::PreDelay(0.25))
+    );
+    bank.commit().unwrap();
+    let mut next = ModulationSourceBank::new(&[source], 8).unwrap();
+    next.inherit_committed(&bank).unwrap();
+    next.begin();
+    next.render_chunk_with_routes(4, None, None, Some(&[]), &[], 0)
+        .unwrap();
+    assert_eq!(next.samples(id).unwrap(), [0., 0., 1., 1.]);
+    assert_eq!(
+        next.reading_at_index(0).unwrap().position,
+        Some(ModulationPosition::Sustain)
+    );
+}
+
+#[test]
+fn adsr_predelay_cancels_early_releases_and_obeys_overlap_mode() {
+    use crate::AdsrDelay;
+    let id = ModulationSourceId::new(1).unwrap();
+    let on = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 60,
+        velocity: 127,
+    };
+    let off = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOff {
+        frame_offset,
+        occurrence_id,
+    };
+    for single in [false, true] {
+        let source = PreparedModulationSource::adsr(id, 8000, [0, 0, 2], 1., single)
+            .unwrap()
+            .with_adsr_delay(AdsrDelay::Frames(2))
+            .unwrap();
+        let mut bank = ModulationSourceBank::new(&[source], 12).unwrap();
+        bank.begin();
+        let events = [
+            on(0, 1),
+            off(1, 1),
+            on(3, 2),
+            on(4, 3),
+            off(5, 2),
+            on(7, 4),
+            off(8, 3),
+            off(9, 4),
+        ];
+        bank.render_chunk_with_routes(12, None, None, Some(&events), &[], 0)
+            .unwrap();
+        assert_eq!(
+            bank.samples(id).unwrap(),
+            [
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                if single { 1. } else { 0. },
+                1.,
+                1.,
+                1.,
+                1.,
+                0.5,
+                0.
+            ]
+        );
+    }
+}
+
+#[test]
+fn adsr_delay_retarget_keeps_progress_when_switching_units_and_rollback_restores_frames() {
+    use crate::{AdsrDelay, ModulationPosition};
+    let id = ModulationSourceId::new(1).unwrap();
+    let env = PreparedModulationSource::adsr(id, 8000, [0; 3], 1., true).unwrap();
+    let frames = env.with_adsr_delay(AdsrDelay::Frames(4)).unwrap();
+    let beat = env
+        .with_adsr_delay(AdsrDelay::Beats {
+            microbeats: 2000,
+            fallback_micro_bpm: 120_000_000,
+        })
+        .unwrap();
+    let mut bank = ModulationSourceBank::new(&[frames], 6).unwrap();
+    bank.begin();
+    let event = NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 127,
+    };
+    bank.render_chunk_with_routes(2, None, None, Some(&[event]), &[], 0)
+        .unwrap();
+    bank.commit().unwrap();
+    bank.begin();
+    bank.retarget(beat).unwrap();
+    bank.render_chunk_with_routes(1, None, None, Some(&[]), &[], 0)
+        .unwrap();
+    assert_eq!(
+        bank.reading_at_index(0).unwrap().position,
+        Some(ModulationPosition::PreDelay(0.5))
+    );
+    bank.render_chunk_with_routes(4, None, None, Some(&[]), &[], 0)
+        .unwrap();
+    assert_eq!(bank.samples(id).unwrap(), [0., 0., 0., 1.]);
+    bank.rollback();
+    bank.begin();
+    bank.render_chunk_with_routes(4, None, None, Some(&[]), &[], 0)
+        .unwrap();
+    assert_eq!(bank.samples(id).unwrap(), [0., 0., 1., 1.]);
+}

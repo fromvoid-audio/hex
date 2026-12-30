@@ -21,6 +21,7 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
             sustain,
             single_trigger,
         } => adsr::Settings {
+            pre_delay: Default::default(),
             durations_micros,
             sustain,
             single_trigger,

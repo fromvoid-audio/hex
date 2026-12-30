@@ -14,6 +14,7 @@ pub enum ModulationPosition {
     Phase(f32),
     Step(u8),
     Note(u8),
+    PreDelay(f32),
     Attack(f32),
     Hold(f32),
     Decay(f32),
@@ -57,6 +58,7 @@ impl ModulationOutputMeter {
             Some(Decay(t)) => (6, fraction(t)),
             Some(Sustain) => (7, 0),
             Some(Release(t)) => (8, fraction(t)),
+            Some(PreDelay(t)) => (9, fraction(t)),
         };
         let bits = u64::from(tag << 24 | data) << 32 | u64::from(reading.sample.to_bits());
         self.0.store(bits, Relaxed);
@@ -81,6 +83,7 @@ impl ModulationOutputMeter {
             6 => Some(Decay(t)),
             7 => Some(Sustain),
             8 => Some(Release(t)),
+            9 => Some(PreDelay(t)),
             _ => None,
         };
         Some(ModulationReading { sample, position })
@@ -183,6 +186,7 @@ mod tests {
             Some(Phase(1.)),
             Some(Step(127)),
             Some(Note(127)),
+            Some(PreDelay(0.125)),
             Some(Attack(0.25)),
             Some(Hold(0.)),
             Some(Decay(0.5)),

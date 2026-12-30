@@ -191,6 +191,28 @@ pub(in crate::editor) fn apply(
             let source = find_source(&mut sources, id)?;
             let mut settings = adsr::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
+                AdsrEdit::PreDelay(delay) => settings.pre_delay = delay,
+                AdsrEdit::ToggleDelayUnit => {
+                    let beats_per_second = f64::from(
+                        project
+                            .tempo_map()
+                            .tempo_at(hex_project::BeatTime::ZERO)
+                            .micro_bpm(),
+                    ) / 60e6;
+                    settings.pre_delay = match settings.pre_delay {
+                        adsr::PreDelay::Micros(0) => adsr::PreDelay::Microbeats(250_000),
+                        adsr::PreDelay::Micros(us) => adsr::PreDelay::Microbeats(
+                            (f64::from(us) * beats_per_second)
+                                .round()
+                                .clamp(62_500., 64_000_000.) as u32,
+                        ),
+                        adsr::PreDelay::Microbeats(beats) => adsr::PreDelay::Micros(
+                            (f64::from(beats) / beats_per_second)
+                                .round()
+                                .clamp(125., 60_000_000.) as u32,
+                        ),
+                    };
+                }
                 AdsrEdit::Duration { segment, micros } => {
                     let duration = settings
                         .durations_micros

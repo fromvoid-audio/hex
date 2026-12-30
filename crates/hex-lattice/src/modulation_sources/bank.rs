@@ -289,10 +289,10 @@ impl ModulationSourceBank {
         if self.follows_notes {
             validate_events(note_events.ok_or(Error::InvalidParameterValue)?, frames)?;
         }
-        let follows_tempo = self
-            .sources
-            .iter()
-            .any(|source| source.scratch.tempo_timing().is_some());
+        let follows_tempo = self.sources.iter().any(|source| match source.scratch {
+            SourceState::Adsr(env) => env.follows_tempo(),
+            other => other.tempo_timing().is_some(),
+        });
         let constant_tempo = if follows_tempo {
             if let Some(clock) = clock {
                 match clock.constant_tempo_micro_bpm(0, frames) {
@@ -403,7 +403,9 @@ impl ModulationSourceBank {
                     envelope.render(note_events.ok_or(Error::InvalidParameterValue)?, output);
                 }
                 SourceState::Adsr(envelope) => {
-                    envelope.render(gate.ok_or(Error::InvalidParameterValue)?, output);
+                    envelope.render(gate.ok_or(Error::InvalidParameterValue)?, output, |frame| {
+                        constant_tempo.unwrap_or_else(|| self.tempo_cache[frame])
+                    });
                 }
                 SourceState::Random {
                     random,

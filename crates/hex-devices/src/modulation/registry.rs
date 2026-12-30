@@ -38,7 +38,11 @@ impl NativeModulatorDefinition for AdsrModulator {
         context: ModulatorPreparationContext,
         out: &mut Vec<ModulatorPreparedOutput>,
     ) -> Result<(), Error> {
-        let source = adsr::Settings::decode(state)?.prepare(id, context.sample_rate)?;
+        let source = adsr::Settings::decode(state)?.prepare_with_tempo(
+            id,
+            context.sample_rate,
+            context.fallback_bpm,
+        )?;
         out.push(ModulatorPreparedOutput {
             output: ModulationOutputId::MAIN,
             source,

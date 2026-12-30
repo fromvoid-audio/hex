@@ -1463,13 +1463,20 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
         }
     }
     if adsr {
-        use hex_devices::modulation::adsr::Settings;
+        use hex_devices::modulation::adsr::{PreDelay, Settings};
         let settings =
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         let mut expected = Settings::default();
         assert_eq!(editor.read_with(cx, |view, _| settings(view)), expected);
         type SettingsEdit = fn(&mut Settings);
-        let edits: [(&str, SettingsEdit); 5] = [
+        let edits: [(&str, SettingsEdit); 8] = [
+            ("pre-delay", |s| s.pre_delay = PreDelay::Micros(125_000)),
+            ("delay-unit", |s| {
+                s.pre_delay = PreDelay::Microbeats(250_000)
+            }),
+            ("delay-beats", |s| {
+                s.pre_delay = PreDelay::Microbeats(500_000)
+            }),
             ("attack", |state| state.durations_micros[0] = 2_500),
             ("decay", |state| state.durations_micros[1] = 200_000),
             ("release", |state| state.durations_micros[2] = 100_000),
@@ -1479,6 +1486,8 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
         for (suffix, edit) in edits {
             let key = format!("adsr-{}-{suffix}", source.value());
             match suffix {
+                "pre-delay" => type_modulator_field(&mut visual, key, "125"),
+                "delay-beats" => type_modulator_field(&mut visual, key, "0.5"),
                 "attack" => type_modulator_field(&mut visual, key, "2.5"),
                 "decay" => type_modulator_field(&mut visual, key, "200"),
                 "release" => type_modulator_field(&mut visual, key, "100"),
@@ -1488,6 +1497,15 @@ fn exercise_vector_source(cx: &mut TestAppContext, fixture: VectorSourceFixture)
             edit(&mut expected);
             pump_until(&editor, cx, |view| settings(view) == expected);
             visual.run_until_parked();
+            if suffix == "delay-beats" {
+                editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+                pump_until(&editor, cx, |v| {
+                    settings(v).pre_delay == PreDelay::Microbeats(250_000)
+                });
+                editor.update(cx, |v, _| assert!(v.enqueue(Request::Redo)));
+                pump_until(&editor, cx, |v| settings(v) == expected);
+                visual.run_until_parked();
+            }
         }
     }
     click(&mut visual, format!("{kind}-{}-map", source.value()), true);
