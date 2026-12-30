@@ -324,6 +324,9 @@ impl ForeignArrangement {
             .as_ref()
             .is_some_and(|input| !input.detached && input.track == runtime.track);
         if has_live_keyboard
+            || self
+                .pad_audition
+                .is_some_and(|pad| pad.track == runtime.track)
             || ledger.live.held()
             || ledger.hardware.held()
             || self.hardware_batch.has_events()
@@ -454,10 +457,14 @@ impl ForeignArrangement {
                     .filter(|input| !input.detached && input.track == runtime.track)
             })
             .flatten();
+        let pad = self
+            .pad_audition
+            .filter(|pad| !effective_bypassed && pad.track == runtime.track);
         if !context.playing
             && ledger.loop_pass.is_none()
             && !ledger.has_any_held_notes()
             && routed_notes.is_empty()
+            && pad.is_none()
             && keyboard.is_none_or(|input| input.root.is_cancelled())
         {
             return Ok(());
@@ -483,7 +490,14 @@ impl ForeignArrangement {
         )?;
         // One physical callback spans at most one quantum boundary. Preserve
         // headroom for this snapshot even when the authored slice is full.
-        if ledger.quantum_offset == 0 && (keyboard.is_some() || ledger.live.held()) {
+        if ledger.quantum_offset == 0
+            && let Some(pad) = pad
+        {
+            ledger
+                .live
+                .stage_pad(pad.word, &mut ledger.next_id, events)
+                .map_err(|error| error.render_error())?;
+        } else if ledger.quantum_offset == 0 && (keyboard.is_some() || ledger.live.held()) {
             let capture = keyboard
                 .and(self.capture.as_deref_mut())
                 .filter(|capture| capture.is_active())

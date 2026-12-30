@@ -172,6 +172,31 @@ impl Gates {
         if self.audition.expired() {
             words.fill(0);
         }
+        self.reconcile(epoch, words, audition, next_id, events)
+    }
+
+    /// The rack has already accepted the preview. It owns the audition clock
+    /// and hardware queue, so the pad takes just one live slot and no capture.
+    pub(super) fn stage_pad(
+        &mut self,
+        word: u64,
+        next_id: &mut u64,
+        events: &mut Vec<ForeignNote>,
+    ) -> Result<(), MutableInstrumentRuntimeError> {
+        self.audition = AuditionGate::default();
+        let mut words = [0; COMPUTER_KEY_COUNT];
+        words[0] = word;
+        self.reconcile(None, words, true, next_id, events)
+    }
+
+    fn reconcile(
+        &mut self,
+        epoch: Option<u64>,
+        words: [u64; COMPUTER_KEY_COUNT],
+        audition: bool,
+        next_id: &mut u64,
+        events: &mut Vec<ForeignNote>,
+    ) -> Result<(), MutableInstrumentRuntimeError> {
         for (held, word) in self.keys.iter_mut().zip(words) {
             if let Some(key) = *held
                 && (self.epoch != epoch || key.word != word || key.audition != audition)

@@ -73,7 +73,7 @@ impl SessionPlayback {
             runtime.begin_block();
         }
         if let Some(keyboard) = &mut self.live_input.computer_keyboard {
-            keyboard.stage_pad_audition(
+            self.foreign_arrangement.pad_audition = keyboard.stage_pad_audition(
                 &self.revision,
                 &mut self.mutable_instruments,
                 &self.route_state.source_voice_envelopes,
