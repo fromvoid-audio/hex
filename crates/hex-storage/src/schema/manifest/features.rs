@@ -380,6 +380,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::coincident_automation::contains,
     ),
     SchemaFeature::manifest(
+        "console_audio_placements",
+        crate::CONSOLE_AUDIO_PLACEMENT_SCHEMA_VERSION,
+        "older schema cannot save console audio placements",
+        |project| project.session_audio_placements().next().is_some(),
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 197 cannot carry console audio placements",
+        },
+    ),
+    SchemaFeature::manifest(
         "console_pads",
         crate::CONSOLE_PADS_SCHEMA_VERSION,
         "older schema cannot save console midi pads",

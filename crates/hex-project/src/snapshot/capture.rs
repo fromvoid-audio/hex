@@ -596,10 +596,15 @@ impl Project {
                                     },
                                 })
                             }
+                            crate::SessionCellContent::Audio(clip) if clip.complete => {
+                                SessionCellContentSnapshot::AudioPlacement(Box::new(
+                                    clip.body.retained_snapshot(),
+                                ))
+                            }
                             crate::SessionCellContent::Audio(clip) => {
                                 SessionCellContentSnapshot::Audio(SessionAudioClipSnapshot {
-                                    active: clip.active,
-                                    flavor: clip.flavor,
+                                    active: clip.active(),
+                                    flavor: clip.flavor(),
                                     id: clip.id().value(),
                                     name: clip.name().to_owned(),
                                     asset: clip.asset().value(),

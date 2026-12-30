@@ -181,55 +181,155 @@ pub fn session_audio_source_frame(
     }
 }
 
-/// Frame-anchored audio source assigned to one Session cell. A missing loop
-/// preserves one-shot playback; an explicit loop retains source/intro/tail PCM.
+/// A complete placement plays on its launch clock. Historical cells instead
+/// read a source window with an optional independent intro and cycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionAudioClip {
-    pub(crate) active: bool,
-    pub(crate) flavor: crate::ClipFlavor,
-    pub(crate) id: ClipId,
-    pub(crate) name: Arc<str>,
-    pub(crate) asset: crate::AssetId,
-    pub(crate) source_start: u64,
-    pub(crate) source_end: u64,
+    pub(crate) body: Arc<crate::Clip>,
+    pub(crate) complete: bool,
     pub(crate) loop_range: Option<SessionAudioLoop>,
-    pub(crate) gain: crate::ClipGain,
     pub(crate) follow: Option<ClipFollowAction>,
 }
 impl SessionAudioClip {
-    /// Authored clip activation, independent of track mute or selection.
+    pub(crate) fn from_placement(clip: crate::Clip) -> Self {
+        Self {
+            body: Arc::new(clip),
+            complete: true,
+            loop_range: None,
+            follow: None,
+        }
+    }
+
+    pub(crate) fn window(
+        id: ClipId,
+        name: Arc<str>,
+        asset: crate::AssetId,
+        range: std::ops::Range<u64>,
+    ) -> Result<Self, Invalid> {
+        let duration = range
+            .end
+            .checked_sub(range.start)
+            .ok_or(Invalid("invalid session audio window"))?;
+        let body = crate::Clip {
+            id,
+            name,
+            asset,
+            active: true,
+            flavor: crate::ClipFlavor::default(),
+            start: 0,
+            duration,
+            source_offset: range.start,
+            source_length: duration,
+            source_phase: 0,
+            looping: false,
+            gain: crate::ClipGain::UNITY,
+            fade: crate::ClipFade::neutral(duration)?,
+            edit: None,
+        };
+        Ok(Self {
+            body: Arc::new(body),
+            complete: false,
+            loop_range: None,
+            follow: None,
+        })
+    }
+
+    pub(crate) fn source_window(
+        id: ClipId,
+        original: &crate::Clip,
+        end: u64,
+    ) -> Result<Self, Invalid> {
+        let mut cell = Self::window(
+            id,
+            original.name.clone(),
+            original.asset(),
+            original.source_offset()..end,
+        )?;
+        let body = cell.body_mut();
+        body.active = original.active();
+        body.flavor = original.flavor();
+        body.gain = original.gain();
+        Ok(cell)
+    }
+
+    pub(crate) fn replace_window(
+        &mut self,
+        asset: crate::AssetId,
+        range: std::ops::Range<u64>,
+    ) -> Result<(), Invalid> {
+        if self.complete {
+            return Err(Invalid("edit the source in the audio placement"));
+        }
+        let duration = range
+            .end
+            .checked_sub(range.start)
+            .filter(|n| *n > 0)
+            .ok_or(Invalid("invalid session audio window"))?;
+        let body = self.body_mut();
+        body.asset = asset;
+        body.source_offset = range.start;
+        body.source_length = duration;
+        body.duration = duration;
+        body.fade = crate::ClipFade::neutral(duration)?;
+        Ok(())
+    }
+    pub(crate) fn body_mut(&mut self) -> &mut crate::Clip {
+        Arc::make_mut(&mut self.body)
+    }
+    pub fn placement(&self) -> Option<&crate::Clip> {
+        self.complete.then_some(&self.body)
+    }
     pub fn active(&self) -> bool {
-        self.active
+        self.body.active
     }
     pub fn flavor(&self) -> crate::ClipFlavor {
-        self.flavor
+        self.body.flavor
     }
     pub fn id(&self) -> ClipId {
-        self.id
+        self.body.id
     }
     pub fn name(&self) -> &str {
-        &self.name
+        &self.body.name
+    }
+    pub fn referenced_assets(&self) -> impl Iterator<Item = crate::AssetId> + '_ {
+        self.body.referenced_assets()
     }
     pub fn asset(&self) -> crate::AssetId {
-        self.asset
+        self.body.asset
     }
     pub fn source_start(&self) -> u64 {
-        self.source_start
+        self.body.source_offset
     }
     pub fn gain(&self) -> crate::ClipGain {
-        self.gain
+        self.body.gain
     }
     pub fn loop_range(&self) -> Option<SessionAudioLoop> {
         self.loop_range
     }
     pub fn source_end(&self) -> u64 {
-        self.source_end
+        self.body.source_offset + self.body.source_length
     }
-    /// Asset playback frame heard `elapsed` frames after this cell launched.
     pub fn source_frame_at(&self, elapsed: u64) -> Option<u64> {
-        session_audio_source_frame(self.source_start, self.source_end, self.loop_range, elapsed)
+        session_audio_source_frame(
+            self.source_start(),
+            self.source_end(),
+            self.loop_range,
+            elapsed,
+        )
     }
 }
+impl crate::Project {
+    /// Complete audio placements, excluding simple source windows and cycles.
+    pub fn session_audio_placements(&self) -> impl Iterator<Item = &crate::Clip> {
+        self.session_cells()
+            .iter()
+            .filter_map(|cell| match cell.content() {
+                SessionCellContent::Audio(a) => a.placement(),
+                _ => None,
+            })
+    }
+}
+
 impl SessionMidiClip {
     /// Authored clip activation, independent of track mute or selection.
     pub fn active(&self) -> bool {
@@ -287,7 +387,7 @@ impl SessionCell {
     pub fn clip_id(&self) -> Option<ClipId> {
         match &self.content {
             SessionCellContent::Midi(clip) => Some(clip.id),
-            SessionCellContent::Audio(clip) => Some(clip.id),
+            SessionCellContent::Audio(clip) => Some(clip.id()),
             SessionCellContent::Stop => None,
         }
     }
@@ -464,18 +564,12 @@ pub(crate) fn apply(
             project.session.cells.push(SessionCell {
                 track,
                 scene,
-                content: SessionCellContent::Audio(SessionAudioClip {
-                    active: true,
-                    flavor: crate::ClipFlavor::default(),
+                content: SessionCellContent::Audio(crate::SessionAudioClip::window(
                     id,
-                    name: name.into(),
+                    name.into(),
                     asset,
-                    source_start,
-                    source_end,
-                    loop_range: None,
-                    gain: crate::ClipGain::UNITY,
-                    follow: None,
-                }),
+                    source_start..source_end,
+                )?),
             });
             Ok(Created::SessionClip(id))
         }
@@ -622,8 +716,8 @@ pub(crate) fn apply(
             };
             ensure_clip_room(project, 1)?;
             reserve_cell(project)?;
-            duplicate.id = ClipId(project.allocate_id()?);
-            let id = duplicate.id;
+            duplicate.body_mut().id = ClipId(project.allocate_id()?);
+            let id = duplicate.id();
             project.session.cells.push(SessionCell {
                 track,
                 scene: to_scene,
@@ -637,12 +731,15 @@ pub(crate) fn apply(
                 .cells
                 .iter_mut()
                 .find_map(|cell| match &mut cell.content {
-                    SessionCellContent::Audio(item) if item.id == clip => Some(item),
+                    SessionCellContent::Audio(item) if item.id() == clip => Some(item),
                     _ => None,
                 })
                 .ok_or(Invalid("session audio clip no longer exists"))?;
             if let Some(range) = loop_range {
-                range.validate_source(item.source_start, item.source_end)?;
+                range.validate_source(item.source_start(), item.source_end())?;
+            }
+            if item.complete && loop_range.is_some() {
+                return Err(Invalid("edit the loop in the audio placement"));
             }
             item.loop_range = loop_range;
             Ok(Created::None)
@@ -663,11 +760,9 @@ pub(crate) fn apply(
             if let Some(range) = project.session_audio_clip(clip).and_then(|c| c.loop_range) {
                 range.validate_source(source_start, source_end)?;
             }
-            let target_cell = project.session.cells.iter_mut().find(|cell| matches!(&cell.content, SessionCellContent::Audio(item) if item.id == clip)).ok_or(Invalid("session audio clip no longer exists"))?;
+            let target_cell = project.session.cells.iter_mut().find(|cell| matches!(&cell.content, SessionCellContent::Audio(item) if item.id() == clip)).ok_or(Invalid("session audio clip no longer exists"))?;
             if let SessionCellContent::Audio(item) = &mut target_cell.content {
-                item.asset = asset;
-                item.source_start = source_start;
-                item.source_end = source_end;
+                item.replace_window(asset, source_start..source_end)?;
             } else {
                 return Err(Invalid("session audio clip no longer exists"));
             }

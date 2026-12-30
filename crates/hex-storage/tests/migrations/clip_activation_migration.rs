@@ -69,6 +69,7 @@ fn schema39_migration_defaults_activation_windows_and_preserves_complete_state()
         for cell in &mut edited.session.cells {
             match &mut cell.content {
                 SessionCellContentSnapshot::Audio(c) => c.active = false,
+                SessionCellContentSnapshot::AudioPlacement(c) => c.active = false,
                 SessionCellContentSnapshot::Midi(c) => {
                     c.active = false;
                     c.playback_offset_raw = BeatTime::from_quarters(16).unwrap().raw();

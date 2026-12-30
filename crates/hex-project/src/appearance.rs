@@ -203,7 +203,7 @@ impl Project {
                     .cells
                     .iter()
                     .find_map(|cell| match &cell.content {
-                        SessionCellContent::Audio(c) if c.id == id => Some(c.flavor),
+                        SessionCellContent::Audio(c) if c.id() == id => Some(c.flavor()),
                         SessionCellContent::Midi(c) if c.id == id => Some(c.flavor),
                         _ => None,
                     })
@@ -226,8 +226,8 @@ impl Project {
         }
         for cell in &mut self.session.cells {
             match &mut cell.content {
-                SessionCellContent::Audio(c) if c.id == id => {
-                    c.flavor = flavor;
+                SessionCellContent::Audio(c) if c.id() == id => {
+                    c.body_mut().flavor = flavor;
                     return Ok(Created::None);
                 }
                 SessionCellContent::Midi(c) if c.id == id => {

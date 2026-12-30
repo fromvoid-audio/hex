@@ -181,8 +181,8 @@ pub(crate) fn set(project: &mut Project, id: ClipId, active: bool) -> Result<Cre
     }
     for cell in &mut project.session.cells {
         match &mut cell.content {
-            SessionCellContent::Audio(clip) if clip.id == id => {
-                clip.active = active;
+            SessionCellContent::Audio(clip) if clip.id() == id => {
+                clip.body_mut().active = active;
                 return Ok(Created::None);
             }
             SessionCellContent::Midi(clip) if clip.id == id => {

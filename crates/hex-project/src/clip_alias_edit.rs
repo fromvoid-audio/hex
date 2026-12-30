@@ -80,8 +80,8 @@ fn content(project: &Project, clip: ClipId) -> Option<Content> {
             .cells
             .iter()
             .find_map(|cell| match &cell.content {
-                crate::SessionCellContent::Audio(audio) if audio.id == clip => {
-                    Some(Content::ConsoleAudio(audio.asset))
+                crate::SessionCellContent::Audio(audio) if audio.id() == clip => {
+                    Some(Content::ConsoleAudio(audio.asset()))
                 }
                 _ => None,
             })

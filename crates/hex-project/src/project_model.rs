@@ -329,7 +329,7 @@ impl Project {
             .cells
             .iter()
             .find_map(|cell| match &cell.content {
-                SessionCellContent::Audio(clip) if clip.id == id => Some(clip),
+                SessionCellContent::Audio(clip) if clip.id() == id => Some(clip),
                 _ => None,
             })
     }

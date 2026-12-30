@@ -242,6 +242,21 @@ pub(super) fn restore_session(
                     follow: None,
                 })
             }
+            SessionCellContentSnapshot::AudioPlacement(clip) => {
+                let body = super::restore_tracks::restore_audio(*clip, ids, max_id, assets)?;
+                *total_clips += 1;
+                if *total_clips > MAX_CLIPS {
+                    return Err(Invalid("clip limit reached"));
+                }
+                if let Some(edit) = &body.edit {
+                    edit.validate(
+                        &body,
+                        project.tempo_map(),
+                        assets[&body.asset].playback_frames(),
+                    )?;
+                }
+                crate::SessionCellContent::Audio(crate::SessionAudioClip::from_placement(body))
+            }
             SessionCellContentSnapshot::Audio(clip) => {
                 let media = assets
                     .get(&AssetId(clip.asset))
@@ -261,17 +276,19 @@ pub(super) fn restore_session(
                 if let Some(range) = clip.loop_range {
                     range.validate_source(clip.source_start, clip.source_end)?;
                 }
-                crate::SessionCellContent::Audio(crate::SessionAudioClip {
-                    active: clip.active,
-                    flavor: clip.flavor,
-                    id: ClipId(clip.id),
-                    name: clip.name.into(),
-                    asset: AssetId(clip.asset),
-                    source_start: clip.source_start,
-                    source_end: clip.source_end,
-                    loop_range: clip.loop_range,
-                    gain: clip.gain,
-                    follow: None,
+                crate::SessionCellContent::Audio({
+                    let mut cell = crate::SessionAudioClip::window(
+                        ClipId(clip.id),
+                        clip.name.into(),
+                        AssetId(clip.asset),
+                        clip.source_start..clip.source_end,
+                    )?;
+                    let body = cell.body_mut();
+                    body.active = clip.active;
+                    body.flavor = clip.flavor;
+                    body.gain = clip.gain;
+                    cell.loop_range = clip.loop_range;
+                    cell
                 })
             }
         };

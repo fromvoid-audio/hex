@@ -123,13 +123,13 @@ impl Project {
                         .iter_mut()
                         .find_map(|cell| {
                             if let crate::SessionCellContent::Audio(audio) = &mut cell.content {
-                                (audio.id == clip).then_some(audio)
+                                (audio.id() == clip).then_some(audio)
                             } else {
                                 None
                             }
                         })
                         .ok_or(Invalid("audio clip no longer exists"))?;
-                    target.gain = gain;
+                    target.body_mut().gain = gain;
                 }
                 Ok(Created::None)
             }

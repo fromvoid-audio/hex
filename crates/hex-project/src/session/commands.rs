@@ -175,18 +175,7 @@ fn insert_scene_copy(
                 source: Arc::new(clip.source.private_copy()?),
                 follow: clip.follow,
             }),
-            SessionCellContent::Audio(clip) => SessionCellContent::Audio(SessionAudioClip {
-                active: clip.active,
-                flavor: clip.flavor,
-                id: ClipId(0),
-                name: clip.name.clone(),
-                asset: clip.asset,
-                source_start: clip.source_start,
-                source_end: clip.source_end,
-                loop_range: clip.loop_range,
-                gain: clip.gain,
-                follow: clip.follow,
-            }),
+            SessionCellContent::Audio(clip) => SessionCellContent::Audio(clip.clone()),
         };
         duplicated_cells.push(SessionCell {
             track: cell.track,
@@ -223,7 +212,7 @@ fn insert_scene_copy(
                     .ok_or(Invalid("project id space exhausted"))?;
             }
         } else if let SessionCellContent::Audio(clip) = &mut cell.content {
-            clip.id = ClipId(next_id);
+            clip.body_mut().id = ClipId(next_id);
             next_id = next_id
                 .checked_add(1)
                 .ok_or(Invalid("project id space exhausted"))?;
@@ -462,23 +451,13 @@ pub(super) fn insert_arrangement_audio_cell(
     ensure_clip_room(project, 1)?;
     reserve_cell(project)?;
     let id = ClipId(project.allocate_id()?);
-    let name = original.name.clone();
-    crate::edit::name_valid(&name)?;
+    crate::edit::name_valid(original.name())?;
     project.session.cells.push(SessionCell {
         track,
         scene,
-        content: SessionCellContent::Audio(SessionAudioClip {
-            active: original.active,
-            flavor: original.flavor,
-            id,
-            name,
-            loop_range: None,
-            gain: original.gain(),
-            follow: None,
-            asset: original.asset(),
-            source_start: original.source_offset(),
-            source_end,
-        }),
+        content: SessionCellContent::Audio(SessionAudioClip::source_window(
+            id, original, source_end,
+        )?),
     });
     Ok(Created::SessionClip(id))
 }
