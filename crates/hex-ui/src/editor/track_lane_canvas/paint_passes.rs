@@ -281,30 +281,40 @@ impl TrackLaneCanvas {
                             |window| {
                                 if !visible_notes.intervals.is_empty() {
                                     with_lane_layer(body_bounds, window, |window| {
-                                        for &(n_start, n_end, row) in &visible_notes.intervals {
-                                            if let Some((x, w, pitch)) =
-                                                super::super::midi_thumbnail::note_shape(
+                                        let mut notes: Vec<_> = visible_notes
+                                            .intervals
+                                            .iter()
+                                            .filter_map(|&(n_start, n_end, row)| {
+                                                let (x, w, row) = row.shape(
                                                     n_start,
                                                     n_end,
-                                                    row.pitch,
                                                     clip.visible_start,
                                                     clip.visible_end,
+                                                )?;
+                                                super::super::midi_thumbnail::paint_bounds(
+                                                    body_bounds,
+                                                    x,
+                                                    w,
+                                                    row.pitch,
+                                                    fit,
+                                                    scale,
                                                 )
-                                                && let Some(rect) =
-                                                    super::super::midi_thumbnail::paint_bounds(
-                                                        body_bounds,
-                                                        x,
-                                                        w,
-                                                        pitch,
-                                                        fit,
-                                                        scale,
-                                                    )
-                                            {
-                                                window.paint_quad(fill(
-                                                    rect,
-                                                    note_ink.color(row.active),
-                                                ));
-                                            }
+                                                .map(|rect| (rect, row))
+                                            })
+                                            .collect();
+                                        let following =
+                                            super::super::midi_loop_notes::FollowingTiles {
+                                                notes: Rc::clone(&visible_notes),
+                                                visible: (clip.visible_start, clip.visible_end),
+                                            };
+                                        super::super::midi_thumbnail::separate_notes(
+                                            &mut notes,
+                                            scale,
+                                            |row| following.first_left(row, body_bounds, scale),
+                                        );
+                                        for (rect, row) in notes {
+                                            window
+                                                .paint_quad(fill(rect, note_ink.color(row.active)));
                                         }
                                     });
                                 }

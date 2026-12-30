@@ -92,7 +92,7 @@ impl EditorView {
                     fill,
                     canonical.active(),
                 );
-                let (notes, _) = midi_note_body(id, shapes, fit, note_ink, true);
+                let (notes, _) = midi_note_body(id, shapes, fit, note_ink, true, None);
                 content = content.child(clip_waveform_body(notes));
             }
         }

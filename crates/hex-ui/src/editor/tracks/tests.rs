@@ -240,6 +240,7 @@ impl gpui::Render for ThumbnailOracle {
                             true,
                         ),
                         false,
+                        None,
                     )
                     .0,
                 ]),

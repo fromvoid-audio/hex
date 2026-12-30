@@ -88,6 +88,22 @@ pub fn snapped_note_rect(
     Some([start, y, end - start, bottom - y])
 }
 
+/// Fewest device pixels between two onsets, and widest gate in pixels that
+/// still merges with a touching neighbour: below it a gap would hide more ink
+/// than it separates.
+pub const MIN_SEPARATED_PIXELS: u8 = 3;
+
+/// Right edge of a note that starts at `left` when the next note of its row
+/// starts at `next_left`, all in device pixels: one clear pixel stays between
+/// them wherever both have room. A wider existing gap is unchanged.
+pub fn separated_right(left: f64, right: f64, next_left: f64) -> f64 {
+    if next_left - left >= f64::from(MIN_SEPARATED_PIXELS) {
+        right.min(next_left - 1.0)
+    } else {
+        right
+    }
+}
+
 pub fn note_shape(
     frame_start: u64,
     frame_gate_end: u64,
@@ -134,6 +150,18 @@ mod tests {
         ] {
             assert!(snapped_note_rect(bounds, x, width, pitch, full, scale).is_none());
         }
+    }
+
+    #[test]
+    fn touching_notes_give_up_one_device_pixel_where_there_is_room() {
+        assert_eq!(separated_right(0.0, 10.0, 10.0), 9.0);
+        // A minimum-width note does not cover the next one.
+        assert_eq!(separated_right(0.0, 10.0, 4.0), 3.0);
+        assert_eq!(separated_right(0.0, 3.0, 3.0), 2.0);
+        // Existing gaps stay, and dense notes stay solid.
+        assert_eq!(separated_right(0.0, 9.0, 10.0), 9.0);
+        assert_eq!(separated_right(0.0, 6.0, 10.0), 6.0);
+        assert_eq!(separated_right(0.0, 2.0, 2.0), 2.0);
     }
 
     #[test]
