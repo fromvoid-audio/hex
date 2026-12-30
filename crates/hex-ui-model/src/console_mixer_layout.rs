@@ -14,6 +14,8 @@ pub const MAX_FADER_HEIGHT: f32 = 480.0;
 pub const RESIZE_HANDLE_HEIGHT: f32 = 5.0;
 /// Height of the toggleable Console track I/O section (`in` / `monitor` / `out`).
 pub const IO_SECTION_HEIGHT: f32 = 64.0;
+/// Track stop buttons between the scenes and the mixer.
+pub const STOP_ROW_HEIGHT: f32 = 23.0;
 /// Height of the toggleable Console return-sends dial band.
 pub const SENDS_SECTION_HEIGHT: f32 = 54.0;
 /// Bottom track identity color bar height.
@@ -167,6 +169,23 @@ pub fn max_fader_height_for_body(
     (body_height - reserved).clamp(MIN_FADER_HEIGHT, MAX_FADER_HEIGHT)
 }
 
+/// Height of the stop row, or zero where it would push the scenes or the mixer
+/// below their minimum. Empty cells keep their own stop buttons. A body that
+/// was not measured yet shows the row.
+pub fn stop_row_height(body_height: f32, header_height: f32, sections_above_fader: f32) -> f32 {
+    let needed = header_height
+        + MIN_SCENE_GRID_HEIGHT
+        + STOP_ROW_HEIGHT
+        + sections_above_fader
+        + RESIZE_HANDLE_HEIGHT
+        + MIN_FADER_HEIGHT;
+    if body_height > 0.0 && body_height < needed {
+        0.0
+    } else {
+        STOP_ROW_HEIGHT
+    }
+}
+
 /// Clamp a requested fader section height against global and optional viewport limits.
 pub fn clamp_fader_height(requested: f32, max_available: Option<f32>) -> f32 {
     let upper = max_available
@@ -218,6 +237,22 @@ pub fn total_mixer_height(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stop_row_yields_before_scenes_or_mixer_lose_their_minimum() {
+        let full = 28.0 + MIN_SCENE_GRID_HEIGHT + RESIZE_HANDLE_HEIGHT + MIN_FADER_HEIGHT;
+        let fits = full + IO_SECTION_HEIGHT + STOP_ROW_HEIGHT;
+        let row = |body| stop_row_height(body, 28.0, IO_SECTION_HEIGHT);
+        assert_eq!(row(fits), STOP_ROW_HEIGHT);
+        assert_eq!(row(fits - 1.0), 0.0);
+        assert_eq!(row(0.0), STOP_ROW_HEIGHT);
+        // The faders shrink to their minimum before the row goes.
+        let sections = IO_SECTION_HEIGHT + row(fits);
+        assert_eq!(
+            max_fader_height_for_body(fits, 28.0, sections),
+            MIN_FADER_HEIGHT
+        );
+    }
 
     #[test]
     fn clamp_fader_height_respects_bounds_and_non_finite_inputs() {

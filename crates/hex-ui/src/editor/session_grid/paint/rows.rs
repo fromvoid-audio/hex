@@ -392,16 +392,7 @@ impl EditorView {
                                 view.focus.focus(window);
                                 view.advance_selection_intent();
                                 view.select_session_cell(track_id, scene_id);
-                                view.queue_session_command(
-                                    with_quantization(
-                                        SessionPlaybackCommand::StopTrack {
-                                            track: track_id,
-                                            quantization: LaunchQuantization::Immediate,
-                                        },
-                                        view.session_grid.quantization,
-                                    ),
-                                    revision,
-                                );
+                                view.stop_console_track(track_id, revision);
                             }
                             cx.notify();
                         }));
@@ -424,11 +415,24 @@ impl EditorView {
                             active_theme,
                             theme::PaletteRole::Muted,
                         )))
-                        .child(match launches {
-                            true => self
-                                .group_scene_button(track_id, scene_id, revision, generation, cx)
-                                .into_any_element(),
-                            false => theme::text("·").into_any_element(),
+                        .child(if launches {
+                            self.group_scene_button(track_id, scene_id, revision, generation, cx)
+                                .into_any_element()
+                        } else if track.is_group() {
+                            theme::text("·").into_any_element()
+                        } else {
+                            self.console_stop_button(
+                                track_id,
+                                format!(
+                                    "console-stop-cell-{}-{}",
+                                    track_id.value(),
+                                    scene_id.value()
+                                ),
+                                (revision, generation),
+                                theme::PaletteRole::Muted,
+                                cx,
+                            )
+                            .into_any_element()
                         })
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {

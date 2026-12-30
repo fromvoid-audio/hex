@@ -2,5 +2,6 @@
 
 mod grid;
 mod rows;
+mod stop_row;
 mod toolbar;
 mod widgets;

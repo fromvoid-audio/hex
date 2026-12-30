@@ -46,6 +46,34 @@ impl LaunchedSource {
     }
 }
 
+impl LaunchedSource {
+    /// Length of the part that repeats, or of the whole one-shot.
+    pub fn pass_length(self) -> u64 {
+        self.cycle.unwrap_or(self.first_pass)
+    }
+}
+
+/// Tenths of a beat, rounded, so that a readout only changes when it looks different.
+pub fn beat_tenths(raw: u64) -> u64 {
+    let one = u128::from(hex_project::BeatTime::ONE.raw());
+    u64::try_from((u128::from(raw) * 10 + one / 2) / one).unwrap_or(u64::MAX)
+}
+
+/// Tenths of a beat that `frames` last at `micro_bpm`. `None` without a sample rate.
+pub fn frame_tenths(frames: u64, sample_rate: u32, micro_bpm: u64) -> Option<u64> {
+    let divisor = u128::from(sample_rate) * 6_000_000;
+    let scaled = u128::from(frames).checked_mul(u128::from(micro_bpm))?;
+    u64::try_from((scaled + divisor / 2).checked_div(divisor)?).ok()
+}
+
+/// `16`, or `2.5` where the length is not a whole number of beats.
+pub fn tenths_label(tenths: u64) -> String {
+    match tenths % 10 {
+        0 => (tenths / 10).to_string(),
+        part => format!("{}.{part}", tenths / 10),
+    }
+}
+
 /// Whole beats left until a queued launch, rounded up.
 pub fn beats_until(now_raw: u64, due_raw: u64) -> u64 {
     due_raw
@@ -56,6 +84,20 @@ pub fn beats_until(now_raw: u64, due_raw: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_lengths_read_in_beats_for_midi_and_audio() {
+        let one = hex_project::BeatTime::ONE.raw();
+        let label = |raw| tenths_label(beat_tenths(raw));
+        assert_eq!(label(one * 16), "16");
+        assert_eq!(label(one * 5 / 2), "2.5");
+        assert_eq!(label(0), "0");
+        // Two seconds at 120 bpm are four beats, at 90 bpm three.
+        let audio = |bpm| frame_tenths(96_000, 48_000, bpm).map(tenths_label);
+        assert_eq!(audio(120_000_000).as_deref(), Some("4"));
+        assert_eq!(audio(90_000_000).as_deref(), Some("3"));
+        assert_eq!(frame_tenths(96_000, 0, 120_000_000), None);
+    }
 
     #[test]
     fn a_loop_with_an_intro_counts_passes_and_restarts_its_phase() {
