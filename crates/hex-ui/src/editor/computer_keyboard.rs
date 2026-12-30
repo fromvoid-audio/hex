@@ -236,6 +236,12 @@ impl super::EditorView {
         }
     }
 
+    pub(super) fn can_switch_recording_keyboard(&self) -> bool {
+        self.recording.audio.can_follow_source_change()
+            && self.worker_owns_keyboard_publication()
+            && !self.midi_editor.recorder.blocks_edits()
+    }
+
     fn tick_computer_keyboard_with_policy(&mut self, worker_owned: bool) -> bool {
         let target = self.state.as_ref().and_then(|state| {
             self.live_midi_target_track(&state.project)
@@ -354,7 +360,11 @@ impl super::EditorView {
             return changed;
         }
         if (self.midi_editor.recorder.blocks_edits() && !self.midi_editor.recorder.preparing())
-            || self.recording.audio.blocks_edits()
+            || (self.recording.audio.blocks_edits()
+                && (!self.can_switch_recording_keyboard()
+                    || self.audio_publication_pending()
+                    || self.worker_requests_pending != 0
+                    || !self.pending_requests.is_empty()))
             || self.recording.audio.pending_commit_path.is_some()
             || self.recording.native_automation.has_deferred()
         {

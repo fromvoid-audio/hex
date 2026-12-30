@@ -5,16 +5,30 @@ use hex_live_input::LiveNoteEvent;
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]
 fn live_notes_reach_the_armed_track_input_during_playback() {
-    record_live_keys(false);
+    record_live_keys(Capture::Audio);
 }
 
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]
 fn live_notes_reach_both_midi_and_audio_recorders_during_playback() {
-    record_live_keys(true);
+    record_live_keys(Capture::Paired);
 }
 
-fn record_live_keys(record_midi: bool) {
+#[test]
+#[ignore = "requires explicit source-bound SDK receipts"]
+fn live_notes_reach_the_audio_take_when_the_instrument_is_selected_after_record() {
+    record_live_keys(Capture::SelectDuringTake);
+}
+
+enum Capture {
+    Audio,
+    Paired,
+    SelectDuringTake,
+}
+
+fn record_live_keys(capture: Capture) {
+    let record_midi = matches!(capture, Capture::Paired);
+    let select_during_take = matches!(capture, Capture::SelectDuringTake);
     use hex_audio::midi_recording::{Receipt, Target};
     use hex_engine::midi_capture::{MidiCaptureBinding, MidiCaptureEvent};
     use hex_session::midi_recording::MidiTakeBinding;
@@ -104,15 +118,19 @@ fn record_live_keys(record_midi: bool) {
             .with_recording_support()
             .unwrap(),
     );
-    h.run(Request::PrepareComputerKeyboard {
+    let select = || Request::PrepareComputerKeyboard {
         project_generation: metadata.context.project_generation,
         revision: metadata.context.editor_revision,
         request_id: 1,
         track,
         input: Arc::clone(&keys),
-    });
-    h.applied(applied);
-    let activation = keys.begin_live_notes_activation_on_control().unwrap();
+    };
+    if !select_during_take {
+        h.run(select());
+        h.applied(applied);
+    }
+    let activate = || keys.begin_live_notes_activation_on_control().unwrap();
+    let mut activation = (!select_during_take).then(activate);
     let queue = keys.live_notes().unwrap();
     h.audio
         .as_mut()
@@ -142,7 +160,7 @@ fn record_live_keys(record_midi: bool) {
                 sample_rate: binding.sample_rate(),
                 output_epoch: keys.output_epoch_on_control().unwrap(),
                 keys: keys.begin_ordered_keys_on_control().unwrap(),
-                hardware: Some(activation),
+                hardware: activation,
                 first_frame: binding.first_frame(),
                 end_frame: binding.end_frame(),
                 loop_region: binding.loop_region(),
@@ -179,10 +197,20 @@ fn record_live_keys(record_midi: bool) {
     let mut heard = Vec::new();
     let mut next_frame = None;
     for block in 0..14 {
+        if select_during_take && block == 1 {
+            h.run(select());
+        }
         if block == 2 {
+            if select_during_take {
+                let bound = take.bound_source().unwrap().current().unwrap();
+                assert_eq!(bound.context, current.context);
+                assert_eq!(bound.output_identity, current.output_identity);
+                assert!(bound.audio_revision > current.audio_revision);
+            }
+            activation.get_or_insert_with(activate);
             queue
                 .publish(
-                    activation,
+                    activation.unwrap(),
                     LiveNoteEvent::NoteOn {
                         channel: 0,
                         pitch: 60,
@@ -194,7 +222,7 @@ fn record_live_keys(record_midi: bool) {
         if block == 8 {
             queue
                 .publish(
-                    activation,
+                    activation.unwrap(),
                     LiveNoteEvent::NoteOff {
                         channel: 0,
                         pitch: 60,
