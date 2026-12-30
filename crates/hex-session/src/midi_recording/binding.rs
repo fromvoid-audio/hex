@@ -23,6 +23,20 @@ fn require_unique_target(project: &Project, clip: ClipId) -> Result<(), &'static
     Ok(())
 }
 
+fn require_empty_cell(
+    project: &Project,
+    track: TrackId,
+    scene: SceneId,
+) -> Result<(), &'static str> {
+    if !project.scenes().iter().any(|item| item.id() == scene) {
+        return Err("recording scene no longer exists");
+    }
+    if project.session_cell(track, scene).is_some() {
+        return Err("midi recording requires an empty console cell");
+    }
+    Ok(())
+}
+
 impl MidiTakeBinding {
     pub fn capture(project: &Project, track: TrackId, clip: ClipId) -> Result<Self, &'static str> {
         Self::capture_existing(
@@ -444,6 +458,84 @@ impl MidiTakeBinding {
             },
         })
     }
+    /// Bind an open-ended take for the empty Console cell at `track` and `scene`.
+    /// It runs on the performance clock, so the Arrangement loop does not matter.
+    pub fn capture_session_cell(
+        project: &Project,
+        track: TrackId,
+        scene: SceneId,
+        clock_anchor: Option<hex_engine::SessionClockAnchor>,
+        performance_frame: u64,
+        input_grid: hex_project::ResolvedInputGrid,
+    ) -> Result<Self, &'static str> {
+        let instrument = project
+            .track(track)
+            .ok_or("recording track no longer exists")?
+            .instrument()
+            .filter(|device| !device.bypassed())
+            .ok_or("midi recording requires an enabled instrument")?;
+        require_empty_cell(project, track, scene)?;
+        let tempo = project.tempo_map();
+        // A loop repeats its tempo changes on the performance clock, which the
+        // project's tempo map alone cannot describe.
+        if tempo.points().len() > 1 && project.loop_region().is_some_and(|r| r.enabled()) {
+            return Err("turn the arrangement loop off to record with tempo changes");
+        }
+        let now = anchored_frame_to_beat(tempo, clock_anchor, performance_frame)?;
+        // Start on the beat line, so the loop keeps its place in the bar. The
+        // clock may not reach back that far right after a tempo change.
+        let floor = BeatTime::from_raw(now.raw() - now.raw() % BeatTime::ONE.raw());
+        let (start, first_frame) = anchored_beat_to_frame(tempo, clock_anchor, floor)
+            .map_or((now, performance_frame), |frame| {
+                (floor, frame.min(performance_frame))
+            });
+        Ok(Self {
+            track,
+            instrument: instrument.id(),
+            sample_rate: project.sample_rate(),
+            tempo: tempo.clone(),
+            first_frame,
+            end_frame: hex_engine::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME,
+            loop_region: None,
+            input_grid,
+            target: MidiTakeTarget::NewSession {
+                scene,
+                clock_anchor,
+                start,
+            },
+        })
+    }
+
+    /// The Console cell a new clip is recorded into.
+    pub fn new_session_cell(&self) -> Option<(TrackId, SceneId)> {
+        match &self.target {
+            MidiTakeTarget::NewSession { scene, .. } => Some((self.track, *scene)),
+            _ => None,
+        }
+    }
+
+    /// The same Console cell take, punched in at a later point. Preparing the
+    /// input can replace the audio revision and with it the clock anchor.
+    pub fn repunch_session_cell(
+        &self,
+        project: &Project,
+        clock_anchor: Option<hex_engine::SessionClockAnchor>,
+        performance_frame: u64,
+    ) -> Result<Self, &'static str> {
+        let (track, scene) = self
+            .new_session_cell()
+            .ok_or("midi take does not target an empty console cell")?;
+        self.validate(project)?;
+        Self::capture_session_cell(
+            project,
+            track,
+            scene,
+            clock_anchor,
+            performance_frame,
+            self.input_grid.clone(),
+        )
+    }
+
     pub fn capture_route(&self) -> hex_engine::midi_capture::MidiCaptureRoute {
         match &self.target {
             MidiTakeTarget::ExistingSession {
@@ -456,6 +548,11 @@ impl MidiTakeBinding {
                 origin: *origin,
                 clock_anchor: *clock_anchor,
             },
+            MidiTakeTarget::NewSession { clock_anchor, .. } => {
+                hex_engine::midi_capture::MidiCaptureRoute::SessionCell {
+                    clock_anchor: *clock_anchor,
+                }
+            }
             MidiTakeTarget::ExistingClip { .. } | MidiTakeTarget::AutoCreateClip { .. } => {
                 hex_engine::midi_capture::MidiCaptureRoute::Arrangement
             }
@@ -468,7 +565,7 @@ impl MidiTakeBinding {
         match &self.target {
             MidiTakeTarget::ExistingClip { clip, .. }
             | MidiTakeTarget::ExistingSession { clip, .. } => Some(*clip),
-            MidiTakeTarget::AutoCreateClip { .. } => None,
+            MidiTakeTarget::AutoCreateClip { .. } | MidiTakeTarget::NewSession { .. } => None,
         }
     }
     pub fn instrument(&self) -> DeviceId {
@@ -497,6 +594,7 @@ impl MidiTakeBinding {
         matches!(
             self.target,
             MidiTakeTarget::AutoCreateClip { .. }
+                | MidiTakeTarget::NewSession { .. }
                 | MidiTakeTarget::ExistingClip { extend: true, .. }
         )
     }
@@ -514,6 +612,7 @@ impl MidiTakeBinding {
                 MidiTakeTarget::ExistingSession { .. } => {
                     project.loop_region().is_some_and(|region| region.enabled())
                 }
+                MidiTakeTarget::NewSession { .. } => false,
                 // Open-ended track takes follow transport on/off changes.
                 // A fixed clip pass keeps its exact original timing contract.
                 _ if self.is_open_ended() => {
@@ -599,6 +698,9 @@ impl MidiTakeBinding {
                         "midi recording source or timing changed; retain the take before retrying",
                     );
                 }
+            }
+            MidiTakeTarget::NewSession { scene, .. } => {
+                require_empty_cell(project, self.track, *scene)?;
             }
             MidiTakeTarget::AutoCreateClip { .. } => {}
         }

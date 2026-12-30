@@ -132,6 +132,15 @@ impl EditorView {
         &mut self,
         explicit_track: Option<hex_project::TrackId>,
     ) {
+        self.toggle_midi_take(explicit_track, None);
+    }
+
+    /// `cell` records a new clip into that empty console cell of `explicit_track`.
+    pub(super) fn toggle_midi_take(
+        &mut self,
+        explicit_track: Option<hex_project::TrackId>,
+        cell: Option<hex_project::SceneId>,
+    ) {
         match self.midi_editor.recorder.mode {
             Mode::Capturing => {
                 self.finish_midi_recording();
@@ -160,7 +169,7 @@ impl EditorView {
                 return;
             }
             Mode::Idle => {
-                if !self.midi_record_enabled() {
+                if cell.is_none() && !self.midi_record_enabled() {
                     self.status = "midi record is off · enable midi record to record midi".into();
                     return;
                 }
@@ -206,9 +215,21 @@ impl EditorView {
             return;
         }
         let overdub = self.midi_overdub_enabled();
-        let (binding, current_frame) = if self.mode == EditorMode::Session
-            && explicit_track.is_none()
-        {
+        let (binding, current_frame) = if let Some((track, scene)) = explicit_track.zip(cell) {
+            let Some(snapshot) = self.current_route_snapshot() else {
+                self.error = Some("wait for the current console audio before recording".into());
+                return;
+            };
+            let binding = MidiTakeBinding::capture_session_cell(
+                &state.project,
+                track,
+                scene,
+                snapshot.clock_anchor,
+                performance_frame,
+                grid,
+            );
+            (binding, performance_frame)
+        } else if self.mode == EditorMode::Session && explicit_track.is_none() {
             let Some(clip) = self.detail_clip_id() else {
                 self.error = Some("select an existing console midi clip before recording".into());
                 return;
@@ -220,22 +241,7 @@ impl EditorView {
                 self.error = Some("select an existing console midi clip before recording".into());
                 return;
             };
-            let audible = self.audio_pub.audible_playback.as_ref().map(|candidate| {
-                (
-                    candidate.audio_revision,
-                    candidate.state.revision,
-                    candidate.project_generation,
-                )
-            });
-            let snapshot = self.audio.as_ref().and_then(|audio| {
-                self.session_grid.routes.matching_snapshot(
-                    audio.control.output_identity()?,
-                    audible,
-                    state.revision,
-                    self.project_generation,
-                )
-            });
-            let Some(snapshot) = snapshot else {
+            let Some(snapshot) = self.current_route_snapshot() else {
                 self.error =
                     Some("wait for the current console clip audio before recording".into());
                 return;

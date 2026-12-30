@@ -2,7 +2,7 @@
 use super::*;
 
 impl EditorView {
-    pub(in super::super) fn queue_playback_action(
+    pub(in crate::editor) fn queue_playback_action(
         &mut self,
         action: PlaybackAction,
         revision: Option<u64>,

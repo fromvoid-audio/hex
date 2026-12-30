@@ -3,9 +3,12 @@
 use super::*;
 
 impl MidiTakeBinding {
-    /// The input grid uses Arrangement beats or, for a Console pass, source
-    /// beats. Audibility always depends on the actual performance clock.
+    /// The input grid uses Arrangement beats, source beats for a Console
+    /// pass, or performance beats for a new Console clip. Audibility always depends on the actual performance clock.
     pub(super) fn grid_beat(&self, frame: u64) -> Result<BeatTime, &'static str> {
+        if let MidiTakeTarget::NewSession { clock_anchor, .. } = &self.target {
+            return anchored_frame_to_beat(&self.tempo, *clock_anchor, frame);
+        }
         let MidiTakeTarget::ExistingSession {
             clock_anchor,
             anchor_perf_beat,
@@ -30,6 +33,9 @@ impl MidiTakeBinding {
     }
 
     pub(super) fn grid_frame(&self, beat: BeatTime) -> Result<u64, &'static str> {
+        if let MidiTakeTarget::NewSession { clock_anchor, .. } = &self.target {
+            return anchored_beat_to_frame(&self.tempo, *clock_anchor, beat);
+        }
         let MidiTakeTarget::ExistingSession {
             clock_anchor,
             anchor_perf_beat,
