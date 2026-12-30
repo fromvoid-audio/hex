@@ -196,6 +196,22 @@ pub(in crate::editor) fn fixture_with_service(
         .unwrap();
     (files, handle, editor, clips)
 }
+/// Clear clips that would otherwise join the selection under test.
+pub(in crate::editor) fn remove(
+    editor: &Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    clips: &[ClipId],
+) {
+    editor.update(visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditClips {
+                clips: clips.to_vec(),
+                edit: hex_project::ClipEdit::Delete,
+            }
+        ))));
+    });
+    pump(editor, visual);
+}
 pub(in crate::editor) fn click(visual: &mut VisualTestContext, clip: ClipId, additive: bool) {
     visual.run_until_parked();
     let selector = Box::leak(format!("clip-name-{}", clip.value()).into_boxed_str());
@@ -307,7 +323,11 @@ fn begin_group(visual: &mut VisualTestContext, clips: &[ClipId]) -> gpui::Point<
     for (i, clip) in clips.iter().enumerate() {
         click(visual, *clip, i != 0);
     }
-    let selector = Box::leak(format!("clip-drag-surface-{}", clips[1].value()).into_boxed_str());
+    drag_selected(visual, clips[1])
+}
+/// Drag the current selection by `clip`, leaving the button held.
+fn drag_selected(visual: &mut VisualTestContext, clip: ClipId) -> gpui::Point<gpui::Pixels> {
+    let selector = Box::leak(format!("clip-drag-surface-{}", clip.value()).into_boxed_str());
     let down = visual.debug_bounds(selector).unwrap().center();
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(
@@ -547,6 +567,7 @@ fn mixed_audio_midi_group_uses_real_track_offsets_or_refuses_whole_vertical_move
             ))));
         });
         pump(&editor, &mut visual);
+        remove(&editor, &mut visual, &clips[2..]);
         let anchor = clips[1];
         click(&mut visual, anchor, false);
         click(&mut visual, midi, true);
@@ -1271,6 +1292,7 @@ fn copied_mixed_group_selects_actual_worker_births_then_next_drag_moves_only_cop
         ))));
     });
     pump(&editor, &mut visual);
+    remove(&editor, &mut visual, &clips);
     // MIDI is born first in row order, then its NoteId, then the copied Audio
     // ClipId: the actual response range contains a note hole.
     let originals = [midi, audio];
@@ -1351,7 +1373,12 @@ fn copied_mixed_group_selects_actual_worker_births_then_next_drag_moves_only_cop
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project, after)
     });
-    let target = begin_group(&mut visual, &copies);
+    // Undo dropped the births from the selection. Select them as the copy did:
+    // clicks would also take in the original left between them.
+    editor.update(&mut visual, |v, _| {
+        assert!(v.select_copied_group(copies[0], copies[1], copies.len()))
+    });
+    let target = drag_selected(&mut visual, copies[1]);
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -1679,6 +1706,7 @@ fn console_midi_primary_group_cell_insertion_and_stale_release_are_atomic(cx: &m
             ))));
         });
         pump(&editor, &mut visual);
+        remove(&editor, &mut visual, &clips[2..]);
         editor.update(&mut visual, |view, _| {
             assert!(view.enqueue(Request::Edit(Command::from(
                 hex_project::ClipCommand::AddScene {
@@ -2080,6 +2108,7 @@ fn multi_clip_drag_to_seam_between_tracks_moves_clips_and_holds_preview_across_d
         ))))
     });
     pump(&editor, &mut visual);
+    remove(&editor, &mut visual, &clips[1..2]);
     let baseline_tracks = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.tracks().to_vec()
     });
@@ -2263,6 +2292,10 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
         );
     });
 
+    let duplicated = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    let mut between = editor.read_with(&visual, |v, _| v.selected_clip_ids());
+    between.push(clips[1]);
+    remove(&editor, &mut visual, &between);
     let copied = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     // Cmd+Option-drag (alias copy) clips[0] and clips[2] onto seam -> 2 new tracks with aliases linked.
     click(&mut visual, clips[0], false);
@@ -2325,7 +2358,7 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
     let next_id = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.snapshot().next_id
     });
-    for mut expected in [copied, before] {
+    for mut expected in [copied, duplicated, before] {
         editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
         pump(&editor, &mut visual);
         // Undo retains the identity high-water mark for committed births.

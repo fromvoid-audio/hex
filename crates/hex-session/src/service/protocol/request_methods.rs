@@ -219,6 +219,24 @@ impl Request {
         Ok((request, control))
     }
 
+    /// Commit one finalized recording into an empty console cell as a clip that
+    /// repeats its whole length. The caller must validate the source identity
+    /// and that the cell is still empty; a stale context is refused.
+    pub fn recorded_console_take(
+        path: PathBuf,
+        track: hex_project::TrackId,
+        scene: hex_project::SceneId,
+        context: AudioBatchContext,
+    ) -> Result<(Self, Arc<AudioBatchControl>), String> {
+        let cell = crate::import_batch::ConsoleDestination::Cell { track, scene };
+        let (mut request, control) =
+            Self::audio_batch(vec![path], AudioBatchDestination::Console(cell), context)?;
+        if let Self::ImportAudioBatch { options, .. } = &mut request {
+            options.loop_console_clip = true;
+        }
+        Ok((request, control))
+    }
+
     /// Preserve the captured authored frame while monitoring the imported
     /// source from its beginning on the applied output's clock.
     pub fn browser_audio_batch(

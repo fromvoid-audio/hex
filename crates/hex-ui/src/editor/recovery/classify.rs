@@ -85,6 +85,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::DuplicateClips { .. }
         | Request::DuplicateAliasClips { .. }
         | Request::DuplicateSessionCell { .. }
+        | Request::DuplicateSessionCells { .. }
         | Request::GroupClips { .. }
         | Request::GroupTimeRange { .. }
         | Request::NormalizeAudio { .. }
@@ -360,6 +361,11 @@ pub(super) fn request_is_current_for_recovery(
             ..
         }
         | Request::DuplicateSessionCell {
+            project_generation,
+            revision,
+            ..
+        }
+        | Request::DuplicateSessionCells {
             project_generation,
             revision,
             ..

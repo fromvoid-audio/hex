@@ -380,6 +380,7 @@ impl EditorView {
         self.remember_arrangement_copy_source();
         self.session_grid.selected_scene = Some(scene);
         self.session_grid.selected_cell = Some((track, scene));
+        self.session_grid.cell_block = None;
         self.selected_track = Some(track);
         self.selected_clip = Some(clip);
         self.apply_workspace_mode(EditorMode::Session);
@@ -428,6 +429,7 @@ impl EditorView {
         self.remember_arrangement_copy_source();
         self.session_grid.selected_scene = Some(scene);
         self.session_grid.selected_cell = Some((track, scene));
+        self.session_grid.cell_block = None;
         self.selected_track = Some(track);
         self.selected_clip = None;
         self.apply_workspace_mode(EditorMode::Session);

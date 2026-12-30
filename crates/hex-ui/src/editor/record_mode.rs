@@ -635,7 +635,9 @@ impl EditorView {
     }
 
     fn try_begin_normal_record_capture(&mut self) -> bool {
+        // A console cell keeps the inputs until its own take is done.
         if !self.recording.mode.normal_record_enabled()
+            || self.session_grid.cell_recording.is_some()
             || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
         {

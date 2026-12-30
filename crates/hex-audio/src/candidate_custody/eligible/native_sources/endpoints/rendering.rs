@@ -66,17 +66,17 @@ impl NativeEndpointBank {
             .settled_main_pass_delay(frames)
     }
 
-    /// Read the health and exact accepted Return/Track bypass timestamp. Engine
-    /// owns the matching route PCM, so no endpoint storage crosses the fence.
-    pub(crate) fn settled_return_pass(
+    /// Borrow the dry history at the last accepted frame of this exact endpoint.
+    /// No new input may be staged until the caller finishes reading it.
+    pub(crate) fn settled_route_pass(
         &self,
         identity: hex_lattice::ProcessorInstanceIdentity,
         binding: Binding,
         frames: u32,
         frame: u64,
-    ) -> Result<bool, DeviceContractError> {
+    ) -> Result<Option<crate::plugin_effects::CommittedDry<'_>>, DeviceContractError> {
         self.active_endpoint(binding)?
-            .settled_return_pass(identity, frames, frame)
+            .settled_route_pass(identity, frames, frame)
     }
 
     fn active_endpoint(&self, binding: Binding) -> Result<&NativeEffectEntry, DeviceContractError> {

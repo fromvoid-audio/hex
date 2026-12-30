@@ -283,7 +283,11 @@ pub(crate) fn import_to_session(
         return session
             .import_verified_revision(
                 source,
-                VerifiedImportDestination::Session { track, scene },
+                VerifiedImportDestination::Session {
+                    track,
+                    scene,
+                    looping: false,
+                },
                 previous,
             )
             .map(|(_, prepared)| prepared)

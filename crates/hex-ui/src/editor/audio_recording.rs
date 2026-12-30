@@ -37,6 +37,8 @@ use std::{
 struct Binding {
     source: AppliedAudioSource,
     track: hex_project::TrackId,
+    /// The empty Console cell that receives the take, instead of the Arrangement.
+    cell: Option<hex_project::SceneId>,
     context: AudioBatchContext,
 }
 
@@ -152,9 +154,34 @@ impl Recorder {
     ) -> Option<&TakeWaveform> {
         let preview = self.preview.as_ref()?;
         (preview.binding.track == track
+            && preview.binding.cell.is_none()
             && preview.binding.context.project_generation == generation
             && (self.blocks_edits() || self.pending_commit_path.is_some()))
         .then_some(&preview.peaks)
+    }
+
+    /// The Console cell that the current take belongs to.
+    pub(super) fn cell(&self) -> Option<(hex_project::TrackId, hex_project::SceneId)> {
+        let binding = match &self.stage {
+            Stage::Idle => self
+                .record_after_monitor
+                .or(self.pending_commit.as_ref().map(|take| take.binding))?,
+            Stage::Routed(take) => take.binding,
+            Stage::Opening { binding, .. } | Stage::Capturing { binding, .. } => *binding,
+        };
+        Some((binding.track, binding.cell?))
+    }
+
+    /// The input is not being recorded yet, so ending the take keeps nothing.
+    pub(super) fn preparing(&self) -> bool {
+        match &self.stage {
+            Stage::Idle => self.record_after_monitor.is_some(),
+            Stage::Opening { .. } => true,
+            Stage::Routed(take) => take.preparing(),
+            Stage::Capturing {
+                started, stopping, ..
+            } => !started && !stopping,
+        }
     }
 
     pub(super) fn capture_active_on_audio(&self) -> bool {
@@ -175,6 +202,7 @@ impl Recorder {
                 output_identity: 1,
             },
             track,
+            cell: None,
             context: AudioBatchContext {
                 project_generation: 0,
                 revision: 0,

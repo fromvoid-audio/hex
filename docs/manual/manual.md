@@ -242,6 +242,7 @@ use a scene with resident audio. hex renders hosted plug-ins in private instance
 ## selecting and moving clips
 
 - click a clip's header to select it. drag the header to move it.
+- `shift`- or `command`-click another header to select both clips and everything between them, across tracks too. a selection never skips a clip, so you can duplicate, move or delete it as if it were one clip. `command`-click a clip at either end to leave it out.
 - hold `option` and drag a single clip into a gap between tracks or below the last track to move it onto a new track with the same device chain. the original track keeps its devices. dropping on an existing track with `option` makes a copy of the clip.
 - drag just inside either end of a clip header to trim that clip, even when both touching clips are selected. hold `option` on an edge to loop or `shift` to stretch.
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
@@ -355,10 +356,11 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - click a track header to highlight the whole column, from the clip slots to the mixer. each selected track has its own highlight.
 - a line in the group's color surrounds its column and the tracks inside it. nested groups have their own lines. fold a group to hide its members.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
+- `shift`-click a second cell to select the whole block between them, across tracks and scenes. `d` copies the block to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears the block. the clips stay separate.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.
-- arm a midi track to turn the **■** in its empty cells into **●**. click **●** to record a new clip there for as long as you like. click it again to finish; the clip starts looping from its beginning right away. clip lengths round to whole beats. the **■** above the mixer finishes the recording without playing the clip.
+- arm a track to turn the **■** in its empty cells into **●**. click **●** to record a new clip there for as long as you like. click it again to finish; the clip starts looping from its beginning right away. midi clip lengths round to whole beats, and audio clips keep the exact length you recorded. an audio track records the input chosen for it, from another track or from your audio interface. the **■** above the mixer finishes the recording without playing the clip.
 - while a clip plays, the row above the mixer shows how many times it has repeated and its length in beats. a line moves from left to right to show where you are in the clip.
 - open an audio cell in the clip editor. set source in and out, gain and loop points on the left. the waveform shows the selected source and its playhead when the cell is playing. hold `option` while adjusting a boundary to move by one frame.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
@@ -1715,6 +1717,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | move only the scene marker | `command+option`-drag its header |
 | remove a marker and keep the music | `command+option+backspace` or `command+option+delete` |
 | move between console cells | arrow keys |
+| select a block of console cells | click one, then `shift`-click another |
 | launch the selected console clip or scene | `return` |
 | move a console scene earlier / later | `command+option+up` / `command+option+down` |
 | previous / next console return header | `left` / `right` |

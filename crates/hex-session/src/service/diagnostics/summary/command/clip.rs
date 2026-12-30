@@ -48,6 +48,16 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("duplicate_session_cell"; ["track" => track.value(), "scene" => scene.value(), "alias" => alias]; omitted="")
         }
+        ClipCommand::DuplicateSessionCells {
+            tracks,
+            scenes,
+            alias,
+        } => {
+            describe!("duplicate_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len(), "alias" => alias]; omitted="")
+        }
+        ClipCommand::ClearSessionCells { tracks, scenes } => {
+            describe!("clear_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len()]; omitted="")
+        }
         ClipCommand::CommitNormalizedAudio(samples) => {
             describe!("normalize_audio"; ["count" => samples.len()]; omitted="paths,media")
         }
@@ -213,8 +223,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             conversion_version,
             source_start,
             source_end,
+            looping,
         } => {
-            describe!("import_prepared_session_audio_clip"; ["track" => track.value(), "scene" => scene.value(), "name_redacted_bytes" => name.len(), "path_redacted_bytes" => path.as_os_str().len(), "source_sample_rate" => source_sample_rate, "source_frames" => source_frames, "playback_frames" => playback_frames, "conversion_version" => conversion_version, "source_start" => source_start, "source_end" => source_end]; omitted="")
+            describe!("import_prepared_session_audio_clip"; ["track" => track.value(), "scene" => scene.value(), "name_redacted_bytes" => name.len(), "path_redacted_bytes" => path.as_os_str().len(), "source_sample_rate" => source_sample_rate, "source_frames" => source_frames, "playback_frames" => playback_frames, "conversion_version" => conversion_version, "source_start" => source_start, "source_end" => source_end, "looping" => looping]; omitted="")
         }
         ClipCommand::ImportExistingAudio { asset, placement } => match placement {
             ExistingAudioPlacement::NewTrack {

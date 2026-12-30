@@ -206,6 +206,7 @@ impl Plan {
                         | ClipCommand::MakeClipsUnique(_)
                         | ClipCommand::ApplyClipSettingsToAliases(_)
                         | ClipCommand::DuplicateSessionCell { alias: true, .. }
+                        | ClipCommand::DuplicateSessionCells { alias: true, .. }
                 )
             );
             if !project.has_clip_aliases() {
@@ -232,6 +233,7 @@ impl Plan {
                                 | ClipCommand::CommitArrangementBounce { .. }
                                 | ClipCommand::RemoveScene(_)
                                 | ClipCommand::ClearSessionCell { .. }
+                                | ClipCommand::ClearSessionCells { .. }
                                 | ClipCommand::SetSessionStopCell { .. }
                                 | ClipCommand::MoveSessionCell { .. }
                         )

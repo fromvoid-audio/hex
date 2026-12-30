@@ -4,7 +4,17 @@ use super::*;
 
 mod keys;
 mod process;
+mod retained_input;
 pub(crate) use process::{BlockStageWindow, OriginClock, TrackFrameInput};
+use retained_input::RetainedInput;
+
+/// The retiring final processor has already supplied the new delay's PCM.
+/// These are plan indices in the candidate and predecessor respectively.
+#[derive(Clone, Copy)]
+pub(super) struct RetainedFaderCut {
+    pub(super) edge: usize,
+    pub(super) removed: usize,
+}
 
 #[derive(Debug)]
 pub(crate) struct SignalRuntime {
@@ -15,6 +25,7 @@ pub(crate) struct SignalRuntime {
     pub main: Vec<Frame>,
     pub(super) key_taps: Vec<Frame>,
     extra_keys: Vec<[Frame; 256]>,
+    retained_input: Option<Box<RetainedInput>>,
 }
 impl SignalRuntime {
     /// Check graph-wide conditions once before classifying individual tracks.
@@ -133,6 +144,7 @@ impl SignalRuntime {
             .map_err(|_| Invalid("could not reserve effect input scratch"))?;
         extra_keys.resize(graph.extra_key_lanes(), [[0.; 2]; 256]);
         let runtime = Self {
+            retained_input: None,
             key_taps,
             extra_keys,
             delay_graph: Arc::clone(&graph),
@@ -162,16 +174,21 @@ impl SignalRuntime {
         ledger: &mut crate::AudioRootStorageLedger<'a>,
     ) -> Result<(), crate::AudioStorageError> {
         use crate::audio_storage::{Location, Owner};
-        // A fresh runtime has both original fields pointing at this actual
-        // constructor graph. Later history rebinds retain separate origins.
-        if !Arc::ptr_eq(graph, &self.graph) || !Arc::ptr_eq(graph, &self.delay_graph) {
+        if !Arc::ptr_eq(&self.graph, &self.delay_graph) {
             return Err(crate::AudioStorageError::SourceMismatch);
         }
-        ledger.existing_shared(
-            &self.graph,
-            Owner::exclusive(self),
-            Location("compensation-graph", 0),
-        )?;
+        if let Some(retained) = self.retained_input.as_deref() {
+            retained.visit_storage(graph, &self.graph, ledger)?;
+        } else {
+            if !Arc::ptr_eq(graph, &self.graph) {
+                return Err(crate::AudioStorageError::SourceMismatch);
+            }
+            ledger.existing_shared(
+                &self.graph,
+                Owner::exclusive(self),
+                Location("compensation-graph", 0),
+            )?;
+        }
         ledger.existing_shared(
             &self.delay_graph,
             Owner::exclusive(self),
@@ -183,9 +200,9 @@ impl SignalRuntime {
         ledger.vec(&self.extra_keys)?;
         self.delays.visit_owned_candidate_storage(ledger)
     }
-    pub(crate) fn can_continue_pre_main(&self, other: &Self) -> bool {
+    fn can_continue_pre_main(&self, other: &Self, cut: Option<RetainedFaderCut>) -> bool {
         (self.graph.history_compatible(&other.graph)
-            || self.graph.pre_main_history_maps_from(&other.graph))
+            || self.graph.pre_main_history_maps_from(&other.graph, cut))
             && self.delays.is_closed()
             && other.delays.is_closed()
             && self.delay_graph.history_compatible(&self.graph)
@@ -350,9 +367,23 @@ impl SignalRuntime {
     }
 
     pub(crate) fn can_copy_from(&self, other: &Self, fresh: Option<FreshHistory>) -> bool {
+        let cut = if fresh.is_none() {
+            self.retained_fader_cut(other)
+        } else {
+            None
+        };
+        self.can_copy_history_from(other, fresh, cut)
+    }
+
+    fn can_copy_history_from(
+        &self,
+        other: &Self,
+        fresh: Option<FreshHistory>,
+        cut: Option<RetainedFaderCut>,
+    ) -> bool {
         let compatible = if let Some(owner) = fresh {
             self.graph
-                .retained_pre_main_history_maps_from(&other.graph, Some(owner))
+                .retained_pre_main_history_maps_from(&other.graph, Some(owner), None)
                 && self.delays.is_closed()
                 && other.delays.is_closed()
                 && self.delay_graph.history_compatible(&self.graph)
@@ -372,7 +403,7 @@ impl SignalRuntime {
                         }
                 ) || other.owner_history_is_silent(owner))
         } else {
-            self.can_continue_pre_main(other)
+            self.can_continue_pre_main(other, cut)
         };
         let new_sidechain_keys_silent = fresh.is_some()
             || self.delay_graph.key_stages == other.delay_graph.key_stages
@@ -409,6 +440,7 @@ impl SignalRuntime {
                     let mapped = self.delay_graph.pair_retained_pre_main_edges(
                         &other.delay_graph,
                         fresh,
+                        cut,
                         |to, from| {
                             copyable &=
                                 self.delays
@@ -481,14 +513,19 @@ impl SignalRuntime {
         other: &Self,
         fresh: Option<FreshHistory>,
     ) -> Result<(), Invalid> {
-        if !self.can_copy_from(other, fresh) {
+        let cut = if fresh.is_none() {
+            self.retained_fader_cut(other)
+        } else {
+            None
+        };
+        if !self.can_copy_history_from(other, fresh, cut) {
             return Err(Invalid("signal history mapping is incompatible"));
         }
         if fresh.is_some() || !self.delay_graph.clock_only_compatible(&other.delay_graph) {
             // Paired by typed endpoints; can_copy_from proved every pair.
             let (delay_graph, delays) = (&self.delay_graph, &mut self.delays);
             let mut result = Ok(());
-            delay_graph.pair_retained_pre_main_edges(&other.delay_graph, fresh, |to, from| {
+            delay_graph.pair_retained_pre_main_edges(&other.delay_graph, fresh, cut, |to, from| {
                 if result.is_ok() {
                     result = delays.copy_edge_history_from(to, &other.delays, from);
                 }
@@ -516,9 +553,14 @@ impl SignalRuntime {
             main,
             key_taps,
             extra_keys,
+            retained_input,
         } = self;
         delays
             .storage_bytes()
+            .checked_add(match retained_input {
+                Some(held) => held.storage_bytes()?,
+                None => 0,
+            })?
             .checked_add(graph.table_bytes()?)?
             .checked_add(if Arc::ptr_eq(graph, delay_graph) {
                 0

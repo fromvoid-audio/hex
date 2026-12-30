@@ -386,11 +386,6 @@ pub(in crate::editor) fn render_track(
         }
     });
 
-    let device_ids = section_chain_ids(
-        &state.project,
-        DevicePanelOwner::Track(track_id),
-        hex_project::DeviceChainSection::Main,
-    );
     let geometry = device_add::rail_geometry(
         view,
         nodes.iter().map(|node| {
@@ -449,6 +444,14 @@ pub(in crate::editor) fn render_track(
                 )
             })
         })
+        .collect();
+    // Drop targets follow the visible local cards. Shared source effects
+    // have their own housing and collapsed descendants have no card.
+    let device_ids: Vec<_> = geometry
+        .cards
+        .iter()
+        .map(|&(id, _)| id)
+        .filter(|&id| !is_source_effect(id))
         .collect();
     let first_device = device_ids.first().copied();
     chain = chain.child(device_add::leading_chain_section(

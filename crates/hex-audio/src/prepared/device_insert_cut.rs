@@ -109,11 +109,12 @@ impl Callback {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Some((identity, binding, frames)) = next.playback.pending_foreign_return_pass() {
             let expected_frame = active.playback.expected_foreign_pass_frame(identity);
-            if !self
+            if self
                 .plugins
                 .native_sources_mut()
-                .settled_return_pass(identity, binding, frames, expected_frame)
+                .settled_route_pass(identity, binding, frames, expected_frame)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
+                .is_none()
             {
                 return Ok(false);
             }
@@ -127,11 +128,12 @@ impl Callback {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if let Some((identity, binding, frames)) = next.playback.pending_foreign_track_pass() {
             let expected_frame = active.playback.expected_foreign_pass_frame(identity);
-            if !self
+            if self
                 .plugins
                 .native_sources_mut()
-                .settled_return_pass(identity, binding, frames, expected_frame)
+                .settled_route_pass(identity, binding, frames, expected_frame)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
+                .is_none()
             {
                 return Ok(false);
             }

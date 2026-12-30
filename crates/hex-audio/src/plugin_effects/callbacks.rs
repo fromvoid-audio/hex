@@ -31,16 +31,16 @@ impl NativeEffectEntry {
         self.callback.settled_main_pass_delay(frames)
     }
 
-    pub(crate) fn settled_return_pass(
+    pub(crate) fn settled_route_pass(
         &self,
         identity: ProcessorInstanceIdentity,
         frames: u32,
         frame: u64,
-    ) -> Result<bool, DeviceContractError> {
+    ) -> Result<Option<CommittedDry<'_>>, DeviceContractError> {
         if !self.has_live_epoch() {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
-        self.callback.settled_return_pass(identity, frames, frame)
+        self.callback.settled_route_pass(identity, frames, frame)
     }
 
     pub(crate) fn new(callback: NativeEffectCallback) -> Self {

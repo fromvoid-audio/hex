@@ -502,6 +502,7 @@ impl Project {
                 conversion_version,
                 source_start,
                 source_end,
+                looping,
             } => {
                 validate_conversion_metadata(
                     source_frames,
@@ -517,14 +518,21 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 )?;
-                self.apply(Command::from(ClipCommand::CreateSessionAudioClip {
+                let created = self.apply(Command::from(ClipCommand::CreateSessionAudioClip {
                     track,
                     scene,
                     name,
                     asset,
                     source_start,
                     source_end,
-                }))
+                }))?;
+                if let (true, Created::SessionClip(clip)) = (looping, created) {
+                    self.apply(Command::from(ClipCommand::SetSessionAudioClipLoop {
+                        clip,
+                        loop_range: Some(crate::SessionAudioLoop::new(source_start, source_end)?),
+                    }))?;
+                }
+                Ok(created)
             }
             ClipCommand::ImportExistingAudio { asset, placement } => {
                 self.apply_existing_audio_import(asset, placement)

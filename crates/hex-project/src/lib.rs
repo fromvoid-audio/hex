@@ -300,6 +300,7 @@ pub use metronome::{MetronomePattern, MetronomeSettings, MetronomeSound};
 mod scene_metronome;
 pub use scene_metronome::{MetronomePrint, SceneMetronome};
 mod session;
+mod session_cell_block;
 mod snapshot;
 mod split_tracks;
 pub use session::{

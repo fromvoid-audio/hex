@@ -224,6 +224,7 @@ impl EditorView {
                 | Request::DuplicateClips { .. }
                 | Request::DuplicateAliasClips { .. }
                 | Request::DuplicateSessionCell { .. }
+                | Request::DuplicateSessionCells { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
                 | Request::NormalizeAudio { .. }
@@ -760,6 +761,7 @@ impl EditorView {
                 | Request::DuplicateClips { .. }
                 | Request::DuplicateAliasClips { .. }
                 | Request::DuplicateSessionCell { .. }
+                | Request::DuplicateSessionCells { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
                 | Request::NormalizeAudio { .. }

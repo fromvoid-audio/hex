@@ -14,6 +14,7 @@ pub(crate) enum VerifiedImportDestination {
     Session {
         track: hex_project::TrackId,
         scene: hex_project::SceneId,
+        looping: bool,
     },
 }
 impl Session {
@@ -493,7 +494,7 @@ impl Session {
             ));
         }
         let console_cell = match &destination {
-            VerifiedImportDestination::Session { track, scene } => {
+            VerifiedImportDestination::Session { track, scene, .. } => {
                 Some(crate::import_batch::ResolvedCell {
                     track: *track,
                     scene: *scene,
@@ -621,20 +622,23 @@ fn verified_import_command(
             playback_frames: playback,
             conversion_version: conversion,
         }),
-        VerifiedImportDestination::Session { track, scene } => {
-            Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
-                track,
-                scene,
-                name: crate::imported_clip_name(&path),
-                path,
-                source_sample_rate: rate,
-                source_frames: frames,
-                playback_frames: playback,
-                conversion_version: conversion,
-                source_start: 0,
-                source_end: playback,
-            })
-        }
+        VerifiedImportDestination::Session {
+            track,
+            scene,
+            looping,
+        } => Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
+            track,
+            scene,
+            name: crate::imported_clip_name(&path),
+            path,
+            source_sample_rate: rate,
+            source_frames: frames,
+            playback_frames: playback,
+            conversion_version: conversion,
+            source_start: 0,
+            source_end: playback,
+            looping,
+        }),
     }
 }
 
