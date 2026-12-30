@@ -1402,7 +1402,7 @@ fn section_duplicate_shortcut_copies_song_content_and_is_one_history_step(cx: &m
 }
 
 #[gpui::test]
-fn section_duplicate_shortcut_copies_selected_pattern_as_one_section(cx: &mut TestAppContext) {
+fn section_duplicate_shortcut_repeats_every_selected_section(cx: &mut TestAppContext) {
     let (handle, editor, ids) = fixture_with_length(cx, 12);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -1428,19 +1428,23 @@ fn section_duplicate_shortcut_copies_selected_pattern_as_one_section(cx: &mut Te
     assert!(event.error.is_none(), "{:?}", event.error);
     let project = &event.state.project;
     let sections = project.arrangement_sections();
-    assert_eq!(sections.len(), 3);
+    assert_eq!(sections.len(), 4);
     assert_eq!([sections[0].id(), sections[1].id()], ids);
     let length = BeatTime::from_quarters(12).unwrap();
-    assert_eq!(sections[2].start(), length);
-    assert_eq!(sections[2].end(), BeatTime::from_quarters(24).unwrap());
+    for (copy, original) in sections[2..].iter().zip(sections) {
+        let shifted = |beat: BeatTime| BeatTime::from_raw(beat.raw() + length.raw());
+        assert_eq!(copy.start(), shifted(original.start()));
+        assert_eq!(copy.end(), shifted(original.end()));
+        assert_eq!(copy.name(), original.name());
+    }
     let clips = project.tracks()[0].midi_clips();
     assert_eq!(clips.len(), 2);
     assert_eq!(clips[1].start(), length);
     assert_eq!(clips[1].length(), length);
-    let copy = sections[2].id();
+    let copies = [sections[2].id(), sections[3].id()];
     editor.update(cx, |v, cx| {
         v.receive(event);
-        assert_eq!(v.timeline_nav.sections.selection, [copy]);
+        assert_eq!(v.timeline_nav.sections.selection, copies);
         cx.notify();
     });
     visual.run_until_parked();

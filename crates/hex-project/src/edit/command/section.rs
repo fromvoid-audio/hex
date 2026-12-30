@@ -93,9 +93,10 @@ pub enum SectionCommand {
     /// immediately after the source, allocating new IDs.
     DuplicateArrangementSection(crate::SectionId),
     /// Duplicate an arbitrary half-open beat interval `[start, end)` song-wide
-    /// immediately after `end`, rippling later music right and creating a new
-    /// section `(name, color)` for the duplicated chunk (and a gap section if
-    /// `end` lies past the final existing section).
+    /// immediately after `end`, rippling later music right. Every section in the
+    /// interval is repeated with it; the first copy is the created section.
+    /// Only an interval without sections becomes a new section `(name, color)`
+    /// (and a gap section if `end` lies past the final existing section).
     DuplicateArrangementTime {
         start: crate::BeatTime,
         end: crate::BeatTime,

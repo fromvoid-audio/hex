@@ -326,11 +326,12 @@ a scene is a named section of the song, such as a verse. scenes sit in the lane 
 
 - click in the scene lane and press `e` to split a scene. `command+r` renames it.
 - select time below the scene headers on **main** and press `g` to create a scene in a gap or merge two or more scenes. the clips stay in place.
-- the clip shortcuts work on that selection too: `command+x`, `command+c`, `command+v`, `command+d`, `delete` and `e` to split at its edges. drag its top edge to move the scenes, with `option` to copy them. only the scenes change. the clips, automation and tempo stay in place.
+- press `command+d` on that selection to repeat its scenes right after it, or `delete` to remove them. the clips, automation and tempo inside come along, and later music moves to fit. each copied scene and clip stays separate.
+- `command+x`, `command+c`, `command+v` and `e` to split at the edges change only the scenes. so does dragging the top edge of the selection to move the scenes, with `option` to copy them. the music stays in place.
 - drag a scene's header to move the section with its clips, automation and tempo.
 - hold `option` while dragging to copy it. drop it on another scene to replace that one.
 - hold `command+option` while dragging to move only the marker. `command+option+backspace` removes the marker and keeps the music.
-- `command+d` duplicates the selected scenes as one.
+- `command+d` duplicates the selected scenes together.
 - click a scene's play triangle to start there. during playback it waits for the launch quantization set in the toolbar. hold `w` and click to loop the scene.
 
 ## scene focus
@@ -1896,7 +1897,7 @@ press `g` to group the selected events, including the silence between them. if a
 - choose **follow with…** to play another clip on the same track after a set number of passes.
 - choose **random clip from the pool** in that menu on several clips to vary a part.
 - right-click a console scene to launch the next row after a set number of bars.
-- select time below scene headers on **main** to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place.
+- select time below scene headers on **main** and press `command+d` or `delete` to duplicate or delete the scenes with their music. cut, copy, paste, split and move change the scenes alone.
 - `command`-drag a piano roll note off the grid to see how early or late it starts.
 
 ### devices and mixing

@@ -441,7 +441,7 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
     );
     assert!(editor.undo());
 
-    // Duplicate arbitrary time [2, 6) inserts a new section at [6, 10) and splits the second section.
+    // Duplicate arbitrary time [2, 6) repeats the parts of both sections after it and splits the second section.
     let dup_cmd = Command::from(crate::SectionCommand::DuplicateArrangementTime {
         start: beat(2),
         end: beat(6),
@@ -463,9 +463,14 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
         geometry(dup_preview.sections())
     );
     let dup_marker = editor.project().arrangement_section(dup_id).unwrap();
-    assert_eq!((dup_marker.start(), dup_marker.end()), (beat(6), beat(10)));
-    assert_eq!(dup_marker.name(), "section 3");
-    assert_eq!(editor.project().arrangement_sections().len(), 4);
+    assert_eq!((dup_marker.start(), dup_marker.end()), (beat(6), beat(8)));
+    let sections = editor.project().arrangement_sections();
+    let layout: Vec<_> = sections.iter().map(|s| (s.start(), s.end())).collect();
+    let edges = [(0, 4), (4, 6), (6, 8), (8, 10), (10, 12)];
+    assert_eq!(layout, edges.map(|(a, b)| (beat(a), beat(b))));
+    assert_eq!(sections[2].name(), sections[0].name());
+    assert_eq!(sections[3].name(), sections[1].name());
+    assert_eq!(sections[3].color(), sections[1].color());
     assert!(editor.undo());
 
     // Insert empty time [2, 6) splits first section at 2 and creates a new section [2, 6).
