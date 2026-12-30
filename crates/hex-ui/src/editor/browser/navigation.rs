@@ -596,24 +596,69 @@ impl EditorView {
         self.browser.results_focus.focus(window);
     }
 
+    /// The selected sample, or the last one selected if its row is now hidden.
+    pub(super) fn browser_reveal_target(&self, cx: &App) -> Option<PathBuf> {
+        self.browser_selected_sample(cx).or_else(|| {
+            matches!(
+                self.browser.section,
+                BrowserSection::All
+                    | BrowserSection::Samples
+                    | BrowserSection::Loved
+                    | BrowserSection::Trash
+                    | BrowserSection::Place(_)
+                    | BrowserSection::Collection(_)
+            )
+            .then(|| self.browser.last_sample.clone())
+            .flatten()
+        })
+    }
+
     /// Reveal only the same stable sample painted by the control. A replacement
     /// result or selection cannot turn an old pointer event into a new selection.
-    /// This view-only action must not enter the selection/audition request path.
+    /// Collapsed parent folders open first; the pending reveal then follows their
+    /// listings down to the file. This view-only action must not enter the
+    /// selection/audition request path.
     pub(super) fn reveal_browser_sample(
         &mut self,
         path: &std::path::Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.browser_selected_sample(cx).as_deref() != Some(path) {
+        if self.browser_place_unavailable()
+            || self.browser_reveal_target(cx).as_deref() != Some(path)
+        {
             return;
         }
-        let index = self.browser.selected_index;
-        self.browser
-            .scroll
-            .scroll_to_item(index, gpui::ScrollStrategy::Top);
-        self.browser.results_focus.focus(window);
         cx.notify();
+        self.browser.tree.status = None;
+        if self.focus_visible_browser_sample(path, cx) {
+            self.browser.random_context_sample = None;
+        } else {
+            let query = self.browser.search.read(cx).text();
+            if self.browser.samples.results_mode(query) == samples::ResultsMode::Indexed {
+                self.browser.tree.status =
+                    Some("sample hidden by the current search or filters".into());
+                return;
+            }
+            let Some(ancestor) = self.deepest_visible_ancestor_path(path, cx) else {
+                self.browser.tree.status = Some("sample is outside the folders shown here".into());
+                return;
+            };
+            self.checkpoint_browser_history(cx);
+            self.browser.random_context_sample = Some(LibraryEntry {
+                name: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                path: path.to_owned(),
+                kind: EntryKind::WaveAudio,
+            });
+            self.expand_browser_ancestors(&ancestor, path, cx);
+            self.highlight_deepest_visible_ancestor(path, cx);
+        }
+        self.browser.results_focused = true;
+        self.browser.results_focus.focus(window);
     }
 
     pub(super) fn restore_browser_selection(

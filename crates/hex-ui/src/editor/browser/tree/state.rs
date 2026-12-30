@@ -504,6 +504,30 @@ impl Tree {
         }
     }
 
+    /// List an already loaded folder again, keeping its rows until the result arrives.
+    pub(super) fn reload(&mut self, path: &Path) {
+        if self
+            .nodes
+            .get(path)
+            .is_some_and(|node| node.listing.is_some() || node.error.is_some())
+        {
+            self.queue(path.to_owned());
+        }
+    }
+
+    /// Why a settled folder cannot show a requested child. A loading or capped
+    /// listing gives no answer: the child may still exist.
+    pub(in crate::editor::browser) fn missing_child_reason(&self, path: &Path) -> Option<String> {
+        let node = self.nodes.get(path).filter(|node| !node.queued)?;
+        if let Some(error) = &node.error {
+            return Some(error.clone());
+        }
+        node.listing
+            .as_ref()
+            .filter(|listing| !listing.truncated)
+            .map(|_| "sample not found · it may be moved, deleted or in trash".into())
+    }
+
     pub(in crate::editor::browser) fn error(&self, path: &Path) -> Option<&str> {
         self.nodes.get(path).and_then(|node| node.error.as_deref())
     }
