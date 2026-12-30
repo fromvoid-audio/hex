@@ -1,7 +1,7 @@
 //! Version 1 saves a timing tag, a little-endian rate and a little-endian
 //! initial phase. Version 2 appends one non-sine shape tag to that exact
-//! payload. Sine continues to use v1 for compatibility. Rates use hertz or
-//! quarter-note beats per cycle.
+//! payload. Version 3 appends skew, polarity and fade time after a shape
+//! tag (zero for sine). Default shaping keeps the original encodings.
 pub use hex_lattice::LfoWaveform as Waveform;
 use hex_lattice::{ModulationSourceId, PreparedModulationSource};
 use hex_lattice_contract::{DeviceContractError as Error, DeviceTypeId, NativeDeviceState};
@@ -12,6 +12,7 @@ pub const RATE_PARAMETER: hex_lattice_contract::ParameterId =
     hex_lattice_contract::ParameterId::from_static(1);
 const SINE_VERSION: u32 = 1;
 const SHAPE_VERSION: u32 = 2;
+const EXTENDED_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rate {
@@ -24,6 +25,10 @@ pub struct Settings {
     pub rate: Rate,
     pub phase: f64,
     pub waveform: Waveform,
+    /// Signed cycle asymmetry. Neutral divides the period equally.
+    pub skew: f32,
+    pub bipolar: bool,
+    pub fade_micros: u32,
 }
 
 impl Default for Settings {
@@ -32,6 +37,9 @@ impl Default for Settings {
             rate: Rate::Hertz(1.0),
             phase: 0.0,
             waveform: Waveform::Sine,
+            skew: 0.,
+            bipolar: true,
+            fade_micros: 0,
         }
     }
 }
@@ -42,7 +50,12 @@ impl Settings {
             Rate::Hertz(value) => value.is_finite() && value >= 0.0,
             Rate::BeatsPerCycle(value) => value.is_finite() && value > 0.0,
         };
-        if !valid_rate || !self.phase.is_finite() || !(0.0..1.0).contains(&self.phase) {
+        if Waveform::midpoint(self.skew).is_err()
+            || self.fade_micros > super::ramp::MAX_MICROS
+            || !valid_rate
+            || !self.phase.is_finite()
+            || !(0.0..1.0).contains(&self.phase)
+        {
             return Err(Error::InvalidParameterValue);
         }
         Ok(())
@@ -60,15 +73,26 @@ impl Settings {
             Waveform::RisingRamp => Some(2),
             Waveform::Square => Some(3),
         };
+        let extended = self.skew != 0. || !self.bipolar || self.fade_micros != 0;
         let mut payload = Vec::new();
         payload
-            .try_reserve_exact(17 + usize::from(shape.is_some()))
+            .try_reserve_exact(if extended {
+                27
+            } else {
+                17 + usize::from(shape.is_some())
+            })
             .map_err(|_| Error::RuntimeAllocation)?;
         payload.push(tag);
         payload.extend_from_slice(&rate.to_le_bytes());
         payload.extend_from_slice(&self.phase.to_le_bytes());
-        payload.extend(shape);
-        let version = if shape.is_some() {
+        let version = if extended {
+            payload.push(shape.unwrap_or(0));
+            payload.extend(self.skew.to_le_bytes());
+            payload.push(u8::from(self.bipolar));
+            payload.extend(self.fade_micros.to_le_bytes());
+            EXTENDED_VERSION
+        } else if let Some(tag) = shape {
+            payload.push(tag);
             SHAPE_VERSION
         } else {
             SINE_VERSION
@@ -84,18 +108,27 @@ impl Settings {
         if state.input_gain_millidb() != 0 || state.output_gain_millidb() != 0 {
             return Err(Error::MalformedState);
         }
-        let (body, waveform) = match state.state_version() {
-            SINE_VERSION => (state.payload(), Waveform::Sine),
-            SHAPE_VERSION => {
-                let (tag, body) = state.payload().split_last().ok_or(Error::MalformedState)?;
-                let shape = match tag {
-                    1 => Waveform::Triangle,
-                    2 => Waveform::RisingRamp,
-                    3 => Waveform::Square,
-                    _ => return Err(Error::MalformedState),
-                };
-                (body, shape)
+        let (body, extra) = state
+            .payload()
+            .split_at_checked(17)
+            .ok_or(Error::MalformedState)?;
+        let mut settings = Self::default();
+        let shape = match (state.state_version(), extra) {
+            (SINE_VERSION, []) => 0,
+            (SHAPE_VERSION, [tag @ 1..=3]) => *tag,
+            (EXTENDED_VERSION, [tag, a, b, c, d, polarity @ 0..=1, e, f, g, h]) => {
+                settings.skew = f32::from_le_bytes([*a, *b, *c, *d]);
+                settings.bipolar = *polarity != 0;
+                settings.fade_micros = u32::from_le_bytes([*e, *f, *g, *h]);
+                *tag
             }
+            _ => return Err(Error::MalformedState),
+        };
+        settings.waveform = match shape {
+            0 => Waveform::Sine,
+            1 => Waveform::Triangle,
+            2 => Waveform::RisingRamp,
+            3 => Waveform::Square,
             _ => return Err(Error::MalformedState),
         };
         let [tag, rest @ ..] = body else {
@@ -109,11 +142,8 @@ impl Settings {
             1 => Rate::BeatsPerCycle(rate),
             _ => return Err(Error::MalformedState),
         };
-        let settings = Self {
-            rate,
-            phase,
-            waveform,
-        };
+        settings.rate = rate;
+        settings.phase = phase;
         settings.validate()?;
         Ok(settings)
     }
@@ -129,7 +159,7 @@ impl Settings {
     ) -> Result<PreparedModulationSource, Error> {
         self.validate()?;
         let rate = f64::from(sample_rate);
-        match self.rate {
+        let prepared = match self.rate {
             Rate::Hertz(hz) => PreparedModulationSource::free_with_waveform(
                 id,
                 rate,
@@ -148,13 +178,57 @@ impl Settings {
                     self.waveform,
                 )
             }
-        }
+        }?;
+        prepared.with_lfo_shape(
+            self.skew,
+            self.bipolar,
+            super::ramp::duration_frames(self.fade_micros, sample_rate)?,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_square_reopens_and_fades_without_advancing_on_rollback() {
+        let mut bytes = vec![0];
+        bytes.extend(1_f64.to_le_bytes());
+        bytes.extend(0.5_f64.to_le_bytes());
+        bytes.push(3);
+        bytes.extend(0.5_f32.to_le_bytes());
+        bytes.push(0);
+        bytes.extend(500_u32.to_le_bytes());
+        let state = NativeDeviceState::new(TYPE_ID, 3, bytes.clone()).unwrap();
+        let settings = Settings::decode(&state).expect("shaped oscillator state");
+        assert_eq!(settings.encode().unwrap(), state);
+        let id = ModulationSourceId::new(1).unwrap();
+        let source = settings.prepare(id, 8_000, 120., 120.).unwrap();
+        let mut bank = hex_lattice::ModulationSourceBank::new(&[source], 8).unwrap();
+        bank.begin();
+        bank.render_chunk(5).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), &[0., 0.25, 0.5, 0.75, 1.]);
+        bank.rollback();
+        bank.begin();
+        bank.render_chunk(2).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), &[0., 0.25]);
+        bank.commit().unwrap();
+        let mut next = hex_lattice::ModulationSourceBank::new(&[source], 8).unwrap();
+        next.inherit_committed(&bank).unwrap();
+        next.begin();
+        next.render_chunk(3).unwrap();
+        assert_eq!(next.samples(id).unwrap(), &[0.5, 0.75, 1.]);
+        for (index, value) in [(17, 4), (22, 2), (26, 254)] {
+            let mut invalid = bytes.clone();
+            invalid[index] = value;
+            assert!(
+                Settings::decode(&NativeDeviceState::new(TYPE_ID, 3, invalid).unwrap()).is_err()
+            );
+        }
+        bytes[18..22].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Settings::decode(&NativeDeviceState::new(TYPE_ID, 3, bytes).unwrap()).is_err());
+    }
 
     #[test]
     fn historical_sine_payload_and_versioned_shapes_are_exact() {

@@ -1711,6 +1711,7 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
             rate: lfo::Rate::Hertz(12_000.0),
             phase: 0.0,
             waveform: lfo::Waveform::Square,
+            ..Default::default()
         }
         .encode()
         .unwrap(),

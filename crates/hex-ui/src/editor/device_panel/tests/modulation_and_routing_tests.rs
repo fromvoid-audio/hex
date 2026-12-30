@@ -1,6 +1,71 @@
 use super::*;
 
 #[gpui::test]
+fn shaped_lfo_controls_preserve_scale_and_recall_edited_sound(cx: &mut TestAppContext) {
+    use hex_devices::modulation::lfo;
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1500.), px(640.)));
+    visual.run_until_parked();
+    click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
+    add_modulator_from_menu(&mut visual, device, "lfo");
+    let source = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .modulation()
+            .sources()
+            .first()
+            .cloned()
+    };
+    pump_until(&editor, cx, |v| source(v).is_some());
+    visual.run_until_parked();
+    let original = editor.read_with(cx, |v, _| source(v).unwrap());
+    let control = |name: &str| format!("lfo-{}-{name}", original.id.value());
+    let expected = |skew, bipolar, fade_micros| {
+        lfo::Settings {
+            skew,
+            bipolar,
+            fade_micros,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap()
+    };
+    let check = |cx: &mut TestAppContext, expected| {
+        pump_until(&editor, cx, |v| !v.edit_pending());
+        editor.read_with(cx, |v, _| {
+            let value = source(v).unwrap();
+            assert_eq!(value.state, expected);
+            assert_eq!(value.scale, original.scale);
+        });
+    };
+    type_modulator_field(&mut visual, control("skew"), "50");
+    check(cx, expected(0.5, true, 0));
+    visual.run_until_parked();
+    click_modulator_control(&mut visual, control("polarity"), true);
+    check(cx, expected(0.5, false, 0));
+    visual.run_until_parked();
+    type_modulator_field(&mut visual, control("fade"), "250");
+    check(cx, expected(0.5, false, 250_000));
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+        assert_eq!(
+            reopened.device(device).unwrap().modulation().sources()[0],
+            source(v).unwrap()
+        );
+    });
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    check(cx, expected(0.5, false, 0));
+}
+
+#[gpui::test]
 fn selected_oscillator_exposes_phase_in_degrees_and_preserves_every_other_setting(
     cx: &mut TestAppContext,
 ) {

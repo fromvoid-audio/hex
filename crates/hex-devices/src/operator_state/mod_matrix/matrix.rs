@@ -324,6 +324,7 @@ pub fn migrate_lfo_to_shared_slot(
         rate,
         phase: 0.0,
         waveform,
+        ..Default::default()
     }
     .encode()?;
     let has_per_voice_extras = settings.lfo.retrigger()

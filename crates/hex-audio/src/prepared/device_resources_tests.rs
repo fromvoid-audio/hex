@@ -1626,6 +1626,7 @@ fn sampler_gain_modulation_renders_through_ordinary_publication_without_allocati
             rate: Rate::Hertz(2_000.0),
             phase: 0.0,
             waveform: Waveform::Square,
+            ..Default::default()
         }
         .encode()
         .unwrap(),

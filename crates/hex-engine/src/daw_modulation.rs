@@ -1291,6 +1291,7 @@ mod tests {
             rate: lfo::Rate::Hertz(rate_hz),
             phase: 0.0,
             waveform: lfo::Waveform::Sine,
+            ..Default::default()
         }
         .encode()
         .unwrap()
@@ -1744,7 +1745,7 @@ mod tests {
     #[test]
     fn fixed_db_depth_moves_local_peer_and_mixer_from_their_current_amplitude() {
         use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
-        for db in [-20.0_f32, -4.0] {
+        for (db, shaped) in [(-20.0_f32, false), (-4.0, false), (-20., true)] {
             for destination in ["local", "peer", "mixer"] {
                 let (mut editor, track, assets) = constant_audio_project(1024, 0.125);
                 let base = 10.0_f32.powf(db / 20.);
@@ -1801,7 +1802,21 @@ mod tests {
                         scale: hex_project::ModulationScale::new(0.5).unwrap(),
                         color: ElementColor::default(),
                         enabled: true,
-                        state: lfo_state(24.),
+                        state: if shaped {
+                            // At 1 Hz, phase .6 remains high only with the delayed edge.
+                            lfo::Settings {
+                                rate: lfo::Rate::Hertz(1.),
+                                phase: 0.6,
+                                waveform: lfo::Waveform::Square,
+                                skew: 0.5,
+                                fade_micros: 21_333,
+                                bipolar: false,
+                            }
+                            .encode()
+                            .unwrap()
+                        } else {
+                            lfo_state(24.)
+                        },
                     }],
                     vec![DeviceModulationRoute {
                         id: ModulationRouteId::new(next + 1).unwrap(),
@@ -1812,9 +1827,13 @@ mod tests {
                             sign * 10.0 / hex_lattice::GAIN_DEPTH_DB,
                         )
                         .unwrap(),
-                        range: ModulationRange {
-                            start: high,
-                            end: high,
+                        range: if shaped {
+                            ModulationRange::default()
+                        } else {
+                            ModulationRange {
+                                start: high,
+                                end: high,
+                            }
                         },
                         enabled: true,
                     }],
@@ -1827,12 +1846,13 @@ mod tests {
                     }))
                     .unwrap();
                 let output = render_project(editor.project(), &assets, 512)[511][0];
+                let fade = if shaped { 511. / 1024. } else { 1. };
                 let change_db = 20. * (output / baseline).log10();
                 assert!(
-                    (change_db - sign * 5.).abs() < 0.001,
+                    (change_db - sign * 5. * fade).abs() < 0.001,
                     "{destination} base {db}, measured change {change_db} dB"
                 );
-                if destination == "mixer" {
+                if destination == "mixer" && !shaped {
                     let mut playback = prepared_playback(editor.project(), &assets);
                     playback.apply(SessionPlaybackCommand::Play).unwrap();
                     let mut block = [[0.; 2]; 384];

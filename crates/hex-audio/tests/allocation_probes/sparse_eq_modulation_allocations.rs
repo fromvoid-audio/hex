@@ -66,6 +66,7 @@ fn sparse_eq_output_gain_modulation_follows_the_exact_callback_samples_without_a
                 rate: Rate::Hertz(12_000.0),
                 phase: 0.0,
                 waveform: Waveform::Square,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

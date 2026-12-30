@@ -267,6 +267,22 @@ pub struct PreparedModulationSource {
     sample_rate: f64,
 }
 impl PreparedModulationSource {
+    /// Apply validated source shaping before any routes read the output.
+    pub fn with_lfo_shape(
+        mut self,
+        skew: f32,
+        bipolar: bool,
+        fade_frames: u32,
+    ) -> Result<Self, Error> {
+        let SourceState::Lfo { oscillator, .. } = &mut self.initial else {
+            return Err(Error::InvalidParameterValue);
+        };
+        oscillator
+            .set_shape(skew, bipolar, fade_frames)
+            .map_err(|_| Error::InvalidParameterValue)?;
+        Ok(self)
+    }
+
     /// Select an output from the owning provider's declared inventory.
     /// Existing one-output constructors use MAIN.
     pub const fn with_output(mut self, output: ModulationOutputId) -> Self {
