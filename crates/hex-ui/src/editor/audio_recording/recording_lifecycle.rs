@@ -329,10 +329,9 @@ impl EditorView {
             Stage::Routed(take) => self.poll_routed_take(take),
             Stage::Idle => {
                 if self.recording.audio.pending_commit.is_some()
-                    && !self.recording.native_automation.has_deferred_or_busy()
+                    && !self.audio_take_commit_deferred()
                     && self.worker_requests_pending == 0
                     && self.pending_requests.is_empty()
-                    && !self.midi_editor.recorder.blocks_edits()
                     && !self.recording.gain.blocks_edits()
                     && self.persistence.audio_batch.is_none()
                     && !self.persistence.opening_project
@@ -340,12 +339,21 @@ impl EditorView {
                     && self.device_panel.gesture.snapshot().is_none()
                     && let Some(mut pending) = self.recording.audio.pending_commit.take()
                 {
-                    if let Some(state) = self.state.as_ref()
-                        && self.project_generation == pending.binding.context.project_generation
-                        && state.revision >= pending.binding.context.revision
-                    {
-                        pending.binding.context.revision = state.revision;
-                    }
+                    let Some(state) = self.state.as_ref().filter(|state| {
+                        self.project_generation == pending.binding.context.project_generation
+                            && state.revision >= pending.binding.context.revision
+                            && state.project.track(pending.binding.track).is_some()
+                    }) else {
+                        self.error = Some(
+                            format!(
+                                "recording target changed · take retained at {}",
+                                hex_session::service::text::verbatim(pending.path.display())
+                            )
+                            .into(),
+                        );
+                        return true;
+                    };
+                    pending.binding.context.revision = state.revision;
                     self.commit_audio_take(
                         pending.binding,
                         pending.path,
@@ -721,6 +729,16 @@ impl EditorView {
         );
     }
 
+    // Stop can revoke VST3 endpoints while the writer is sealing the WAV.
+    // Keep the take off the worker queue until the original project can
+    // supply current plug-in state, including while earlier edits drain.
+    fn audio_take_commit_deferred(&self) -> bool {
+        self.audio_pub.stopped_playback_restore.is_some()
+            || self.audio_pub.recovery.generation().is_some()
+            || self.recording.native_automation.has_deferred_or_busy()
+            || self.midi_editor.recorder.blocks_edits()
+    }
+
     pub(super) fn commit_or_defer_audio_take(
         &mut self,
         binding: Binding,
@@ -728,16 +746,14 @@ impl EditorView {
         timeline_start: u64,
         source_offset: u64,
     ) {
-        if self.recording.native_automation.has_deferred_or_busy()
-            || self.midi_editor.recorder.blocks_edits()
-        {
+        if self.audio_take_commit_deferred() {
             self.recording.audio.pending_commit = Some(PendingCommit {
                 binding,
                 path,
                 timeline_start,
                 source_offset,
             });
-            self.status = "finishing other takes · committing audio take next".into();
+            self.status = "finishing recording · committing audio take next".into();
             return;
         }
         self.commit_audio_take(binding, path, timeline_start, source_offset);
