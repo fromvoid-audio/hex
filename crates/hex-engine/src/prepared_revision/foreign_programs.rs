@@ -39,6 +39,35 @@ pub enum CompiledVst3DeviceState {
 }
 
 impl PreparedRevision {
+    /// Find a native stage that can leave a track without retiming any
+    /// downstream effect. The live chain must still prove its actual fade,
+    /// each surviving configuration and history before the edit can commit.
+    pub fn zero_latency_removal_track(&self, effect: hex_project::DeviceId) -> Option<TrackId> {
+        self.arrangement.tracks().iter().find_map(|track| {
+            let node = track
+                .device_chain
+                .iter()
+                .find(|node| node.device_id == effect.value())?;
+            if matches!(
+                node.device_type,
+                hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                    | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+            ) || node.algorithmic_latency_frames() != Some(0)
+            {
+                return None;
+            }
+            match &node.definition {
+                Some(PreparedProcessorFactory::Legacy(factory))
+                    if factory.supports_smoothed_bypass() => {}
+                Some(PreparedProcessorFactory::Owned(factory))
+                    if factory.supports_smoothed_bypass() => {}
+                None => {}
+                _ => return None,
+            }
+            track.canonical_track_id()
+        })
+    }
+
     /// Look up the compiled state of one hosted VST3 device in the prepared
     /// Arrangement by chain owner, instrument slot flag, and device ID.
     pub fn compiled_vst3_device_state(

@@ -154,6 +154,9 @@ pub(crate) fn finish_ordered_take(
         }
         return Ok(Some(edit_clip_notes(*clip, remove, batch)));
     }
+    if let MidiTakeTarget::NewSession { scene, start, .. } = &binding.target {
+        return new_session_clip(binding, *scene, *start, notes, expressions, stop_frame).map(Some);
+    }
     // The recording window can start before the selected placement after
     // a loop wrap. Only widen the edit when a note actually landed there.
     let wider;
@@ -251,7 +254,7 @@ pub(crate) fn finish_ordered_take(
                 )
             }
         }
-        MidiTakeTarget::ExistingSession { .. } => {
+        MidiTakeTarget::ExistingSession { .. } | MidiTakeTarget::NewSession { .. } => {
             return Err("console midi take target was already handled");
         }
         MidiTakeTarget::AutoCreateClip { start, .. } => {
@@ -381,6 +384,76 @@ pub(crate) fn finish_ordered_take(
         Some((None, length)) => place_clip_command(binding.track, clip_start, length, batch),
     };
     Ok(Some(command))
+}
+
+/// Create the clip and its notes in one history step. Both clip edges lie on
+/// beat lines. Ending within half a beat after a line trims back to it, so a
+/// slightly late press does not add a silent beat to every repeat.
+fn new_session_clip(
+    binding: &MidiTakeBinding,
+    scene: SceneId,
+    start: BeatTime,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    stop_frame: u64,
+) -> Result<Command, &'static str> {
+    const TOO_LONG: &str = "recorded console clip is too long";
+    let one = BeatTime::ONE.raw();
+    let first_note = binding.grid_beat(notes[0].start_frame)?.raw();
+    let stop = binding.grid_beat(stop_frame)?.raw();
+    let beats = |raw: u64| start.raw().checked_add(raw.max(1).checked_mul(one)?);
+    let elapsed = stop.saturating_sub(start.raw());
+    let mut end = beats(elapsed.checked_add(one / 2).ok_or(TOO_LONG)? / one).ok_or(TOO_LONG)?;
+    if first_note >= end {
+        // The whole take would be trimmed away.
+        end = beats(elapsed.div_ceil(one)).ok_or(TOO_LONG)?;
+    }
+    let mut kept = 0;
+    for note in notes {
+        if binding.grid_beat(note.start_frame)?.raw() >= end {
+            break;
+        }
+        kept += 1;
+    }
+    let end_frame = binding.grid_frame(BeatTime::from_raw(end))?;
+    let latest = binding.latest_grid_onset(start, end, end_frame)?;
+    let batch = project_notes(
+        &notes[..kept],
+        expressions.get(..kept).unwrap_or_default(),
+        None,
+        |note| {
+            let raw_first = binding.grid_beat(note.start_frame)?;
+            let raw_last = binding.grid_beat(note.end_frame)?.raw().min(end);
+            let (first, last) = binding.quantize_span(
+                raw_first,
+                BeatTime::from_raw(raw_last),
+                start,
+                end,
+                end_frame,
+                latest,
+            )?;
+            let first = first.raw().max(start.raw());
+            let duration = last
+                .raw()
+                .checked_sub(first)
+                .filter(|duration| *duration > 0)
+                .ok_or("recorded midi note has no positive audible duration")?;
+            Ok((first - start.raw(), duration, raw_first.raw()))
+        },
+        |frame| binding.grid_beat(frame).map(BeatTime::raw),
+    )?;
+    let create = hex_project::ClipCommand::CreateSessionMidiClip {
+        track: binding.track,
+        scene,
+        name: "recorded midi".into(),
+        source_length: BeatTime::from_raw(end - start.raw()),
+    };
+    Ok(Command::from(
+        hex_project::TrackCommand::RetrospectiveCapture {
+            commands: vec![Command::from(create)],
+            session_notes: Some(batch),
+        },
+    ))
 }
 
 fn edit_clip_notes(

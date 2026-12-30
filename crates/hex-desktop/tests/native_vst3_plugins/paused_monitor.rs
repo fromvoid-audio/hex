@@ -99,7 +99,21 @@ fn session_automatically_auditions_notes_after_pause_without_physical_input() {
     let scope = status(&h).paused_note_source().unwrap();
     assert_ne!(scope, first_scope);
     let position = status(&h).position.load(Acquire);
+    // Pause drains the Main effect's 512-frame presentation delay. At 48 kHz
+    // the fade took the first 128 frames of the pause callback, so its last
+    // 128 frames have already drained. No new arrangement input may follow.
+    let queued = render(&mut h);
+    let last = render(&mut h);
+    assert!(
+        queued
+            .iter()
+            .chain(&last[..128])
+            .all(|frame| frame[0] > 0.0 && frame[0] == frame[1])
+    );
+    assert_eq!(last[128..], [[0.0; 2]; 128]);
     assert_eq!(render(&mut h), [[0.0; 2]; 256]);
+    assert_eq!(status(&h).position.load(Acquire), position);
+    assert_eq!(status(&h).paused_note_source(), Some(scope));
     keys.set_key(0, Some((60, 127, 1))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
