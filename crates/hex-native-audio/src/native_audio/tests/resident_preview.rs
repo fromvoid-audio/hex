@@ -3107,6 +3107,103 @@ fn browser_insert_audition_replaces_the_voice_and_does_not_restart_after_stop() 
 }
 
 #[test]
+fn linked_faders_leave_the_recording_source_in_place_until_release() {
+    use hex_session::device_gesture::{GestureKey, GestureRequest, ParameterValue};
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(131_072);
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    h.run(Request::Import(files.wav(48_000, 131_072)));
+    let (first, _) = h.applied(initial);
+    let tracks = h.run(Request::Edit(
+        hex_project::TrackCommand::AddTrack {
+            name: "second".into(),
+        }
+        .into(),
+    ));
+    h.applied(first);
+    let project = &tracks.state.project;
+    let ids = [project.tracks()[0].id(), project.tracks()[1].id()];
+    let group = hex_project::RelativeTrackGains::capture(project, ids[0], &ids).unwrap();
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    for _ in 0..12 {
+        h.render();
+    }
+    let audio = h.audio.as_mut().unwrap();
+    let previous = audio.status().unwrap().recording_source().unwrap();
+    let mut take = audio
+        .control
+        .start_bound_output_recording(previous)
+        .unwrap();
+    assert!(take.ready());
+    let mut offset = 0;
+    let mut render = |h: &ResidentHarness| {
+        let mut pcm = [[0.; 2]; 64];
+        h.callback
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .render_recording_fixture(&mut pcm, offset)
+            .unwrap();
+        offset += 64;
+        let mut count = 0;
+        assert_eq!(take.drain(|n, _, _| count += n), None);
+        assert_eq!(count, pcm.len());
+        take.source_binding().unwrap()
+    };
+    assert_eq!(render(&h), previous);
+    for token in [1, 2] {
+        let key = GestureKey {
+            generation: 0,
+            token,
+        };
+        for request in [
+            GestureRequest::BeginTrackGains {
+                key,
+                group: Box::new(group),
+            },
+            GestureRequest::Change {
+                key,
+                sequence: 1,
+                value: ParameterValue::Float(0.5),
+            },
+        ] {
+            let event = h.run(Request::device_gesture(request));
+            assert!(event.gesture_ack.is_some_and(|ack| ack.accepted));
+            assert_eq!(render(&h), previous);
+        }
+        if token == 1 {
+            h.run(Request::device_gesture(GestureRequest::Cancel { key }));
+            assert_eq!(render(&h), previous);
+        } else {
+            let event = h.run(Request::device_gesture(GestureRequest::Commit {
+                key,
+                sequence: 2,
+                manual_edit: true,
+                value: ParameterValue::Float(0.5),
+            }));
+            for id in ids {
+                assert_eq!(event.state.project.track(id).unwrap().gain(), 0.5);
+            }
+            let next = render(&h);
+            assert_eq!(next.output_identity, previous.output_identity);
+            assert_eq!(
+                next.context.editor_revision,
+                previous.context.editor_revision + 1
+            );
+            assert!(next.audio_revision > previous.audio_revision);
+        }
+    }
+}
+
+#[test]
 fn track_balance_drag_keeps_playback_on_the_same_source_until_commit() {
     use hex_session::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterValue};
     let _native = native_fixture();
@@ -3550,6 +3647,10 @@ pub(crate) fn emit_replay_fixture_edit(trace: &std::path::Path) {
 }
 
 impl WorkerAudioSink for ResidentSink {
+    fn bound_recording_active(&mut self) -> bool {
+        self.inner.bound_recording_active()
+    }
+
     fn set_curve_preview(
         &mut self,
         context: AudioSourceContext,

@@ -185,8 +185,16 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn recording_blocks_device_controls(&self) -> bool {
-        self.recording.audio.blocks_edits()
-            || self.recording.gain.blocks_edits()
+        self.recording.audio.blocks_edits() || self.other_recording_blocks_controls()
+    }
+
+    pub(in crate::editor) fn recording_blocks_track_mix(&self) -> bool {
+        (self.recording.audio.blocks_edits() && !self.recording.audio.can_follow_source_change())
+            || self.other_recording_blocks_controls()
+    }
+
+    fn other_recording_blocks_controls(&self) -> bool {
+        self.recording.gain.blocks_edits()
             || self.recording.native_automation.has_deferred_or_busy()
             || (self.midi_editor.recorder.blocks_edits()
                 && !self.midi_editor.recorder.permits_device_controls())
@@ -218,16 +226,14 @@ impl EditorView {
     /// or a backed-up UI overflow queue, not on unrelated in-flight worker edits such as
     /// clip duplication or section copy.
     pub(in crate::editor) fn track_gain_edit_blocked(&self) -> bool {
-        self.device_control_blocked_outside_request_queue()
-            || !self.pending_requests.is_empty()
-            || self.track_reorder_active()
-            || self.pending_edits.pending_track_clipboard.is_some()
-            || self.tracks.gain_lane.pending.is_some()
+        self.mixer_edit_blocked() || self.tracks.gain_lane.pending.is_some()
     }
 
     /// Scoped mixer-control admission (main volume, return volume, track pan).
     pub(in crate::editor) fn mixer_edit_blocked(&self) -> bool {
-        self.device_control_blocked_outside_request_queue()
+        self.recording_blocks_track_mix()
+            || self.edit_blocked_by_local_work()
+            || self.device_gesture_pending()
             || !self.pending_requests.is_empty()
             || self.track_reorder_active()
             || self.pending_edits.pending_track_clipboard.is_some()

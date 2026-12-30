@@ -52,6 +52,7 @@ struct HeaderKey {
     send_menu_open: bool,
     signal_path: bool,
     io_menu_open: Option<super::track_io::TrackIoMenuKind>,
+    track_mix_blocked: bool,
     displayed_gain_bits: Option<u32>,
 }
 
@@ -346,6 +347,9 @@ impl EditorView {
                 .menu
                 .filter(|menu| menu.track == track_id && menu.generation == self.project_generation)
                 .map(|menu| menu.kind),
+            // The input can become ready after the arm and project revision
+            // are already visible, and again after a fader commit settles.
+            track_mix_blocked: self.recording_blocks_track_mix(),
             displayed_gain_bits: self
                 .tracks
                 .gain_controls

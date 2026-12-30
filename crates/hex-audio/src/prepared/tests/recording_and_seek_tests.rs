@@ -319,7 +319,16 @@ fn bound_output_recording_rejects_replaced_source() {
         ..source
     };
     assert!(client.start_bound_output_recording(wrong).is_err());
+    assert!(!client.status().unwrap().bound_recording_active());
     let mut take = client.start_bound_output_recording(source).unwrap();
+    client.reclaim_sample_recording();
+    assert!(
+        publication
+            .control()
+            .unwrap()
+            .status
+            .bound_recording_active()
+    );
     let mut index = OutputClockIndex::new(&take);
     assert_eq!(index.source_binding(), Some(source));
     assert!(take.ready());
@@ -391,6 +400,13 @@ fn bound_output_recording_rejects_replaced_source() {
     assert_eq!(index.len(), 1);
     assert!(client.start_bound_output_recording(source).is_err());
     client.reclaim_sample_recording();
+    assert!(
+        !publication
+            .control()
+            .unwrap()
+            .status
+            .bound_recording_active()
+    );
     let current = client.status().unwrap().recording_source().unwrap();
     let mut next = client.start_bound_output_recording(current).unwrap();
     assert!(next.ready());

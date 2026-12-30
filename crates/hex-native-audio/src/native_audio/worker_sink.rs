@@ -169,6 +169,13 @@ impl WorkerAudioSink for NativeAudioSink {
         )
     }
 
+    fn bound_recording_active(&mut self) -> bool {
+        self.output
+            .as_mut()
+            .and_then(|output| output.publication.control())
+            .is_some_and(|control| control.status.bound_recording_active())
+    }
+
     fn set_track_gain_preview(
         &mut self,
         context: AudioSourceContext,

@@ -265,6 +265,20 @@ fn preview_device_draft(
     if try_live_parameter_preview(session, draft, context, &mut target) {
         return Ok(None);
     }
+    if target.preview.is_none()
+        && (draft.target.track_gain_anchor().is_some()
+            || matches!(
+                draft.target,
+                crate::device_gesture::GestureTarget::TrackBalance { .. }
+            ))
+        && target.sink.bound_recording_active()
+    {
+        // A linked fader or an output without live controls cannot audition the
+        // change in place. Validate the draft and keep the take on its current
+        // source. Release still applies the full edit as one history entry.
+        session.stage_preview(command_for_snapshot(session, draft)?)?;
+        return Ok(None);
+    }
     if let Some(batch) = live_creation_batch(draft, context, &mut target)
         && let Some(overlay) = target.preview.as_mut()
     {
@@ -343,7 +357,10 @@ pub(super) fn observed_device_operation(
         ),
         GesturePreparation::Restore(key) => {
             if target.preview.is_none()
-                && key.is_some_and(|key| target.sink.clear_live_parameter_preview(context, key))
+                && key.is_some_and(|key| {
+                    target.sink.clear_live_parameter_preview(context, key)
+                        || target.sink.bound_recording_active()
+                })
             {
                 return Ok(None);
             }

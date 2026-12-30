@@ -176,6 +176,11 @@ pub trait WorkerAudioSink: Send {
         false
     }
 
+    /// A bound take must keep its exact source until a compatible edit commits.
+    fn bound_recording_active(&mut self) -> bool {
+        false
+    }
+
     /// Share the source-fenced live preview lifecycle for one static fader.
     fn set_track_gain_preview(
         &mut self,
