@@ -1,3 +1,5 @@
+mod printed_take;
+
 use super::*;
 use crate::native_audio::tests::resident_sections::run_callback;
 use hex_audio::sample_recording::{End, OutputCaptureId};
@@ -93,6 +95,8 @@ fn record_live_keys(capture: Capture) {
     });
     let mut h = if remove_hosted {
         let directory = catalog.0.canonicalize().unwrap();
+        hex_ui::write_plugin_effect_test_catalog(&directory, &selection(), "Instrument|Synth", 0)
+            .unwrap();
         hex_ui::write_plugin_effect_test_catalog(
             &directory,
             &signed_effect_selection("tail"),
@@ -467,6 +471,9 @@ fn record_live_keys(capture: Capture) {
     assert_eq!(&recorded[recorded.len() - 256..], &[[0.; 2]; 256]);
     for (i, (recorded, heard)) in recorded.iter().zip(&heard).enumerate() {
         assert_eq!(recorded, heard, "recorded and monitored frame {i}");
+    }
+    if matches!(capture, Capture::RemoveHosted { parallel: false }) {
+        printed_take::verify(&mut h, destination, start, offset, &recorded);
     }
 }
 
