@@ -13,17 +13,23 @@ pub enum ProjectSampleRate {
     Fixed(u32),
 }
 
-/// Desktop startup and New share this blank project. Seed the scene before
-/// rebuilding the editor so it never becomes the user's first undo step.
+/// Empty Console rows in the built-in blank project. A saved default template
+/// replaces the blank project, so its own scene count (including zero) wins.
+pub const BLANK_PROJECT_SCENES: usize = 5;
+
+/// Desktop startup and New share this blank project. Seed the scenes before
+/// rebuilding the editor so they never become the user's first undo steps.
 pub(super) fn new_following_interface(
     mut session: Session,
     history_capacity: usize,
 ) -> Result<Session, crate::SessionError> {
-    session.editor.execute(hex_project::Command::from(
-        hex_project::ClipCommand::AddScene {
-            name: "scene 1".into(),
-        },
-    ))?;
+    for number in 1..=BLANK_PROJECT_SCENES {
+        session.editor.execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: format!("scene {number}"),
+            },
+        ))?;
+    }
     let project = session
         .project()
         .clone()

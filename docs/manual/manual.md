@@ -76,7 +76,7 @@ eq8 opens as [eq](#eq) with its bands, automation and modulation. listen back to
 
 ## templates
 
-choose **file → save as default template** to start new projects from the current one. **reset default template** goes back to a blank start.
+choose **file → save as default template** to start new projects from the current one, including its console scenes. **reset default template** goes back to a blank start with five empty console scenes.
 
 ## collecting samples
 

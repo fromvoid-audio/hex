@@ -189,7 +189,7 @@ pub mod missing_media;
 pub mod preset;
 mod project_rate;
 mod recovery;
-pub use project_rate::ProjectSampleRate;
+pub use project_rate::{BLANK_PROJECT_SCENES, ProjectSampleRate};
 #[cfg(feature = "recovery-checkpoint-test-support")]
 pub use recovery::{HeldCheckpoint, hold_next_checkpoint};
 #[cfg(test)]

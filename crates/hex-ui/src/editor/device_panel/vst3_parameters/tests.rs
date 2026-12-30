@@ -1542,7 +1542,7 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
     click(&mut visual, "device-modulator-toggle");
     click(
         &mut visual,
-        Box::leak(format!("lfo-{}-map", source.value()).into_boxed_str()),
+        Box::leak(format!("host-slot-map-mod-{}", source.value()).into_boxed_str()),
     );
     let key = |suffix| -> &'static str {
         Box::leak(format!("map-vst3-row-{}-{suffix}", device.value()).into_boxed_str())
