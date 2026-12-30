@@ -590,15 +590,28 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
         };
         let ack = event.gesture_ack.unwrap();
         assert!(ack.accepted, "{ack:?}");
-        let (applied, metadata) = h.applied(applied);
-        assert_eq!(metadata.device_preview.unwrap().sequence, sequence);
+        assert_eq!((ack.key, ack.sequence), (key, sequence));
+        let applied = if sequence == 1 {
+            let (revision, metadata) = h.applied(applied);
+            let preview = metadata.device_preview.unwrap();
+            assert_eq!((preview.key, preview.sequence), (key, sequence));
+            revision
+        } else {
+            // Held motion updates the installed preview in place.
+            let (revision, metadata) = h.submitted.unwrap();
+            assert_eq!(revision, applied);
+            let preview = metadata.device_preview.unwrap();
+            assert_eq!((preview.key, preview.sequence), (key, 1));
+            applied
+        };
         for _ in 0..8 {
             h.render_worker_step();
         }
         applied
     };
-    let (key, draft) = begin(&mut h, 1, before);
+    let (key, mut draft) = begin(&mut h, 1, before);
     applied = render_preview(&mut h, applied, key, 1, draft);
+    draft.node.gain_db = -6.0;
     applied = render_preview(&mut h, applied, key, 2, draft);
     let committed = edit_with_running_callback(
         &mut h,
@@ -615,8 +628,8 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
         EqState::decode(committed.state.project.device(eq).unwrap().state())
             .unwrap()
             .nodes
-            .len(),
-        1,
+            .as_slice(),
+        &[draft.node],
     );
     let (revision, metadata) = h.applied(applied);
     assert!(metadata.device_preview.is_none());
