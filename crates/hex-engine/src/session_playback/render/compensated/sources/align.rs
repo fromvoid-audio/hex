@@ -52,7 +52,10 @@ impl SessionPlayback {
                     .mutable_instruments
                     .get(index)
                     .is_some_and(Option::is_some));
+            // This shortcut goes straight from the chain to the mixer.
+            // A pass-local input must still advance its pre-fader ring.
             if !eligible[index]
+                || compensation.retained_fader_edge(index).is_some()
                 || !matches!(
                     route.owner,
                     RouteOwner::Arrangement | RouteOwner::SessionAudio { .. }

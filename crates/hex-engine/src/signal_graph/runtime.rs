@@ -4,7 +4,9 @@ use super::*;
 
 mod keys;
 mod process;
+mod retained_input;
 pub(crate) use process::{BlockStageWindow, OriginClock, TrackFrameInput};
+use retained_input::RetainedInput;
 
 #[derive(Debug)]
 pub(crate) struct SignalRuntime {
@@ -15,6 +17,7 @@ pub(crate) struct SignalRuntime {
     pub main: Vec<Frame>,
     pub(super) key_taps: Vec<Frame>,
     extra_keys: Vec<[Frame; 256]>,
+    retained_input: Option<Box<RetainedInput>>,
 }
 impl SignalRuntime {
     /// Check graph-wide conditions once before classifying individual tracks.
@@ -133,6 +136,7 @@ impl SignalRuntime {
             .map_err(|_| Invalid("could not reserve effect input scratch"))?;
         extra_keys.resize(graph.extra_key_lanes(), [[0.; 2]; 256]);
         let runtime = Self {
+            retained_input: None,
             key_taps,
             extra_keys,
             delay_graph: Arc::clone(&graph),
@@ -162,16 +166,21 @@ impl SignalRuntime {
         ledger: &mut crate::AudioRootStorageLedger<'a>,
     ) -> Result<(), crate::AudioStorageError> {
         use crate::audio_storage::{Location, Owner};
-        // A fresh runtime has both original fields pointing at this actual
-        // constructor graph. Later history rebinds retain separate origins.
-        if !Arc::ptr_eq(graph, &self.graph) || !Arc::ptr_eq(graph, &self.delay_graph) {
+        if !Arc::ptr_eq(&self.graph, &self.delay_graph) {
             return Err(crate::AudioStorageError::SourceMismatch);
         }
-        ledger.existing_shared(
-            &self.graph,
-            Owner::exclusive(self),
-            Location("compensation-graph", 0),
-        )?;
+        if let Some(retained) = self.retained_input.as_deref() {
+            retained.visit_storage(graph, &self.graph, ledger)?;
+        } else {
+            if !Arc::ptr_eq(graph, &self.graph) {
+                return Err(crate::AudioStorageError::SourceMismatch);
+            }
+            ledger.existing_shared(
+                &self.graph,
+                Owner::exclusive(self),
+                Location("compensation-graph", 0),
+            )?;
+        }
         ledger.existing_shared(
             &self.delay_graph,
             Owner::exclusive(self),
@@ -516,9 +525,14 @@ impl SignalRuntime {
             main,
             key_taps,
             extra_keys,
+            retained_input,
         } = self;
         delays
             .storage_bytes()
+            .checked_add(match retained_input {
+                Some(held) => held.storage_bytes()?,
+                None => 0,
+            })?
             .checked_add(graph.table_bytes()?)?
             .checked_add(if Arc::ptr_eq(graph, delay_graph) {
                 0
