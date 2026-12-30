@@ -24,18 +24,28 @@ fn live_notes_reach_the_audio_take_when_the_instrument_is_selected_after_record(
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]
 fn effect_power_and_removal_preserve_a_paired_recording() {
-    record_live_keys(Capture::EditChain);
+    record_live_keys(Capture::EditChain {
+        before_hosted: false,
+    });
+}
+
+#[test]
+#[ignore = "requires explicit source-bound SDK receipts"]
+fn effect_power_and_removal_before_a_hosted_stage_preserve_a_paired_recording() {
+    record_live_keys(Capture::EditChain {
+        before_hosted: true,
+    });
 }
 
 enum Capture {
-    EditChain,
+    EditChain { before_hosted: bool },
     Audio,
     Paired,
     SelectDuringTake,
 }
 
 fn record_live_keys(capture: Capture) {
-    let record_midi = matches!(capture, Capture::Paired | Capture::EditChain);
+    let record_midi = matches!(capture, Capture::Paired | Capture::EditChain { .. });
     let select_during_take = matches!(capture, Capture::SelectDuringTake);
     use hex_audio::midi_recording::{Receipt, Target};
     use hex_engine::midi_capture::{MidiCaptureBinding, MidiCaptureEvent};
@@ -114,7 +124,7 @@ fn record_live_keys(capture: Capture) {
         .unwrap();
     let installed = terminal(&mut h);
     assert!(installed.error.is_none(), "{:?}", installed.error);
-    let (installed, effect) = if matches!(capture, Capture::EditChain) {
+    let (installed, effect) = if let Capture::EditChain { before_hosted } = capture {
         (applied, _) = h.applied(applied);
         let mut insert = request(&installed.state, PluginEffectDestination::Track(track));
         insert.selection = signed_effect_selection("tail").into();
@@ -129,7 +139,7 @@ fn record_live_keys(capture: Capture) {
                 track,
                 class: hex_engine::NativeDeviceClass::Effect,
                 type_id: Box::new(hex_engine::DeviceTypeId::from_static("hex.utility")),
-                before: None,
+                before: before_hosted.then_some(device),
             },
         );
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -139,18 +149,9 @@ fn record_live_keys(capture: Capture) {
                 event.status, event.request_complete, event.created
             )
         };
-        assert_eq!(
-            event
-                .state
-                .project
-                .track(track)
-                .unwrap()
-                .devices()
-                .last()
-                .unwrap()
-                .id(),
-            utility
-        );
+        let chain = event.state.project.track(track).unwrap().devices();
+        assert_eq!(chain[usize::from(!before_hosted)].id(), utility);
+        assert_eq!(chain[usize::from(before_hosted)].id(), device);
         (event, Some((device, utility)))
     } else {
         (installed, None)
@@ -411,6 +412,7 @@ fn edit_held_effect(
     let dry = 87.0 / 127.0;
     let initial = h.audio.as_ref().unwrap().status().unwrap();
     let epoch = initial.transport_epoch.load(Acquire);
+    let records = h.plugin_records.load(Acquire);
     let mut source = initial.recording_source().unwrap();
     for (command, bypass) in [
         (DeviceCommand::ToggleDeviceBypass { device }, Some(true)),
@@ -423,6 +425,7 @@ fn edit_held_effect(
         ),
         (DeviceCommand::ToggleDeviceBypass { device }, Some(true)),
         (DeviceCommand::RemoveDevice(utility), None),
+        (DeviceCommand::ToggleDeviceBypass { device }, Some(false)),
     ] {
         h.service.submit(Request::Edit(command.into())).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -465,6 +468,11 @@ fn edit_held_effect(
         assert!(next.audio_revision > source.audio_revision);
         assert_eq!(next.context.editor_revision, installed.state.revision);
         assert_eq!(status.transport_epoch.load(Acquire), epoch);
+        assert_eq!(
+            h.plugin_records.load(Acquire),
+            records,
+            "replaced a live worker"
+        );
         source = next;
         let sample = advance(h, render_completed_block(h));
         assert_eq!(

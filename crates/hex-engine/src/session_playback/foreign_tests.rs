@@ -1835,6 +1835,14 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
         SessionPlayback::new(Arc::new(revision)).unwrap()
     };
     let mut predecessor = prepare(f.editor.project());
+    assert_eq!(
+        predecessor.revision.zero_latency_removal_track(eq),
+        (location == 0).then_some(track)
+    );
+    assert_eq!(
+        predecessor.revision.zero_latency_removal_track(hosted),
+        None
+    );
     let mut reference = prepare(f.editor.project());
     f.editor
         .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
