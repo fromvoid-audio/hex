@@ -99,7 +99,8 @@ pub use modulation_runtime::ModulationRuntime;
 pub use modulation_source_routes::{SourceModulationParameter, SourceModulationRoute};
 pub use modulation_sources::{
     CURVE_POINTS, CurveOptions, CurveUnit, LfoTrigger, ModulationInputs, ModulationMathOperation,
-    ModulationSourceBank, PreparedModulationSource, RandomTrigger,
+    ModulationSourceBank, ModulationVoice, PreparedModulationSource, RandomTrigger,
+    VoiceModulationClock,
 };
 pub use modulation_steps::{
     MAX_MODULATION_STEPS, ModulationStepDirection, StepOptions, StepTrigger,

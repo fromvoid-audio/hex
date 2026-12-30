@@ -61,9 +61,10 @@ pub(crate) fn prepare(
         if route.source >= sources.len() {
             return Err(Error::InvalidDescriptor);
         }
-        if !sources
-            .get(route.target)
-            .is_some_and(|source| source.supports_modulation_parameter(route.parameter))
+        if sources[route.source].is_per_voice()
+            || !sources
+                .get(route.target)
+                .is_some_and(|source| source.supports_modulation_parameter(route.parameter))
         {
             return Err(Error::UnsupportedProcessingClass);
         }

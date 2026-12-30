@@ -2,6 +2,7 @@ use super::*;
 
 /// Immutable, freely reorderable parameter queries for one source block.
 pub struct ModulationBlock<'a> {
+    pub(super) voice_sources: Option<&'a crate::ModulationSourceBank>,
     pub(super) program: &'a PreparedModulation,
     pub(super) upstream: Option<&'a dyn NativeParameterAutomation>,
     pub(super) sources: &'a [&'a [f32]],
@@ -42,7 +43,7 @@ impl ModulationBlock<'_> {
         let target = target.ok_or(Error::InvalidDescriptor)?;
         let base =
             upstream.map_or_else(|| target.base.normalized(), NormalizedAutomationValue::get);
-        let sum = self.sum_routes(target.route_start..target.route_end, offset)?;
+        let sum = self.sum_routes(target.route_start..target.route_end, offset, None)?;
         let final_value = (f64::from(base) + sum).clamp(0.0, 1.0) as f32;
         HostGain::from_normalized(final_value)
     }
@@ -65,13 +66,18 @@ impl ModulationBlock<'_> {
             .routes
             .partition_point(|route| route.target_index <= target_index);
         for (offset, value) in output.iter_mut().enumerate() {
-            let sum = self.sum_routes(start..end, offset)?;
+            let sum = self.sum_routes(start..end, offset, None)?;
             *value = (normalized_base + sum).clamp(0.0, 1.0);
         }
         Ok(())
     }
 
-    fn sum_routes(&self, routes: std::ops::Range<usize>, offset: usize) -> Result<f64, Error> {
+    fn sum_routes(
+        &self,
+        routes: std::ops::Range<usize>,
+        offset: usize,
+        voice: Option<crate::ModulationVoice>,
+    ) -> Result<f64, Error> {
         let routes = self
             .program
             .routes
@@ -79,12 +85,18 @@ impl ModulationBlock<'_> {
             .ok_or(Error::InvalidDescriptor)?;
         let mut sum = 0.0;
         for route in routes {
-            let sample = self
+            let shared = self
                 .sources
                 .get(route.source)
                 .and_then(|source| source.get(offset))
                 .ok_or(Error::InvalidParameterValue)?;
-            sum += route.contribution.sample_validated(*sample);
+            let sample = match (self.voice_sources, voice) {
+                (Some(bank), Some(voice)) => {
+                    bank.voice_sample(route.source, voice)?.unwrap_or(*shared)
+                }
+                _ => *shared,
+            };
+            sum += route.contribution.sample_validated(sample);
         }
         Ok(sum)
     }
@@ -126,7 +138,12 @@ impl ModulationBlock<'_> {
         }
     }
 
-    fn sample(&self, index: usize, offset: usize) -> Result<ParameterValue, Error> {
+    fn sample(
+        &self,
+        index: usize,
+        offset: usize,
+        voice: Option<crate::ModulationVoice>,
+    ) -> Result<ParameterValue, Error> {
         if offset >= self.frames {
             return Err(Error::InvalidParameterValue);
         }
@@ -136,8 +153,8 @@ impl ModulationBlock<'_> {
             .get(index)
             .ok_or(Error::UnknownParameter)?;
         let authored = target.authored;
-        let sum = self.sum_routes(target.route_start..target.db_start, offset)?;
-        let depth = self.sum_routes(target.db_start..target.route_end, offset)?;
+        let sum = self.sum_routes(target.route_start..target.db_start, offset, voice)?;
+        let depth = self.sum_routes(target.db_start..target.route_end, offset, voice)?;
         if sum == 0.0 && depth == 0.0 {
             let base = self.selected_value(target, offset).unwrap_or(authored.base);
             authored.descriptor.validate(base)?;
@@ -177,7 +194,7 @@ impl ModulationBlock<'_> {
         }
         if target.db_start < target.route_end {
             for (offset, out) in output[..valid_len].iter_mut().enumerate() {
-                *out = Some(self.sample(index, offset)?);
+                *out = Some(self.sample(index, offset, None)?);
             }
             return Ok(());
         }
@@ -255,6 +272,20 @@ impl ModulationBlock<'_> {
     }
 }
 impl NativeParameterAutomation for ModulationBlock<'_> {
+    fn has_voice_modulation(&self) -> bool {
+        self.voice_sources.is_some()
+    }
+
+    fn voice_value_at(
+        &self,
+        id: ParameterId,
+        offset: usize,
+        voice: crate::ModulationVoice,
+    ) -> Option<ParameterValue> {
+        let index = self.program.ids.binary_search(&id).ok()?;
+        self.sample(index, offset, Some(voice)).ok()
+    }
+
     fn normalized_value_at(&self, id: ParameterId, offset: usize) -> Option<f32> {
         if offset >= self.frames {
             return None;
@@ -266,10 +297,10 @@ impl NativeParameterAutomation for ModulationBlock<'_> {
             .ok()?
             .unwrap_or(target.normalized_base);
         let sum = self
-            .sum_routes(target.route_start..target.db_start, offset)
+            .sum_routes(target.route_start..target.db_start, offset, None)
             .ok()?;
         let depth = self
-            .sum_routes(target.db_start..target.route_end, offset)
+            .sum_routes(target.db_start..target.route_end, offset, None)
             .ok()?;
         Some(target.composed(base, sum, depth))
     }
@@ -323,14 +354,14 @@ impl NativeParameterAutomation for ModulationBlock<'_> {
             .ids
             .binary_search(&id)
             .ok()
-            .and_then(|index| self.sample(index, offset).ok())
+            .and_then(|index| self.sample(index, offset, None).ok())
     }
     fn values_at(&self, offset: usize, output: &mut [Option<ParameterValue>]) -> Result<(), Error> {
         if output.len() != self.program.ids.len() || offset >= self.frames {
             return Err(Error::InvalidParameterValue);
         }
         for (index, value) in output.iter_mut().enumerate() {
-            *value = Some(self.sample(index, offset)?);
+            *value = Some(self.sample(index, offset, None)?);
         }
         Ok(())
     }

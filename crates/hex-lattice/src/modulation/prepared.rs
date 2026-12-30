@@ -341,6 +341,7 @@ impl PreparedModulation {
         }
         Ok(ModulationBlock {
             program: self,
+            voice_sources: None,
             upstream,
             sources,
             frames,
@@ -353,6 +354,7 @@ impl PreparedModulation {
     /// checking slice bounds and upstream parameter IDs.
     pub(crate) fn block_from_trusted_sources<'a>(
         &'a self,
+        voice_sources: Option<&'a crate::ModulationSourceBank>,
         upstream: Option<&'a dyn NativeParameterAutomation>,
         sources: &'a [&'a [f32]],
         frames: usize,
@@ -375,6 +377,7 @@ impl PreparedModulation {
         }
         Ok(ModulationBlock {
             program: self,
+            voice_sources,
             upstream,
             sources,
             frames,
