@@ -130,6 +130,7 @@ pub(crate) fn contains_fade_endpoint_floors(project: &Project) -> bool {
         .tracks()
         .iter()
         .flat_map(|track| track.clips())
+        .chain(project.session_audio_placements())
         .any(|clip| {
             clip_has_fade_endpoint_floors(clip)
                 || clip
@@ -227,6 +228,7 @@ fn audio_clips(project: &Project) -> impl Iterator<Item = &hex_project::Clip> {
         .iter()
         .flat_map(|track| track.clips())
         .chain(scenes)
+        .chain(project.session_audio_placements())
 }
 
 /// Older readers count every child, including ordinary nested groups.
@@ -291,6 +293,7 @@ pub(crate) fn contains_audio_clip_loop_lead_in(project: &Project) -> bool {
         .tracks()
         .iter()
         .flat_map(|track| track.clips())
+        .chain(project.session_audio_placements())
         .any(|clip| {
             clip_has_audio_clip_loop_lead_in(clip)
                 || clip

@@ -159,6 +159,7 @@ struct SessionMidiDe {
 enum SessionCellContentSer<'a> {
     Midi(SessionMidiSer<'a>),
     Audio(SessionAudioSer<'a>),
+    AudioPlacement(Box<AudioClipDtoSer<'a>>),
     Stop,
 }
 
@@ -167,6 +168,7 @@ enum SessionCellContentSer<'a> {
 enum SessionCellContentDe {
     Midi(SessionMidiDe),
     Audio(SessionAudioDe),
+    AudioPlacement(Box<AudioClipDtoDe>),
     Stop,
 }
 
@@ -228,42 +230,52 @@ impl<'a> SessionSer<'a> {
             cells: project
                 .session_cells()
                 .iter()
-                .map(|cell| SessionCellSer {
-                    track: cell.track().value(),
-                    scene: cell.scene().value(),
-                    content: match cell.content() {
-                        SessionCellContent::Stop => SessionCellContentSer::Stop,
-                        SessionCellContent::Midi(clip) => {
-                            let aliased = project.clip_alias(clip.id()).is_some();
-                            SessionCellContentSer::Midi(SessionMidiSer {
-                                active: clip.active(),
-                                playback_offset_raw: clip.playback_offset().raw(),
-                                volume: clip.volume().into(),
-                                flavor: clip.flavor().into(),
-                                id: clip.id().value(),
-                                name: clip.name(),
-                                source: MidiSourceSer::from_model(clip.source(), aliased),
-                            })
-                        }
-                        SessionCellContent::Audio(clip) => {
-                            SessionCellContentSer::Audio(SessionAudioSer {
-                                active: clip.active(),
-                                flavor: clip.flavor().into(),
-                                id: clip.id().value(),
-                                name: clip.name(),
-                                asset: clip.asset().value(),
-                                source_start: clip.source_start(),
-                                source_end: clip.source_end(),
-                                loop_range: clip.loop_range().map(|l| SessionAudioLoopDto {
-                                    start: l.start(),
-                                    end: l.end(),
-                                }),
-                                gain_millidb: clip.gain().millidb(),
-                            })
-                        }
-                    },
+                .map(|cell| {
+                    Ok(SessionCellSer {
+                        track: cell.track().value(),
+                        scene: cell.scene().value(),
+                        content: match cell.content() {
+                            SessionCellContent::Stop => SessionCellContentSer::Stop,
+                            SessionCellContent::Midi(clip) => {
+                                let aliased = project.clip_alias(clip.id()).is_some();
+                                SessionCellContentSer::Midi(SessionMidiSer {
+                                    active: clip.active(),
+                                    playback_offset_raw: clip.playback_offset().raw(),
+                                    volume: clip.volume().into(),
+                                    flavor: clip.flavor().into(),
+                                    id: clip.id().value(),
+                                    name: clip.name(),
+                                    source: MidiSourceSer::from_model(clip.source(), aliased),
+                                })
+                            }
+                            SessionCellContent::Audio(clip) => {
+                                if let Some(body) = clip.placement() {
+                                    SessionCellContentSer::AudioPlacement(Box::new(
+                                        AudioClipDtoSer::from_model(body)?,
+                                    ))
+                                } else {
+                                    SessionCellContentSer::Audio(SessionAudioSer {
+                                        active: clip.active(),
+                                        flavor: clip.flavor().into(),
+                                        id: clip.id().value(),
+                                        name: clip.name(),
+                                        asset: clip.asset().value(),
+                                        source_start: clip.source_start(),
+                                        source_end: clip.source_end(),
+                                        loop_range: clip.loop_range().map(|l| {
+                                            SessionAudioLoopDto {
+                                                start: l.start(),
+                                                end: l.end(),
+                                            }
+                                        }),
+                                        gain_millidb: clip.gain().millidb(),
+                                    })
+                                }
+                            }
+                        },
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, StorageError>>()?,
         })
     }
 }
@@ -323,6 +335,9 @@ impl SessionDe {
                                     .collect(),
                             },
                         })
+                    }
+                    SessionCellContentDe::AudioPlacement(clip) => {
+                        SessionCellContentSnapshot::AudioPlacement(Box::new(clip.into_snapshot()?))
                     }
                     SessionCellContentDe::Audio(clip) => {
                         SessionCellContentSnapshot::Audio(SessionAudioClipSnapshot {

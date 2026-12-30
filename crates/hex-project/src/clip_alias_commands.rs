@@ -291,7 +291,7 @@ pub(crate) fn copy_console_clip(
         .cloned()
         .ok_or(Invalid("console cell is empty"))?;
     let clip = match &original {
-        SessionCellContent::Audio(clip) => clip.id,
+        SessionCellContent::Audio(clip) => clip.id(),
         SessionCellContent::Midi(clip) => clip.id,
         SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
     };
@@ -329,7 +329,7 @@ pub(crate) fn copy_console_clip(
         None => {
             let content = match &original {
                 SessionCellContent::Midi(midi) => Content::Midi(Arc::clone(&midi.source.content)),
-                SessionCellContent::Audio(audio) => Content::ConsoleAudio(audio.asset),
+                SessionCellContent::Audio(audio) => Content::ConsoleAudio(audio.asset()),
                 SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
             };
             register_source(project, clip, content)?
@@ -342,7 +342,7 @@ pub(crate) fn copy_console_clip(
             SessionCellContent::Midi(clip)
         }
         SessionCellContent::Audio(mut clip) => {
-            clip.id = id;
+            clip.body_mut().id = id;
             SessionCellContent::Audio(clip)
         }
         SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
@@ -419,7 +419,7 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                 SessionCellContent::Midi(clip) if clip.id == picked => {
                     Some(SessionCellContent::Midi(clip.clone()))
                 }
-                SessionCellContent::Audio(clip) if clip.id == picked => {
+                SessionCellContent::Audio(clip) if clip.id() == picked => {
                     Some(SessionCellContent::Audio(clip.clone()))
                 }
                 _ => None,
@@ -454,13 +454,13 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                         };
                     }
                     (SessionCellContent::Audio(source), SessionCellContent::Audio(target))
-                        if members.remove(&target.id) =>
+                        if members.remove(&target.id()) =>
                     {
-                        *target = crate::SessionAudioClip {
-                            id: target.id,
-                            follow: target.follow,
-                            ..source.clone()
-                        };
+                        let id = target.id();
+                        target.body = source.body.clone();
+                        target.body_mut().id = id;
+                        target.complete = source.complete;
+                        target.loop_range = source.loop_range;
                     }
                     _ => {}
                 }

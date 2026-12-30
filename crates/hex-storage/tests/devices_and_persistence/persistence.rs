@@ -1440,3 +1440,98 @@ fn track_tags_upgrade_schema69_preserve_complete_state_and_original_bytes() {
     assert_eq!(fs::read(&old).unwrap(), bytes);
     assert_eq!(load(&old).unwrap(), original);
 }
+
+#[test]
+fn console_audio_placement_reopens_with_its_source_phase_and_fade() {
+    use hex_project::{ClipCommand, ClipGroupContent};
+    let mut editor = Editor::new(project(), 8).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "launch".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let original = editor.project().tracks()[0]
+        .clips()
+        .iter()
+        .find(|c| c.source_phase() != 0)
+        .unwrap()
+        .clone();
+    editor
+        .execute(
+            ClipCommand::SetClipFades {
+                clip: original.id(),
+                fade_in: 2,
+                fade_out: 3,
+            }
+            .into(),
+        )
+        .unwrap();
+    let original = editor.project().clip(original.id()).unwrap().clone();
+    let Created::SessionClip(id) = editor
+        .execute(
+            ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "test".into(),
+                asset: original.asset(),
+                source_start: 0,
+                source_end: 1,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("cell")
+    };
+    let mut image = editor.project().snapshot();
+    let mut placement = original.retained_snapshot();
+    placement.id = id.value();
+    image.session.cells[0].content =
+        hex_project::SessionCellContentSnapshot::AudioPlacement(Box::new(placement));
+    let loaded = Project::from_snapshot(image).unwrap();
+    let bytes = encode(&loaded).expect("write complete Console placement");
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["version"], 197);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "console_audio_placements")
+    );
+    let reopened = decode(&bytes).unwrap();
+    assert_eq!(loaded, reopened);
+    assert_eq!(
+        Project::from_snapshot(reopened.snapshot()).unwrap(),
+        reopened
+    );
+    let restored = reopened
+        .preview_console_clip_in_arrangement(track, scene, id, track, BeatTime::ZERO)
+        .unwrap();
+    let ClipGroupContent::Audio(actual) = restored.content else {
+        panic!("audio")
+    };
+    let mut expected = original.retained_snapshot();
+    expected.id = id.value();
+    expected.start = 0;
+    assert_eq!(actual.retained_snapshot(), expected);
+    let mut older = json.clone();
+    older["version"] = 196.into();
+    assert!(decode(&serde_json::to_vec(&older).unwrap()).is_err());
+    let mut missing = json.clone();
+    missing["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "console_audio_placements");
+    assert!(decode(&serde_json::to_vec(&missing).unwrap()).is_err());
+    json["project"]["session"]["cells"][0]["content"]["source_phase"] =
+        original.source_length().into();
+    assert!(decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}

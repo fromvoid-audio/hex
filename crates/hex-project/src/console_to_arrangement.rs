@@ -108,10 +108,7 @@ impl Project {
         {
             let item_end = match cell.content() {
                 SessionCellContent::Audio(audio) => {
-                    let duration = audio
-                        .loop_range()
-                        .map_or(audio.source_end(), |range| range.end())
-                        - audio.source_start();
+                    let duration = arrangement_audio(audio, start_frame, self)?.duration();
                     tempo.frame_to_beat(
                         start_frame
                             .checked_add(duration)
@@ -289,7 +286,7 @@ pub(crate) fn audio_placement(
 ) -> Result<Clip, Invalid> {
     Ok(Clip {
         active: audio.active(),
-        name: Arc::clone(&audio.name),
+        name: Arc::clone(&audio.body.name),
         flavor: audio.flavor(),
         id: audio.id(),
         asset: audio.asset(),
@@ -310,6 +307,9 @@ fn arrangement_audio(
     start: u64,
     project: &Project,
 ) -> Result<Clip, Invalid> {
+    if let Some(clip) = audio.placement() {
+        return clip.moved_to(start, project.tempo_map());
+    }
     let source_offset = audio.loop_range().map_or(audio.source_start(), |range| {
         range.start().min(audio.source_start())
     });

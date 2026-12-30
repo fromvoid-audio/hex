@@ -114,12 +114,20 @@ impl Project {
         {
             for cell in &mut candidate.session.cells[first..] {
                 if let SessionCellContent::Audio(clip) = &mut cell.content {
-                    clip.source_start = rate.media_frame(clip.asset, clip.source_start)?;
-                    clip.source_end = rate.media_frame(clip.asset, clip.source_end)?;
+                    if clip.complete {
+                        rate.clip(clip.body_mut(), &candidate.tempo_map)?;
+                        continue;
+                    }
+                    let asset = clip.asset();
+                    clip.replace_window(
+                        asset,
+                        rate.media_frame(asset, clip.source_start())?
+                            ..rate.media_frame(asset, clip.source_end())?,
+                    )?;
                     if let Some(cycle) = clip.loop_range {
                         clip.loop_range = Some(SessionAudioLoop::new(
-                            rate.media_frame(clip.asset, cycle.start())?,
-                            rate.media_frame(clip.asset, cycle.end())?,
+                            rate.media_frame(asset, cycle.start())?,
+                            rate.media_frame(asset, cycle.end())?,
                         )?);
                     }
                 }

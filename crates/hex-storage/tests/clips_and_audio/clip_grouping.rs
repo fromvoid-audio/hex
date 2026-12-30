@@ -757,3 +757,62 @@ fn time_group_midi_empty_margins_and_note_timing_survive_current_codec() {
     );
     assert_eq!(clip.notes()[0].start(), BeatTime::ONE);
 }
+
+#[test]
+fn console_audio_placement_keeps_nested_media_after_removing_the_original() {
+    use hex_project::{ClipCommand, SessionCellContentSnapshot, SessionCellSnapshot};
+    let (mut editor, ids) = fixture();
+    let Created::Clip(group) = editor.execute(ClipCommand::GroupClips(ids).into()).unwrap() else {
+        panic!("group")
+    };
+    let track = editor.project().tracks()[0].id();
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "pair".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let mut image = editor.project().snapshot();
+    let mut body = editor.project().clip(group).unwrap().retained_snapshot();
+    body.id = image.next_id;
+    image.next_id += 1;
+    image.session.cells.push(SessionCellSnapshot {
+        track: track.value(),
+        scene: scene.value(),
+        content: SessionCellContentSnapshot::AudioPlacement(Box::new(body)),
+    });
+    let mut editor = Editor::new(Project::from_snapshot(image).unwrap(), 16).unwrap();
+    editor
+        .execute(ClipCommand::RemoveClip(group).into())
+        .unwrap();
+    let project = editor.project().clone().without_unused_assets();
+    assert_eq!(project.assets().count(), 2);
+    let mut reopened = Editor::new(decode(&encode(&project).unwrap()).unwrap(), 16).unwrap();
+    assert_eq!(&project, reopened.project());
+    reopened
+        .execute(ClipCommand::DuplicateScene(scene).into())
+        .unwrap();
+    let project = reopened.project();
+    let copies: Vec<_> = project.session_audio_placements().collect();
+    assert_eq!(copies.len(), 2);
+    assert_ne!(copies[0].id(), copies[1].id());
+    assert_eq!(copies[0].audio_edit(), copies[1].audio_edit());
+    let nested = copies[0]
+        .referenced_assets()
+        .find(|&id| id != copies[0].asset())
+        .unwrap();
+    assert!(
+        reopened
+            .execute(ClipCommand::RemoveAsset(nested).into())
+            .is_err()
+    );
+    reopened.undo();
+    assert_eq!(reopened.project().session_audio_placements().count(), 1);
+    reopened.redo();
+    assert_eq!(reopened.project().session_audio_placements().count(), 2);
+}

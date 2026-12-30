@@ -45,8 +45,8 @@ pub(crate) fn rename(project: &mut Project, id: ClipId, name: String) -> Result<
     }
     for cell in &mut project.session.cells {
         match &mut cell.content {
-            SessionCellContent::Audio(c) if c.id == id => {
-                c.name = name.into();
+            SessionCellContent::Audio(c) if c.id() == id => {
+                c.body_mut().name = name.into();
                 return Ok(Created::None);
             }
             SessionCellContent::Midi(c) if c.id == id => {

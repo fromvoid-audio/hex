@@ -359,7 +359,7 @@ impl DocumentV13 {
                 })
             })
             .collect::<Result<Vec<_>, StorageError>>()?;
-        let session = session_snapshot_to_v12(snapshot.session);
+        let session = session_snapshot_to_v12(snapshot.session)?;
         Ok(Self {
             format: "hex-project".into(),
             version: 13,

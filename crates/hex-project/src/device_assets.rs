@@ -41,9 +41,10 @@ impl Project {
                 self.session_cells()
                     .iter()
                     .filter_map(|cell| match cell.content() {
-                        crate::SessionCellContent::Audio(clip) => Some(clip.asset()),
+                        crate::SessionCellContent::Audio(clip) => Some(clip),
                         _ => None,
-                    }),
+                    })
+                    .flat_map(crate::SessionAudioClip::referenced_assets),
             )
     }
 
@@ -74,7 +75,7 @@ impl Project {
             return Ok(());
         }
         if self.session.cells.iter().any(
-            |cell| matches!(&cell.content, crate::SessionCellContent::Audio(clip) if missing.contains(&clip.asset())),
+            |cell| matches!(&cell.content, crate::SessionCellContent::Audio(clip) if clip.referenced_assets().any(|id|missing.contains(&id))),
         ) {
             return Err(Invalid("relink missing media before using it in the console"));
         }

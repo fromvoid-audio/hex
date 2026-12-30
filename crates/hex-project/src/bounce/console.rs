@@ -109,7 +109,7 @@ pub(super) fn adopt(
                     Some((c.active(), c.flavor(), c.name.clone(), c.follow))
                 }
                 SessionCellContent::Audio(c) if c.id() == clip => {
-                    Some((c.active(), c.flavor(), c.name.clone(), c.follow))
+                    Some((c.active(), c.flavor(), c.body.name.clone(), c.follow))
                 }
                 _ => None,
             }
@@ -136,17 +136,14 @@ pub(super) fn adopt(
             SessionCellContent::Stop => false,
         })
         .ok_or(Invalid("console bounce cell changed"))?;
-    cell.content = SessionCellContent::Audio(SessionAudioClip {
-        active,
-        flavor,
-        id: clip,
-        name,
-        asset,
-        source_start: 0,
-        source_end: file.frames,
-        loop_range,
-        gain: crate::ClipGain::UNITY,
-        follow,
+    cell.content = SessionCellContent::Audio({
+        let mut cell = SessionAudioClip::window(clip, name, asset, 0..file.frames)?;
+        let body = cell.body_mut();
+        body.active = active;
+        body.flavor = flavor;
+        cell.loop_range = loop_range;
+        cell.follow = follow;
+        cell
     });
     Ok(clip)
 }

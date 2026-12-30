@@ -60,7 +60,7 @@ impl SessionCellContent {
     pub fn clip_id(&self) -> Option<ClipId> {
         match self {
             Self::Midi(clip) => Some(clip.id),
-            Self::Audio(clip) => Some(clip.id),
+            Self::Audio(clip) => Some(clip.id()),
             Self::Stop => None,
         }
     }
@@ -79,7 +79,7 @@ impl SessionCellContent {
     fn active(&self) -> bool {
         match self {
             Self::Midi(clip) => clip.active,
-            Self::Audio(clip) => clip.active,
+            Self::Audio(clip) => clip.active(),
             Self::Stop => false,
         }
     }

@@ -99,6 +99,7 @@ impl Project {
         for cell in &snapshot.session.cells {
             match &cell.content {
                 SessionCellContentSnapshot::Audio(c) => note_id(c.id),
+                SessionCellContentSnapshot::AudioPlacement(c) => note_id(c.id),
                 SessionCellContentSnapshot::Midi(c) => {
                     note_id(c.id);
                     for n in &c.source.notes {
