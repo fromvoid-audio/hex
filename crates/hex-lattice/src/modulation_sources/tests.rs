@@ -588,6 +588,78 @@ fn host_tempo_changes_and_missing_clock_are_sample_exact_and_partition_invariant
 }
 
 #[test]
+fn routed_lfo_restarts_on_the_onset_with_its_own_phase_and_fade() {
+    use crate::{SourceModulationRoute, modulation_source_routes};
+    let id = ModulationSourceId::new(1).unwrap();
+    let free =
+        PreparedModulationSource::free_with_waveform(id, 8., 1., 0.125, LfoWaveform::RisingRamp)
+            .unwrap()
+            .with_lfo_shape(0., true, 2)
+            .unwrap();
+    let manual =
+        PreparedModulationSource::macro_value(ModulationSourceId::new(2).unwrap(), 8, 0.25)
+            .unwrap();
+    let onset = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 60,
+        velocity: 100,
+    };
+    for mode in [LfoTrigger::Note, LfoTrigger::RandomNote] {
+        let triggered = free.with_lfo_trigger(mode).unwrap();
+        assert!(triggered.reads_note_events());
+        let sources = [triggered, manual];
+        let routes = modulation_source_routes::prepare(
+            &sources,
+            &[SourceModulationRoute {
+                source: 1,
+                target: 0,
+                parameter: SourceModulationParameter::FreeLfoRate,
+                amount: 1.,
+                range: [-1., 1.],
+            }],
+        )
+        .unwrap();
+        let mask = modulation_source_routes::target_mask(&routes);
+        let mut bank = ModulationSourceBank::new(&sources, 12).unwrap();
+        let render = |bank: &mut ModulationSourceBank, n, events: &[NativeInstrumentEvent]| {
+            bank.render_chunk_with_routes(n, None, None, Some(events), &routes, mask)
+                .unwrap();
+            bank.samples(id).unwrap().to_vec()
+        };
+        bank.begin();
+        assert!(bank.render_chunk(2).is_err());
+        let whole = render(&mut bank, 10, &[onset(3, 5), onset(6, 7), onset(6, 8)]);
+        assert_eq!(&whole[..3], &[0., -0.125, 0.25]);
+        assert_eq!(whole[3], 0.);
+        assert_eq!(whole[6], 0.);
+        if mode == LfoTrigger::Note {
+            assert_eq!(
+                whole,
+                [0., -0.125, 0.25, 0., -0.125, 0.25, 0., -0.125, 0.25, 0.75]
+            );
+        } else {
+            assert_ne!(whole[5], whole[2]);
+            assert_ne!(whole[8], whole[5]);
+        }
+        bank.rollback();
+        bank.begin();
+        let mut split = render(&mut bank, 4, &[onset(3, 5)]);
+        split.extend(render(&mut bank, 6, &[onset(2, 8)]));
+        assert_eq!(split, whole);
+        bank.commit().unwrap();
+        let mut next = ModulationSourceBank::new(&sources, 12).unwrap();
+        next.inherit_committed(&bank).unwrap();
+        bank.begin();
+        next.begin();
+        assert_eq!(render(&mut next, 5, &[]), render(&mut bank, 5, &[]));
+        let mut without_notes = ModulationSourceBank::new(&[free], 12).unwrap();
+        without_notes.begin();
+        assert!(without_notes.retarget(triggered).is_err());
+    }
+}
+
+#[test]
 fn tempo_rate_route_uses_sample_tempo_with_fallback_and_saturates_at_nyquist() {
     use crate::{SourceModulationRoute, modulation_source_routes};
     let id = ModulationSourceId::new(1).unwrap();
@@ -829,8 +901,32 @@ fn render_rate_route_sanitizes_nonfinite_inputs_and_matches_unmodified_rate() {
     let clean = [
         0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, -0.25, -0.25, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0,
     ];
-    super::render_rate_route(&mut osc_nan, &mut out_nan, |_| Ok(base), |i| inputs[i]).unwrap();
-    super::render_rate_route(&mut osc_zero, &mut out_zero, |_| Ok(base), |i| clean[i]).unwrap();
+    super::render_lfo(
+        LfoInput {
+            clock: None,
+            events: None,
+        },
+        Timing::Free(base),
+        LfoTrigger::Free,
+        &mut osc_nan,
+        &mut out_nan,
+        |_| Ok(base),
+        |i| inputs[i],
+    )
+    .unwrap();
+    super::render_lfo(
+        LfoInput {
+            clock: None,
+            events: None,
+        },
+        Timing::Free(base),
+        LfoTrigger::Free,
+        &mut osc_zero,
+        &mut out_zero,
+        |_| Ok(base),
+        |i| clean[i],
+    )
+    .unwrap();
     assert_eq!(out_nan, out_zero);
     assert!(out_nan.iter().all(|s| s.is_finite()));
 }

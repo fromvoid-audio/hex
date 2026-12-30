@@ -2,7 +2,8 @@
 //! initial phase. Version 2 appends one non-sine shape tag to that exact
 //! payload. Version 3 appends skew, polarity and fade time after a shape
 //! tag (zero for sine). Default shaping keeps the original encodings.
-pub use hex_lattice::LfoWaveform as Waveform;
+//! Version 4 adds a non-default trigger to the v3 data.
+pub use hex_lattice::{LfoTrigger as Trigger, LfoWaveform as Waveform};
 use hex_lattice::{ModulationSourceId, PreparedModulationSource};
 use hex_lattice_contract::{DeviceContractError as Error, DeviceTypeId, NativeDeviceState};
 
@@ -13,6 +14,7 @@ pub const RATE_PARAMETER: hex_lattice_contract::ParameterId =
 const SINE_VERSION: u32 = 1;
 const SHAPE_VERSION: u32 = 2;
 const EXTENDED_VERSION: u32 = 3;
+const TRIGGER_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rate {
@@ -29,6 +31,7 @@ pub struct Settings {
     pub skew: f32,
     pub bipolar: bool,
     pub fade_micros: u32,
+    pub trigger: Trigger,
 }
 
 impl Default for Settings {
@@ -40,6 +43,7 @@ impl Default for Settings {
             skew: 0.,
             bipolar: true,
             fade_micros: 0,
+            trigger: Trigger::Free,
         }
     }
 }
@@ -73,10 +77,13 @@ impl Settings {
             Waveform::RisingRamp => Some(2),
             Waveform::Square => Some(3),
         };
-        let extended = self.skew != 0. || !self.bipolar || self.fade_micros != 0;
+        let triggered = self.trigger != Trigger::Free;
+        let extended = triggered || self.skew != 0. || !self.bipolar || self.fade_micros != 0;
         let mut payload = Vec::new();
         payload
-            .try_reserve_exact(if extended {
+            .try_reserve_exact(if triggered {
+                28
+            } else if extended {
                 27
             } else {
                 17 + usize::from(shape.is_some())
@@ -90,7 +97,17 @@ impl Settings {
             payload.extend(self.skew.to_le_bytes());
             payload.push(u8::from(self.bipolar));
             payload.extend(self.fade_micros.to_le_bytes());
-            EXTENDED_VERSION
+            if triggered {
+                payload.push(match self.trigger {
+                    Trigger::Free => 0,
+                    Trigger::Song => 1,
+                    Trigger::Note => 2,
+                    Trigger::RandomNote => 3,
+                });
+                TRIGGER_VERSION
+            } else {
+                EXTENDED_VERSION
+            }
         } else if let Some(tag) = shape {
             payload.push(tag);
             SHAPE_VERSION
@@ -113,7 +130,21 @@ impl Settings {
             .split_at_checked(17)
             .ok_or(Error::MalformedState)?;
         let mut settings = Self::default();
-        let shape = match (state.state_version(), extra) {
+        let (version, extra) = if state.state_version() == TRIGGER_VERSION {
+            let Some((&tag, extra)) = extra.split_last() else {
+                return Err(Error::MalformedState);
+            };
+            settings.trigger = match tag {
+                1 => Trigger::Song,
+                2 => Trigger::Note,
+                3 => Trigger::RandomNote,
+                _ => return Err(Error::MalformedState),
+            };
+            (EXTENDED_VERSION, extra)
+        } else {
+            (state.state_version(), extra)
+        };
+        let shape = match (version, extra) {
             (SINE_VERSION, []) => 0,
             (SHAPE_VERSION, [tag @ 1..=3]) => *tag,
             (EXTENDED_VERSION, [tag, a, b, c, d, polarity @ 0..=1, e, f, g, h]) => {
@@ -179,7 +210,7 @@ impl Settings {
                 )
             }
         }?;
-        prepared.with_lfo_shape(
+        prepared.with_lfo_trigger(self.trigger)?.with_lfo_shape(
             self.skew,
             self.bipolar,
             super::ramp::duration_frames(self.fade_micros, sample_rate)?,
@@ -190,6 +221,51 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn song_phase_reopens_and_tracks_the_arrangement_through_wraps() {
+        struct Clock;
+        impl hex_lattice::NativeInstrumentClock for Clock {
+            fn beat_at_offset(&self, _: usize) -> Option<u64> {
+                Some(9 << 32)
+            }
+            fn arrangement_beat_at_offset(&self, i: usize) -> Option<u64> {
+                [Some(3 << 30), Some(0), Some(1 << 30), None][i]
+            }
+            fn arrangement_frame_at_offset(&self, i: usize) -> Option<u64> {
+                [Some(6000), Some(0), Some(2000), None][i]
+            }
+        }
+        let id = ModulationSourceId::new(1).unwrap();
+        for (tag, rate) in [(0, 1.0_f64), (1, 1.0)] {
+            let mut bytes = vec![tag];
+            bytes.extend(rate.to_le_bytes());
+            bytes.extend(0.125_f64.to_le_bytes());
+            bytes.push(2);
+            bytes.extend(0_f32.to_le_bytes());
+            bytes.push(1);
+            bytes.extend(0_u32.to_le_bytes());
+            bytes.push(1);
+            let state = NativeDeviceState::new(TYPE_ID, 4, bytes.clone()).unwrap();
+            let settings = Settings::decode(&state).expect("song phase payload");
+            assert_eq!(settings.encode().unwrap(), state);
+            let source = settings.prepare(id, 8000, 60., 120.).unwrap();
+            assert!(!source.reads_note_events());
+            let mut bank = hex_lattice::ModulationSourceBank::new(&[source], 8).unwrap();
+            bank.begin();
+            bank.render_chunk_with_clock(4, Some(&Clock)).unwrap();
+            let samples = bank.samples(id).unwrap();
+            assert_eq!(&samples[..3], &[0.75, -0.75, -0.25]);
+            assert!((samples[3] + 0.24975).abs() < 1e-6);
+            for mode in [0, 4, 255] {
+                bytes[27] = mode;
+                assert!(
+                    Settings::decode(&NativeDeviceState::new(TYPE_ID, 4, bytes.clone()).unwrap())
+                        .is_err()
+                );
+            }
+        }
+    }
 
     #[test]
     fn extended_square_reopens_and_fades_without_advancing_on_rollback() {

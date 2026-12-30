@@ -117,6 +117,7 @@ impl EditorView {
             return panel.child(destination_picker(self, device, data, remap, cx));
         }
         let ctx = PanelRowCtx {
+            has_notes: hex_engine::project_device_has_modulation_note_events(&state.project, id),
             device_id: id,
             maximum_hz: f64::from(state.project.sample_rate()) * 0.5,
             generation: self.project_generation,

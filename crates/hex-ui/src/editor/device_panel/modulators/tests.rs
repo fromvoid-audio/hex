@@ -401,6 +401,16 @@ fn installed_sources_copy_settings_with_fresh_identities_and_keep_note_guards() 
         )
     };
     assert!(add(editor.project(), notes).is_err());
+    static TRIGGERED: std::sync::OnceLock<NativeDeviceState> = std::sync::OnceLock::new();
+    let triggered = TRIGGERED.get_or_init(|| {
+        lfo::Settings {
+            trigger: lfo::Trigger::Note,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap()
+    });
+    assert!(add(editor.project(), triggered).is_err());
     for _ in 0..2 {
         let modulation = add(editor.project(), preset).unwrap();
         editor

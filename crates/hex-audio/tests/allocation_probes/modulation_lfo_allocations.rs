@@ -12,6 +12,9 @@ fn rendering_reusable_source_samples_does_not_allocate_or_free() {
     source.set_shape(-0.75, false, 1_024).unwrap();
     let mut samples = [0.0; 257];
     let info = allocation_counter::measure(|| {
+        source.note_on(Some(111));
+        source.align(rate.cycles_per_frame() * 96_000.).unwrap();
+        source.note_on(None);
         for chunk in 1..=32 {
             source.render(black_box(&mut samples));
             // Four beats at 120 BPM take 96,000 frames. Observe the frame

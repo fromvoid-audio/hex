@@ -205,17 +205,35 @@ enum MappingTarget {
     CompositionInput(ModulationSourceId, ParameterId),
 }
 
+fn has_external_route(bank: &DeviceModulation, source: ModulationSourceId) -> bool {
+    bank.routes().iter().any(|r| {
+        r.source == source
+            && matches!(
+                r.destination,
+                ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+            )
+    })
+}
+
+fn source_needs_note_events(state: &NativeDeviceState) -> bool {
+    match state.type_id() {
+        lfo::TYPE_ID => {
+            lfo::Settings::decode(state).is_ok_and(|settings| settings.trigger.needs_notes())
+        }
+        note_counter::TYPE_ID
+        | note_snapshots::TYPE_ID
+        | ramp::TYPE_ID
+        | ahd_release::TYPE_ID
+        | adsr::TYPE_ID => true,
+        _ => false,
+    }
+}
+
 pub(super) fn source_supports_daw_wide_targets(slot: &Modulator) -> bool {
     !matches!(
         slot.state.type_id(),
-        follower::TYPE_ID
-            | audio_rate::TYPE_ID
-            | note_counter::TYPE_ID
-            | note_snapshots::TYPE_ID
-            | ramp::TYPE_ID
-            | ahd_release::TYPE_ID
-            | adsr::TYPE_ID
-    )
+        follower::TYPE_ID | audio_rate::TYPE_ID
+    ) && !source_needs_note_events(&slot.state)
 }
 
 pub(super) fn peer_route_would_cycle(
@@ -529,6 +547,9 @@ fn open_add_menu(
     let items = builtins
         .chain(installed)
         .filter(|(_, choice)| choice.kind.required_outputs() <= outputs_available)
+        .filter(|(_, choice)| {
+            allow_note_events || !choice.preset.is_some_and(source_needs_note_events)
+        })
         .filter(|(_, choice)| match choice.kind {
             SourceKind::Follower | SourceKind::AudioRate => allow_audio_input,
             SourceKind::NoteCounter

@@ -30,6 +30,11 @@ impl LfoRate {
         Ok(Self(frequency_hz / sample_rate))
     }
 
+    /// Cycles advanced by one output frame, including any rate modulation.
+    pub fn cycles_per_frame(self) -> f64 {
+        self.0
+    }
+
     /// Scale a validated step and saturate at Nyquist.
     pub fn scaled(self, multiplier: f64) -> Result<Self, InvalidLfo> {
         if !multiplier.is_finite() || multiplier < 0.0 {
@@ -182,6 +187,27 @@ impl ModulationLfo {
         }
         self.last_phase = previous.last_phase;
         self.age = previous.age;
+    }
+
+    /// Follow an absolute transport position without restarting the fade.
+    pub fn align(&mut self, cycles: f64) -> Result<(), InvalidLfo> {
+        if !cycles.is_finite() || cycles < 0. {
+            return Err(InvalidLfo);
+        }
+        self.phase = (self.authored_phase + cycles.fract()).fract();
+        Ok(())
+    }
+
+    /// Restart the fade and phase on a note, optionally varying the phase by occurrence.
+    pub fn note_on(&mut self, random_id: Option<u64>) {
+        // The upper bits of a multiplicative mix spread sequential occurrence
+        // IDs over the cycle. This needs no random state on replay or rollback.
+        let offset = random_id.map_or(0., |id| {
+            let bits = id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
+            bits as f64 / 4_294_967_296.
+        });
+        self.phase = (self.authored_phase + offset).fract();
+        self.age = 0;
     }
 
     /// Explicitly retrigger at a phase in cycles, in the half-open range [0, 1).

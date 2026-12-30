@@ -57,14 +57,16 @@ pub(in crate::editor) fn apply(
             if kind.required_outputs() > hex_engine::device_available_modulation_outputs(device) {
                 return Err(Invalid("device modulator output capacity reached"));
             }
-            if matches!(
-                kind,
-                SourceKind::NoteCounter
-                    | SourceKind::NoteSnapshots
-                    | SourceKind::Ramp
-                    | SourceKind::AhdRelease
-                    | SourceKind::Adsr
-            ) && !hex_engine::project_device_has_modulation_note_events(project, id)
+            if (preset.is_some_and(source_needs_note_events)
+                || matches!(
+                    kind,
+                    SourceKind::NoteCounter
+                        | SourceKind::NoteSnapshots
+                        | SourceKind::Ramp
+                        | SourceKind::AhdRelease
+                        | SourceKind::Adsr
+                ))
+                && !hex_engine::project_device_has_modulation_note_events(project, id)
             {
                 return Err(Invalid("this modulator requires instrument note events"));
             }
@@ -285,8 +287,16 @@ pub(in crate::editor) fn apply(
             settings.phase = if degrees == 360. { 0. } else { degrees / 360. };
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::LfoSettings(id, settings) => {
-            let source = find_source(&mut sources, id)?;
+        Edit::LfoSettings(source_id, settings) => {
+            if settings.trigger.needs_notes()
+                && (!hex_engine::project_device_has_modulation_note_events(project, id)
+                    || has_external_route(bank, source_id))
+            {
+                return Err(Invalid(
+                    "note restart requires a local instrument note stream",
+                ));
+            }
+            let source = find_source(&mut sources, source_id)?;
             lfo::Settings::decode(&source.state).map_err(unsupported)?;
             source.state = settings.encode().map_err(unsupported)?;
         }

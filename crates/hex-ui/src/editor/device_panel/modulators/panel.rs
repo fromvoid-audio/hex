@@ -150,6 +150,7 @@ pub(in crate::editor) fn panel_with_targets(
     let id = device.id();
     let revision = state.revision;
     let maximum_hz = f64::from(state.project.sample_rate()) * 0.5;
+    let has_notes = hex_engine::project_device_has_modulation_note_events(&state.project, id);
     let generation = view.project_generation;
     let is_midi_processor = state
         .project
@@ -247,6 +248,7 @@ pub(in crate::editor) fn panel_with_targets(
         })
         .and_then(|(index, source)| Some((index, source, slot_source_kind(source)?)));
     let row_ctx = PanelRowCtx {
+        has_notes,
         device_id: id,
         maximum_hz,
         generation,
