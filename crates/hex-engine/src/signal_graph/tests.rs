@@ -4585,3 +4585,76 @@ fn retained_fader_input_accounts_for_both_plans_and_releases_only_once() {
             .is_err()
     );
 }
+
+fn fader_runtime(f: &Fixture) -> SignalRuntime {
+    let revision = prepare(f).unwrap();
+    SignalRuntime::new(Arc::clone(
+        revision.arrangement().signal_graph.as_ref().unwrap(),
+    ))
+    .unwrap()
+}
+
+fn remove_fader_device(f: &mut Fixture, position: usize) {
+    let device = f.editor.project().track(f.tracks[0]).unwrap().devices()[position].id();
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
+}
+
+#[test]
+fn retained_fader_removal_carries_the_wrapped_input_and_parallel_history() {
+    let mut f = fixture(&[&[3, 5], &[2]], 300);
+    let track = f.tracks[0];
+    let mut old = fader_runtime(&f);
+    let TrackOutput::Main { edge } = old.graph.tracks[1].output else {
+        panic!("expected direct track")
+    };
+    let sibling = [
+        [0.10; 2], [0.20; 2], [0.30; 2], [0.40; 2], [0.50; 2], [0.60; 2],
+    ];
+    old.delays
+        .prime_edge_history(old.graph.pre_main_edges[edge], &sibling, &[])
+        .unwrap();
+
+    remove_fader_device(&mut f, 1);
+    let mut candidate = fader_runtime(&f);
+    candidate.retain_input_on_control(track, 5).unwrap();
+    assert!(candidate.copy_from(&old, None).is_err());
+    let pcm = [[0.11; 2], [0.22; 2], [0.33; 2], [0.44; 2], [0.55; 2]];
+    candidate
+        .prime_retained_input(track, &pcm[..3], &pcm[3..])
+        .unwrap();
+    assert!(candidate.can_copy_from(&old, None));
+    candidate.copy_from(&old, None).unwrap();
+
+    // A later edit must take over the running delay, without another retired endpoint.
+    let mut next = fader_runtime(&f);
+    next.retain_input_on_control(track, 5).unwrap();
+    next.copy_from(&candidate, None).unwrap();
+    next.delays.begin_transaction().unwrap();
+    let mut frames = [[0.0; 2]; 5];
+    next.delay_fader_input(0, &mut frames).unwrap();
+    assert_eq!(frames, pcm);
+    for sample in sibling {
+        assert_eq!(next.route_track_output(1, [0.0; 2]).unwrap(), sample);
+    }
+    next.delays.commit_transaction().unwrap();
+}
+
+#[test]
+fn retained_fader_removal_rejects_another_stage_owner_or_duration() {
+    for (position, owner, delay) in [(0, 0, 5), (1, 1, 5), (1, 0, 4)] {
+        let mut f = fixture(&[&[5, 5], &[5], &[12]], 300);
+        let old = fader_runtime(&f);
+        remove_fader_device(&mut f, position);
+        let mut candidate = fader_runtime(&f);
+        let track = f.tracks[owner];
+        candidate.retain_input_on_control(track, delay).unwrap();
+        candidate
+            .prime_retained_input(track, &[[0.25; 2]; 5][..delay as usize], &[])
+            .unwrap();
+        assert!(candidate.copy_from(&old, None).is_err());
+    }
+}

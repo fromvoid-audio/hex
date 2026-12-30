@@ -12,6 +12,7 @@ pub(super) struct RetainedInput {
     track: usize,
     edge: usize,
     active: bool,
+    primed: bool,
     graph: Arc<SignalGraph>,
     delay_graph: Arc<SignalGraph>,
     delays: CompensationRuntime,
@@ -118,6 +119,7 @@ impl SignalRuntime {
             track,
             edge,
             active: true,
+            primed: false,
             declaration,
             handle,
             graph: std::mem::replace(&mut self.graph, Arc::clone(&graph)),
@@ -150,12 +152,62 @@ impl SignalRuntime {
     ) -> Result<(), Invalid> {
         let held = self
             .retained_input
-            .as_deref()
+            .as_deref_mut()
             .filter(|held| held.active && self.graph.tracks[held.track].id == Some(id))
             .ok_or(Invalid("track delay target changed"))?;
         self.delays
             .prime_edge_history(held.edge, first, last)
-            .map_err(error)
+            .map_err(error)?;
+        held.primed = true;
+        Ok(())
+    }
+
+    pub(super) fn retained_fader_cut(&self, old: &Self) -> Option<RetainedFaderCut> {
+        let held = self.retained_input.as_deref()?;
+        if !held.active
+            || !held.primed
+            || old.retained_graph().is_some()
+            || !Arc::ptr_eq(&self.graph, &self.delay_graph)
+            || !Arc::ptr_eq(&old.graph, &old.delay_graph)
+        {
+            return None;
+        }
+        let (new, old) = (&self.graph, &old.graph);
+        let row = &new.tracks[held.track];
+        let before = old.tracks.get(held.track)?;
+        let (&removed, prefix) = before.devices.split_last()?;
+        let edge = new.plan.edges()[held.edge];
+        if row.id != before.id
+            || before.printed_merge.is_some()
+            || edge.to_index != row.fader
+            || edge.delay_frames != old.plan.nodes()[removed].latency_frames
+            || !row
+                .devices
+                .iter()
+                .map(|&i| new.typed[i])
+                .eq(prefix.iter().map(|&i| old.typed[i]))
+            || !new
+                .typed
+                .iter()
+                .eq(old.typed[..removed].iter().chain(&old.typed[removed + 1..]))
+        {
+            return None;
+        }
+        // The retiring stage must have been directly between the new
+        // endpoints. A pre-instrument processor cannot supply these samples.
+        let connected = |from, to| {
+            old.plan.edges().iter().any(|e| {
+                old.typed[e.from_index] == from
+                    && old.typed[e.to_index] == to
+                    && e.delay_frames == 0
+            })
+        };
+        (connected(new.typed[edge.from_index], old.typed[removed])
+            && connected(old.typed[removed], new.typed[edge.to_index]))
+        .then_some(RetainedFaderCut {
+            edge: held.edge,
+            removed,
+        })
     }
 
     #[inline]
