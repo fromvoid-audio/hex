@@ -1065,3 +1065,116 @@ fn curve_lengths_and_handoff_follow_absolute_transport_position() {
         assert!(PreparedModulationSource::curve(id, 44_100, points, length).is_err());
     }
 }
+
+#[test]
+fn steps_note_controls_replay_through_splits_and_rollback() {
+    use crate::{StepOptions, StepTrigger};
+    let id = ModulationSourceId::new(1).unwrap();
+    let trigger = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 60,
+        velocity: 127,
+    };
+    for mode in [
+        StepTrigger::Advance,
+        StepTrigger::Restart,
+        StepTrigger::Random,
+    ] {
+        let source = PreparedModulationSource::steps(
+            id,
+            48000,
+            &[-32767, 0, 32767],
+            2,
+            ModulationStepDirection::Forward,
+        )
+        .unwrap()
+        .with_step_options(StepOptions {
+            trigger: mode,
+            positive: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(source.reads_note_events());
+        let mut bank = ModulationSourceBank::new(&[source], 8).unwrap();
+        let mut run = |split| {
+            bank.begin();
+            assert!(bank.render_chunk(2).is_err());
+            let mut out = vec![];
+            let mut render = |n, events: &[NativeInstrumentEvent]| {
+                bank.render_chunk_with_routes(n, None, None, Some(events), &[], 0)
+                    .unwrap();
+                out.extend_from_slice(bank.samples(id).unwrap());
+            };
+            if split {
+                render(4, &[trigger(3, 1)]);
+                render(4, &[trigger(2, 2), trigger(2, 3)]);
+            } else {
+                render(8, &[trigger(3, 1), trigger(6, 2), trigger(6, 3)]);
+            }
+            bank.rollback();
+            out
+        };
+        let levels = run(false);
+        assert_eq!(levels, run(true));
+        match mode {
+            StepTrigger::Advance => assert_eq!(levels, [0., 0., 0., 0.5, 0.5, 0.5, 0., 0.]),
+            StepTrigger::Restart => assert_eq!(levels, [0., 0., 0.5, 0., 0., 0.5, 0., 0.]),
+            StepTrigger::Random => assert_eq!(levels, [0., 0., 0.5, 0.5, 0.5, 1., 1., 1.]),
+            StepTrigger::Free => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn steps_phase_rotates_the_full_traversal_and_swing_keeps_pair_boundaries() {
+    use crate::StepOptions;
+    use ModulationStepDirection::*;
+    let id = ModulationSourceId::new(1).unwrap();
+    let pattern = [-32767, 0, 32767];
+    for (direction, expected) in [
+        (Forward, [0., 1., 1., -1.]),
+        (Backward, [0., -1., -1., 1.]),
+        (PingPong, [1., 1., 0., 0.]),
+    ] {
+        let source = PreparedModulationSource::steps(id, 48000, &pattern, 2, direction)
+            .unwrap()
+            .with_step_options(StepOptions {
+                phase_tenths: 1800,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut bank = ModulationSourceBank::new(&[source], 4).unwrap();
+        bank.begin();
+        bank.render_chunk(4).unwrap();
+        assert_eq!(bank.samples(id).unwrap(), expected);
+    }
+    struct Clock;
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn arrangement_beat_at_offset(&self, n: usize) -> Option<u64> {
+            [
+                Some(0),
+                Some(8),
+                Some(11),
+                Some(12),
+                None,
+                Some(16),
+                Some(0),
+            ][n]
+        }
+    }
+    let source = PreparedModulationSource::transport_steps(id, 48000, &pattern, 8, Forward)
+        .unwrap()
+        .with_step_options(StepOptions {
+            swing_percent: 100,
+            ..Default::default()
+        })
+        .unwrap();
+    let mut bank = ModulationSourceBank::new(&[source], 7).unwrap();
+    bank.begin();
+    bank.render_chunk_with_clock(7, Some(&Clock)).unwrap();
+    assert_eq!(bank.samples(id).unwrap(), [-1., -1., -1., 0., 0., 1., -1.]);
+}

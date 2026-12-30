@@ -217,6 +217,8 @@ fn has_external_route(bank: &DeviceModulation, source: ModulationSourceId) -> bo
 
 fn source_needs_note_events(state: &NativeDeviceState) -> bool {
     match state.type_id() {
+        steps::TYPE_ID => steps::Settings::decode(state)
+            .is_ok_and(|settings| settings.options.trigger != steps::Trigger::Free),
         random::TYPE_ID => random::Settings::decode(state)
             .is_ok_and(|settings| settings.trigger == random::Trigger::Note),
         lfo::TYPE_ID => {
@@ -391,6 +393,10 @@ enum AdsrEdit {
 
 #[derive(Clone, Copy)]
 enum StepsEdit {
+    Phase(u16),
+    TogglePolarity,
+    Swing(u8),
+    Trigger(steps::Trigger),
     Time(steps::Timing),
     ToggleTiming,
     Length(usize),

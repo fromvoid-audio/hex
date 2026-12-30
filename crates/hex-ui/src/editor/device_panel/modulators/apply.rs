@@ -212,12 +212,26 @@ pub(in crate::editor) fn apply(
             }
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::Steps(id, edit) => {
-            let source = find_source(&mut sources, id)?;
+        Edit::Steps(source_id, edit) => {
+            let source = find_source(&mut sources, source_id)?;
             let mut settings = steps::Settings::decode(&source.state).map_err(unsupported)?;
             match edit {
+                StepsEdit::Phase(tenths) => settings.options.phase_tenths = tenths,
+                StepsEdit::TogglePolarity => settings.options.positive = !settings.options.positive,
+                StepsEdit::Swing(value) => settings.options.swing_percent = value,
+                StepsEdit::Trigger(trigger) => {
+                    if trigger != steps::Trigger::Free
+                        && (!hex_engine::project_device_has_modulation_note_events(project, id)
+                            || has_external_route(bank, source_id))
+                    {
+                        return Err(Invalid("step triggers require local instrument notes"));
+                    }
+                    settings.options.trigger = trigger;
+                }
                 StepsEdit::Time(timing) => settings.timing = timing,
                 StepsEdit::ToggleTiming => {
+                    settings.options.trigger = steps::Trigger::Free;
+                    settings.options.swing_percent = 0;
                     settings.timing = match settings.timing {
                         steps::Timing::FreeMicros(_) => steps::Timing::DEFAULT_ARRANGEMENT,
                         steps::Timing::Arrangement { .. } => steps::Timing::DEFAULT_FREE,

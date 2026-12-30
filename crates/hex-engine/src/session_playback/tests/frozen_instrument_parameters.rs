@@ -281,7 +281,7 @@ fn vector_song_modulation_uses_the_loop_position_inside_and_between_chunks() {
         trigger: Trigger::Song,
         ..Default::default()
     };
-    check_vector_loop_modulation(settings.encode().unwrap(), |frame| Some(frame % 8 < 4));
+    check_vector_loop_modulation(53, settings.encode().unwrap(), |frame| Some(frame % 8 < 4));
 }
 
 #[test]
@@ -295,35 +295,54 @@ fn vector_curve_reads_the_returned_beat_after_each_wrap() {
     };
     // Test the plateaus on either side of the ramp. The partition comparison
     // also covers every interpolated sample in the transition.
-    check_vector_loop_modulation(curve.encode().unwrap(), |frame| match frame {
+    check_vector_loop_modulation(53, curve.encode().unwrap(), |frame| match frame {
         0..=10 => Some(true),
         38.. => Some(false),
         _ => None,
     });
 }
 
+#[test]
+fn vector_steps_follow_swing_and_return_to_the_first_step_at_a_wrap() {
+    use hex_devices::modulation::steps;
+    let settings = steps::Settings {
+        timing: steps::Timing::Arrangement { steps_per_beat: 16 },
+        pattern: vec![32767, -32767],
+        options: steps::Options {
+            swing_percent: 100,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // 8 kHz, 120 BPM. Straight steps last 250 samples. Full swing changes
+    // a pair to 375 and 125, then the loop interrupts the next pair early.
+    check_vector_loop_modulation(547, settings.encode().unwrap(), |frame| {
+        Some(!(375..500).contains(&frame))
+    });
+}
+
 fn check_vector_loop_modulation(
+    len: usize,
     state: hex_lattice_contract::NativeDeviceState,
     high: impl Fn(usize) -> Option<bool>,
 ) {
     use hex_lattice_contract::HostGain;
     let (mut editor, _track, device) = fixture();
-    const LEN: usize = 53;
     editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
-            end: LEN as u64,
+            end: len as u64,
             enabled: true,
         }))
         .unwrap();
     let run = |editor: &Editor, chunk| {
         let mut runtime = playback(editor);
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
-        render(&mut runtime, LEN * 3, chunk)
+        render(&mut runtime, len * 3, chunk)
     };
     let plain = run(&editor, 19);
     assert!(
-        plain[LEN..]
+        plain[len..]
             .iter()
             .flatten()
             .any(|sample| sample.abs() > 1e-4)
@@ -336,7 +355,7 @@ fn check_vector_loop_modulation(
         let wet = run(&editor, block);
         assert_eq!(wet, scalar, "block size {block}");
         for (frame, (actual, dry)) in wet.iter().zip(&plain).enumerate() {
-            let Some(high) = high(frame % LEN) else {
+            let Some(high) = high(frame % len) else {
                 continue;
             };
             let gain = if high { boost } else { cut };

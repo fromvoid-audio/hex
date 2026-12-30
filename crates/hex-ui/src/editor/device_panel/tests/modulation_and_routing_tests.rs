@@ -314,8 +314,10 @@ fn modulation_panel_maps_only_the_vector_host_output_stage(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn modulation_panel_keeps_vector_steps_free_running(cx: &mut TestAppContext) {
-    exercise_vector_source(cx, VectorSourceFixture::FreeSteps);
+fn modulation_panel_defaults_vector_steps_to_free_and_accepts_note_and_song_modes(
+    cx: &mut TestAppContext,
+) {
+    exercise_vector_source(cx, VectorSourceFixture::Steps);
 }
 
 #[gpui::test]

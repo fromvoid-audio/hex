@@ -123,7 +123,6 @@ impl EditorView {
             generation: self.project_generation,
             revision: state.revision,
             bank,
-            is_effect: class == NativeDeviceClass::Effect,
             multiple: MultipleSourceFlags::from_bank(bank),
         };
         let mut list = div()

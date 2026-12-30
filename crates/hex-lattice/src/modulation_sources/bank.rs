@@ -425,7 +425,7 @@ impl ModulationSourceBank {
                         })?;
                     }
                 }
-                SourceState::Steps(steps) => steps.render(output),
+                SourceState::Steps(steps) => steps.render(note_events, output)?,
                 SourceState::Curve(curve) => curve.render(clock, output),
                 SourceState::TransportSteps(steps) => steps.render(clock, output),
             }
