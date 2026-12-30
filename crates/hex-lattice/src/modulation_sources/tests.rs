@@ -1557,3 +1557,59 @@ fn signed_filter_history_survives_rollback_and_live_rectification() {
         ]
     );
 }
+
+#[test]
+fn routed_audio_reads_only_the_requested_track_per_source() {
+    let a = ModulationSourceId::new(1).unwrap();
+    let b = ModulationSourceId::new(2).unwrap();
+    let c = ModulationSourceId::new(3).unwrap();
+    let mut bank = ModulationSourceBank::new(
+        &[
+            PreparedModulationSource::audio_rate(a, 48_000).unwrap(),
+            PreparedModulationSource::audio_rate(b, 48_000).unwrap(),
+            PreparedModulationSource::envelope_follower(c, 48_000, 0., 0.).unwrap(),
+        ],
+        8,
+    )
+    .unwrap();
+    let first = [[1.; 2], [-0.5; 2], [0.25; 2], [0.75; 2]];
+    let second = [[0.; 2], [0.5; 2], [-0.25; 2], [-0.75; 2]];
+    let local = [[0.125, -0.875]; 2];
+    let bindings = [(a, &first[..]), (b, &second[..])];
+    let tracks = ModulationInputs::new(&bindings).unwrap();
+    let routed = tracks.window(1..3).unwrap();
+    for commit in [false, true] {
+        bank.begin();
+        bank.render_chunk_with_routes(
+            2,
+            None,
+            Some(AudioInput {
+                local: &local,
+                routed,
+            }),
+            None,
+            &[],
+            0,
+        )
+        .unwrap();
+        assert_eq!(bank.samples(a).unwrap(), &[-0.5, 0.25]);
+        assert_eq!(bank.samples(b).unwrap(), &[0.5, -0.25]);
+        assert_eq!(bank.samples(c).unwrap(), &[0.875, 0.875]);
+        assert_eq!(
+            bank.reading_for_output(b, ModulationOutputId::MAIN)
+                .unwrap()
+                .sample,
+            -0.25
+        );
+        if commit {
+            bank.commit().unwrap();
+        } else {
+            bank.rollback();
+        }
+    }
+    assert!(tracks.window(1..5).is_err());
+    assert!(ModulationInputs::new(&[(a, &first), (a, &second)]).is_err());
+    assert!(ModulationInputs::new(&[(b, &first), (a, &second)]).is_err());
+    assert!(ModulationInputs::new(&[(a, &first), (b, &second[1..])]).is_err());
+    assert!(ModulationInputs::new(&[(a, &[[0., f32::NAN]])]).is_err());
+}

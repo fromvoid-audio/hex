@@ -12,6 +12,12 @@ use crate::{
 };
 use hex_lattice_contract::DeviceContractError as Error;
 
+#[derive(Default)]
+pub(crate) struct AudioTaps<'a> {
+    pub local: Option<&'a [crate::StereoFrame]>,
+    pub routed: crate::ModulationInputs<'a>,
+}
+
 /// A device-local bank and program. Route indices name sorted source/output
 /// pairs that the preparing host resolves and validates.
 pub struct ModulationRuntime {
@@ -150,7 +156,7 @@ impl ModulationRuntime {
     pub(crate) fn render_audio_chunk(
         &mut self,
         input: &mut [crate::StereoFrame],
-        tap: Option<&[crate::StereoFrame]>,
+        tap: AudioTaps<'_>,
         upstream: Option<&dyn NativeParameterAutomation>,
         clock: Option<&dyn crate::NativeInstrumentClock>,
         consume: impl FnOnce(&mut [crate::StereoFrame], &ModulationBlock<'_>) -> Result<(), Error>,
@@ -161,14 +167,18 @@ impl ModulationRuntime {
     pub(crate) fn render_audio_chunk_with_notes(
         &mut self,
         input: &mut [crate::StereoFrame],
-        tap: Option<&[crate::StereoFrame]>,
+        tap: AudioTaps<'_>,
         upstream: Option<&dyn NativeParameterAutomation>,
         clock: Option<&dyn crate::NativeInstrumentClock>,
         note_events: Option<&[NativeInstrumentEvent]>,
         consume: impl FnOnce(&mut [crate::StereoFrame], &ModulationBlock<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let frames = input.len();
-        self.render_sources(frames, upstream, clock, tap.or(Some(input)), note_events)?;
+        let audio = crate::modulation_sources::AudioInput {
+            local: tap.local.unwrap_or(input),
+            routed: tap.routed,
+        };
+        self.render_sources(frames, upstream, clock, Some(audio), note_events)?;
         self.consume_values(frames, upstream, |values| consume(input, values))
     }
 
@@ -177,7 +187,7 @@ impl ModulationRuntime {
         frames: usize,
         upstream: Option<&dyn NativeParameterAutomation>,
         clock: Option<&dyn crate::NativeInstrumentClock>,
-        input: Option<&[crate::StereoFrame]>,
+        input: Option<crate::modulation_sources::AudioInput<'_>>,
         note_events: Option<&[NativeInstrumentEvent]>,
     ) -> Result<(), Error> {
         if frames > self.bank.chunk_frames() || frames > MAX_MODULATION_BLOCK_FRAMES {

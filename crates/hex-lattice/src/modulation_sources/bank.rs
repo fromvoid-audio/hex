@@ -257,14 +257,24 @@ impl ModulationSourceBank {
         clock: Option<&dyn NativeInstrumentClock>,
         input: Option<&[StereoFrame]>,
     ) -> Result<(), Error> {
-        self.render_chunk_with_routes(frames, clock, input, None, &[], 0)
+        self.render_chunk_with_routes(
+            frames,
+            clock,
+            input.map(|local| AudioInput {
+                local,
+                routed: ModulationInputs::default(),
+            }),
+            None,
+            &[],
+            0,
+        )
     }
 
     pub(crate) fn render_chunk_with_routes(
         &mut self,
         frames: usize,
         clock: Option<&dyn NativeInstrumentClock>,
-        input: Option<&[StereoFrame]>,
+        input: Option<AudioInput<'_>>,
         note_events: Option<&[NativeInstrumentEvent]>,
         routes: &[PreparedSourceRoute],
         target_mask: u32,
@@ -279,6 +289,11 @@ impl ModulationSourceBank {
         {
             return Err(Error::RuntimeBudgetExceeded);
         }
+        let routed = input.map(|input| input.routed).unwrap_or_default();
+        if !routed.matches_frames(frames) {
+            return Err(Error::InvalidParameterValue);
+        }
+        let input = input.map(|input| input.local);
         if self.follows_input
             && input.is_none_or(|input| {
                 input.len() != frames || input.iter().flatten().any(|sample| !sample.is_finite())
@@ -380,9 +395,13 @@ impl ModulationSourceBank {
                 SourceState::Follower(follower) => follower
                     .render(input.ok_or(Error::InvalidParameterValue)?, output)
                     .map_err(|_| Error::InvalidParameterValue)?,
-                SourceState::AudioRate(tap) => {
-                    tap.render(input.ok_or(Error::InvalidParameterValue)?, output)
-                }
+                SourceState::AudioRate(tap) => tap.render(
+                    routed
+                        .get(source.key.0)
+                        .or(input)
+                        .ok_or(Error::InvalidParameterValue)?,
+                    output,
+                ),
                 SourceState::Button(button) => button.render(output),
                 SourceState::Macro(value) => output.fill(*value),
                 SourceState::Math(controls) => output.fill(controls.sample([0.0; 2])),

@@ -300,6 +300,7 @@ impl TailSplit {
                 previous,
                 old_output,
                 crate::EntryProcessContext {
+                    modulation_inputs: crate::ModulationInputs::default(),
                     key: None,
                     frame_offset,
                     clock,

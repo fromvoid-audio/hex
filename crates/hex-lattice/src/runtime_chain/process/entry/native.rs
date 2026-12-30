@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) struct NativeProviderContext<'a> {
+    pub(super) modulation_inputs: crate::ModulationInputs<'a>,
     pub(super) key: Option<&'a [StereoFrame]>,
     pub(super) clock: Option<&'a dyn NativeInstrumentClock>,
     pub(super) output_clock: Option<&'a dyn NativeInstrumentClock>,
@@ -18,6 +19,7 @@ impl NativeRuntimeChain {
         context: NativeProviderContext<'_>,
     ) -> Result<(), DeviceContractError> {
         let NativeProviderContext {
+            modulation_inputs,
             key,
             clock,
             output_clock,
@@ -144,7 +146,10 @@ impl NativeRuntimeChain {
                 };
                 modulation.render_audio_chunk(
                     chunk,
-                    follower_input,
+                    crate::modulation_runtime::AudioTaps {
+                        local: follower_input,
+                        routed: modulation_inputs.window(offset..end)?,
+                    },
                     chunk_values,
                     chunk_clock,
                     |chunk, values| {

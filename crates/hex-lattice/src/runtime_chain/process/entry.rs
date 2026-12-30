@@ -83,6 +83,7 @@ impl NativeRuntimeChain {
             entry,
             frames,
             EntryProcessContext {
+                modulation_inputs: crate::ModulationInputs::default(),
                 key: None,
                 frame_offset: 0,
                 clock,
@@ -143,6 +144,7 @@ impl NativeRuntimeChain {
             return result;
         }
         let EntryProcessContext {
+            modulation_inputs,
             key,
             frame_offset,
             clock,
@@ -261,6 +263,7 @@ impl NativeRuntimeChain {
                     entry,
                     &mut frames[run_start..run_end],
                     EntryProcessContext {
+                        modulation_inputs: modulation_inputs.window(run_start..run_end)?,
                         key: key.map(|k| &k[run_start..run_end]),
                         frame_offset: shifted_frame_offset,
                         clock: shifted_clock
@@ -290,6 +293,7 @@ impl NativeRuntimeChain {
         context: EntryProcessContext<'_>,
     ) -> Result<bool, DeviceContractError> {
         let EntryProcessContext {
+            modulation_inputs,
             key,
             frame_offset,
             clock,
@@ -317,6 +321,7 @@ impl NativeRuntimeChain {
                 entry,
                 frames,
                 EntryProcessContext {
+                    modulation_inputs,
                     key,
                     frame_offset,
                     clock,
@@ -361,6 +366,7 @@ impl NativeRuntimeChain {
                 entry,
                 &mut frames[offset..end],
                 EntryProcessContext {
+                    modulation_inputs: modulation_inputs.window(offset..end)?,
                     key: key.map(|key| &key[offset..end]),
                     frame_offset: shifted_frame_offset,
                     clock: shifted_clock
@@ -404,10 +410,12 @@ impl NativeRuntimeChain {
         }
         let shifted_clock = clock.map(|clock| OffsetClock { clock, offset });
         let shifted_output_clock = output_clock.map(|clock| OffsetClock { clock, offset });
+        let rest = modulation_inputs.window(offset..frames.len())?;
         Self::process_entry_with_foreign_inner(
             entry,
             &mut frames[offset..],
             EntryProcessContext {
+                modulation_inputs: rest,
                 key: key.map(|key| &key[offset..]),
                 frame_offset: frame_offset
                     .checked_add(offset)
@@ -434,6 +442,7 @@ impl NativeRuntimeChain {
         context: EntryProcessContext<'_>,
     ) -> Result<(), DeviceContractError> {
         let EntryProcessContext {
+            modulation_inputs,
             key,
             frame_offset,
             clock,
@@ -565,11 +574,14 @@ impl NativeRuntimeChain {
             } else if let Some(modulation) = &mut runtime.modulation {
                 modulation.process_effect_segment(
                     node,
-                    frame_offset,
                     frames,
-                    clock,
                     foreign,
-                    entry.automation_frozen,
+                    crate::foreign_modulation::EffectSegment {
+                        frame_offset,
+                        clock,
+                        modulation_inputs,
+                        frozen: entry.automation_frozen,
+                    },
                 )?;
             } else {
                 foreign.process_segment(node, frame_offset, frames, clock)?;
@@ -585,6 +597,7 @@ impl NativeRuntimeChain {
                 entry,
                 frames,
                 native::NativeProviderContext {
+                    modulation_inputs,
                     key: Some(key),
                     clock,
                     output_clock,
@@ -600,6 +613,7 @@ impl NativeRuntimeChain {
                         entry,
                         frames,
                         native::NativeProviderContext {
+                            modulation_inputs,
                             key: None,
                             clock,
                             output_clock,
@@ -629,6 +643,8 @@ impl NativeRuntimeChain {
                                 entry,
                                 std::slice::from_mut(&mut internal),
                                 native::NativeProviderContext {
+                                    modulation_inputs: modulation_inputs
+                                        .window(frame_index..frame_index + 1)?,
                                     key: None,
                                     clock: shifted,
                                     output_clock: None,
@@ -655,6 +671,7 @@ impl NativeRuntimeChain {
                 entry,
                 frames,
                 native::NativeProviderContext {
+                    modulation_inputs,
                     key: None,
                     clock,
                     output_clock,

@@ -740,6 +740,101 @@ fn probe_utility_graph(rate_route: Option<SourceModulationParameter>, audio_rate
 }
 
 #[test]
+fn routed_audio_modulation_follows_chunk_boundaries_without_touching_main_or_allocating() {
+    use hex_devices::utility::{UTILITY_DEFINITION, UTILITY_TYPE_ID, UtilityDefinition, parameter};
+    use hex_lattice::{
+        ModulationInputs, NativeRuntimeChain, PreparedModulationState, PreparedNativeProcessor,
+        PreparedProcessorFactory, PreparedRuntimeInstance, ProcessorChainOwner,
+        StageProcessContext, StereoMatrix,
+    };
+    use hex_lattice_contract::NativeDeviceMetadata;
+    use std::sync::Arc;
+    let state = UTILITY_DEFINITION.default_state().unwrap();
+    let definition = UtilityDefinition::prepare_owned_automated_filter(&state, 48_000).unwrap();
+    let id = parameter::GAIN;
+    let source = ModulationSourceId::new(1).unwrap();
+    let target = ModulationTarget {
+        descriptor: *UTILITY_DEFINITION
+            .descriptors()
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap(),
+        semantics: definition.parameter_modulation_semantics(id).unwrap(),
+        base: UTILITY_DEFINITION.read_parameter(&state, id).unwrap(),
+    };
+    let program = PreparedModulation::new(
+        &[target],
+        &[ModulationRoute {
+            source: 0,
+            target: id,
+            amount: 0.01,
+            range: [-1., 1.],
+        }],
+        1,
+    )
+    .unwrap();
+    let modulation = PreparedModulationState::with_source_routes(
+        vec![PreparedModulationSource::audio_rate(source, 48_000).unwrap()],
+        program,
+        17,
+        &[],
+    )
+    .unwrap();
+    let mut chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        modulation: Some(modulation),
+        automation: Default::default(),
+        meter: Default::default(),
+        owner: ProcessorChainOwner::Track(1),
+        device_id: 1,
+        device_type: UTILITY_TYPE_ID,
+        matrix: StereoMatrix::identity(),
+        bypassed: false,
+        sample_rate: 48_000,
+        configuration: Some(Arc::new(state)),
+        definition: Some(PreparedProcessorFactory::Legacy(Arc::new(definition))),
+    }])
+    .unwrap();
+    let key: [[_; 2]; 49] = std::array::from_fn(|i| [i as f32 / 32. - 0.75; 2]);
+    let dry = [0.125, -0.25];
+    let mut frames = [dry; 47];
+    let counts = allocation_counter::measure(|| {
+        let lanes = [(source, &key[..])];
+        let tracks = ModulationInputs::new(&lanes).unwrap();
+        chain.begin_block();
+        let process = |chain: &mut NativeRuntimeChain, frames: &mut [[f32; 2]], inputs| {
+            chain.process_range_tapped_with_context(
+                0..1,
+                frames,
+                StageProcessContext::new(37, None, None).with_modulation_inputs(inputs),
+                &mut |_, _, _, _, _, _| {},
+            )
+        };
+        assert!(process(&mut chain, &mut frames, tracks).is_err());
+        assert_eq!(frames, [dry; 47]);
+        chain.rollback_block();
+        chain.begin_block();
+        process(&mut chain, &mut frames, tracks.window(1..48).unwrap()).unwrap();
+        chain.commit_block();
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    // Utility's top three quarters of gain travel span 53 dB.
+    for (frame, key) in frames.iter().zip(&key[1..48]) {
+        let ratio = 10.0_f32.powf(0.01 * key[0] * 53. / 0.75 / 20.);
+        for (sample, base) in frame.iter().zip(dry) {
+            assert!((sample - base * ratio).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
 fn shaped_audio_modulation_filters_and_rms_do_not_allocate() {
     let id = ModulationSourceId::new(2).unwrap();
     let tap =
@@ -982,6 +1077,15 @@ fn foreign_dense_chunk_transactions_do_not_allocate_or_free() {
 
 #[test]
 fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
+    probe_foreign_input(false);
+}
+
+#[test]
+fn routed_audio_modulation_reaches_split_foreign_effects_without_allocating() {
+    probe_foreign_input(true);
+}
+
+fn probe_foreign_input(routed: bool) {
     use hex_lattice::{
         ForeignModulationRoute, NativeInstrumentClock, NativeRuntimeChain,
         PreparedProcessorFactory, PreparedRuntimeInstance, ProcessorChainOwner, StereoFrame,
@@ -992,7 +1096,7 @@ fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
     use hex_lattice_contract::{DeviceTypeId, ForeignProcessorBinding, NativeDeviceState};
 
     #[derive(Default)]
-    struct Endpoint(usize);
+    struct Endpoint(usize, bool);
     impl ForeignProcessors for Endpoint {
         fn process_segment(
             &mut self,
@@ -1014,6 +1118,13 @@ fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
             assert_eq!(offset, self.0);
             assert_eq!(lane.id, 0);
             assert_eq!(lane.normalized.len(), frames.len());
+            if self.1 {
+                for (i, &sample) in lane.normalized.iter().enumerate() {
+                    let signal = (offset + i) as f64 / 128. - 1.;
+                    assert_eq!(sample, 0.5 + signal * 0.25);
+                    assert_eq!(frames[i], [0.25, -0.25]);
+                }
+            }
             self.0 += frames.len();
             black_box(lane.normalized);
             Ok(())
@@ -1028,13 +1139,17 @@ fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
         epoch: 3,
     };
     let kind = DeviceTypeId::from_static("test.foreign");
+    let id = ModulationSourceId::new(1).unwrap();
+    let source = if routed {
+        PreparedModulationSource::audio_rate(id, 48_000)
+    } else {
+        PreparedModulationSource::free(id, 48_000., 7., 0.)
+    }
+    .unwrap();
     let modulation = PreparedForeignModulation::new(
         0,
         0.5,
-        vec![
-            PreparedModulationSource::free(ModulationSourceId::new(1).unwrap(), 48_000.0, 7.0, 0.0)
-                .unwrap(),
-        ],
+        vec![source],
         &[ForeignModulationRoute {
             source: 0,
             amount: 0.25,
@@ -1067,16 +1182,34 @@ fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
         )),
     }])
     .unwrap();
-    let mut endpoint = Endpoint::default();
+    let mut endpoint = Endpoint(0, routed);
+    let key: [[f32; 2]; 256] = std::array::from_fn(|i| [i as f32 / 128. - 1.; 2]);
     let mut pcm = [[0.25, -0.25]; 256];
     let counts = allocation_counter::measure(|| {
         chain.begin_block();
-        chain
-            .process_range_with_foreign(0..1, &mut pcm, 0, None, None, &mut endpoint)
-            .unwrap();
+        if routed {
+            let bindings = [(id, &key[..])];
+            let signals = hex_lattice::ModulationInputs::new(&bindings).unwrap();
+            let context = hex_lattice::StageProcessContext::new(0, None, None)
+                .with_modulation_inputs(signals)
+                .with_foreign(&mut endpoint);
+            chain
+                .process_range_tapped_with_context(
+                    0..1,
+                    &mut pcm,
+                    context,
+                    &mut |_, _, _, _, _, _| {},
+                )
+                .unwrap();
+        } else {
+            chain
+                .process_range_with_foreign(0..1, &mut pcm, 0, None, None, &mut endpoint)
+                .unwrap();
+        }
         chain.commit_block();
         assert_eq!(endpoint.0, 256);
         endpoint.0 = 0;
+        endpoint.1 = false;
         chain.begin_output_tail();
         chain.begin_block();
         chain
