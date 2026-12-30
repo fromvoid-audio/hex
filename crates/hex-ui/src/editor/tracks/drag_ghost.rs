@@ -375,10 +375,23 @@ pub(super) fn drop_overlap_spans(
 
 impl EditorView {
     pub(in crate::editor) fn drag_available(&self) -> bool {
+        !self.any_recording_blocks_edits() && self.track_pointer_available()
+    }
+
+    /// View-only operations can share a track surface with a running take.
+    /// They still wait for outstanding work and active pointer owners.
+    pub(in crate::editor) fn track_layout_available(&self) -> bool {
+        self.track_pointer_available()
+            && self.worker_requests_pending == 0
+            && self.pending_requests.is_empty()
+    }
+
+    fn track_pointer_available(&self) -> bool {
         !self.track_resize_active()
             && !self.track_reorder_active()
             && self.interaction.clip_name_edit.is_none()
-            && !self.edit_blocked_outside_request_queue()
+            && !self.edit_blocked_by_local_work()
+            && !self.device_gesture_pending()
             && !self.pending_clip_move_active()
     }
 

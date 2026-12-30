@@ -67,7 +67,7 @@ impl EditorView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         cx.stop_propagation();
-                        if view.arrangement_view_change_available(cx)
+                        if view.arrangement_navigation_available(cx)
                             && view
                                 .state
                                 .as_ref()

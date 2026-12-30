@@ -350,9 +350,7 @@ impl EditorView {
     ) {
         if !pointer.is_finite()
             || self.mode != crate::editor::EditorMode::Arrangement
-            || !self.drag_available()
-            || self.track_resize_active()
-            || self.edit_pending()
+            || !self.track_layout_available()
             || self.tracks.gain_controls.has_pending_draft(cx)
             || self.gain_numeric_editing(cx)
             || self.has_blocking_overlay()

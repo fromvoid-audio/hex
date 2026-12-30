@@ -196,7 +196,7 @@ impl EditorView {
         self.any_recording_blocks_edits() || self.edit_blocked_by_local_work()
     }
 
-    fn edit_blocked_by_local_work(&self) -> bool {
+    pub(in crate::editor) fn edit_blocked_by_local_work(&self) -> bool {
         self.tracks.automation_view.devices.pointer_active()
             || self.sampler_parameter_pending()
             || self.persistence.opening_project
