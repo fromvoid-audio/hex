@@ -27,7 +27,7 @@ pub use denormal::{
     POWER_FLOOR, QUIET_FLOOR, QUIET_FLOOR_F32, flush_below, flush_quiet, flush_quiet_f32,
     flush_quiet_pair, flush_subnormal,
 };
-pub use envelope_follower::{EnvelopeFollower, InvalidEnvelopeFollower};
+pub use envelope_follower::{EnvelopeAveraging, EnvelopeFollower, InvalidEnvelopeFollower};
 pub use frequency_shifter::{
     FrequencyShiftParameters, FrequencyShifter, InvalidFrequencyShifter, ShiftMode,
 };

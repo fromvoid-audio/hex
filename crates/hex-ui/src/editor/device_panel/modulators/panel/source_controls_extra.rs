@@ -146,9 +146,113 @@ pub(super) fn append_lfo_and_follower_controls(
                 },
             ));
     }
-    if let SourceKind::Follower = kind
+    let gain = Domain::Excursion {
+        span: f64::from(audio_rate::MAX_GAIN_MILLIDB) / 1000.,
+        unit: "dB",
+    };
+    if let SourceKind::AudioRate = kind
+        && let Ok(settings) = audio_rate::Settings::decode(&source.state)
+    {
+        row = row.child(theme::text("gain")).child(ctx.field(
+            cx,
+            source_key("gain"),
+            gain,
+            f64::from(settings.gain_millidb) / 1000.,
+            move |db| {
+                Edit::AudioInput(
+                    source_id,
+                    audio_rate::Settings {
+                        gain_millidb: (db * 1000.).round() as i32,
+                        ..settings
+                    },
+                )
+            },
+        ));
+        row = row.child(ctx.button(
+            cx,
+            source_key("low-pass"),
+            theme::text(if settings.low_pass {
+                "low-pass on"
+            } else {
+                "low-pass off"
+            }),
+            Edit::AudioInput(
+                source_id,
+                audio_rate::Settings {
+                    low_pass: !settings.low_pass,
+                    ..settings
+                },
+            ),
+        ));
+        if settings.low_pass {
+            row = row.child(ctx.field(
+                cx,
+                source_key("cutoff"),
+                Domain::Cutoff,
+                f64::from(settings.cutoff_hz),
+                move |hz| {
+                    Edit::AudioInput(
+                        source_id,
+                        audio_rate::Settings {
+                            cutoff_hz: hz.round() as u16,
+                            ..settings
+                        },
+                    )
+                },
+            ));
+        }
+        row = row.child(ctx.button(
+            cx,
+            source_key("rectify"),
+            theme::text(if settings.rectify {
+                "rectify on"
+            } else {
+                "rectify off"
+            }),
+            Edit::AudioInput(
+                source_id,
+                audio_rate::Settings {
+                    rectify: !settings.rectify,
+                    ..settings
+                },
+            ),
+        ));
+    } else if let SourceKind::Follower = kind
         && let Ok(settings) = follower::Settings::decode(&source.state)
     {
+        use follower::Averaging::{Mean, Peak, Rms};
+        row = row.child(theme::text("gain")).child(ctx.field(
+            cx,
+            source_key("gain"),
+            gain,
+            f64::from(settings.gain_millidb) / 1000.,
+            move |db| {
+                Edit::FollowerInput(
+                    source_id,
+                    follower::Settings {
+                        gain_millidb: (db * 1000.).round() as i32,
+                        ..settings
+                    },
+                )
+            },
+        ));
+        let (current, next) = match settings.averaging {
+            Peak => ("peak", Mean),
+            Mean => ("mean", Rms),
+            Rms => ("rms", Peak),
+        };
+        row = row.child(ctx.button(
+            cx,
+            source_key("averaging"),
+            theme::text(current),
+            Edit::FollowerInput(
+                source_id,
+                follower::Settings {
+                    averaging: next,
+                    ..settings
+                },
+            ),
+        ));
         for (attack, name, seconds) in [
             (true, "attack", settings.attack_seconds),
             (false, "release", settings.release_seconds),
@@ -161,10 +265,14 @@ pub(super) fn append_lfo_and_follower_controls(
                     max: 10_000.0,
                 },
                 seconds * 1000.0,
-                move |v| Edit::FollowerTime {
-                    source: source_id,
-                    attack,
-                    seconds: v / 1000.0,
+                move |v| {
+                    let mut next = settings;
+                    if attack {
+                        next.attack_seconds = v / 1000.0;
+                    } else {
+                        next.release_seconds = v / 1000.0;
+                    }
+                    Edit::FollowerInput(source_id, next)
                 },
             ));
         }

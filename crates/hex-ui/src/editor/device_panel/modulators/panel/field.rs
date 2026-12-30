@@ -9,6 +9,7 @@ const LOG_OFFSET: f64 = 0.1;
 pub(super) enum Domain {
     Scale,
     Phase,
+    Cutoff,
     Excursion { span: f64, unit: &'static str },
     Percent { signed: bool },
     Count(u32, u32),
@@ -92,6 +93,14 @@ impl Domain {
                 )?,
                 value,
             ),
+            Self::Cutoff => {
+                return logarithmic(
+                    value,
+                    f64::from(audio_rate::MIN_HZ),
+                    f64::from(audio_rate::MAX_HZ),
+                    "hz",
+                );
+            }
             Self::Rate { beats: false } => return logarithmic(value, 0.0, maximum_hz, "hz"),
             Self::Milliseconds { min, max } => return logarithmic(value, min, max, "ms"),
         };

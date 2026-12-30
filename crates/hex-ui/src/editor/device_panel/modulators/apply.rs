@@ -435,19 +435,14 @@ pub(in crate::editor) fn apply(
             settings.operation = operation;
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::FollowerTime {
-            source,
-            attack,
-            seconds,
-        } => {
-            let source = find_source(&mut sources, source)?;
-            let mut settings = follower::Settings::decode(&source.state).map_err(unsupported)?;
-            let time = if attack {
-                &mut settings.attack_seconds
-            } else {
-                &mut settings.release_seconds
-            };
-            *time = seconds;
+        Edit::AudioInput(id, settings) => {
+            let source = find_source(&mut sources, id)?;
+            audio_rate::Settings::decode(&source.state).map_err(unsupported)?;
+            source.state = settings.encode().map_err(unsupported)?;
+        }
+        Edit::FollowerInput(id, settings) => {
+            let source = find_source(&mut sources, id)?;
+            follower::Settings::decode(&source.state).map_err(unsupported)?;
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::RandomSettings(source_id, settings) => {

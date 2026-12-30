@@ -1517,3 +1517,43 @@ fn smoothed_switches_inherit_only_committed_history_per_output() {
     next.render_chunk(2).unwrap();
     assert_eq!(next.samples(id).unwrap(), &[1.0; 2]);
 }
+
+#[test]
+fn signed_filter_history_survives_rollback_and_live_rectification() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let source = |rectify| {
+        PreparedModulationSource::audio_rate_with_input(id, 48_000, 1., Some(12_000), rectify)
+            .unwrap()
+    };
+    let mut previous = ModulationSourceBank::new(&[source(true)], 8).unwrap();
+    previous.begin();
+    previous
+        .render_chunk_with_input(1, None, Some(&[[-1.; 2]]))
+        .unwrap();
+    let alpha = 3.0_f64.sqrt() - 1.;
+    assert_eq!(
+        previous
+            .reading_for_output(id, ModulationOutputId::MAIN)
+            .unwrap()
+            .sample,
+        alpha as f32
+    );
+    previous.commit().unwrap();
+    previous.begin();
+    previous
+        .render_chunk_with_input(1, None, Some(&[[1.; 2]]))
+        .unwrap();
+    previous.rollback();
+    let mut next = ModulationSourceBank::new(&[source(false)], 8).unwrap();
+    next.inherit_committed(&previous).unwrap();
+    next.begin();
+    next.render_chunk_with_input(2, None, Some(&[[0.; 2]; 2]))
+        .unwrap();
+    assert_eq!(
+        next.samples(id).unwrap(),
+        &[
+            (-alpha * (1. - alpha)) as f32,
+            (-alpha * (1. - alpha).powi(2)) as f32
+        ]
+    );
+}

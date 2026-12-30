@@ -1756,6 +1756,78 @@ fn assert_modulation_mapping(
     pump_until(&editor, cx, |view| source(view).is_some());
     let source_id = editor.read_with(cx, |view, _| source(view).unwrap());
     visual.run_until_parked();
+    if type_id == hex_devices::modulation::audio_rate::TYPE_ID {
+        use hex_devices::modulation::audio_rate::Settings;
+        let key = |name: &str| format!("audio rate-{}-{name}", source_id.value());
+        let read = |view: &EditorView| {
+            let device = view.state.as_ref().unwrap().project.device(device).unwrap();
+            Settings::decode(&device.modulation().sources()[0].state).unwrap()
+        };
+        type_modulator_field(&mut visual, key("gain"), "-6");
+        pump_until(&editor, cx, |v| read(v).gain_millidb == -6000);
+        visual.run_until_parked();
+        click_modulator_control(&mut visual, key("low-pass"), true);
+        pump_until(&editor, cx, |v| read(v).low_pass);
+        visual.run_until_parked();
+        type_modulator_field(&mut visual, key("cutoff"), "2400");
+        pump_until(&editor, cx, |v| read(v).cutoff_hz == 2400);
+        visual.run_until_parked();
+        click_modulator_control(&mut visual, key("rectify"), true);
+        let expected = Settings {
+            gain_millidb: -6000,
+            cutoff_hz: 2400,
+            low_pass: true,
+            rectify: true,
+        };
+        pump_until(&editor, cx, |v| read(v) == expected);
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |v| {
+            read(v)
+                == Settings {
+                    rectify: false,
+                    ..expected
+                }
+        });
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Redo)));
+        pump_until(&editor, cx, |v| read(v) == expected);
+        visual.run_until_parked();
+    }
+    if type_id == hex_devices::modulation::envelope_follower::TYPE_ID {
+        use hex_devices::modulation::envelope_follower::{Averaging, Settings};
+        let key = |name: &str| format!("follower-{}-{name}", source_id.value());
+        let read = |view: &EditorView| {
+            let device = view.state.as_ref().unwrap().project.device(device).unwrap();
+            Settings::decode(&device.modulation().sources()[0].state).unwrap()
+        };
+        type_modulator_field(&mut visual, key("gain"), "4.5");
+        pump_until(&editor, cx, |v| read(v).gain_millidb == 4500);
+        visual.run_until_parked();
+        for mode in [Averaging::Mean, Averaging::Rms] {
+            click_modulator_control(&mut visual, key("averaging"), true);
+            pump_until(&editor, cx, |v| read(v).averaging == mode);
+            visual.run_until_parked();
+        }
+        type_modulator_field(&mut visual, key("attack"), "15");
+        pump_until(&editor, cx, |v| read(v).attack_seconds == 0.015);
+        visual.run_until_parked();
+        type_modulator_field(&mut visual, key("release"), "320");
+        let expected = Settings {
+            gain_millidb: 4500,
+            averaging: Averaging::Rms,
+            attack_seconds: 0.015,
+            release_seconds: 0.32,
+        };
+        pump_until(&editor, cx, |v| read(v) == expected);
+        editor.read_with(cx, |v, _| {
+            let project = &v.state.as_ref().unwrap().project;
+            let loaded = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+            assert_eq!(
+                loaded.device(device).unwrap().modulation().sources()[0].state,
+                expected.encode().unwrap()
+            );
+        });
+        visual.run_until_parked();
+    }
     if type_id == hex_devices::modulation::macro_value::TYPE_ID {
         drag_modulator_field(
             &mut visual,

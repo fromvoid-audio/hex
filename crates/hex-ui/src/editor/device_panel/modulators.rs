@@ -463,11 +463,8 @@ enum Edit {
     MacroFourValue(ModulationSourceId, ParameterId, f32),
     CompositionValue(ModulationSourceId, ParameterId, f32),
     MathOperation(ModulationSourceId, math::Operation),
-    FollowerTime {
-        source: ModulationSourceId,
-        attack: bool,
-        seconds: f64,
-    },
+    AudioInput(ModulationSourceId, audio_rate::Settings),
+    FollowerInput(ModulationSourceId, follower::Settings),
     RandomSettings(ModulationSourceId, random::Settings),
     Reseed(ModulationSourceId),
     Map(MappingOutput, MappingTarget, f32),

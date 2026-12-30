@@ -50,6 +50,7 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
         } => envelope_follower::Settings {
             attack_seconds,
             release_seconds,
+            ..Default::default()
         }
         .encode(),
         Profile::Lfo {

@@ -327,6 +327,7 @@ fn host_input_modulation_follows_the_unmodulated_matrix_and_shares_output_source
             state: envelope_follower::Settings {
                 attack_seconds: 0.0,
                 release_seconds: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),
