@@ -579,13 +579,22 @@ pub(in crate::arrangement_sections) fn paste(
         )?;
         if let Some(cap) = captured {
             for item in &cap.midi {
-                let mut fragment = item.clip.clone();
-                fragment.id = ClipId(super::reorder::take_id(&mut next_id)?);
-                fragment.start = BeatTime::from_raw(
+                let destination = BeatTime::from_raw(
                     at.raw()
                         .checked_add(item.beat_offset.raw())
                         .ok_or(Invalid("pasted section midi start overflow"))?,
                 );
+                let mut fragment = item.clip.clone();
+                if let Some(original) = &item.cut_source {
+                    fragment = super::splice::resolve_midi_slice(
+                        original,
+                        fragment,
+                        destination,
+                        &new_tempo,
+                    )?;
+                }
+                fragment.id = ClipId(super::reorder::take_id(&mut next_id)?);
+                fragment.start = destination;
                 note_count.add(fragment.notes().len())?;
                 clip_count = clip_count
                     .checked_add(1)

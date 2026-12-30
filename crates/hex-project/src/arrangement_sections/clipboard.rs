@@ -28,6 +28,9 @@ struct CapturedAudio {
 #[derive(Clone, Debug)]
 struct CapturedMidi {
     clip: MidiClip,
+    // Only a cut through the middle of a clip materializes note tails. Keep
+    // its shared source until the destination tells us how those tails round.
+    cut_source: Option<Box<MidiClip>>,
     beat_offset: BeatTime,
 }
 
@@ -264,6 +267,7 @@ pub(super) fn capture_interval(
                 .map_err(|_| Invalid("could not reserve section midi capture"))?;
             midi.push(CapturedMidi {
                 clip: fragment,
+                cut_source: (a != clip_start).then(|| Box::new(clip.clone())),
                 beat_offset: BeatTime::from_raw(a - start.raw()),
             });
         }

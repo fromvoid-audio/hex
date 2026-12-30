@@ -265,17 +265,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
             } else {
                 let slice =
                     crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?;
-                if has_subframe_gate(&slice, destination, tempo)? {
-                    // As for a MIDI split, keep the source window so playback can
-                    // distinguish a clipped carry from an invalid authored note.
-                    let mut window = original.retained_prefix(BeatTime::from_raw(b - start))?;
-                    let trim =
-                        window.preview_edge_trim(crate::TrimEdge::Left, BeatTime::from_raw(a))?;
-                    window.apply_edge_trim(trim)?;
-                    window
-                } else {
-                    slice
-                }
+                resolve_midi_slice(original, slice, destination, tempo)?
             };
             if copy || kept_original {
                 part.id = crate::ClipId(reorder::take_id(next_id)?);
@@ -295,6 +285,31 @@ pub(in crate::arrangement_sections) fn transform_midi(
         }
     }
     Ok(row)
+}
+
+/// A cut note may occupy no frames at its new position. In that case keep
+/// the source window so playback can distinguish a clipped note from an
+/// invalid authored gate. Both splice and clipboard slices still have their
+/// original timeline position here.
+pub(in crate::arrangement_sections) fn resolve_midi_slice(
+    original: &crate::MidiClip,
+    slice: crate::MidiClip,
+    destination: BeatTime,
+    tempo: &TempoMap,
+) -> Result<crate::MidiClip, Invalid> {
+    if !has_subframe_gate(&slice, destination, tempo)? {
+        return Ok(slice);
+    }
+    let prefix = slice
+        .start()
+        .raw()
+        .checked_sub(original.start().raw())
+        .and_then(|offset| offset.checked_add(slice.length().raw()))
+        .ok_or(Invalid("midi section slice outside original clip"))?;
+    let mut window = original.retained_prefix(BeatTime::from_raw(prefix))?;
+    let trim = window.preview_edge_trim(crate::TrimEdge::Left, slice.start())?;
+    window.apply_edge_trim(trim)?;
+    Ok(window)
 }
 
 /// Frame rounding depends on the new position and tempo, even for a beat-only cut.
