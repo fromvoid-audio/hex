@@ -24,6 +24,7 @@ use hex_session::service::BusyReason;
 pub(super) struct PendingKinds {
     /// Read-only host observations are polled but never block editor gestures.
     parameter_observation: bool,
+    recording_mix: bool,
     trim: bool,
     loop_region: bool,
     group_copy: bool,
@@ -72,6 +73,7 @@ impl PendingKinds {
         let Self {
             // Non-registry request classifications (observations or non-preview intents):
             parameter_observation: _,
+            recording_mix: _,
             group_selection: _,
             gain_take: _,
             time_copy: _,
@@ -253,6 +255,8 @@ impl EditorView {
         Submission {
             kinds: PendingKinds {
                 parameter_observation: is_initial_observation(request),
+                recording_mix: matches!(request, Request::Edit(command)
+                    if hex_session::service::is_recording_track_mix(command)),
                 trim: self.pending_trim_matches(request),
                 loop_region: self.pending_loop_matches(request),
                 group_copy: self.pending_group_copy_matches(request),
@@ -340,6 +344,9 @@ impl EditorView {
             self.worker_submitted();
             let generation = self.project_generation;
             let pending = self.worker_requests_pending;
+            if kinds.recording_mix {
+                self.recording.audio.mix_submitted(generation, pending);
+            }
             kinds.for_each_category(|category| {
                 self.pending_edits.enqueue(category, generation);
                 self.pending_edits.mark_submitted(category, pending);
