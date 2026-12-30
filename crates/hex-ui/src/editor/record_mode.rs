@@ -368,9 +368,8 @@ impl EditorView {
         }
     }
 
-    /// A MIDI take or armed instrument owns live notes. Selecting an armed
-    /// audio destination keeps its instrument input playable without arming
-    /// a second track or starting a MIDI take.
+    /// A MIDI take owns its notes. During audio capture an explicit instrument
+    /// selection takes precedence over the armed destination’s implicit input.
     pub(super) fn live_midi_target_track(&self, project: &Project) -> Option<TrackId> {
         if let Some(track) = self.midi_editor.recorder.target_track() {
             return Some(track);
@@ -379,10 +378,14 @@ impl EditorView {
             .time_selection_monitor()
             .map_or(self.selected_track, |gesture| gesture.monitor_track);
         if let Some(selected) = focus
-            && self.is_track_armed(selected)
-            && project
-                .track(selected)
-                .is_some_and(|track| track.instrument().is_some())
+            && project.track(selected).is_some_and(|track| {
+                track.instrument().is_some_and(|instrument| {
+                    self.is_track_armed(selected)
+                        || (self.recording.audio.capture_active_on_audio()
+                            && !instrument.bypassed()
+                            && track.input_monitoring() != hex_project::InputMonitoring::Off)
+                })
+            })
         {
             return Some(selected);
         }

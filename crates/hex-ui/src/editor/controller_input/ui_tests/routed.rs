@@ -37,7 +37,13 @@ fn effect_drop_at_stop_preserves_the_audio_only_take(cx: &mut gpui::TestAppConte
     play_keys_into_audio(cx, Start::InsertAtStop);
 }
 
+#[gpui::test]
+fn select_instruments_after_record_keeps_the_armed_audio_tap(cx: &mut gpui::TestAppContext) {
+    play_keys_into_audio(cx, Start::Redirect);
+}
+
 enum Start {
+    Redirect,
     Insert,
     InsertAtStop,
     Both,
@@ -48,6 +54,7 @@ enum Start {
 }
 
 fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
+    let redirect = matches!(start, Start::Redirect);
     let looping = matches!(start, Start::PairedLoop);
     let inserting = matches!(start, Start::Insert | Start::InsertAtStop);
     let both = looping || matches!(start, Start::Both | Start::Insert);
@@ -77,7 +84,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                     name: "keys".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state,
+                    state: state.clone(),
                 }
                 .into(),
             );
@@ -96,6 +103,20 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 }
                 .into(),
             );
+            if redirect || matches!(start, Start::Both) {
+                edit(
+                    TrackCommand::InsertTrackWithDevice {
+                        name: "other keys".into(),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state,
+                    }
+                    .into(),
+                );
+            }
+            if redirect {
+                return;
+            }
             let soloed = [source, destination];
             edit(
                 TrackCommand::IsolateSoloTracks {
@@ -176,29 +197,30 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
             view.toggle_normal_record();
         }
     });
-    let sink = loop {
+    let connect = |view: &mut EditorView, switching: bool| {
+        let keyboard = &view.recording.computer_keyboard;
+        let controller = &mut view.recording.controller_input;
+        if !keyboard.prepared || !controller.expression_prepared {
+            assert!(
+                switching || !view.recording.audio.capture_active_on_audio(),
+                "recording started before the keyboard was ready"
+            );
+            return None;
+        }
+        let input = keyboard.input.as_ref().unwrap();
+        let activation = input.begin_live_notes_activation_on_control().unwrap();
+        controller.note_input = Some((Arc::clone(input), activation));
+        controller.connected = true;
+        Some(monitoring::sink(
+            controller.input.clone(),
+            controller.held_notes.clone().unwrap(),
+            Arc::clone(input),
+            activation,
+        ))
+    };
+    let mut sink = loop {
         tick(cx);
-        if let Some(sink) = editor.update(cx, |view, _| {
-            let keyboard = &view.recording.computer_keyboard;
-            let controller = &mut view.recording.controller_input;
-            if !keyboard.prepared || !controller.expression_prepared {
-                assert!(
-                    !view.recording.audio.capture_active_on_audio(),
-                    "recording started before the keyboard was ready"
-                );
-                return None;
-            }
-            let input = keyboard.input.as_ref().unwrap();
-            let activation = input.begin_live_notes_activation_on_control().unwrap();
-            controller.note_input = Some((Arc::clone(input), activation));
-            controller.connected = true;
-            Some(monitoring::sink(
-                controller.input.clone(),
-                controller.held_notes.clone().unwrap(),
-                Arc::clone(input),
-                activation,
-            ))
-        }) {
+        if let Some(sink) = editor.update(cx, |view, _| connect(view, false)) {
             break sink;
         }
     };
@@ -219,6 +241,74 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
                 == Some(hex_audio::sample_recording::Phase::Capturing)
         }) {
             break;
+        }
+    }
+    if redirect || matches!(start, Start::Both) {
+        let other = editor.read_with(cx, |view, _| {
+            view.state.as_ref().unwrap().project.tracks()[2].id()
+        });
+        for track in [other, source] {
+            cx.update_window(fixture.handle, |_, window, cx| {
+                editor.update(cx, |view, _| view.select_track(track, window));
+            })
+            .unwrap();
+            let target = editor.read_with(cx, |view, _| {
+                assert_eq!(view.selected_track, Some(track));
+                view.live_midi_target_track(&view.state.as_ref().unwrap().project)
+            });
+            assert_eq!(
+                target,
+                Some(if both { source } else { track }),
+                "keyboard target after Record"
+            );
+            if both {
+                break;
+            }
+            tick(cx);
+            sink = loop {
+                if let Some(ready) = editor.update(cx, |view, _| {
+                    assert!(view.recording.audio.capture_active_on_audio());
+                    assert!(view.is_track_armed(destination));
+                    assert_eq!(
+                        view.recording.computer_keyboard.target.map(|t| t.2),
+                        Some(track)
+                    );
+                    connect(view, true)
+                }) {
+                    break ready;
+                }
+                tick(cx);
+            };
+            if track == other {
+                // Hold a typing key across the switch. Only the controller
+                // note played later on the routed source should enter the WAV.
+                let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+                visual.simulate_keystrokes("m");
+                visual.simulate_event(gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("a").unwrap(),
+                    is_held: false,
+                });
+                assert_eq!(
+                    editor.read_with(cx, |view, _| view
+                        .recording
+                        .computer_keyboard
+                        .physical_notes()
+                        .count()),
+                    1
+                );
+                assert!((0..8).map(|_| tick(cx)).fold(0., f32::max) > 0.001);
+                send_controller_note(&sink, 1, 67, true);
+                tick(cx);
+            } else {
+                assert_eq!(
+                    editor.read_with(cx, |view, _| view
+                        .recording
+                        .computer_keyboard
+                        .physical_notes()
+                        .count()),
+                    0
+                );
+            }
         }
     }
     let position = |cx: &gpui::TestAppContext| {
@@ -449,7 +539,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         );
         let wav =
             hex_media::decode_wav_file(path, hex_media::Limits::new(1_048_576, 65536)).unwrap();
-        if both {
+        if both || redirect {
             let at = (clips[0].source_offset() + onset - clips[0].start()) as usize;
             let pcm = wav.audio().frames();
             if inserting {

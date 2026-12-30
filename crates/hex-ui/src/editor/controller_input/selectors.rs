@@ -654,7 +654,8 @@ impl EditorView {
                 // Stop can retire the keyboard while the WAV drains or a MIDI
                 // commit is pending. Reconnect against the resulting project.
                 if self.device_gesture_pending()
-                    || self.recording.audio.blocks_edits()
+                    || (self.recording.audio.blocks_edits()
+                        && !self.can_switch_recording_keyboard())
                     || self.recording.audio.pending_commit_path.is_some()
                     || (self.midi_editor.recorder.blocks_edits()
                         && !self.midi_editor.recorder.preparing())
@@ -695,7 +696,9 @@ impl EditorView {
             // An Undo or Redo just after Stop can still advance the revision
             // before the worker sees this request. Reuse an existing connection
             // above, but prepare a new one only against the settled revision.
-            if self.recording.controller_input.wait_for_history {
+            if self.recording.controller_input.wait_for_history
+                || self.recording.audio.blocks_edits()
+            {
                 return changed || had_active;
             }
             let input = Arc::new(LiveExpressionInput::new(generation, track, instrument));

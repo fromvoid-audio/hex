@@ -141,23 +141,26 @@ impl Recorder {
         wave.is_some_and(|peaks| self.show_preview(binding, peaks))
     }
 
-    fn follow_loop_output(&mut self, applied: Option<AppliedAudioSource>) -> bool {
+    fn follow_take_output(&mut self, applied: Option<AppliedAudioSource>) -> bool {
         let (Some(binding), Some(clock)) = (self.stage.binding_mut(), self.clock.as_ref()) else {
             return false;
         };
         let old = binding.source;
-        if binding.context.revision == old.context.editor_revision {
-            return false;
-        }
         let Some(source) = clock.output.current() else {
-            return true;
+            return binding.context.revision != old.context.editor_revision;
         };
         if source == old {
             // Stop can retire the reader before the switch reaches the audio
             // thread. Its sealed packets still belong to the previous source.
             return false;
         }
-        if !binding.recording_successor(source) {
+        // A keyboard selection can advance just the audio revision. Only
+        // the recorder's own clock can attest to that continuous switch.
+        let input_change = binding.context.revision == old.context.editor_revision
+            && source.context == old.context
+            && source.output_identity == old.output_identity
+            && source.audio_revision > old.audio_revision;
+        if !input_change && !binding.recording_successor(source) {
             return false;
         }
         if applied == Some(old) || applied.is_none() {
@@ -212,6 +215,6 @@ impl EditorView {
             return true;
         }
         let applied = status.recording_source();
-        self.recording.audio.follow_loop_output(applied)
+        self.recording.audio.follow_take_output(applied)
     }
 }
