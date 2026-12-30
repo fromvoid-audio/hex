@@ -27,6 +27,7 @@ use attempt::{
     StagedResidentChange, VerifiedState, device_edit_preparation_deadline,
 };
 pub(in crate::service) use attempt::{Operation, Pending, Progress};
+pub use classify::recording_effect_operation;
 pub(in crate::service) use classify::{
     BrowserEdit, BrowserEditRequest, graph_edit_operation, is_tempo_edit,
     resident_graph_edit_operation, running_main_power_on, running_return_power_on,

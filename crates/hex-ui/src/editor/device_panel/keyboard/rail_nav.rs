@@ -296,7 +296,7 @@ pub(super) fn remove_selected_device(
     let latch = view.can_queue_latch_edit();
     if view.persistence.opening_project
         || view.persistence.close_prompt_open
-        || (view.any_recording_blocks_edits() && !latch)
+        || (view.recording_blocks_track_mix() && !latch)
         || !view.pending_requests.is_empty()
         || !view.device_panel.gesture_barriers.is_empty()
         || view.worker_requests_pending > 1
@@ -400,7 +400,7 @@ pub(in super::super) fn activation_card(
                 }
                 if view.persistence.opening_project
                     || view.persistence.close_prompt_open
-                    || view.any_recording_blocks_edits()
+                    || view.recording_blocks_track_mix()
                     || ((!view.pending_requests.is_empty()
                         || !view.device_panel.gesture_barriers.is_empty()
                         || view.worker_requests_pending > 1
