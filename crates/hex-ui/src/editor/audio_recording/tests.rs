@@ -1557,8 +1557,65 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
     fixture.finish(cx);
 }
 
+fn recorded_binding(view: &EditorView, track: hex_project::TrackId) -> Binding {
+    let context = AudioBatchContext {
+        project_generation: view.project_generation,
+        revision: view.state.as_ref().unwrap().revision,
+        active_gesture: false,
+    };
+    Binding {
+        source: AppliedAudioSource {
+            context: hex_engine::AudioSourceContext {
+                project_generation: context.project_generation,
+                editor_revision: context.revision,
+            },
+            audio_revision: 1,
+            output_identity: 2,
+        },
+        track,
+        context,
+    }
+}
+
+#[gpui::test]
+fn recovered_output_cannot_import_a_pending_recording_into_a_different_project(
+    cx: &mut TestAppContext,
+) {
+    let (project, track, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let files = super::super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("Sealed.wav", 48_000, 480);
+    editor.update(&mut visual, |view, _| {
+        let binding = recorded_binding(view, track);
+        view.audio_pub.recovery.begin(0).unwrap();
+        view.commit_or_defer_audio_take(binding, path.clone(), 128, 0);
+        view.tick_audio_recording();
+        assert!(view.recording.audio.pending_commit.is_some());
+        assert!(view.persistence.audio_batch.is_none());
+        view.project_generation += 1;
+        view.audio_pub.recovery.fail();
+        assert!(view.tick_audio_recording());
+        assert!(view.recording.audio.pending_commit.is_none());
+        assert!(view.persistence.audio_batch.is_none());
+        assert!(view.error.as_deref().unwrap().contains("Sealed.wav"));
+        assert!(path.exists());
+    });
+}
+
 #[gpui::test]
 fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut TestAppContext) {
+    recorded_take_commit(cx, false);
+}
+
+#[gpui::test]
+fn recorded_take_waits_for_stopped_vst3_restore(cx: &mut TestAppContext) {
+    recorded_take_commit(cx, true);
+}
+
+fn recorded_take_commit(cx: &mut TestAppContext, restoring: bool) {
+    use crate::editor::audio_admission::StoppedPlaybackRestore;
     use hex_session::service::Service;
     use std::time::{Duration, Instant};
 
@@ -1596,24 +1653,38 @@ fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut Tes
             editor.update(cx, |view, _| {
                 view.state = Some(state);
                 view.set_auto_warp_imports_for_test(true);
-                let context = AudioBatchContext {
-                    project_generation: view.project_generation,
-                    revision: view.state.as_ref().unwrap().revision,
-                    active_gesture: false,
-                };
-                let binding = Binding {
-                    source: AppliedAudioSource {
-                        context: hex_engine::AudioSourceContext {
-                            project_generation: context.project_generation,
-                            editor_revision: context.revision,
-                        },
-                        audio_revision: 1,
-                        output_identity: 2,
-                    },
-                    track,
-                    context,
-                };
-                view.commit_audio_take(binding, path.clone(), 128, 0);
+                let binding = recorded_binding(view, track);
+                if restoring {
+                    // Stop has revoked the plug-in, but an automation terminal
+                    // must drain before the worker can restore the source.
+                    view.audio_pub.stopped_playback_restore =
+                        Some(StoppedPlaybackRestore::WaitingForEdits {
+                            generation: binding.context.project_generation,
+                            output: binding.source.output_identity,
+                        });
+                }
+                view.commit_or_defer_audio_take(binding, path.clone(), 128, 0);
+                if restoring {
+                    assert!(view.persistence.audio_batch.is_none(), "import raced Stop");
+                    assert!(view.recording.audio.blocks_edits());
+                    assert!(!view.edit_pending_for_stopped_restore());
+                    for phase in [
+                        StoppedPlaybackRestore::Preparing,
+                        StoppedPlaybackRestore::Ready,
+                        StoppedPlaybackRestore::Published(2),
+                    ] {
+                        view.audio_pub.stopped_playback_restore = Some(phase);
+                        view.tick_audio_recording();
+                        assert!(view.persistence.audio_batch.is_none());
+                        assert_eq!(
+                            view.recording.audio.pending_commit.as_ref().unwrap().path,
+                            path
+                        );
+                    }
+                    view.audio_pub.stopped_playback_restore = None;
+                    assert!(view.tick_audio_recording());
+                    assert!(view.recording.audio.pending_commit.is_none());
+                }
                 assert!(view.persistence.audio_batch.is_some());
             });
             editor
