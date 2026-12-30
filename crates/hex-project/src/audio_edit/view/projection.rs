@@ -313,8 +313,11 @@ impl<'a> AudioViewProjection<'a> {
             .map_err(|_| Invalid("audio destination exceeds project frame range"))
         };
         let (start_offset, end_offset) = clip.audio_edit().map_or((0, 0), |edit| {
-            if edit.processing_projection.is_some() && edit.placement.is_some() {
-                // The saved clock is translated to the residual-adjusted onset.
+            if edit.processing_projection.is_some()
+                && (edit.placement.is_some() || placement.is_some())
+            {
+                // Both existing and first-time outer placements translate the
+                // saved clock to the residual-adjusted onset.
                 (0, 0)
             } else {
                 (edit.placement_start_offset, edit.placement_end_offset)
