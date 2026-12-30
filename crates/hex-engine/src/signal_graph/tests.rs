@@ -4621,6 +4621,8 @@ fn retained_fader_removal_carries_the_wrapped_input_and_parallel_history() {
     remove_fader_device(&mut f, 1);
     let mut candidate = fader_runtime(&f);
     candidate.retain_input_on_control(track, 5).unwrap();
+    assert!(candidate.can_preview_fader_cut(&old));
+    assert!(!candidate.can_copy_from(&old, None));
     assert!(candidate.copy_from(&old, None).is_err());
     let pcm = [[0.11; 2], [0.22; 2], [0.33; 2], [0.44; 2], [0.55; 2]];
     candidate

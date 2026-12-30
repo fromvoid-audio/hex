@@ -393,18 +393,20 @@ impl Playback {
             .is_some_and(|(next, old)| next.stage_foreign_return_pass_delay(old, identity, binding))
     }
 
-    /// Stage Main pass delay for the matching live Track cut after its exact
-    /// foreign endpoint settles at dry.
+    /// Stage the track or Main delay at the settled endpoint's dry boundary.
     pub fn stage_foreign_track_pass_delay(
         &mut self,
         previous: &Self,
         identity: hex_lattice::ProcessorInstanceIdentity,
         binding: hex_lattice_contract::ForeignProcessorBinding,
+        dry: (&[crate::Frame], &[crate::Frame]),
     ) -> bool {
         self.runtime
             .session_mut()
             .zip(previous.runtime.session())
-            .is_some_and(|(next, old)| next.stage_foreign_track_pass_delay(old, identity, binding))
+            .is_some_and(|(next, old)| {
+                next.stage_foreign_track_pass_delay(old, identity, binding, dry)
+            })
     }
 
     /// Ordinary publication may rebind a fresh monitor to the same physical input client in

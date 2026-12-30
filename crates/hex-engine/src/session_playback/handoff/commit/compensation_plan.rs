@@ -123,7 +123,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::InvalidCommand);
         }
         let old_output_latency = previous.main_output_latency_frames();
-        let new_main_latency = self.revision.arrangement().main_latency_frames();
+        let new_main_latency = self.graph_output_latency_frames();
         let compensation_pair = self
             .compensation
             .as_ref()
@@ -145,7 +145,7 @@ impl SessionPlayback {
                 || !mapped_main_clock
                 || (!keeps_pass_clock
                     && !fits_retained_floor
-                    && new_main_latency != previous.revision.arrangement().main_latency_frames()))
+                    && new_main_latency != previous.graph_output_latency_frames()))
         {
             return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
         }
@@ -379,6 +379,9 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::LatencyLayoutChanged);
             }
         }
+        let preview_fader_cut = demand.is_some()
+            && self.device_transitions.native_removal.is_some()
+            && compensation_pair.is_some_and(|(new, old)| new.can_preview_fader_cut(old));
         let fresh_history = compensation_pair.and_then(|(candidate, old)| {
             if let Some((_, history)) = hosted_reorder {
                 return Some(history);
@@ -480,7 +483,7 @@ impl SessionPlayback {
                         .or(removed_return)
                         .map(FreshHistory::Return)
                 })
-                .filter(|_| !candidate.can_copy_from(old, None))
+                .filter(|_| !preview_fader_cut && !candidate.can_copy_from(old, None))
         });
         let group_route_track = if continuous_insert
             && !force_restart
@@ -538,7 +541,7 @@ impl SessionPlayback {
             (Some(candidate), Some(old))
                 if (mapped_main_clock || candidate.graph.compatible(&old.graph))
                     && donor_epoch_matches
-                    && candidate.can_copy_from(old, fresh_history) =>
+                    && (preview_fader_cut || candidate.can_copy_from(old, fresh_history)) =>
             {
                 Some(1_u8)
             }

@@ -740,6 +740,18 @@ impl Playback {
                 .same_map(previous.session().timing());
     }
 
+    /// Reserve pass-local timing on the control thread before publication.
+    pub fn retain_recording_input_on_control(
+        &mut self,
+        track: hex_project::TrackId,
+        frames: u32,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("track delay requires session playback"))?
+            .retain_recording_input_on_control(track, frames)
+    }
+
     /// The worker staged a direct effect edit without changing the recording timeline.
     pub fn recording_effect_insert(&self) -> bool {
         self.runtime

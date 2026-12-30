@@ -3647,6 +3647,10 @@ pub(crate) fn emit_replay_fixture_edit(trace: &std::path::Path) {
 }
 
 impl WorkerAudioSink for ResidentSink {
+    fn resident_transport_epoch(&mut self) -> Option<u64> {
+        self.inner.resident_transport_epoch()
+    }
+
     fn bound_recording_active(&mut self) -> bool {
         self.inner.bound_recording_active()
     }

@@ -169,6 +169,16 @@ impl WorkerAudioSink for NativeAudioSink {
         )
     }
 
+    fn resident_transport_epoch(&mut self) -> Option<u64> {
+        let control = self.output.as_mut()?.publication.control()?;
+        Some(
+            control
+                .status
+                .transport_epoch
+                .load(std::sync::atomic::Ordering::Acquire),
+        )
+    }
+
     fn bound_recording_active(&mut self) -> bool {
         self.output
             .as_mut()

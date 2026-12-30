@@ -162,10 +162,10 @@ impl SignalRuntime {
         Ok(())
     }
 
-    pub(super) fn retained_fader_cut(&self, old: &Self) -> Option<RetainedFaderCut> {
+    pub(super) fn retained_fader_cut(&self, old: &Self, preview: bool) -> Option<RetainedFaderCut> {
         let held = self.retained_input.as_deref()?;
         if !held.active
-            || !held.primed
+            || (!preview && !held.primed)
             || old.retained_graph().is_some()
             || !Arc::ptr_eq(&self.graph, &self.delay_graph)
             || !Arc::ptr_eq(&old.graph, &old.delay_graph)
@@ -230,6 +230,14 @@ impl SignalRuntime {
                 .map_err(error)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn retained_track_input(&self) -> Option<(TrackId, u32)> {
+        let held = self.retained_input.as_deref().filter(|held| held.active)?;
+        Some((
+            self.graph.tracks[held.track].id?,
+            self.graph.plan.edges()[held.edge].delay_frames,
+        ))
     }
 
     pub(crate) fn retained_graph(&self) -> Option<&SignalGraph> {

@@ -635,6 +635,35 @@ impl Session {
             let mut playback = playback_with_loop(&snapshot, installed.section_loop)?;
             if let Some(previous) = effect_predecessor {
                 playback.mark_recording_effect_insert_on_control(&previous.prepared);
+                if playback.recording_effect_insert()
+                    && sink.resident_playing()
+                    && let Some(epoch) = sink.resident_transport_epoch()
+                {
+                    // This snapshot names the actual predecessor above. A new
+                    // take after Stop can have the same submission, so also
+                    // require the exact transport generation before reuse.
+                    let carried = previous
+                        .recording_delay
+                        .filter(|delay| delay.epoch == epoch);
+                    let delay = carried.or_else(|| {
+                        let removed = removed_effect?;
+                        if !sink.bound_recording_active()
+                            || edit.project().device(removed).is_some()
+                        {
+                            return None;
+                        }
+                        let (track, frames) = previous.prepared.retiring_track_input(removed)?;
+                        Some(super::super::RecordingDelay {
+                            epoch,
+                            track,
+                            frames,
+                        })
+                    });
+                    if let Some(delay) = delay {
+                        playback.retain_recording_input_on_control(delay.track, delay.frames)?;
+                        snapshot.recording_delay = Some(delay);
+                    }
+                }
             }
             inputs.publish_tagged_playback(
                 &mut snapshot,
