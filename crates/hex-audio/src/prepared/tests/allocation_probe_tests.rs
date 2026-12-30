@@ -597,14 +597,37 @@ fn metronome_commands_loops_and_handoff_allocate_and_free_nothing_in_callback() 
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn held_mutable_arrangement_loop_handoff_preserves_pcm_without_callback_allocation() {
+    use hex_project::{LoopRegion, TrackCommand};
     for (old_enabled, new_enabled, block_frames) in
         [(true, true, 256), (false, true, 17), (true, false, 1)]
     {
-        check_held_arrangement_loop_handoff(old_enabled, Some(new_enabled), block_frames);
+        check_held_arrangement_loop_handoff(
+            LoopRegion::new(48_000, 96_000_000, old_enabled).unwrap(),
+            TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 120_000_000,
+                enabled: new_enabled,
+            },
+            block_frames,
+        );
     }
     for enabled in [false, true] {
-        check_held_arrangement_loop_handoff(enabled, None, 128);
+        check_held_arrangement_loop_handoff(
+            LoopRegion::new(0, 48_000, enabled).unwrap(),
+            TrackCommand::ToggleLoopRegion,
+            128,
+        );
     }
+    // Both enabled scopes cut through the sounding note (24_000..72_000).
+    check_held_arrangement_loop_handoff(
+        LoopRegion::new(0, 48_000, true).unwrap(),
+        TrackCommand::SetLoopRegion {
+            start: 8_000,
+            end: 56_000,
+            enabled: true,
+        },
+        128,
+    );
 }
 
 #[cfg(feature = "allocation-probe")]

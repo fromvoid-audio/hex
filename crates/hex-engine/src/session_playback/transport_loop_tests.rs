@@ -2452,9 +2452,8 @@ fn mutable_transport_wrap_pass_and_live_gate_survive_revision_handoff() {
     assert_eq!(actual, expected);
 }
 
-/// Pulse #3731: a loop edit while an Arrangement mutable-instrument note is
-/// sounding was refused, so playback kept the old loop. The strict planner
-/// still refuses (above); the live publication restarts audio at the cursor.
+/// The reconstructed snapshot replaces the MIDI source identity as well as
+/// the scope. Without a continuity proof, restart at the cursor (Pulse #3731).
 /// With the cursor inside, before or after the new loop and at different
 /// block sizes, the result equals a fresh Play-from at that cursor: the held
 /// note is chased once, with no stuck or duplicated voice.
@@ -2488,9 +2487,10 @@ fn live_loop_edit_during_a_held_arrangement_note_restarts_at_the_cursor() {
         );
         let revision = prepare_mutable(&changed);
         let mut candidate = SessionPlayback::new(Arc::clone(&revision)).expect("new loop");
-        candidate
+        let report = candidate
             .try_inherit_state_live_from(&mut active)
             .expect("live loop edit applies");
+        assert!(report.running_audio_restart());
         let context = format!("loop {start}..{end}, block {block}");
         assert!(candidate.playing(), "{context}");
         assert_eq!(candidate.arrangement_frame(), 30_000, "{context}");
@@ -2617,6 +2617,52 @@ fn live_loop_edit_away_from_wrap_keeps_held_note_output_continuous() {
     }
     assert_eq!(actual, expected);
     assert_eq!(successor.clocks.arrangement_loop_pass, 1);
+}
+
+#[test]
+fn live_scope_moves_across_cursor_restore_gate_at_the_actual_wrap() {
+    use hex_project::{Command, Editor, TrackCommand};
+    // The note spans 24_000..72_000. Start with a gate limited by the
+    // wrap and move its deadline both into and out of the linear range.
+    let mut editor = Editor::new(transport_loop_project(false), 8).unwrap();
+    let bounds = |start, end| {
+        Command::from(TrackCommand::SetLoopRegion {
+            start,
+            end,
+            enabled: true,
+        })
+    };
+    editor.execute(bounds(24_000, 48_000)).unwrap();
+    let revision = prepare_mutable(editor.project());
+    let mut active = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut reference = SessionPlayback::new(revision).unwrap();
+    for playback in [&mut active, &mut reference] {
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback.render(&mut vec![[0.0; 2]; 54_000]).unwrap();
+        assert_eq!(playback.arrangement_frame(), 30_000);
+    }
+    for (start, end) in [(0, 27_000), (36_000, 144_000), (24_000, 48_000)] {
+        editor.execute(bounds(start, end)).unwrap();
+        let mut next = SessionPlayback::new(prepare_mutable(editor.project())).unwrap();
+        let report = next.try_inherit_state_live_from(&mut active).unwrap();
+        let mut expected = [[0.0; 2]; 128];
+        let mut actual = expected;
+        reference.render(&mut expected).unwrap();
+        next.render(&mut actual).unwrap();
+        assert!(expected.iter().flatten().any(|sample| *sample != 0.0));
+        assert!(
+            actual == expected,
+            "moving to {start}..{end} changed the held note"
+        );
+        assert!(!report.running_audio_restart());
+        active = next;
+    }
+    let mut expected = vec![[0.0; 2]; 43_000];
+    let mut actual = expected.clone();
+    reference.render(&mut expected).unwrap();
+    active.render(&mut actual).unwrap();
+    assert!(actual == expected, "gate did not follow the restored loop");
+    assert_eq!(active.arrangement_frame(), reference.arrangement_frame());
 }
 
 #[test]
@@ -2825,12 +2871,11 @@ fn live_loop_toggle_preserves_sounding_notes_inside_near_and_beyond_the_loop() {
     }
 }
 
-#[test]
-fn live_loop_toggle_preserves_compensated_audio_and_instrument_mix() {
-    use crate::signal_graph::tests::{fixture_at_rate, prepare};
+fn held_mix_fixture(delay: u32) -> crate::signal_graph::tests::Fixture {
+    use crate::signal_graph::tests::fixture_at_rate;
     use hex_lattice_contract::NativeDeviceMetadata;
     use hex_project::{BeatTime, Command, Created, MidiCommand, TrackCommand};
-    let mut f = fixture_at_rate(&[&[256]], 32_768, 44_100);
+    let mut f = fixture_at_rate(&[&[delay]], 32_768, 44_100);
     for audio in f.media.values_mut() {
         *audio = crate::Audio::new(44_100, vec![[0.125, -0.125]; 32_768]).unwrap();
     }
@@ -2869,6 +2914,89 @@ fn live_loop_toggle_preserves_compensated_audio_and_instrument_mix() {
             velocity: 100,
         }))
         .unwrap();
+    f
+}
+
+#[test]
+fn live_scope_moves_after_wrap_keep_queued_mix_and_note_deadlines() {
+    use crate::signal_graph::tests::prepare;
+    use hex_project::{Command, TrackCommand};
+    // A held gate is bounded by the loop, not its authored note-off. Use
+    // the reported output latency and callback size, including a partial block.
+    let mut f = held_mix_fixture(5_509);
+    let set_bounds = |start| {
+        Command::from(TrackCommand::SetLoopRegion {
+            start,
+            end: start + 16_384,
+            enabled: true,
+        })
+    };
+    f.editor.execute(set_bounds(0)).unwrap();
+    let revision = prepare(&f).unwrap();
+    let mut active = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut reference = SessionPlayback::new(revision).unwrap();
+    for playback in [&mut active, &mut reference] {
+        assert_eq!(playback.main_output_latency_frames(), 5_509);
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        for _ in 0..160 {
+            playback.render(&mut [[0.0; 2]; 128]).unwrap();
+        }
+        assert_eq!(playback.clocks.arrangement_loop_pass, 1);
+        assert!(
+            playback
+                .mutable_instruments
+                .iter()
+                .flatten()
+                .any(|runtime| runtime
+                    .proofs()
+                    .any(|p| !p.note_off_sent && p.signature.key().loop_pass == 1))
+        );
+    }
+    // Return to the original bounds before either end is reached. The
+    // uninterrupted render is then exact even across the following wrap.
+    for start in [2_048, 4_096, 1_024, 0] {
+        f.editor.execute(set_bounds(start)).unwrap();
+        let mut next = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+        let report = next.try_inherit_state_live_from(&mut active).unwrap();
+        for _ in 0..4 {
+            let mut actual = [[0.0; 2]; 128];
+            let mut expected = actual;
+            reference.render(&mut expected).unwrap();
+            next.render(&mut actual).unwrap();
+            assert!(
+                expected
+                    .iter()
+                    .any(|[l, r]| (l - r).abs() > 0.1 && (l + r).abs() > 0.0001)
+            );
+            assert!(
+                actual == expected,
+                "audible interruption moving to {start}, restart={}",
+                report.running_audio_restart()
+            );
+        }
+        assert!(!report.running_audio_restart());
+        assert_eq!(next.performance_frame(), reference.performance_frame());
+        active = next;
+    }
+    for _ in 0..192 {
+        let mut actual = [[0.0; 2]; 128];
+        let mut expected = actual;
+        reference.render(&mut expected).unwrap();
+        active.render(&mut actual).unwrap();
+        assert!(
+            actual == expected,
+            "queued output, note release or wrap diverged"
+        );
+    }
+    assert!(active.clocks.arrangement_loop_pass >= 2);
+    assert_eq!(active.arrangement_frame(), reference.arrangement_frame());
+}
+
+#[test]
+fn live_loop_toggle_preserves_compensated_audio_and_instrument_mix() {
+    use crate::signal_graph::tests::prepare;
+    use hex_project::{Command, TrackCommand};
+    let mut f = held_mix_fixture(256);
     f.editor
         .execute(Command::from(TrackCommand::SetLoopRegion {
             start: 0,
