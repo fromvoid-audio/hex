@@ -167,8 +167,61 @@ impl LatencyPlan {
                 .windows(2)
                 .all(|pair| pair[0].from_index <= pair[1].from_index);
         }
-        let mut order = reserved(nodes.len())?;
-        if all_forward && edges_grouped_by_from {
+        Self::solve(
+            planned_nodes,
+            planned_edges,
+            all_forward && edges_grouped_by_from,
+            limits,
+        )
+    }
+
+    /// Retain the transit of a removed processor immediately before a single
+    /// input, returning the new plan and its delay edge. Run on control only.
+    /// The caller must seed that edge with the retiring processor's dry audio.
+    pub fn with_serial_input_delay(
+        &self,
+        node_index: usize,
+        frames: u32,
+        limits: CompensationLimits,
+    ) -> Result<(Self, usize), CompensationError> {
+        limits.validate()?;
+        let node = self
+            .nodes
+            .get(node_index)
+            .ok_or(CompensationError::InvalidIndex)?;
+        let mut incoming = self
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, edge)| edge.to_index == node_index);
+        let Some((index, edge)) = incoming.next() else {
+            return Err(CompensationError::NonSerialInput);
+        };
+        if incoming.next().is_some() || edge.delay_frames != 0 || frames == 0 {
+            return Err(CompensationError::NonSerialInput);
+        }
+        let arrival = node
+            .input_arrival_frames
+            .checked_add(frames)
+            .ok_or(CompensationError::ArithmeticOverflow)?;
+        let mut nodes = reserved(self.nodes.len())?;
+        nodes.extend_from_slice(&self.nodes);
+        // No path can get shorter. Existing arrivals are lower bounds,
+        // including the arrivals on unrelated parallel paths.
+        nodes[node_index].input_arrival_frames = arrival;
+        let mut edges = reserved(self.edges.len())?;
+        edges.extend_from_slice(&self.edges);
+        Ok((Self::solve(nodes, edges, false, limits)?, index))
+    }
+
+    fn solve(
+        mut planned_nodes: Vec<PlannedNode>,
+        mut planned_edges: Vec<PlannedEdge>,
+        ordered_forward_edges: bool,
+        limits: CompensationLimits,
+    ) -> Result<Self, CompensationError> {
+        let mut order = reserved(planned_nodes.len())?;
+        if ordered_forward_edges {
             // Every edge goes strictly forward (from_index < to_index) and edges
             // are grouped by ascending from_index: Kahn's smallest-index-first
             // topological order is guaranteed to be `0..N` with zero cycles and
@@ -194,15 +247,15 @@ impl LatencyPlan {
                 }
             }
         } else {
-            let mut indegree = reserved(nodes.len())?;
-            indegree.resize(nodes.len(), 0_usize);
+            let mut indegree = reserved(planned_nodes.len())?;
+            indegree.resize(planned_nodes.len(), 0_usize);
             let mut out_start = reserved(
-                nodes
+                planned_nodes
                     .len()
                     .checked_add(1)
                     .ok_or(CompensationError::ArithmeticOverflow)?,
             )?;
-            out_start.resize(nodes.len() + 1, 0_usize);
+            out_start.resize(planned_nodes.len() + 1, 0_usize);
             for edge in &planned_edges {
                 indegree[edge.to_index] = indegree[edge.to_index]
                     .checked_add(1)
@@ -218,8 +271,8 @@ impl LatencyPlan {
             }
             let mut out_targets = reserved(planned_edges.len())?;
             out_targets.resize(planned_edges.len(), 0_usize);
-            let mut out_cursor = reserved(nodes.len())?;
-            out_cursor.extend_from_slice(&out_start[..nodes.len()]);
+            let mut out_cursor = reserved(planned_nodes.len())?;
+            out_cursor.extend_from_slice(&out_start[..planned_nodes.len()]);
             for edge in &planned_edges {
                 let slot = out_cursor[edge.from_index];
                 out_targets[slot] = edge.to_index;
@@ -229,7 +282,7 @@ impl LatencyPlan {
             // tie-breaking order of linear `indegree` scanning in O((N + E) log N).
             let mut ready = std::collections::BinaryHeap::new();
             ready
-                .try_reserve_exact(nodes.len())
+                .try_reserve_exact(planned_nodes.len())
                 .map_err(|_| CompensationError::Allocation)?;
             for (idx, &count) in indegree.iter().enumerate() {
                 if count == 0 {
