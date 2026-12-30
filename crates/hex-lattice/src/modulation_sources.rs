@@ -24,7 +24,10 @@ use crate::{
     modulation_source_routes::PreparedSourceRoute,
     modulation_steps::{ModulationStepDirection, Steps, TransportSteps},
 };
-use hex_dsp::{EnvelopeFollower, LfoRate, LfoWaveform, ModulationLfo, RandomHold, StereoFrame};
+use hex_dsp::{
+    EnvelopeAveraging, EnvelopeFollower, LfoRate, LfoWaveform, ModulationLfo, RandomHold,
+    StereoFrame,
+};
 use hex_lattice_contract::{DeviceContractError as Error, ModulationOutputId, ModulationSourceId};
 
 /// One ordinate per subdivision plus the right edge before wrap.
@@ -167,6 +170,41 @@ impl Button {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct AudioRate {
+    gain: f64,
+    low_pass: Option<f64>,
+    last: f64,
+    rectify: bool,
+}
+
+impl AudioRate {
+    fn render(&mut self, input: &[StereoFrame], output: &mut [f32]) {
+        for (&[left, right], sample) in input.iter().zip(output) {
+            // Preserve the original stereo mean. Apply gain before the filter
+            // and keep the signed state even when rectifying the output.
+            let value = f64::from(left * 0.5 + right * 0.5) * self.gain;
+            self.last = match self.low_pass {
+                Some(alpha) => {
+                    let filtered = self.last + alpha * (value - self.last);
+                    if filtered.abs() < f64::MIN_POSITIVE {
+                        0.0
+                    } else {
+                        filtered
+                    }
+                }
+                None => value,
+            };
+            let level = if self.rectify {
+                self.last.abs()
+            } else {
+                self.last
+            };
+            *sample = level.clamp(-1., 1.) as f32;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum SourceState {
     Lfo {
         oscillator: ModulationLfo,
@@ -174,7 +212,7 @@ enum SourceState {
         trigger: LfoTrigger,
     },
     Follower(EnvelopeFollower),
-    AudioRate,
+    AudioRate(AudioRate),
     Macro(f32),
     Button(Button),
     Math(MathControls),
@@ -211,7 +249,7 @@ impl SourceState {
             Self::Adsr(adsr) => adsr.position(),
             Self::AhdRelease(envelope) => envelope.position(),
             Self::Follower(_)
-            | Self::AudioRate
+            | Self::AudioRate(_)
             | Self::Button(_)
             | Self::Macro(_)
             | Self::Math(_)
@@ -249,7 +287,7 @@ impl SourceState {
             (Self::Macro(_), Self::Macro(_))
             | (Self::Math(_), Self::Math(_))
             | (Self::Mix(_), Self::Mix(_)) => {}
-            (Self::AudioRate, Self::AudioRate) => {}
+            (Self::AudioRate(tap), Self::AudioRate(old)) => tap.last = old.last,
             (Self::NoteCounter(counter), Self::NoteCounter(old)) => counter.inherit(old),
             (Self::NoteSnapshots(snapshots), Self::NoteSnapshots(old)) => snapshots.inherit(old),
             (Self::Ramp(ramp), Self::Ramp(old)) => ramp.inherit(old),
@@ -348,7 +386,7 @@ impl PreparedModulationSource {
     pub fn reads_audio_input(&self) -> bool {
         matches!(
             self.initial,
-            SourceState::Follower(_) | SourceState::AudioRate
+            SourceState::Follower(_) | SourceState::AudioRate(_)
         )
     }
 
@@ -472,7 +510,26 @@ impl PreparedModulationSource {
         attack_seconds: f64,
         release_seconds: f64,
     ) -> Result<Self, Error> {
+        Self::envelope_follower_with_input(
+            id,
+            sample_rate,
+            attack_seconds,
+            release_seconds,
+            1.,
+            EnvelopeAveraging::Peak,
+        )
+    }
+
+    pub fn envelope_follower_with_input(
+        id: ModulationSourceId,
+        sample_rate: u32,
+        attack_seconds: f64,
+        release_seconds: f64,
+        gain: f64,
+        averaging: EnvelopeAveraging,
+    ) -> Result<Self, Error> {
         let follower = EnvelopeFollower::new(sample_rate, attack_seconds, release_seconds)
+            .and_then(|follower| follower.with_input(gain, averaging))
             .map_err(|_| Error::InvalidParameterValue)?;
         Ok(Self {
             id,
@@ -482,16 +539,40 @@ impl PreparedModulationSource {
         })
     }
 
-    /// A memoryless bipolar source reads the pre-device signal at each sample.
-    /// Its mono tap averages both stereo channels and bounds the result to ±1.
+    /// With default settings the signed tap averages both channels and bounds the result to ±1.
     pub fn audio_rate(id: ModulationSourceId, sample_rate: u32) -> Result<Self, Error> {
-        if sample_rate == 0 {
+        Self::audio_rate_with_input(id, sample_rate, 1., None, false)
+    }
+
+    pub fn audio_rate_with_input(
+        id: ModulationSourceId,
+        sample_rate: u32,
+        gain: f64,
+        low_pass_hz: Option<u16>,
+        rectify: bool,
+    ) -> Result<Self, Error> {
+        if sample_rate == 0
+            || !(0.0..=f64::from(f32::MAX)).contains(&gain)
+            || low_pass_hz == Some(0)
+        {
             return Err(Error::InvalidParameterValue);
         }
+        let low_pass = low_pass_hz.map(|hz| {
+            // Solve the discrete one-pole half-power response at the selected
+            // frequency, bounded by the Nyquist limit of this render.
+            let normalized = (f64::from(hz) / f64::from(sample_rate)).min(0.5);
+            let d = 2. * (std::f64::consts::PI * normalized).sin().powi(2);
+            (d * (d + 2.)).sqrt() - d
+        });
         Ok(Self {
             id,
             output: ModulationOutputId::MAIN,
-            initial: SourceState::AudioRate,
+            initial: SourceState::AudioRate(AudioRate {
+                gain,
+                low_pass,
+                last: 0.,
+                rectify,
+            }),
             sample_rate: f64::from(sample_rate),
         })
     }

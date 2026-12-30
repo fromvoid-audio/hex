@@ -183,7 +183,11 @@ impl Plot {
                 bipolar = random::Settings::decode(state).ok()?.bipolar;
             }
             Follower => idle.push(0.),
-            AudioRate | Math | Mix => {
+            AudioRate => {
+                bipolar = !audio_rate::Settings::decode(state).ok()?.rectify;
+                idle.push(0.);
+            }
+            Math | Mix => {
                 bipolar = true;
                 idle.push(0.);
             }
@@ -227,6 +231,21 @@ impl Plot {
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
+    #[test]
+    fn rectification_uses_the_full_height_for_positive_levels() {
+        for rectify in [false, true] {
+            let state = audio_rate::Settings {
+                rectify,
+                ..Default::default()
+            }
+            .encode()
+            .unwrap();
+            let plot = Plot::for_source(SourceKind::AudioRate, &state).unwrap();
+            assert_eq!(plot.bipolar, !rectify);
+            assert_eq!(plot.height(0.), if rectify { 0. } else { 0.5 });
+        }
+    }
+
     #[test]
     fn every_registered_source_has_bounded_geometry_for_its_outputs() {
         for kind in SourceKind::ALL {

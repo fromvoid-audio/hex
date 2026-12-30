@@ -366,6 +366,7 @@ fn envelope_follower_samples_the_owning_effect_input_before_processing() {
     let state = hex_devices::modulation::envelope_follower::Settings {
         attack_seconds: 0.0,
         release_seconds: 0.0,
+        ..Default::default()
     }
     .encode()
     .unwrap();
@@ -376,6 +377,37 @@ fn envelope_follower_samples_the_owning_effect_input_before_processing() {
 fn audio_rate_provider_preserves_bipolar_sample_depth_through_the_engine() {
     let state = hex_devices::modulation::audio_rate::default_state().unwrap();
     assert_utility_input_modulation(state, [0.0, -0.0625, -0.2, 0.1, 0.0, 0.55, -0.125, -0.0125]);
+}
+
+#[test]
+fn shaped_audio_rate_filters_signed_samples_before_rectifying_the_modulation() {
+    use hex_devices::modulation::audio_rate;
+    let mut payload = 6000i32.to_le_bytes().to_vec();
+    payload.extend_from_slice(&12_000u16.to_le_bytes());
+    payload.extend_from_slice(&[1, 1]);
+    let state =
+        hex_lattice_contract::NativeDeviceState::new(audio_rate::TYPE_ID, 2, payload).unwrap();
+    // At one fourth of the sample rate the one-pole half-power coefficient is sqrt(3)-1.
+    let mut filtered = 0.0_f64;
+    let levels = [0.0, -0.0625, -0.2, 0.1, 0.0, 0.55, -0.125, -0.0125].map(|input| {
+        filtered += (3.0_f64.sqrt() - 1.) * (input * 10_f64.powf(0.3) - filtered);
+        filtered.abs().min(1.0) as f32
+    });
+    assert_utility_input_modulation(state, levels);
+}
+
+#[test]
+fn shaped_follower_scales_the_energy_of_both_channels_without_changing_dry_input() {
+    use hex_devices::modulation::envelope_follower;
+    let mut payload = vec![0; 16];
+    payload.extend_from_slice(&(-6000i32).to_le_bytes());
+    payload.push(2);
+    let state =
+        hex_lattice_contract::NativeDeviceState::new(envelope_follower::TYPE_ID, 2, payload)
+            .unwrap();
+    let powers = [0_f64, 0.078125, 0.26, 0.04, 0.0, 0.73, 0.0625, 0.025625];
+    let levels = powers.map(|power| ((0.5 * power).sqrt() * 10_f64.powf(-0.3)) as f32);
+    assert_utility_input_modulation(state, levels);
 }
 
 fn assert_utility_input_modulation(

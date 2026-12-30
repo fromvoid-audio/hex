@@ -380,12 +380,8 @@ impl ModulationSourceBank {
                 SourceState::Follower(follower) => follower
                     .render(input.ok_or(Error::InvalidParameterValue)?, output)
                     .map_err(|_| Error::InvalidParameterValue)?,
-                SourceState::AudioRate => {
-                    let input = input.ok_or(Error::InvalidParameterValue)?;
-                    for (&[left, right], sample) in input.iter().zip(output) {
-                        // Scale before addition to avoid overflow for finite input.
-                        *sample = (left * 0.5 + right * 0.5).clamp(-1.0, 1.0);
-                    }
+                SourceState::AudioRate(tap) => {
+                    tap.render(input.ok_or(Error::InvalidParameterValue)?, output)
                 }
                 SourceState::Button(button) => button.render(output),
                 SourceState::Macro(value) => output.fill(*value),

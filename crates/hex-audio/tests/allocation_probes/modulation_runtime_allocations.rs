@@ -729,6 +729,40 @@ fn probe_utility_steps(transport: bool) {
 }
 
 fn probe_utility_graph(rate_route: Option<SourceModulationParameter>, audio_rate: bool) {
+    let id = ModulationSourceId::new(2).unwrap();
+    let input = if audio_rate {
+        PreparedModulationSource::audio_rate(id, 48_000)
+    } else {
+        PreparedModulationSource::envelope_follower(id, 48_000, 0.005, 0.05)
+    }
+    .unwrap();
+    probe_modulated_utility(rate_route, input, if audio_rate { -0.05 } else { -0.1 });
+}
+
+#[test]
+fn shaped_audio_modulation_filters_and_rms_do_not_allocate() {
+    let id = ModulationSourceId::new(2).unwrap();
+    let tap =
+        PreparedModulationSource::audio_rate_with_input(id, 48_000, 1.5, Some(300), true).unwrap();
+    let rms = PreparedModulationSource::envelope_follower_with_input(
+        id,
+        48_000,
+        0.005,
+        0.05,
+        2.,
+        hex_dsp::EnvelopeAveraging::Rms,
+    )
+    .unwrap();
+    for input in [tap, rms] {
+        probe_modulated_utility(None, input, -0.05);
+    }
+}
+
+fn probe_modulated_utility(
+    rate_route: Option<SourceModulationParameter>,
+    input: PreparedModulationSource,
+    right: f32,
+) {
     use hex_devices::{
         modulation::macro_four,
         utility::{UTILITY_DEFINITION, UTILITY_TYPE_ID, UtilityDefinition, parameter},
@@ -776,13 +810,6 @@ fn probe_utility_graph(rate_route: Option<SourceModulationParameter>, audio_rate
         }
         .unwrap();
 
-        let input_id = ModulationSourceId::new(2).unwrap();
-        let input = if audio_rate {
-            PreparedModulationSource::audio_rate(input_id, 48_000)
-        } else {
-            PreparedModulationSource::envelope_follower(input_id, 48_000, 0.005, 0.05)
-        }
-        .unwrap();
         let settings = macro_four::Settings {
             values: [0.0, 0.25, 0.5, 0.75],
         };
@@ -831,7 +858,7 @@ fn probe_utility_graph(rate_route: Option<SourceModulationParameter>, audio_rate
     };
     let (prepared, mut first) = build(LfoWaveform::Sine);
     let (_, mut second) = build(LfoWaveform::Square);
-    let mut frames = [[0.1, if audio_rate { -0.05 } else { -0.1 }]; 128];
+    let mut frames = [[0.1, right]; 128];
     struct Tempo;
     impl hex_lattice::NativeInstrumentClock for Tempo {
         fn beat_at_offset(&self, _: usize) -> Option<u64> {
