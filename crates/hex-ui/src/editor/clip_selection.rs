@@ -25,6 +25,8 @@ impl ClipSelection {
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
+    /// Every result is one continuous run of clips. Returns false when
+    /// removing `clip` would open a gap, which leaves the members alone.
     fn select(
         &mut self,
         project: &Project,
@@ -32,7 +34,7 @@ impl ClipSelection {
         clip: ClipId,
         modifiers: Modifiers,
         track_visible: impl Fn(TrackId) -> bool,
-    ) {
+    ) -> bool {
         let intent = hex_widgets::RectangleSelectionPolicy::Range.intent(modifiers);
         if let hex_widgets::RectangleSelection::Range { additive } = intent
             && let Some((anchor_track, anchor_clip)) = self.anchor
@@ -48,8 +50,8 @@ impl ClipSelection {
                         BTreeSet::new()
                     };
                     members.extend(&ordered[a.min(b)..=a.max(b)]);
-                    self.apply_members(members);
-                    return;
+                    self.apply_members(continuous_run(project, &members, track_visible));
+                    return true;
                 }
             } else if let Some(range_members) = multi_track_clip_range(
                 project,
@@ -57,7 +59,7 @@ impl ClipSelection {
                 anchor_clip,
                 track,
                 clip,
-                track_visible,
+                &track_visible,
             ) {
                 let mut members = if additive {
                     self.members.clone()
@@ -65,8 +67,8 @@ impl ClipSelection {
                     BTreeSet::new()
                 };
                 members.extend(range_members);
-                self.apply_members(members);
-                return;
+                self.apply_members(continuous_run(project, &members, track_visible));
+                return true;
             }
         }
         if matches!(
@@ -75,14 +77,20 @@ impl ClipSelection {
                 | hex_widgets::RectangleSelection::Range { additive: true }
         ) {
             let mut members = self.members.clone();
-            if !members.remove(&clip) {
+            if members.remove(&clip) {
+                if continuous_run(project, &members, track_visible).contains(&clip) {
+                    return false;
+                }
+            } else {
                 members.insert(clip);
+                members = continuous_run(project, &members, track_visible);
             }
             self.apply_members(members);
             self.anchor = Some((track, clip));
         } else {
             self.only(track, clip);
         }
+        true
     }
     fn reconcile(&mut self, project: &Project, generation: u64, revision: u64) {
         if self.scope == Some((generation, revision)) {
@@ -166,6 +174,49 @@ fn clip_frame_span(
     }
     let midi = track.midi_clips().iter().find(|c| c.id() == clip)?;
     midi_clip_frame_span(project, midi)
+}
+
+/// `members` with every visible clip between them, across time and tracks.
+/// Empty time between neighbours is not a gap.
+fn continuous_run(
+    project: &Project,
+    members: &BTreeSet<ClipId>,
+    track_visible: impl Fn(TrackId) -> bool,
+) -> BTreeSet<ClipId> {
+    let spans = |track: &hex_project::Track| -> Vec<(ClipId, u64, u64)> {
+        let audio = track.clips().iter().map(|clip| {
+            let end = clip.start().saturating_add(clip.duration());
+            (clip.id(), clip.start(), end)
+        });
+        let midi = track.midi_clips().iter().filter_map(|clip| {
+            let (start, end) = midi_clip_frame_span(project, clip)?;
+            Some((clip.id(), start, end))
+        });
+        audio.chain(midi).collect()
+    };
+    let mut run = members.clone();
+    let mut rows = None;
+    let (mut from, mut to) = (u64::MAX, 0);
+    for (row, track) in project.tracks().iter().enumerate() {
+        for (id, start, end) in spans(track) {
+            if members.contains(&id) {
+                rows = Some((rows.map_or(row, |(first, _)| first), row));
+                (from, to) = (from.min(start), to.max(end));
+            }
+        }
+    }
+    let Some((first, last)) = rows else {
+        return run;
+    };
+    for track in &project.tracks()[first..=last] {
+        if track_visible(track.id()) {
+            let between = spans(track)
+                .into_iter()
+                .filter(|&(_, start, end)| start < to && end > from);
+            run.extend(between.map(|(id, _, _)| id));
+        }
+    }
+    run
 }
 
 /// Select every clip (audio or MIDI) inside the 2D track × timeline bounding
@@ -492,18 +543,19 @@ impl EditorView {
     ) {
         self.reconcile_clip_selection();
         let mut selection = self.interaction.clip_selection.clone();
+        let held = selection.members.clone();
         if !self.set_selected_clip(track, clip, window, cx) {
             return;
         }
         self.clear_ranges_for_clip_selection();
         let mut next_focus = None;
+        let mut kept_whole = false;
         if let Some(state) = &self.state {
-            selection.select(&state.project, track, clip, modifiers, |id| {
+            kept_whole = !selection.select(&state.project, track, clip, modifiers, |id| {
                 self.mode != super::EditorMode::Arrangement || self.arrangement_track_visible(id)
             });
-            if modifiers.shift
-                && (self.timeline_nav.arrangement_focus.projection.enabled
-                    || self.timeline_nav.arrangement_focus.projection.filtering())
+            if (self.timeline_nav.arrangement_focus.projection.enabled
+                || self.timeline_nav.arrangement_focus.projection.filtering())
                 && self.mode == super::EditorMode::Arrangement
             {
                 selection.apply_members(
@@ -511,7 +563,10 @@ impl EditorView {
                         .members
                         .iter()
                         .copied()
-                        .filter(|id| self.arrangement_clip_visible(*id))
+                        .filter(|id| {
+                            (!modifiers.shift && (*id == clip || held.contains(id)))
+                                || self.arrangement_clip_visible(*id)
+                        })
                         .collect(),
                 );
             }
@@ -536,6 +591,9 @@ impl EditorView {
         self.interaction.clip_selection = selection;
         self.fit_clip_editor_to_selected_clip();
         self.update_clip_selection_status();
+        if kept_whole {
+            self.status = "selected clips stay connected · deselect from either end".into();
+        }
         cx.notify();
     }
 
@@ -697,7 +755,7 @@ mod tests {
         );
         assert_eq!(
             selected(&editor, &mut visual),
-            BTreeSet::from([other, primary])
+            BTreeSet::from([clips[0], other, primary])
         );
 
         visual.simulate_keystrokes("cmd-a");
@@ -794,14 +852,13 @@ mod tests {
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.status, "1 clip selected")
         });
+        // Command-click fills in the clips between, so no gap can form.
         click(&mut visual, clips[4], command);
         editor.read_with(&visual, |view, _| {
-            assert_eq!(view.status, "2 clips selected")
+            assert_eq!(view.status, "4 clips selected")
         });
-        assert_eq!(
-            selected(&editor, &mut visual),
-            BTreeSet::from([clips[1], clips[4]])
-        );
+        let run = BTreeSet::from([clips[1], clips[2], clips[3], clips[4]]);
+        assert_eq!(selected(&editor, &mut visual), run);
         click(
             &mut visual,
             clips[2],
@@ -814,11 +871,18 @@ mod tests {
             selected(&editor, &mut visual),
             clips[1..].iter().copied().collect()
         );
+        // Removing a clip from the middle would open a gap; an end may go.
         click(&mut visual, clips[2], command);
+        assert_eq!(selected(&editor, &mut visual), run);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.status.contains("stay connected"), "{}", view.status)
+        });
+        click(&mut visual, clips[1], command);
         assert_eq!(
             selected(&editor, &mut visual),
-            BTreeSet::from([clips[1], clips[3], clips[4]])
+            BTreeSet::from([clips[2], clips[3], clips[4]])
         );
+        click(&mut visual, clips[2], Modifiers::default());
         // Anchor is now clips[2] on track 0 ([72_000, 96_000)); Shift+clicking `other`
         // ([0, 24_000) on track 1) selects the 2D multi-track rectangle [0, 96_000) across both tracks.
         click(&mut visual, other, shift);
@@ -880,7 +944,7 @@ mod tests {
         let primary = editor.read_with(&visual, |view, _| view.selected_clip);
         click(
             &mut visual,
-            clips[2],
+            clips[0],
             Modifiers {
                 platform: true,
                 ..Modifiers::default()
@@ -892,7 +956,7 @@ mod tests {
         );
         assert_eq!(
             selected(&editor, &mut visual),
-            BTreeSet::from([clips[0], clips[1], clips[3], clips[4]])
+            clips[1..].iter().copied().collect()
         );
     }
     #[gpui::test]

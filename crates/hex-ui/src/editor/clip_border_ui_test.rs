@@ -520,7 +520,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
         if toggled {
             click(
                 &mut visual,
-                clips[2].0,
+                clips[0].0,
                 Modifiers {
                     platform: true,
                     ..Modifiers::default()
@@ -537,7 +537,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
             visual.run_until_parked();
         }
         for (index, ((id, _), selector)) in clips.iter().zip(&selectors).enumerate() {
-            let selected = !(toggled && index == 2);
+            let selected = !(toggled && index == 0);
             let (color, widths, mask) = visual
                 .rendered_border(selector)
                 .expect("actual painted border");
@@ -829,7 +829,7 @@ fn all_four_clip_edges_paint_above_actual_row_separator_without_geometry_changes
             if deselect {
                 click(
                     &mut visual,
-                    clips[2].0,
+                    clips[0].0,
                     Modifiers {
                         platform: true,
                         ..Modifiers::default()
@@ -853,7 +853,7 @@ fn all_four_clip_edges_paint_above_actual_row_separator_without_geometry_changes
                     "selection leaves geometry/input bounds intact"
                 );
                 let (color, widths, mask) = visual.rendered_border(selector).unwrap();
-                let selected = !(deselect && i == 2);
+                let selected = !(deselect && i == 0);
                 assert_eq!(
                     color,
                     gpui::rgb(if selected {
