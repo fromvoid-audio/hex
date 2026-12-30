@@ -52,7 +52,7 @@ mod tables;
 pub use definition::{
     PreparedWavetableInstrumentRuntime, WAVETABLE_DEFINITION, WavetableDefinition,
 };
-pub use runtime::{WavetableInstrumentRuntime, lfo_wave};
+pub use runtime::{WavetableInstrumentRuntime, lfo_wave, supports_voice_modulation};
 pub use state::{
     A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_SOURCE, A_WARP, ATTACK, B_AMOUNT, B_BANK,
     B_COARSE, B_FINE, B_LEVEL, B_PAN, B_POSITION, B_SOURCE, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,

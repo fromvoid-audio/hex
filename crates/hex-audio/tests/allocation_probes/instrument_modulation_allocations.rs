@@ -911,3 +911,143 @@ fn sampler_callback(per_voice: bool) {
     );
     assert!(out.iter().flatten().any(|s| s.abs() > 0.001));
 }
+
+#[test]
+fn wavetable_voice_modulation_preserves_a_stolen_tail_and_retries_without_allocating() {
+    use hex_devices::wavetable::{A_PAN, RELEASE, VOICE_LIMIT, WAVETABLE_DEFINITION};
+    use hex_lattice::{LfoTrigger, ModulationRuntime};
+    let def = &WAVETABLE_DEFINITION;
+    let state = def
+        .patch_parameter(
+            &def.default_state().unwrap(),
+            VOICE_LIMIT,
+            ParameterValue::Float(1.),
+        )
+        .unwrap();
+    let state = def
+        .patch_parameter(&state, RELEASE, ParameterValue::Float(0.1))
+        .unwrap();
+    let factory = def
+        .prepare_instrument(
+            &state,
+            &DevicePreparationContext {
+                sample_rate: 48_000,
+                tuning: &TuningTable::default(),
+                resources: &EMPTY_DEVICE_RESOURCES,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let target = ModulationTarget {
+        descriptor: *factory
+            .parameter_automation_descriptors()
+            .iter()
+            .find(|d| d.id == A_PAN)
+            .unwrap(),
+        semantics: factory.parameter_modulation_semantics(A_PAN).unwrap(),
+        base: def.read_parameter(&state, A_PAN).unwrap(),
+    };
+    let route = ModulationRoute {
+        source: 0,
+        target: A_PAN,
+        amount: 0.3,
+        range: [-1., 1.],
+    };
+    let source =
+        PreparedModulationSource::free(ModulationSourceId::new(1).unwrap(), 48_000., 750., 0.)
+            .unwrap()
+            .with_lfo_trigger(LfoTrigger::Note)
+            .unwrap()
+            .with_per_voice()
+            .unwrap();
+    let program = PreparedModulationState::new(
+        vec![source],
+        PreparedModulation::new(&[target], &[route], 1).unwrap(),
+        96,
+    )
+    .unwrap();
+    let prepare = || {
+        let pair = NativeInstrumentRuntimePair::new(
+            factory.as_ref(),
+            NativeInstrumentRuntimeLimits {
+                max_pair_bytes: 2 * 1024 * 1024,
+                max_events_per_block: 1024,
+                max_active_occurrences: 64,
+                max_tail_frames: 48_000 * 600,
+            },
+        )
+        .unwrap();
+        (pair, program.prepare().unwrap())
+    };
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 57,
+            velocity: 111,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 12,
+            occurrence_id: 1,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 19,
+            occurrence_id: 2,
+            pitch: 64,
+            velocity: 81,
+        },
+    ];
+    let render = |(pair, modulation): &mut (NativeInstrumentRuntimePair, ModulationRuntime),
+                  events: &[NativeInstrumentEvent]| {
+        let mut out = [[0.; 2]; 96];
+        pair.begin_block();
+        modulation.begin();
+        modulation
+            .render_instrument_chunk(96, None, None, events, |values| {
+                pair.process_block_with_clock_and_automation(
+                    events,
+                    &mut out,
+                    None,
+                    &[],
+                    values,
+                    &EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+                Ok(())
+            })
+            .unwrap();
+        out
+    };
+    let a = render(&mut prepare(), &events[..2]);
+    let b = render(&mut prepare(), &events[2..]);
+    let mut both = prepare();
+    let counts = allocation_counter::measure(|| {
+        let first = render(&mut both, &events);
+        both.0.rollback_block();
+        both.1.rollback();
+        let retry = render(&mut both, &events);
+        both.0.commit_block();
+        both.1.commit().unwrap();
+        assert_eq!(first, retry);
+        for i in 0usize..96 {
+            let fade = (1. - i.saturating_sub(19) as f32 / 48.).max(0.);
+            for side in 0..2 {
+                let expected = a[i][side] * fade + b[i][side];
+                assert!((retry[i][side] - expected).abs() < 2e-6);
+            }
+        }
+    });
+    assert!(a[30..60].iter().any(|f| f[0].abs() > 1e-4));
+    assert!(b[30..60].iter().any(|f| f[1].abs() > 1e-4));
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}

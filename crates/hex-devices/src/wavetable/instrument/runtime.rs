@@ -17,13 +17,17 @@ use std::any::Any;
 
 mod mixer;
 mod motion;
+mod voice_controls;
 mod voices;
 pub use motion::lfo_wave;
+pub use voice_controls::supports_voice_modulation;
+use voice_controls::{VoiceControls, VoiceLanes, VoiceMix};
 mod render;
 use super::state::{OscillatorMix, TARGET_COUNT};
 
 #[derive(Clone, Copy)]
 struct VoiceChunkContext<'a> {
+    voice_controls: Option<VoiceControls<'a>>,
     beats: &'a [Option<f64>],
     matrix: &'a motion::Matrix,
     midi: MidiState,
@@ -109,6 +113,7 @@ struct ActiveVoice {
     base_step: u64,
     effective_step: u64,
     age: u64,
+    modulation_clock: hex_lattice::VoiceModulationClock,
     gate_age: Option<u64>,
     release_start_env: f64,
     motion_release: [f64; 2],
@@ -488,6 +493,7 @@ impl WavetableInstrumentRuntime {
                         base_step,
                         effective_step,
                         age: 0,
+                        modulation_clock: Default::default(),
                         gate_age: None,
                         release_start_env: 1.0,
                         motion_release: [0.; 2],

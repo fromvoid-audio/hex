@@ -219,6 +219,7 @@ impl WavetableInstrumentRuntime {
         let total_frames = frames.len();
         let base_targets = Self::base_targets(&self.prepared);
         let mut active_values = values.filter(|v| !v.parameter_ids().is_empty());
+        let voice_lanes = active_values.and_then(VoiceLanes::new);
         let mut block_prepared = self.prepared;
         if total_frames > 0 {
             if let Some(v) = active_values {
@@ -247,6 +248,7 @@ impl WavetableInstrumentRuntime {
         let mut span_start = 0_usize;
         let mut acc = [[0.0_f64; 2]; RENDER_CHUNK_FRAMES];
         let mut beats = [None; RENDER_CHUNK_FRAMES];
+        let mut tempos = [None; RENDER_CHUNK_FRAMES];
 
         while span_start < total_frames {
             let event_prepared = active_values
@@ -361,12 +363,24 @@ impl WavetableInstrumentRuntime {
                             .map(|q| q as f64 / 4294967296.);
                     }
                 }
+                if voice_lanes.is_some()
+                    && let Some(clock) = clock
+                {
+                    for (i, tempo) in tempos[..run_len].iter_mut().enumerate() {
+                        *tempo = clock.tempo_micro_bpm_at_offset(chunk_start + i);
+                    }
+                }
                 tables.with_precomputed_cubic(
                     eff_prepared.interpolation,
                     morphing,
                     if factory { 0 } else { active_len + fading_len },
                     |precomputed| {
                         let ctx = VoiceChunkContext {
+                            voice_controls: voice_lanes.map(|lanes| VoiceControls {
+                                lanes,
+                                start: chunk_start,
+                                tempos: &tempos[..run_len],
+                            }),
                             beats: &beats[..run_len],
                             matrix: &matrix,
                             midi: self.midi,
@@ -382,7 +396,9 @@ impl WavetableInstrumentRuntime {
                             if let Some(mut voice) = active[slot_idx] {
                                 let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
                                 let voice_midi_gain = midi_gain * voice.pressure_gain();
-                                if eff_prepared.mix != OscillatorMix::INITIAL {
+                                if voice_lanes.is_some()
+                                    || eff_prepared.mix != OscillatorMix::INITIAL
+                                {
                                     let alive = Self::render_mix(
                                         &ctx,
                                         view,
@@ -447,7 +463,9 @@ impl WavetableInstrumentRuntime {
                         }
                         for &slot_idx in &fading_indices[..fading_len] {
                             if let Some(mut fv) = fading[slot_idx] {
-                                if eff_prepared.mix != OscillatorMix::INITIAL {
+                                if voice_lanes.is_some()
+                                    || eff_prepared.mix != OscillatorMix::INITIAL
+                                {
                                     let alive = Self::render_mix(
                                         &ctx,
                                         view,
