@@ -198,6 +198,10 @@ pub enum Created {
     Note(NoteId),
     Scene(crate::SceneId),
     SessionClip(ClipId),
+    /// A copied block of Console cells whose first row is `scene`.
+    SessionCells {
+        scene: crate::SceneId,
+    },
     /// Inclusive contiguous note-ID range created in `clip`; select IDs in the
     /// current clip whose values fall within this range. Only authored members
     /// surviving this atomic edit consume IDs, in their original input order.

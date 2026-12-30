@@ -354,7 +354,7 @@ impl EditorView {
                 cx.notify();
                 return;
             }
-            if view.delete_time_selection(window) {
+            if view.delete_time_selection(window) || view.delete_cell_block(window) {
                 cx.notify();
                 return;
             }

@@ -309,6 +309,7 @@ impl WorkerLoop {
                 | Request::DuplicateAliasClips { .. }
                 | Request::DuplicateClips { .. }
                 | Request::DuplicateSessionCell { .. }
+                | Request::DuplicateSessionCells { .. }
                 | Request::Edit(..)
                 | Request::EditArrangementSection { .. }
                 | Request::GainLane { .. }

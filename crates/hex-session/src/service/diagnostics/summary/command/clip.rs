@@ -48,6 +48,16 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("duplicate_session_cell"; ["track" => track.value(), "scene" => scene.value(), "alias" => alias]; omitted="")
         }
+        ClipCommand::DuplicateSessionCells {
+            tracks,
+            scenes,
+            alias,
+        } => {
+            describe!("duplicate_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len(), "alias" => alias]; omitted="")
+        }
+        ClipCommand::ClearSessionCells { tracks, scenes } => {
+            describe!("clear_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len()]; omitted="")
+        }
         ClipCommand::CommitNormalizedAudio(samples) => {
             describe!("normalize_audio"; ["count" => samples.len()]; omitted="paths,media")
         }
