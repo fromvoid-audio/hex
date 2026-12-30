@@ -94,12 +94,7 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
     });
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
-    // Mirror the worker's initial scene before predicting track and device IDs.
-    model
-        .execute(Command::from(hex_project::ClipCommand::AddScene {
-            name: "scene 1".into(),
-        }))
-        .unwrap();
+    worker_ui_fixture::seed_blank_scenes(&mut model);
     let Created::Track(track) = model.execute(insert.clone()).unwrap() else {
         panic!("expected an audio track");
     };

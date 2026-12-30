@@ -136,7 +136,7 @@ impl EditorView {
     }
 
     pub(super) fn browser_reveal_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let target = self.browser_selected_sample(cx);
+        let target = self.browser_reveal_target(cx);
         let enabled = target.is_some();
         hex_widgets::action(theme::text("◎"), theme::action_style(&*cx))
             .id("browser-reveal-sample")
@@ -150,7 +150,7 @@ impl EditorView {
                     if enabled {
                         "show selected sample"
                     } else {
-                        "no sample selected in current results"
+                        "no sample selected"
                     },
                     cx,
                 )

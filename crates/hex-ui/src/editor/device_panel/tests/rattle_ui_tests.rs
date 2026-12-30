@@ -72,12 +72,7 @@ fn visible_native_controls_follow_applied_automation_without_writing_the_project
     });
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
-    // The session worker seeds a scene before allocating track and device IDs.
-    model
-        .execute(Command::from(hex_project::ClipCommand::AddScene {
-            name: "scene 1".into(),
-        }))
-        .unwrap();
+    worker_ui_fixture::seed_blank_scenes(&mut model);
     let Created::Track(track) = model.execute(rattle.clone()).unwrap() else {
         panic!("rattle track");
     };
