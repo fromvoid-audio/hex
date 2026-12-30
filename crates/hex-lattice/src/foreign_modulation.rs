@@ -10,6 +10,13 @@ use crate::{
 };
 use hex_lattice_contract::{DeviceContractError as Error, ForeignProcessorBinding};
 
+pub(crate) struct EffectSegment<'a> {
+    pub frame_offset: usize,
+    pub clock: Option<&'a dyn NativeInstrumentClock>,
+    pub modulation_inputs: crate::ModulationInputs<'a>,
+    pub frozen: bool,
+}
+
 pub(crate) const MAX_FOREIGN_MODULATION_CHUNK: usize = 256;
 
 /// Maximum number of continuous raw foreign parameters modulated concurrently
@@ -341,11 +348,16 @@ impl ForeignModulationRuntime {
             return Err(Error::InvalidDescriptor);
         }
         let target = self.targets[0];
-        self.runtime
-            .render_audio_chunk(input, None, None, clock, |input, values| {
+        self.runtime.render_audio_chunk(
+            input,
+            Default::default(),
+            None,
+            clock,
+            |input, values| {
                 values.compose_foreign_target_at(0, target.normalized_base, output)?;
                 consume(input, target.raw_id, output)
-            })?;
+            },
+        )?;
         if let Some(&value) = output.last() {
             self.staged_values[0] = value;
         }
@@ -362,6 +374,23 @@ impl ForeignModulationRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         consume: impl FnOnce(&mut [StereoFrame], &[ForeignModulationSamples<'_>]) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.render_multi_with_inputs(
+            input,
+            notes,
+            clock,
+            crate::ModulationInputs::default(),
+            consume,
+        )
+    }
+
+    fn render_multi_with_inputs(
+        &mut self,
+        input: &mut [StereoFrame],
+        notes: Option<&[NativeInstrumentEvent]>,
+        clock: Option<&dyn NativeInstrumentClock>,
+        routed: crate::ModulationInputs<'_>,
+        consume: impl FnOnce(&mut [StereoFrame], &[ForeignModulationSamples<'_>]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         if notes.is_some() && !self.allows_note_events {
             return Err(Error::UnsupportedProcessingClass);
         }
@@ -376,7 +405,10 @@ impl ForeignModulationRuntime {
         let staged = &mut self.staged_values;
         self.runtime.render_audio_chunk_with_notes(
             input,
-            None,
+            crate::modulation_runtime::AudioTaps {
+                local: None,
+                routed,
+            },
             None,
             clock,
             notes,
@@ -412,12 +444,16 @@ impl ForeignModulationRuntime {
     pub(crate) fn process_effect_segment(
         &mut self,
         node: ForeignProcessorNode<'_>,
-        frame_offset: usize,
         frames: &mut [StereoFrame],
-        clock: Option<&dyn NativeInstrumentClock>,
         foreign: &mut dyn ForeignProcessors,
-        frozen: bool,
+        segment: EffectSegment<'_>,
     ) -> Result<(), Error> {
+        let EffectSegment {
+            frame_offset,
+            clock,
+            modulation_inputs,
+            frozen,
+        } = segment;
         let count = usize::from(self.target_count);
         let stride = self.runtime.chunk_frames();
         let chunk_frames = stride.min(MAX_FOREIGN_MODULATION_CHUNK);
@@ -461,7 +497,8 @@ impl ForeignModulationRuntime {
                 }
                 stage(frames, &lanes[..count])?;
             } else {
-                self.render_chunk_multi(frames, None, chunk_clock, stage)?;
+                let routed = modulation_inputs.window(offset..offset + frames.len())?;
+                self.render_multi_with_inputs(frames, None, chunk_clock, routed, stage)?;
             }
         }
         Ok(())

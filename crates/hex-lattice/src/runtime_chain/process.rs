@@ -597,6 +597,7 @@ impl NativeRuntimeChain {
         ),
     ) -> Result<(), DeviceContractError> {
         let StageProcessContext {
+            modulation_inputs,
             frame_offset,
             clock,
             output_clock,
@@ -605,6 +606,11 @@ impl NativeRuntimeChain {
             transient_batch,
             external,
         } = context;
+        if !modulation_inputs.matches_frames(frames.len())
+            || (!modulation_inputs.is_empty() && range.len() != 1)
+        {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
         let mut refuse_foreign = RefuseForeign;
         let foreign: &mut dyn ForeignProcessors = foreign.unwrap_or(&mut refuse_foreign);
         let requested = transient.as_ref().map(|context| context.input);
@@ -744,6 +750,7 @@ impl NativeRuntimeChain {
                         entry,
                         frames,
                         EntryProcessContext {
+                            modulation_inputs,
                             key,
                             frame_offset,
                             clock,

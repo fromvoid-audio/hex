@@ -98,7 +98,7 @@ pub use modulation_ramp::ModulationRampCurve;
 pub use modulation_runtime::ModulationRuntime;
 pub use modulation_source_routes::{SourceModulationParameter, SourceModulationRoute};
 pub use modulation_sources::{
-    CURVE_POINTS, CurveOptions, CurveUnit, LfoTrigger, ModulationMathOperation,
+    CURVE_POINTS, CurveOptions, CurveUnit, LfoTrigger, ModulationInputs, ModulationMathOperation,
     ModulationSourceBank, PreparedModulationSource, RandomTrigger,
 };
 pub use modulation_steps::{

@@ -33,6 +33,9 @@ use hex_lattice_contract::{DeviceContractError as Error, ModulationOutputId, Mod
 /// One ordinate per subdivision plus the right edge before wrap.
 pub const CURVE_POINTS: usize = 65;
 
+mod inputs;
+pub(crate) use inputs::AudioInput;
+pub use inputs::ModulationInputs;
 mod curve;
 use curve::Curve;
 pub use curve::{CurveOptions, CurveUnit};

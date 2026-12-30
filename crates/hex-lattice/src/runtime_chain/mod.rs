@@ -30,6 +30,7 @@ use std::num::NonZeroU32;
 
 /// Borrowed per-block processing inputs for tapped and auxiliary chain stages.
 pub struct StageProcessContext<'a> {
+    pub modulation_inputs: crate::ModulationInputs<'a>,
     pub frame_offset: usize,
     pub clock: Option<&'a dyn NativeInstrumentClock>,
     pub output_clock: Option<&'a dyn NativeInstrumentClock>,
@@ -47,6 +48,7 @@ impl<'a> StageProcessContext<'a> {
         output_clock: Option<&'a dyn NativeInstrumentClock>,
     ) -> Self {
         Self {
+            modulation_inputs: crate::ModulationInputs::default(),
             frame_offset,
             clock,
             output_clock,
@@ -55,6 +57,12 @@ impl<'a> StageProcessContext<'a> {
             transient_batch: None,
             external: None,
         }
+    }
+
+    /// Route aligned track signals to individual Audio Rate sources on one effect.
+    pub fn with_modulation_inputs(mut self, inputs: crate::ModulationInputs<'a>) -> Self {
+        self.modulation_inputs = inputs;
+        self
     }
 
     /// Attach a borrowed foreign processor bank for this stage call.
@@ -83,6 +91,7 @@ impl<'a> StageProcessContext<'a> {
 }
 
 pub(crate) struct EntryProcessContext<'a> {
+    pub(crate) modulation_inputs: crate::ModulationInputs<'a>,
     pub(crate) key: Option<&'a [StereoFrame]>,
     pub(crate) frame_offset: usize,
     pub(crate) clock: Option<&'a dyn NativeInstrumentClock>,
