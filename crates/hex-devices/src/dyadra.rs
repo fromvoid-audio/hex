@@ -11,6 +11,8 @@ mod host_tests;
 pub mod matrix;
 pub mod motion;
 mod runtime;
+mod voice_controls;
+pub use voice_controls::supports_voice_modulation;
 pub mod voices;
 pub use device::{DEFINITION, TYPE_ID};
 

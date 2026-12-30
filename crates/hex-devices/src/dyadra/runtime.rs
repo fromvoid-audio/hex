@@ -3,6 +3,7 @@
 //! fractional key positions and phases, never cached frequency increments.
 use super::{
     device::{AUTOMATED, CONTROLS, PARAMETERS, Settings, automation_index, semantics},
+    voice_controls::{VoiceFrame, VoiceLanes},
     voices::{MAX_VOICES, Patch, Voices},
 };
 use hex_lattice::{
@@ -226,6 +227,7 @@ impl Runtime {
                 }
             }
         }
+        let voice_lanes = automation.and_then(VoiceLanes::new);
         let mut patch = self.targets.patch(self.config.rate);
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(values) = automation.filter(|_| count != 0) {
@@ -253,23 +255,34 @@ impl Runtime {
             }
             let mut current = patch;
             // Without a transport the free-running clock uses 120 bpm.
-            current.bps = clock
+            let tempo = clock
                 .and_then(|c| c.tempo_micro_bpm_at_offset(offset))
-                .filter(|v| *v > 0)
-                .map_or(2., |v| f64::from(v) / 60_000_000.);
+                .filter(|v| *v > 0);
+            current.bps = tempo.map_or(2., |v| f64::from(v) / 60_000_000.);
+            let bend = 200. * f64::from(self.bend) / if self.bend < 0 { 8192. } else { 8191. };
             if self.bend != 0 {
-                for l in &mut current.layers {
-                    l.cents +=
-                        200. * f64::from(self.bend) / if self.bend < 0 { 8192. } else { 8191. };
+                for layer in &mut current.layers {
+                    layer.cents += bend;
                 }
             }
-            let out = self
-                .voices
-                .sample(&current, self.config.rate, &self.config.tuning, |id| {
+            let controls = voice_lanes.map(|lanes| VoiceFrame {
+                lanes,
+                tempo,
+                offset,
+                settings: &self.targets,
+                bend,
+            });
+            let out = self.voices.sample_with_modulation(
+                &current,
+                self.config.rate,
+                &self.config.tuning,
+                controls,
+                |id| {
                     gains
                         .binary_search_by_key(&id, |g| g.occurrence_id())
                         .map_or(1., |i| gains[i].value_at_offset(offset as u64))
-                });
+                },
+            );
             for (dst, sample) in frame.iter_mut().zip(out) {
                 *dst += sample as f32;
             }

@@ -1,4 +1,4 @@
-//! Exercise the real Vector mutable pair with the same borrowed compositor used by effects.
+//! Exercise the real instrument runtime pairs with the same borrowed compositor used by effects.
 use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, LfoWaveform, ModulationRoute,
@@ -57,6 +57,41 @@ fn vector_pair(per_voice: bool) {
         let mapped = metadata.filter(|s| s.modulation == ParameterModulation::SampleRate);
         assert_eq!(prepared, mapped, "{:?}", descriptor.id);
     }
+    check_instrument_routes(&OPERATOR_METADATA, &state, factory.as_ref(), ids, per_voice);
+    for (id, value) in ids.into_iter().zip(base) {
+        assert_eq!(
+            OPERATOR_METADATA.read_parameter(&state, id).unwrap(),
+            ParameterValue::Float(value)
+        );
+    }
+}
+
+#[test]
+fn dyadra_voice_routes_overlap_and_retry_without_allocating() {
+    use hex_devices::dyadra::DEFINITION;
+    let context = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &TuningTable::default(),
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let state = DEFINITION.default_state().unwrap();
+    let factory = DEFINITION
+        .prepare_instrument(&state, &context)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let levels = [8, 21].map(hex_lattice_contract::ParameterId::from_static);
+    check_instrument_routes(&DEFINITION, &state, factory.as_ref(), levels, true);
+}
+
+fn check_instrument_routes(
+    definition: &dyn NativeInstrumentDefinition,
+    state: &NativeDeviceState,
+    factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
+    ids: [hex_lattice_contract::ParameterId; 2],
+    per_voice: bool,
+) {
     let declared = ids.map(|id| ModulationTarget {
         descriptor: *factory
             .parameter_automation_descriptors()
@@ -64,7 +99,7 @@ fn vector_pair(per_voice: bool) {
             .find(|d| d.id == id)
             .unwrap(),
         semantics: factory.parameter_modulation_semantics(id).unwrap(),
-        base: OPERATOR_METADATA.read_parameter(&state, id).unwrap(),
+        base: definition.read_parameter(state, id).unwrap(),
     });
     let routes = std::array::from_fn::<_, 2, _>(|index| ModulationRoute {
         source: 0,
@@ -99,7 +134,7 @@ fn vector_pair(per_voice: bool) {
     let mut modulation = modulator();
     let make = || {
         NativeInstrumentRuntimePair::new(
-            factory.as_ref(),
+            factory,
             NativeInstrumentRuntimeLimits {
                 max_pair_bytes: 2 * 1024 * 1024,
                 max_events_per_block: 259,
@@ -189,12 +224,6 @@ fn vector_pair(per_voice: bool) {
         ),
         (0, 0, 0, 0)
     );
-    for (id, value) in ids.into_iter().zip(base) {
-        assert_eq!(
-            OPERATOR_METADATA.read_parameter(&state, id).unwrap(),
-            ParameterValue::Float(value)
-        );
-    }
 }
 
 #[test]
