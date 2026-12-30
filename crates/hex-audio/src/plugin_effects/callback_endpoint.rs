@@ -30,23 +30,24 @@ impl NativeEffectCallback {
             .ok_or(DeviceContractError::ForeignProcessingUnavailable)
     }
 
-    pub(super) fn settled_return_pass(
+    pub(super) fn settled_route_pass(
         &self,
         identity: ProcessorInstanceIdentity,
         frames: u32,
         frame: u64,
-    ) -> Result<bool, DeviceContractError> {
+    ) -> Result<Option<CommittedDry<'_>>, DeviceContractError> {
         if self.identity() != identity
             || !matches!(
                 identity.owner(),
                 ProcessorChainOwner::Return(_) | ProcessorChainOwner::Track(_)
             )
             || self.inner.dry.len() != frames as usize
+            || self.inner.dry_cursor >= self.inner.dry.len()
         {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
         if !self.inner.bypass.settled_at_dry() {
-            return Ok(false);
+            return Ok(None);
         }
         if self
             .inner
@@ -55,7 +56,8 @@ impl NativeEffectCallback {
             == Some(frame)
             && !self.inner.concealed_output
         {
-            Ok(true)
+            let (newest, oldest) = self.inner.dry.split_at(self.inner.dry_cursor);
+            Ok(Some((oldest, newest)))
         } else {
             Err(DeviceContractError::ForeignProcessingUnavailable)
         }

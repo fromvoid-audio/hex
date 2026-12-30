@@ -31,6 +31,8 @@ mod automation;
 pub use automation::AuthoredSelection;
 mod bypass;
 mod callback_endpoint;
+/// Accepted dry audio in playback order, split where the delay ring wraps.
+pub(crate) type CommittedDry<'a> = (&'a [hex_engine::Frame], &'a [hex_engine::Frame]);
 mod definition;
 mod prepare;
 mod segment;
