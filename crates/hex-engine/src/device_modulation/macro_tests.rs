@@ -563,7 +563,7 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
         enabled: true,
         state: macro_value::Settings { value: 0.25 }.encode().unwrap(),
     };
-    let oscillator = |rate| Modulator {
+    let oscillator = |rate, shaped: bool| Modulator {
         scale: Default::default(),
         color: Default::default(),
         id: lfo_id,
@@ -571,7 +571,14 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
         state: lfo::Settings {
             rate,
             phase: 0.0,
-            waveform: lfo::Waveform::RisingRamp,
+            waveform: if shaped {
+                lfo::Waveform::Square
+            } else {
+                lfo::Waveform::RisingRamp
+            },
+            skew: if shaped { 0.5 } else { 0. },
+            bipolar: !shaped,
+            fade_micros: if shaped { 83 } else { 0 },
         }
         .encode()
         .unwrap(),
@@ -607,11 +614,11 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
             0.5 / MAX_UTILITY_GAIN,
         ),
     ];
-    let command = |rate| {
+    let command = |rate, shaped| {
         Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
             device,
             modulation: DeviceModulation::new(
-                vec![manual.clone(), oscillator(rate)],
+                vec![manual.clone(), oscillator(rate, shaped)],
                 routes.clone(),
             )
             .unwrap(),
@@ -634,17 +641,28 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
     // At +1 octave, the free 6 kHz oscillator advances a quarter
     // cycle per sample. The synced oscillator also advances a quarter
     // cycle until the tempo halves at frame four, then an eighth.
-    for (rate, offsets) in [
+    for (rate, shaped, offsets) in [
         (
             lfo::Rate::Hertz(6_000.0),
+            false,
             [-0.5, -0.25, 0.0, 0.25, -0.5, -0.25, 0.0, 0.25],
         ),
         (
             lfo::Rate::BeatsPerCycle(1.0 / 3000.0),
+            false,
             [-0.5, -0.25, 0.0, 0.25, -0.5, -0.375, -0.25, -0.125],
         ),
+        // At double speed the square edge is at .745, so phase .5 is still high.
+        // The first four samples fade in, including across the split render.
+        (
+            lfo::Rate::Hertz(6_000.),
+            true,
+            [0., 0.125, 0.25, 0., 0.5, 0.5, 0.5, 0.],
+        ),
     ] {
-        let (_, revision) = editor.execute_prepared(command(rate), prepare).unwrap();
+        let (_, revision) = editor
+            .execute_prepared(command(rate, shaped), prepare)
+            .unwrap();
         let mut playback = Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap();
         playback.apply(PlaybackCommand::Play);
         let mut pcm = [[0.0; 2]; 8];
@@ -670,7 +688,7 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
         let authored = editor.project().device(device).unwrap();
         assert_eq!(authored.state(), &state);
         assert_eq!(authored.modulation().routes(), routes);
-        assert_eq!(authored.modulation().sources()[1], oscillator(rate));
+        assert_eq!(authored.modulation().sources()[1], oscillator(rate, shaped));
     }
 }
 
@@ -751,6 +769,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
                             rate: lfo::Rate::Hertz(12_000.0),
                             phase: 0.0,
                             waveform: lfo::Waveform::Square,
+                            ..Default::default()
                         }
                         .encode()
                         .unwrap(),
@@ -956,6 +975,7 @@ fn check_saved_routed_source_from(
             rate: lfo::Rate::Hertz(12_000.0),
             phase,
             waveform: lfo::Waveform::Square,
+            ..Default::default()
         }
         .encode()
         .unwrap(),

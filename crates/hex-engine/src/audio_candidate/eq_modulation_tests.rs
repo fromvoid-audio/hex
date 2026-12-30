@@ -139,6 +139,7 @@ fn eq_gain_modulation_follows_every_sample() {
                 rate: Rate::Hertz(12_000.0),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),
@@ -293,6 +294,7 @@ fn eq_band_modulation_matches_independent_per_frame_filter_targets() {
                 rate: Rate::Hertz(12_000.0),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),
@@ -436,6 +438,7 @@ fn eq_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() {
                 rate: Rate::Hertz(281.25),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

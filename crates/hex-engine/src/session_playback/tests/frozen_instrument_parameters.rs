@@ -257,6 +257,7 @@ fn vector_output_trim_is_sample_accurate_through_live_handoff_and_detached_relea
                             rate: Rate::Hertz(1000.0),
                             phase: 0.0,
                             waveform: Waveform::Square,
+                            ..Default::default()
                         }
                         .encode()
                         .unwrap(),

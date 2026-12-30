@@ -64,7 +64,61 @@ pub(super) fn append_lfo_and_follower_controls(
                         settings.phase * 360.,
                         move |degrees| Edit::LfoPhase(source_id, degrees),
                     )),
-            );
+            )
+            .child(ctx.button(
+                cx,
+                source_key("polarity"),
+                theme::text(if settings.bipolar {
+                    "± bipolar"
+                } else {
+                    "+ positive"
+                }),
+                Edit::LfoSettings(
+                    source_id,
+                    lfo::Settings {
+                        bipolar: !settings.bipolar,
+                        ..settings
+                    },
+                ),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(theme::text("skew"))
+                    .child(ctx.field(
+                        cx,
+                        source_key("skew"),
+                        Domain::Percent { signed: true },
+                        f64::from(settings.skew) * 100.,
+                        move |percent| {
+                            Edit::LfoSettings(
+                                source_id,
+                                lfo::Settings {
+                                    skew: (percent / 100.) as f32,
+                                    ..settings
+                                },
+                            )
+                        },
+                    )),
+            )
+            .child(ctx.envelope_time(
+                cx,
+                source_key,
+                "fade",
+                settings.fade_micros,
+                0,
+                move |fade_micros| {
+                    Edit::LfoSettings(
+                        source_id,
+                        lfo::Settings {
+                            fade_micros,
+                            ..settings
+                        },
+                    )
+                },
+            ));
     }
     if let SourceKind::Follower = kind
         && let Ok(settings) = follower::Settings::decode(&source.state)

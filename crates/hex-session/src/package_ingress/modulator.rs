@@ -63,6 +63,7 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
                 Waveform::RisingRamp => lfo::Waveform::RisingRamp,
                 Waveform::Square => lfo::Waveform::Square,
             },
+            ..Default::default()
         }
         .encode(),
         Profile::MacroFour { values } => macro_four::Settings { values }.encode(),
@@ -154,7 +155,8 @@ mod tests {
             lfo::Settings {
                 rate: lfo::Rate::BeatsPerCycle(2.),
                 phase: 0.25,
-                waveform: lfo::Waveform::Triangle
+                waveform: lfo::Waveform::Triangle,
+                ..Default::default()
             }
         );
         assert!(state(profile(0.)).is_err());

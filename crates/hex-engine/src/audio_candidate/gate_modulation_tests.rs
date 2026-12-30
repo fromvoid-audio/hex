@@ -156,6 +156,7 @@ fn check_gate_routes(ids: &[ParameterId]) {
                 rate: Rate::Hertz(2_000.0),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

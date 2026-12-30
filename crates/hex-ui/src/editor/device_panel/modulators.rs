@@ -425,6 +425,7 @@ enum Edit {
     LfoPhase(ModulationSourceId, f64),
     Sync(ModulationSourceId),
     LfoShape(ModulationSourceId, lfo::Waveform),
+    LfoSettings(ModulationSourceId, lfo::Settings),
     MacroValue(ModulationSourceId, f32),
     SetMacroValue(ModulationSourceId, f32),
     MacroFourValue(ModulationSourceId, ParameterId, f32),

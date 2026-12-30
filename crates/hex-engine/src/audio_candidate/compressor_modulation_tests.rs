@@ -110,6 +110,7 @@ fn compressor_modulation_delivers_all_eight_controls_in_ordinary_and_sealed_play
                 rate: Rate::Hertz(12_000.0),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

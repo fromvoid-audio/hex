@@ -247,6 +247,7 @@ fn delay_with_square_modulation(
                 rate: Rate::Hertz(500.0),
                 phase: 0.0,
                 waveform: Waveform::Square,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

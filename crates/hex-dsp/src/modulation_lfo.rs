@@ -3,7 +3,7 @@
 //! The caller owns transport policy: phase advances only when samples are rendered;
 //! seek, loop and retrigger do not implicitly reset it. A caller may explicitly
 //! reset it at a discontinuity. Changing the prepared rate preserves phase.
-//! Output is bipolar in [-1, 1]. There is no implicit interpolation or
+//! Output is bipolar by default, optionally rescaled to [0, 1]. There is no implicit interpolation or
 //! anti-aliasing; rates above Nyquist are refused.
 
 use std::f64::consts::TAU;
@@ -65,6 +65,49 @@ pub enum LfoWaveform {
     Square,
 }
 
+impl LfoWaveform {
+    /// Evaluate one cycle. The midpoint sets where the first half ends.
+    /// Both playback and the editor use this transfer, including the square edge.
+    #[inline]
+    pub fn value(self, phase: f64, midpoint: f64, bipolar: bool) -> f32 {
+        let t = if midpoint == 0.5 {
+            phase
+        } else if phase < midpoint {
+            0.5 * phase / midpoint
+        } else {
+            0.5 + 0.5 * (phase - midpoint) / (1. - midpoint)
+        };
+        let sample = match self {
+            Self::Sine => (TAU * t).sin(),
+            Self::Triangle => {
+                let distance = (t - 0.25).abs();
+                1.0 - 4.0 * distance.min(1.0 - distance)
+            }
+            Self::RisingRamp => 2.0 * t - 1.0,
+            Self::Square => {
+                if t < 0.5 {
+                    1.
+                } else {
+                    -1.
+                }
+            }
+        };
+        if bipolar {
+            sample as f32
+        } else {
+            (0.5 + 0.5 * sample) as f32
+        }
+    }
+
+    /// Keep a nonzero duration on both sides, even at full skew.
+    pub fn midpoint(skew: f32) -> Result<f64, InvalidLfo> {
+        if !(-1.0..=1.0).contains(&skew) {
+            return Err(InvalidLfo);
+        }
+        Ok(0.5 + 0.49 * f64::from(skew))
+    }
+}
+
 /// Scalar runtime with constant work and no allocation per output sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModulationLfo {
@@ -73,6 +116,10 @@ pub struct ModulationLfo {
     rate: LfoRate,
     waveform: LfoWaveform,
     last_phase: f32,
+    midpoint: f64,
+    bipolar: bool,
+    fade_frames: u32,
+    age: u32,
 }
 
 impl ModulationLfo {
@@ -96,7 +143,24 @@ impl ModulationLfo {
             rate,
             waveform,
             last_phase: phase as f32,
+            midpoint: 0.5,
+            bipolar: true,
+            fade_frames: 0,
+            age: 0,
         })
+    }
+
+    /// Change the waveform transfer without restarting the current cycle.
+    pub fn set_shape(
+        &mut self,
+        skew: f32,
+        bipolar: bool,
+        fade_frames: u32,
+    ) -> Result<(), InvalidLfo> {
+        self.midpoint = LfoWaveform::midpoint(skew)?;
+        self.bipolar = bipolar;
+        self.fade_frames = fade_frames;
+        Ok(())
     }
 
     /// Replace a validated rate without resetting phase.
@@ -117,6 +181,7 @@ impl ModulationLfo {
             self.phase -= 1.;
         }
         self.last_phase = previous.last_phase;
+        self.age = previous.age;
     }
 
     /// Explicitly retrigger at a phase in cycles, in the half-open range [0, 1).
@@ -125,6 +190,7 @@ impl ModulationLfo {
             return Err(InvalidLfo);
         }
         self.phase = phase;
+        self.age = 0;
         self.last_phase = phase as f32;
         Ok(())
     }
@@ -138,26 +204,16 @@ impl ModulationLfo {
     #[inline]
     pub fn next_sample(&mut self) -> f32 {
         self.last_phase = self.phase as f32;
-        let value = match self.waveform {
-            LfoWaveform::Sine => (TAU * self.phase).sin(),
-            LfoWaveform::Triangle => {
-                let distance = (self.phase - 0.25).abs();
-                1.0 - 4.0 * distance.min(1.0 - distance)
-            }
-            LfoWaveform::RisingRamp => 2.0 * self.phase - 1.0,
-            LfoWaveform::Square => {
-                if self.phase < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
-        };
+        let mut value = self.waveform.value(self.phase, self.midpoint, self.bipolar);
+        if self.age < self.fade_frames {
+            value *= self.age as f32 / self.fade_frames as f32;
+        }
+        self.age = self.age.saturating_add(1);
         self.phase += self.rate.0;
         if self.phase >= 1.0 {
             self.phase -= 1.0;
         }
-        value as f32
+        value
     }
 
     /// Render into caller-owned storage. An empty block leaves phase unchanged.
@@ -172,6 +228,41 @@ impl ModulationLfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skew_moves_the_half_cycle_and_polarity_preserves_each_waveform() {
+        let mid = LfoWaveform::midpoint(0.5).unwrap();
+        assert_eq!(mid, 0.745);
+        for waveform in [
+            LfoWaveform::Sine,
+            LfoWaveform::Triangle,
+            LfoWaveform::RisingRamp,
+            LfoWaveform::Square,
+        ] {
+            for (phase, warped) in [
+                (0., 0.),
+                (0.25, mid / 2.),
+                (0.5, mid),
+                (0.75, (mid + 1.) / 2.),
+            ] {
+                let expected = waveform.value(phase, 0.5, true);
+                let mut oscillator = ModulationLfo::new_with_waveform(
+                    LfoRate::free(8., 0.).unwrap(),
+                    warped,
+                    waveform,
+                )
+                .unwrap();
+                oscillator.set_shape(0.5, true, 0).unwrap();
+                assert!((oscillator.next_sample() - expected).abs() < 1e-6);
+                oscillator.set_shape(0.5, false, 2).unwrap();
+                oscillator.reset(warped).unwrap();
+                assert_eq!(oscillator.next_sample(), 0.);
+                assert!((oscillator.next_sample() - 0.25 * (expected + 1.)).abs() < 1e-6);
+                assert!((oscillator.next_sample() - 0.5 * (expected + 1.)).abs() < 1e-6);
+            }
+        }
+        assert!(LfoWaveform::midpoint(f32::NAN).is_err());
+    }
 
     #[test]
     fn scaled_rates_bound_phase_steps_and_keep_zero_stopped() {

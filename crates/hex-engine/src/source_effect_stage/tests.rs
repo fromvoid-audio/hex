@@ -1559,6 +1559,7 @@ fn authored_modulated_suffix(
                 waveform: Waveform::Square,
                 phase: 0.0,
                 rate: Rate::Hertz(12_000.0),
+                ..Default::default()
             }
             .encode()
             .unwrap(),

@@ -91,6 +91,7 @@ fn limiter_input_gain_modulation_case(structural: bool) {
                 rate: Rate::Hertz(12_000.0),
                 phase: 0.0,
                 waveform: Waveform::Square,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

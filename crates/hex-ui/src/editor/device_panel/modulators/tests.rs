@@ -139,6 +139,32 @@ fn gain_reach_follows_the_base_and_keeps_db_units_during_preview_and_edit() {
     }
     assert_eq!(reach.high.apply(0., scale), 0.);
     assert_eq!(reach.high.apply(1., scale), 1.);
+    for bipolar in [true, false] {
+        let mut oscillator = bank.sources()[0].clone();
+        oscillator.state = lfo::Settings {
+            bipolar,
+            skew: -0.5,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
+        let lfo_bank = hex_project::DeviceModulation::new(vec![oscillator], vec![route]).unwrap();
+        let span = overlays::reach(
+            theme::ActiveTheme::default(),
+            &lfo_bank,
+            &[],
+            target,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let base = 0.1;
+        let delta = |position: f32| 20. * (position / base).log10();
+        let lower = if bipolar { -5. } else { 0. };
+        assert!((delta(span.low.apply(base, scale)) - lower).abs() < 1e-4);
+        assert!((delta(span.high.apply(base, scale)) - 5.).abs() < 1e-4);
+    }
     let edited = apply(editor.project(), device, Edit::SetDepth(route.id, -depth)).unwrap();
     assert_eq!(edited.routes()[0].amount, reversed);
     let remapped = apply(

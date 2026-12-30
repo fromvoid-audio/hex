@@ -66,14 +66,26 @@ impl Plot {
             Lfo => {
                 let settings = lfo::Settings::decode(state).ok()?;
                 start = Some(settings.phase as f32);
-                bipolar = true;
+                bipolar = settings.bipolar;
                 cursor = Cursor::Phase;
-                line = match settings.waveform {
-                    lfo::Waveform::Sine => sampled(|t| (std::f32::consts::TAU * t).sin()),
-                    lfo::Waveform::Triangle => vec![(0., 0.), (0.25, 1.), (0.75, -1.), (1., 0.)],
-                    lfo::Waveform::RisingRamp => vec![(0., -1.), (1., 1.)],
-                    lfo::Waveform::Square => step_line([1., -1.].into_iter()),
-                };
+                let mid = lfo::Waveform::midpoint(settings.skew).ok()?;
+                let at = |t| settings.waveform.value(t, mid, bipolar);
+                if settings.waveform == lfo::Waveform::Square {
+                    let edge = mid as f32;
+                    line = vec![(0., at(0.)), (edge, at(0.)), (edge, at(mid)), (1., at(mid))];
+                } else {
+                    // Sample both halves densely even at maximum skew.
+                    line = (0..=64)
+                        .map(|i| {
+                            let t = if i < 32 {
+                                mid * f64::from(i) / 32.
+                            } else {
+                                mid + (1. - mid) * f64::from(i - 32) / 32.
+                            };
+                            (t as f32, at(t))
+                        })
+                        .collect();
+                }
             }
             Steps => {
                 let steps = steps::Settings::decode(state).ok()?;
@@ -222,6 +234,17 @@ mod tests {
         let wave = Plot::for_source(SourceKind::Lfo, &lfo).unwrap();
         assert_eq!(wave.line, [(0., 1.), (0.5, 1.), (0.5, -1.), (1., -1.)]);
         assert_eq!(wave.x(Some(Position::Phase(0.625))), Some(0.625));
+        let shaped = lfo::Settings {
+            waveform: lfo::Waveform::Square,
+            skew: 0.5,
+            bipolar: false,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap();
+        let wave = Plot::for_source(SourceKind::Lfo, &shaped).unwrap();
+        assert_eq!(wave.line, [(0., 1.), (0.745, 1.), (0.745, 0.), (1., 0.)]);
+        assert!(!wave.bipolar);
         let state = steps::Settings {
             pattern: vec![0, 0, i16::MAX, -i16::MAX],
             ..Default::default()

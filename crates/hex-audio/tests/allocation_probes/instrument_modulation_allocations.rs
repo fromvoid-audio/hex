@@ -301,6 +301,7 @@ fn probe_saved_instrument_bank(
             rate: Rate::Hertz(12_000.0),
             phase: 0.0,
             waveform: Waveform::Square,
+            ..Default::default()
         }
         .encode()
         .unwrap(),

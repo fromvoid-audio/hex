@@ -112,6 +112,7 @@ fn probe_source_gain_handoff(handoff: Handoff) {
                 rate: Rate::Hertz(12_000.0),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

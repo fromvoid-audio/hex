@@ -107,6 +107,7 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
                     rate: Rate::Hertz(12_000.0),
                     waveform: Waveform::Square,
                     phase: 0.0,
+                    ..Default::default()
                 }
                 .encode()
                 .unwrap(),

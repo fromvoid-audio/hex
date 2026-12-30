@@ -80,6 +80,7 @@ fn rattle_modulation_preserves_drive_smoothing_and_aligned_bypass_in_both_graphs
                 rate: Rate::Hertz(500.0),
                 waveform: Waveform::Square,
                 phase: 0.0,
+                ..Default::default()
             }
             .encode()
             .unwrap(),

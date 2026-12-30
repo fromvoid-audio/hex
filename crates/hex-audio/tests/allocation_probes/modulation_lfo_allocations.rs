@@ -9,6 +9,7 @@ use std::hint::black_box;
 fn rendering_reusable_source_samples_does_not_allocate_or_free() {
     let rate = LfoRate::tempo(48_000.0, 120.0, 4.0).unwrap();
     let mut source = ModulationLfo::new(rate, 0.0).unwrap();
+    source.set_shape(-0.75, false, 1_024).unwrap();
     let mut samples = [0.0; 257];
     let info = allocation_counter::measure(|| {
         for chunk in 1..=32 {

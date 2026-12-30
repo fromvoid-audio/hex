@@ -494,6 +494,7 @@ fn saved_square_lfo_uses_its_shape_at_each_utility_sample() {
         waveform: Waveform::Square,
         rate: Rate::Hertz(12_000.0),
         phase: 0.0,
+        ..Default::default()
     }
     .encode()
     .unwrap();
