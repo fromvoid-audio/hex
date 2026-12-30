@@ -162,7 +162,7 @@ impl Plot {
             MacroFour => idle.extend(macro_four::Settings::decode(state).ok()?.values),
             Random => {
                 cursor = Cursor::Phase;
-                bipolar = true;
+                bipolar = random::Settings::decode(state).ok()?.bipolar;
             }
             Follower => idle.push(0.),
             AudioRate | Math | Mix => {

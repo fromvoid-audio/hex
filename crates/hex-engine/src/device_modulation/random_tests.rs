@@ -1,6 +1,6 @@
 use crate::{Audio, PlaybackCommand, Renderer, playback::Playback};
 use hex_devices::{
-    modulation::random_hold::Settings,
+    modulation::random_hold::{Rate, Settings, Trigger},
     utility::{MAX_UTILITY_GAIN, UTILITY_DEFINITION, UTILITY_TYPE_ID, parameter},
 };
 use hex_lattice_contract::NativeDeviceMetadata;
@@ -47,7 +47,8 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
             enabled: true,
             state: Settings {
                 seed: 0,
-                rate_hz: 2_000.0,
+                rate: Rate::Hertz(2_000.),
+                ..Default::default()
             }
             .encode()
             .unwrap(),
@@ -120,6 +121,36 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
         fade.apply(0, cycle);
     }
     assert_eq!(restarted, expected_looped);
+
+    // Song mode must rewind the sequence with the loop, even when the
+    // audio block crosses more than one end and the step is still underway.
+    let saved = editor.project().device(device).unwrap().modulation();
+    let mut slot = saved.sources()[0].clone();
+    let previous = Settings::decode(&slot.state).unwrap();
+    slot.state = Settings {
+        trigger: Trigger::Song,
+        ..previous
+    }
+    .encode()
+    .unwrap();
+    let modulation = DeviceModulation::new(vec![slot], saved.routes().to_vec()).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
+        .unwrap();
+    let graph = crate::compile::project(editor.project(), &media).unwrap();
+    let mut song = Playback::new(graph);
+    song.apply(PlaybackCommand::Play);
+    for block in restarted.chunks_mut(7) {
+        song.render(block).unwrap();
+    }
+    let mut aligned = std::array::from_fn::<_, FRAMES, _>(|i| output[i % 3]);
+    for cycle in aligned.chunks_mut(3) {
+        fade.apply(0, cycle);
+    }
+    assert_ne!(aligned, expected_looped);
+    assert_eq!(restarted, aligned);
 
     editor
         .execute(Command::from(

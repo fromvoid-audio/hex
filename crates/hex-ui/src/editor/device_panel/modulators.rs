@@ -153,7 +153,7 @@ impl SourceKind {
             Self::MacroFour => macro_four::Settings::default().encode(),
             Self::Random => random::Settings {
                 seed: identity,
-                rate_hz: 1.0,
+                ..Default::default()
             }
             .encode(),
         }
@@ -217,6 +217,8 @@ fn has_external_route(bank: &DeviceModulation, source: ModulationSourceId) -> bo
 
 fn source_needs_note_events(state: &NativeDeviceState) -> bool {
     match state.type_id() {
+        random::TYPE_ID => random::Settings::decode(state)
+            .is_ok_and(|settings| settings.trigger == random::Trigger::Note),
         lfo::TYPE_ID => {
             lfo::Settings::decode(state).is_ok_and(|settings| settings.trigger.needs_notes())
         }
@@ -454,7 +456,7 @@ enum Edit {
         attack: bool,
         seconds: f64,
     },
-    RandomRate(ModulationSourceId, f64),
+    RandomSettings(ModulationSourceId, random::Settings),
     Reseed(ModulationSourceId),
     Map(MappingOutput, MappingTarget, f32),
     Remap(ModulationRouteId, MappingTarget),

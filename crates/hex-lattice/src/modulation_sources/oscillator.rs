@@ -24,6 +24,41 @@ pub(super) struct LfoInput<'a> {
 }
 
 impl LfoInput<'_> {
+    pub(super) fn render_random(
+        self,
+        timing: Timing,
+        trigger: RandomTrigger,
+        random: &mut RandomHold,
+        output: &mut [f32],
+        rate_at: impl Fn(usize) -> Result<LfoRate, Error>,
+    ) -> Result<(), Error> {
+        let mut events = if trigger == RandomTrigger::Note {
+            self.events.ok_or(Error::InvalidParameterValue)?
+        } else {
+            &[]
+        }
+        .iter()
+        .peekable();
+        for (frame, sample) in output.iter_mut().enumerate() {
+            let rate = rate_at(frame)?;
+            random.set_rate(rate);
+            if trigger == RandomTrigger::Song
+                && let Some(position) = self.song_cycles(timing, frame, rate, rate)
+            {
+                random
+                    .align(position)
+                    .map_err(|_| Error::InvalidParameterValue)?;
+            }
+            while let Some(event) = events.next_if(|e| e.frame_offset() == frame) {
+                if let NativeInstrumentEvent::NoteOn { occurrence_id, .. } = event {
+                    random.note_on(*occurrence_id);
+                }
+            }
+            *sample = random.next_sample();
+        }
+        Ok(())
+    }
+
     fn song_cycles(
         self,
         timing: Timing,

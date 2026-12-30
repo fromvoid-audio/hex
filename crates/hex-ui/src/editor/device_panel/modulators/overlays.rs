@@ -570,8 +570,10 @@ fn combined_reach<'a>(
                 | ahd_release::TYPE_ID
                 | ramp::TYPE_ID
                 | follower::TYPE_ID
-        ) || (source.state.type_id() == lfo::TYPE_ID
-            && lfo::Settings::decode(&source.state).is_ok_and(|settings| !settings.bipolar))
+        ) || (source.state.type_id() == random::TYPE_ID
+            && random::Settings::decode(&source.state).is_ok_and(|settings| !settings.bipolar))
+            || (source.state.type_id() == lfo::TYPE_ID
+                && lfo::Settings::decode(&source.state).is_ok_and(|settings| !settings.bipolar))
             || (source.state.type_id() == note_counter::TYPE_ID
                 && note_counter::Settings::decode(&source.state)
                     .is_ok_and(|settings| !settings.bipolar));

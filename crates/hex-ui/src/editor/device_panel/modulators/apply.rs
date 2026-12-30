@@ -252,34 +252,41 @@ pub(in crate::editor) fn apply(
                     && !matches!(route.destination, ModulationDestination::Modulator { source, .. } if source == id)
             });
         }
-        Edit::Rate(id, value) => {
+        Edit::Rate(id, _) | Edit::Sync(id) => {
             let source = find_source(&mut sources, id)?;
-            let mut settings = lfo::Settings::decode(&source.state).map_err(unsupported)?;
-            settings.rate = match settings.rate {
-                lfo::Rate::Hertz(_) => lfo::Rate::Hertz(value),
-                lfo::Rate::BeatsPerCycle(_) => lfo::Rate::BeatsPerCycle(value),
-            };
-            source.state = settings.encode().map_err(unsupported)?;
-        }
-        Edit::Sync(id) => {
-            let source = find_source(&mut sources, id)?;
-            let mut settings = lfo::Settings::decode(&source.state).map_err(unsupported)?;
-            let beats_per_second = f64::from(
-                project
-                    .tempo_map()
-                    .tempo_at(hex_project::BeatTime::ZERO)
-                    .micro_bpm(),
-            ) / 60e6;
-            settings.rate = match settings.rate {
-                lfo::Rate::Hertz(0.0) => lfo::Rate::BeatsPerCycle(64.0),
-                lfo::Rate::Hertz(rate) => {
-                    lfo::Rate::BeatsPerCycle((beats_per_second / rate).clamp(0.0625, 64.0))
+            let updated_rate = |rate: lfo::Rate| {
+                if let Edit::Rate(_, value) = edit {
+                    return match rate {
+                        lfo::Rate::Hertz(_) => lfo::Rate::Hertz(value),
+                        lfo::Rate::BeatsPerCycle(_) => lfo::Rate::BeatsPerCycle(value),
+                    };
                 }
-                lfo::Rate::BeatsPerCycle(beats) => {
-                    lfo::Rate::Hertz((beats_per_second / beats).clamp(0.01, maximum_hz))
+                let beats_per_second = f64::from(
+                    project
+                        .tempo_map()
+                        .tempo_at(hex_project::BeatTime::ZERO)
+                        .micro_bpm(),
+                ) / 60e6;
+                match rate {
+                    lfo::Rate::Hertz(0.0) => lfo::Rate::BeatsPerCycle(64.0),
+                    lfo::Rate::Hertz(rate) => {
+                        lfo::Rate::BeatsPerCycle((beats_per_second / rate).clamp(0.0625, 64.))
+                    }
+                    lfo::Rate::BeatsPerCycle(beats) => {
+                        lfo::Rate::Hertz((beats_per_second / beats).clamp(0.01, maximum_hz))
+                    }
                 }
             };
-            source.state = settings.encode().map_err(unsupported)?;
+            source.state = if source.state.type_id() == random::TYPE_ID {
+                let mut settings = random::Settings::decode(&source.state).map_err(unsupported)?;
+                settings.rate = updated_rate(settings.rate);
+                settings.encode()
+            } else {
+                let mut settings = lfo::Settings::decode(&source.state).map_err(unsupported)?;
+                settings.rate = updated_rate(settings.rate);
+                settings.encode()
+            }
+            .map_err(unsupported)?;
         }
         Edit::LfoPhase(id, degrees) => {
             let source = find_source(&mut sources, id)?;
@@ -380,10 +387,17 @@ pub(in crate::editor) fn apply(
             *time = seconds;
             source.state = settings.encode().map_err(unsupported)?;
         }
-        Edit::RandomRate(id, rate) => {
-            let source = find_source(&mut sources, id)?;
-            let mut settings = random::Settings::decode(&source.state).map_err(unsupported)?;
-            settings.rate_hz = rate;
+        Edit::RandomSettings(source_id, settings) => {
+            if settings.trigger == random::Trigger::Note
+                && (!hex_engine::project_device_has_modulation_note_events(project, id)
+                    || has_external_route(bank, source_id))
+            {
+                return Err(Invalid(
+                    "note restart requires a local instrument note stream",
+                ));
+            }
+            let source = find_source(&mut sources, source_id)?;
+            random::Settings::decode(&source.state).map_err(unsupported)?;
             source.state = settings.encode().map_err(unsupported)?;
         }
         Edit::Reseed(id) => {

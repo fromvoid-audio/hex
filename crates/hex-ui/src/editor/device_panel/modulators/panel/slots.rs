@@ -61,8 +61,13 @@ pub(super) fn slot_preview_and_value(
             (hex_widgets::HostSlotPreview::Waveform(wf), text, 0.5)
         }
         SourceKind::Random => {
-            let text = random::Settings::decode(&source.state)
-                .map_or_else(|_| "rnd".into(), |s| format!("{:.1} hz", s.rate_hz));
+            let text = random::Settings::decode(&source.state).map_or_else(
+                |_| "rnd".into(),
+                |s| match s.rate {
+                    random::Rate::Hertz(hz) => format!("{hz:.1} hz"),
+                    random::Rate::BeatsPerCycle(beats) => format!("{beats:.2} b"),
+                },
+            );
             (
                 hex_widgets::HostSlotPreview::Waveform(hex_widgets::HostSlotWaveform::Random),
                 text,

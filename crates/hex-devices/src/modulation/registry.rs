@@ -538,11 +538,7 @@ impl NativeModulatorDefinition for RandomHoldModulator {
         "random"
     }
     fn default_state(&self) -> Result<NativeDeviceState, Error> {
-        random_hold::Settings {
-            seed: 1,
-            rate_hz: 1.0,
-        }
-        .encode()
+        random_hold::Settings::default().encode()
     }
     fn validate_state(&self, state: &NativeDeviceState) -> Result<(), Error> {
         random_hold::Settings::decode(state).map(|_| ())
@@ -554,7 +550,12 @@ impl NativeModulatorDefinition for RandomHoldModulator {
         context: ModulatorPreparationContext,
         out: &mut Vec<ModulatorPreparedOutput>,
     ) -> Result<(), Error> {
-        let source = random_hold::Settings::decode(state)?.prepare(id, context.sample_rate)?;
+        let source = random_hold::Settings::decode(state)?.prepare_with_tempo(
+            id,
+            context.sample_rate,
+            context.fallback_bpm,
+            context.maximum_bpm,
+        )?;
         out.push(ModulatorPreparedOutput {
             output: ModulationOutputId::MAIN,
             source,
