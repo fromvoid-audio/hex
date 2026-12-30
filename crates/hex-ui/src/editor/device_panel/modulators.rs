@@ -1,7 +1,9 @@
 //! Native modulator controls. The panel renders canonical assignments and emits
 //! revision-bound edits. A selected mapping source is view state only.
+mod audio_input;
 pub(super) mod curve_editor;
 mod target_drag;
+pub(in crate::editor) use audio_input::AudioRateInputAction;
 
 pub(super) use target_drag::State as TargetDragState;
 
@@ -464,6 +466,7 @@ enum Edit {
     CompositionValue(ModulationSourceId, ParameterId, f32),
     MathOperation(ModulationSourceId, math::Operation),
     AudioInput(ModulationSourceId, audio_rate::Settings),
+    AudioInputTrack(ModulationSourceId, Option<TrackId>),
     FollowerInput(ModulationSourceId, follower::Settings),
     RandomSettings(ModulationSourceId, random::Settings),
     Reseed(ModulationSourceId),
@@ -478,14 +481,14 @@ enum Edit {
 }
 
 #[derive(Clone, Copy)]
-struct AddModulatorTarget {
+struct ModulatorTarget {
     generation: u64,
     revision: u64,
     owner: Option<DevicePanelOwner>,
     device: DeviceId,
 }
 
-impl AddModulatorTarget {
+impl ModulatorTarget {
     fn current(self, view: &EditorView) -> bool {
         self.generation == view.project_generation
             && self.owner == view.device_panel.owner
@@ -497,7 +500,7 @@ impl AddModulatorTarget {
 
 #[derive(Clone, Copy)]
 pub(in crate::editor) struct AddModulatorAction {
-    target: AddModulatorTarget,
+    target: ModulatorTarget,
     choice: SourceChoice,
 }
 
@@ -508,7 +511,7 @@ impl AddModulatorAction {
 
     pub(in crate::editor) fn perform(self, view: &mut EditorView) {
         if self.current(view) {
-            let AddModulatorTarget {
+            let ModulatorTarget {
                 generation,
                 revision,
                 device,
@@ -521,7 +524,7 @@ impl AddModulatorAction {
 
 fn open_add_menu(
     view: &mut EditorView,
-    target: AddModulatorTarget,
+    target: ModulatorTarget,
     allow_audio_input: bool,
     position: Point<Pixels>,
     window: &mut Window,
@@ -530,14 +533,6 @@ fn open_add_menu(
     if !target.current(view) || !finalize_controls(view, cx) {
         return;
     }
-    let previous_focus = view
-        .interaction
-        .context_menu
-        .take()
-        .and_then(|menu| menu.previous_focus)
-        .or_else(|| window.focused(cx));
-    let focus = cx.focus_handle();
-    window.focus(&focus);
     let allow_note_events = view.state.as_ref().is_some_and(|state| {
         hex_engine::project_device_has_modulation_note_events(&state.project, target.device)
     });
@@ -577,12 +572,34 @@ fn open_add_menu(
             action: EditorContextAction::AddModulator(AddModulatorAction { target, choice }),
         })
         .collect();
+    show_source_menu(view, items, position, window, cx);
+}
+
+fn show_source_menu(
+    view: &mut EditorView,
+    items: Vec<MenuItem<EditorContextAction>>,
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    let selected = items
+        .iter()
+        .position(|item| item.checked)
+        .unwrap_or_default();
+    let previous_focus = view
+        .interaction
+        .context_menu
+        .take()
+        .and_then(|menu| menu.previous_focus)
+        .or_else(|| window.focused(cx));
+    let focus = cx.focus_handle();
+    window.focus(&focus);
     view.interaction.context_menu = Some(PopupMenu {
         scroll: gpui::ScrollHandle::new(),
         icon_grid: None,
         position,
         items,
-        selected: 0,
+        selected,
         focus,
         previous_focus,
     });

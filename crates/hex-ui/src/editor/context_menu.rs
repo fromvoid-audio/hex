@@ -230,6 +230,7 @@ pub(super) enum EditorContextAction {
     ConsolePad(super::controller_input::ConsolePadMenuAction),
     UtilityMode(UtilityModeAction),
     AddModulator(device_panel::AddModulatorAction),
+    AudioRateInput(device_panel::AudioRateInputAction),
     DeviceComparison(super::device_comparison::Intent),
     DevicePreset(super::device_preset::Intent),
     RenameTrackName {

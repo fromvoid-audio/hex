@@ -164,7 +164,9 @@ mod modulators;
 pub(in crate::editor) use modulators::BrowserRemap;
 pub(in crate::editor) use modulators::curve_editor::overlay as curve_overlay;
 pub(in crate::editor) use modulators::mixer_target_overlay;
-pub(super) use modulators::{AddModulatorAction, bind_keys as bind_modulator_keys};
+pub(super) use modulators::{
+    AddModulatorAction, AudioRateInputAction, bind_keys as bind_modulator_keys,
+};
 #[cfg(feature = "ui-test-support")]
 pub(super) mod operator_focus_fixture;
 mod operator_panel;
@@ -755,4 +757,17 @@ mod owner_reset_tests {
             );
         });
     }
+}
+
+fn track_input_label(project: &hex_project::Project, source: TrackId) -> Option<String> {
+    let (index, track) = project
+        .tracks()
+        .iter()
+        .enumerate()
+        .find(|(_, track)| track.id() == source)?;
+    Some(format!(
+        "{} {}",
+        index + 1,
+        hex_session::service::text::verbatim(track.name())
+    ))
 }
