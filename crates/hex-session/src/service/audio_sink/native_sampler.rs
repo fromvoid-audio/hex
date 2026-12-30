@@ -102,7 +102,7 @@ impl NativeSamplerInput<'_> {
         let project = self.project;
         project.tracks().iter().any(|t| t.clips().iter().any(|c| c.referenced_assets().any(|source| source == asset))
             || t.instrument().is_some_and(|d| d.state().asset_references().iter().any(|r| r.asset.value() == asset.value())))
-            || project.session_cells().iter().any(|c| matches!(c.content(), hex_project::SessionCellContent::Audio(c) if c.asset() == asset))
+            || project.session_cells().iter().any(|c| matches!(c.content(), hex_project::SessionCellContent::Audio(c) if c.referenced_assets().any(|id|id==asset)))
     }
     fn sampler_asset(&self, asset: hex_project::AssetId) -> bool {
         self.project

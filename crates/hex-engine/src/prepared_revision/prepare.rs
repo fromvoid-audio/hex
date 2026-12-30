@@ -156,8 +156,8 @@ impl PreparedRevision {
         let session =
             PreparedSessionInventory::prepare_with_prepared_audio_sources_and_shared_contexts(
                 &canonical,
-                &BTreeMap::new(),
-                1,
+                crate::compile::SourceBank::Mixed(&BTreeMap::new(), 1),
+                None,
                 Arc::new(SineTable::new()),
                 None,
                 &instruments,

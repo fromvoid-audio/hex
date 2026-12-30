@@ -307,22 +307,24 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
     }
     for cell in project.session_cells() {
         if let hex_project::SessionCellContent::Audio(clip) = cell.content() {
-            let Some(item) = by_asset.get_mut(&clip.asset().value()) else {
-                continue;
-            };
-            item.record_usage(|| {
-                let track = project.track(cell.track()).map_or("", |track| track.name());
-                let scene = project
-                    .scenes()
-                    .iter()
-                    .find(|scene| scene.id() == cell.scene())
-                    .map_or("", |scene| scene.name());
-                MediaUsage::SessionClip {
-                    track: track.to_owned(),
-                    scene: scene.to_owned(),
-                    clip: clip.name().to_owned(),
-                }
-            });
+            for asset in clip.referenced_assets() {
+                let Some(item) = by_asset.get_mut(&asset.value()) else {
+                    continue;
+                };
+                item.record_usage(|| {
+                    let track = project.track(cell.track()).map_or("", |track| track.name());
+                    let scene = project
+                        .scenes()
+                        .iter()
+                        .find(|scene| scene.id() == cell.scene())
+                        .map_or("", |scene| scene.name());
+                    MediaUsage::SessionClip {
+                        track: track.to_owned(),
+                        scene: scene.to_owned(),
+                        clip: clip.name().to_owned(),
+                    }
+                });
+            }
         }
     }
     if let Some(reference) = project.reference_track()

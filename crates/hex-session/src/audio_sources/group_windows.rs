@@ -144,7 +144,7 @@ fn prepare_with_limit(
     let mut ranges = WindowRanges::new();
     let mut anchor_assets: BTreeSet<AssetId> = BTreeSet::new();
 
-    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+    for clip in crate::audio_sources::audio_placements(project) {
         if !clip.has_retained_audio_roots() {
             if !allow_clip_windows {
                 continue;
@@ -641,6 +641,110 @@ mod tests {
                 .unwrap();
         }
         (editor, bank)
+    }
+    #[test]
+    fn console_only_edits_prepare_verified_windows_for_every_group_file() {
+        use super::super::granular_tests::Fixture;
+        use hex_project::{
+            ClipCommand, SceneSnapshot, SessionCellContentSnapshot, SessionCellSnapshot,
+            TrackContentSnapshot,
+        };
+        let files =
+            std::array::from_fn::<_, 2, _>(|_| Fixture::new(hex_project::WarpMode::Complex, false));
+        let (mut editor, mut bank) = edited_files(&files);
+        let console_only = |project: &Project| {
+            let mut image = project.snapshot();
+            let first = &project.tracks()[0];
+            let body = first.clips()[0].retained_snapshot();
+            let scene = image.next_id;
+            image.next_id += 1;
+            image.session.scenes.push(SceneSnapshot {
+                timeline: None,
+                alternative_origin: None,
+                id: scene,
+                name: "launch".into(),
+            });
+            image.session.cells.push(SessionCellSnapshot {
+                track: first.id().value(),
+                scene,
+                content: SessionCellContentSnapshot::AudioPlacement(Box::new(body)),
+            });
+            for track in &mut image.tracks {
+                track.content = TrackContentSnapshot::Audio(vec![]);
+            }
+            Project::from_snapshot(image).unwrap()
+        };
+        let single = console_only(editor.project());
+        let track = editor.project().tracks()[0].id();
+        let first = editor.project().tracks()[0].clips()[0].id();
+        let asset = editor.project().tracks()[1].clips()[0].asset();
+        let Created::Clip(second) = editor
+            .execute(
+                ClipCommand::PlaceClip {
+                    track,
+                    asset,
+                    start: 8192,
+                    duration: 4096,
+                    source_offset: 0,
+                    source_length: 4096,
+                    looping: false,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("placement")
+        };
+        editor
+            .execute(ClipCommand::GroupClips(vec![first, second]).into())
+            .unwrap();
+        let grouped = console_only(editor.project());
+        for project in [&single, &grouped] {
+            assert!(crate::verified_import::project_uses_ordinary_verified_playback(project));
+            let transforms = AudioTransformPreparation::default();
+            let windows = prepare_group_source_windows(project, &bank)
+                .unwrap()
+                .expect("Console must retain verified file reads");
+            let revision = transforms
+                .with_group_source_windows(windows, || {
+                    bank.prepare_with_effects(
+                        project,
+                        Arc::new(hex_devices::SineTable::new()),
+                        None,
+                        None,
+                        Some(&transforms),
+                    )
+                })
+                .unwrap();
+            let id = project.session_audio_placements().next().unwrap().id();
+            let mut play = hex_engine::SessionPlayback::new(Arc::new(revision)).unwrap();
+            play.apply(hex_engine::SessionPlaybackCommand::LaunchClip {
+                clip: id,
+                quantization: hex_engine::LaunchQuantization::Immediate,
+            })
+            .unwrap();
+            play.apply(hex_engine::SessionPlaybackCommand::Play)
+                .unwrap();
+            let mut output = vec![
+                [0.; 2];
+                project
+                    .session_audio_placements()
+                    .next()
+                    .unwrap()
+                    .duration() as usize
+            ];
+            for block in output.chunks_mut(128) {
+                play.render(block).unwrap();
+            }
+            for part in output.chunks(8192) {
+                assert!(part.iter().any(|f| f[0] != 0.0));
+            }
+        }
+        bank.group_windows.lock().unwrap().clear();
+        std::fs::write(files[1].file.path(), b"replaced").unwrap();
+        assert!(prepare_with_limit(&grouped, &bank, 4 * 8192).is_err());
+        bank.device_only.insert(asset);
+        assert!(bank.validate_clip_sources(&grouped).is_err());
     }
     #[test]
     fn oversized_project_reads_verified_windows_as_needed() {
