@@ -911,3 +911,80 @@ fn pulse_uses_the_requested_channel_and_source_scale_before_any_assignment() {
         [0.5, 0.5625, 0.625, 0.75]
     );
 }
+
+#[test]
+fn per_note_oscillator_routes_reject_incompatible_inputs_targets_and_stale_mode_changes() {
+    use hex_devices::operator_state::{OPERATOR_METADATA, parameter};
+    use hex_lattice_contract::NativeDeviceMetadata;
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "voice".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: OPERATOR_METADATA.default_state().unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let device = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let set = |editor: &mut Editor, edit| {
+        let modulation = apply(editor.project(), device, edit).unwrap();
+        editor
+            .execute(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation }.into(),
+            )
+            .unwrap();
+    };
+    for kind in [SourceKind::Lfo, SourceKind::Macro] {
+        set(&mut editor, Edit::Add(SourceChoice::builtin(kind)));
+    }
+    let bank = editor.project().device(device).unwrap().modulation();
+    let (lfo_id, other) = (bank.sources()[0].id, bank.sources()[1].id);
+    let voice = || {
+        Edit::LfoSettings(
+            lfo_id,
+            lfo::Settings {
+                trigger: lfo::Trigger::Note,
+                per_voice: true,
+                ..Default::default()
+            },
+        )
+    };
+    let map = |id, target| Edit::Map(MappingOutput::main(id), target, DEFAULT_MAPPING_DEPTH);
+    let pan = MappingTarget::Device(parameter::PAN);
+    let level = MappingTarget::Device(parameter::oscillator_level(1));
+    let rate = MappingTarget::LfoRate(lfo_id);
+    let check = |editor: &Editor, edit| apply(editor.project(), device, edit);
+    assert!(check(&editor, map(lfo_id, pan)).is_ok());
+    assert!(check(&editor, map(other, rate)).is_ok());
+    set(&mut editor, voice());
+    assert!(check(&editor, map(lfo_id, pan)).is_err());
+    assert!(check(&editor, map(other, rate)).is_err());
+    assert!(check(&editor, map(lfo_id, MappingTarget::Macro(other))).is_err());
+    set(&mut editor, map(lfo_id, level));
+    let route = editor
+        .project()
+        .device(device)
+        .unwrap()
+        .modulation()
+        .routes()[0]
+        .id;
+    assert!(check(&editor, Edit::Remap(route, pan)).is_err());
+    set(
+        &mut editor,
+        Edit::LfoSettings(lfo_id, lfo::Settings::default()),
+    );
+    set(&mut editor, Edit::Remap(route, pan));
+    assert!(check(&editor, voice()).is_err());
+}

@@ -202,6 +202,7 @@ pub(in crate::editor) fn panel_with_targets(
     let mut body = div().flex().flex_col().flex_shrink_0().gap(px(3.0));
     if let Some(source) = selected
         && host_gain_available
+        && !voice_source(bank, source.source)
     {
         let targets = [HostGainTarget::Input, HostGainTarget::Output]
             .into_iter()
@@ -431,10 +432,13 @@ fn visit_inputs(
     source: MappingOutput,
     mut add: impl FnMut(String, MappingTarget, ModulationDestination),
 ) {
+    if voice_source(bank, source.source) {
+        return;
+    }
     let blocked: Vec<_> = bank.source_route_ancestors(source.source).collect();
     for (i, slot) in bank.sources().iter().enumerate() {
         let id = slot.id;
-        if blocked.contains(&id) {
+        if blocked.contains(&id) || per_voice(&slot.state) {
             continue;
         }
         let n = i + 1;

@@ -1,6 +1,15 @@
 use super::*;
 
 #[gpui::test]
+fn lfo_per_note_panel_switches_trigger_and_reopens(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::Voices("lfo"));
+}
+#[gpui::test]
+fn random_per_note_panel_uses_note_triggers_and_reopens(cx: &mut TestAppContext) {
+    exercise_vector_source(cx, VectorSourceFixture::Voices("random"));
+}
+
+#[gpui::test]
 fn instrument_lfo_restart_modes_survive_recall_and_undo(cx: &mut TestAppContext) {
     exercise_vector_source(cx, VectorSourceFixture::LfoRestart);
 }

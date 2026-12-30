@@ -37,7 +37,14 @@ pub(super) fn append_lfo_and_follower_controls(
                 },
             ),
             lfo::Trigger::Note => ("note", lfo::Trigger::RandomNote),
-            lfo::Trigger::RandomNote => ("random note", lfo::Trigger::Free),
+            lfo::Trigger::RandomNote => (
+                "random note",
+                if settings.per_voice {
+                    lfo::Trigger::Note
+                } else {
+                    lfo::Trigger::Free
+                },
+            ),
         };
         let rate_control = ctx.field(
             cx,
@@ -443,18 +450,20 @@ pub(super) fn append_random_controls(
                 theme::text(units),
                 Edit::Sync(source_id),
             ))
-            .child(ctx.button(
-                cx,
-                source_key("trigger"),
-                theme::text(mode),
-                Edit::RandomSettings(
-                    source_id,
-                    random::Settings {
-                        trigger: next,
-                        ..settings
-                    },
-                ),
-            ))
+            .when(!settings.per_voice, |row| {
+                row.child(ctx.button(
+                    cx,
+                    source_key("trigger"),
+                    theme::text(mode),
+                    Edit::RandomSettings(
+                        source_id,
+                        random::Settings {
+                            trigger: next,
+                            ..settings
+                        },
+                    ),
+                ))
+            })
             .child(ctx.button(
                 cx,
                 source_key("polarity"),
