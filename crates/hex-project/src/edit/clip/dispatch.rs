@@ -186,6 +186,14 @@ impl Project {
                 scene,
                 alias,
             } => crate::clip_alias_commands::duplicate_console(self, track, scene, alias),
+            ClipCommand::DuplicateSessionCells {
+                tracks,
+                scenes,
+                alias,
+            } => crate::session_cell_block::duplicate(self, &tracks, &scenes, alias),
+            ClipCommand::ClearSessionCells { tracks, scenes } => {
+                crate::session_cell_block::clear(self, &tracks, &scenes)
+            }
             ClipCommand::CommitArrangementBounce {
                 target,
                 in_place,

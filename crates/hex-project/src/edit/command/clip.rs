@@ -81,6 +81,19 @@ pub enum ClipCommand {
         scene: crate::SceneId,
         alias: bool,
     },
+    /// Copy a block of Console cells, stop cells included, to the next rows
+    /// where every target cell is empty, adding scenes as necessary. `scenes`
+    /// must be consecutive. Returns [`Created::SessionCells`](crate::Created).
+    DuplicateSessionCells {
+        tracks: Vec<TrackId>,
+        scenes: Vec<crate::SceneId>,
+        alias: bool,
+    },
+    /// Clear every cell in a block of Console cells as one edit.
+    ClearSessionCells {
+        tracks: Vec<TrackId>,
+        scenes: Vec<crate::SceneId>,
+    },
     /// Adopt all prepared track bounces as one reversible edit. No file I/O.
     /// `adoption` deactivates the bounced clip/range sources in that same
     /// edit with the contextual activation commands; new-track adoption only.
