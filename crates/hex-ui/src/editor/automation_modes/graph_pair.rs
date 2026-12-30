@@ -2,6 +2,7 @@
 //! applied transport clock, then replace that preview with one automation edit.
 use super::*;
 use crate::editor::native_automation_recording::History;
+use crate::editor::pending_edit::{Disposition, Receipt};
 use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
 use hex_lattice_contract::DeviceAutomationTarget;
 use hex_session::capture_automation::DeviceCaptureNormalizer;
@@ -16,15 +17,128 @@ pub(in crate::editor) struct GraphPairTake {
     // A live preview can advance while its transport observation is unavailable.
     recorded: ParameterPairValue,
     pub(super) latched: bool,
+    preview_retired_by_solo: bool,
 }
 
 pub(in crate::editor) struct GraphPreview {
-    pub(in crate::editor) device: DeviceId,
-    pub(in crate::editor) provenance: PassProvenance,
+    device: DeviceId,
+    provenance: PassProvenance,
     axes: Vec<(DeviceAutomationTarget, History)>,
+    // A Solo edit can finish before or after the drag is sealed at Stop.
+    solos: Vec<Receipt>,
+}
+
+impl GraphPreview {
+    pub(in crate::editor) fn matches_pass(&self, request: &Request) -> bool {
+        let Request::CommitAutomationPass {
+            project_generation,
+            revision,
+            pass,
+        } = request
+        else {
+            return false;
+        };
+        *project_generation == self.provenance.project_generation
+            && *revision == self.provenance.canonical_revision
+            && self.axes.iter().all(|(axis, _)| {
+                pass.automation_commands.iter().any(|command| {
+                    matches!(command.as_automation(),
+                        Some(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {device, target, ..})
+                        if *device == self.device && target == axis)
+                })
+            })
+    }
+
+    fn accepts_solo(
+        &mut self,
+        generation: u64,
+        previous: Option<u64>,
+        event: &hex_session::service::Event,
+    ) -> bool {
+        let mut completed = false;
+        self.solos.retain_mut(|receipt| {
+            let outcome =
+                receipt.observe(generation, event.project_replaced, event.request_complete);
+            completed |= outcome == Disposition::Terminal;
+            outcome == Disposition::Waiting
+        });
+        completed
+            && event.error.is_none()
+            && generation == self.provenance.project_generation
+            && previous == Some(self.provenance.canonical_revision)
+            && self.provenance.canonical_revision.checked_add(1) == Some(event.state.revision)
+    }
+}
+
+impl ConsoleAutomationState {
+    pub(in crate::editor) fn solo_submitted(&mut self, generation: u64, pending: usize) {
+        let track = |preview: &mut GraphPreview| {
+            let mut receipt = Receipt::new(generation);
+            if receipt.submitted(pending) {
+                preview.solos.push(receipt);
+            }
+        };
+        if let Some(take) = &mut self.graph_pair {
+            track(&mut take.preview);
+        }
+        if let Some((preview, queued)) = &mut self.pending_graph
+            && queued.is_queued()
+        {
+            track(preview);
+        }
+    }
 }
 
 impl EditorView {
+    pub(in crate::editor) fn graph_pass_waits_for_solo(&self, request: &Request) -> bool {
+        self.recording
+            .console_automation
+            .pending_graph
+            .as_ref()
+            .is_some_and(|(preview, receipt)| {
+                receipt.is_queued() && !preview.solos.is_empty() && preview.matches_pass(request)
+            })
+    }
+
+    pub(in crate::editor) fn observe_graph_solos(&mut self, event: &hex_session::service::Event) {
+        let previous = self.state.as_ref().map(|state| state.revision);
+        let recording = &mut self.recording.console_automation;
+        if let Some(take) = &mut recording.graph_pair
+            && take
+                .preview
+                .accepts_solo(self.project_generation, previous, event)
+        {
+            take.preview.provenance.canonical_revision = event.state.revision;
+            // Solo can commit even if the output retires its live overlay.
+            // Keep the already sampled latch, but never cancel a new gesture.
+            if take.latched
+                && event.active_device_gesture.is_none()
+                && event.gesture_ack.as_ref().is_some_and(|ack| {
+                    ack.key == take.key
+                        && !ack.accepted
+                        && !ack.source_lost
+                        && ack.phase == hex_session::device_gesture::GesturePhase::Cancel
+                })
+            {
+                take.preview_retired_by_solo = true;
+            }
+        }
+        // Stop may already have sealed both axes. Preserve their order in
+        // the normal request queue and advance only this exact queued edit.
+        if let Some((preview, receipt)) = &mut recording.pending_graph
+            && receipt.is_queued()
+            && preview.accepts_solo(self.project_generation, previous, event)
+            && let Some(Request::CommitAutomationPass { revision, .. }) = self
+                .pending_requests
+                .iter_mut()
+                .chain(&mut self.device_panel.gesture_barriers)
+                .find(|request| preview.matches_pass(request))
+        {
+            *revision = event.state.revision;
+            preview.provenance.canonical_revision = *revision;
+        }
+    }
+
     pub(in crate::editor) fn graph_history(
         &self,
         device: DeviceId,
@@ -133,6 +247,7 @@ impl EditorView {
                 device,
                 provenance,
                 axes: Vec::new(),
+                solos: Vec::new(),
             },
             pass: AutomationPassCoordinator::new(),
             normalizer: DeviceCaptureNormalizer::default(),
@@ -142,6 +257,7 @@ impl EditorView {
                 second: second_value,
             },
             latched: false,
+            preview_retired_by_solo: false,
         });
         if take.preview.provenance.transport_epoch != provenance.transport_epoch
             || take.preview.provenance.canonical_revision != provenance.canonical_revision
@@ -246,12 +362,12 @@ impl EditorView {
         let Some(take) = self.recording.console_automation.graph_pair.as_mut() else {
             return Ok(false);
         };
+        let active_preview = self.device_panel.gesture.snapshot();
         if self.device_panel.gesture.has_pending_terminal()
-            || self
-                .device_panel
-                .gesture
-                .snapshot()
-                .is_none_or(|s| s.key != take.key)
+            || match active_preview {
+                Some(active) => active.key != take.key,
+                None => !take.preview_retired_by_solo,
+            }
         {
             self.recording.console_automation.graph_pair = None;
             return Ok(false);
@@ -282,7 +398,9 @@ impl EditorView {
             .graph_pair
             .take()
             .map(|take| take.preview);
-        self.cancel_device_gesture()?;
+        if active_preview.is_some() {
+            self.cancel_device_gesture()?;
+        }
         if pass.is_empty() {
             return Ok(false);
         }
