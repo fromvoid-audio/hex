@@ -62,11 +62,28 @@ fn source_controls_follow_content_and_leave_performance_clock_independent() {
         64,
     );
     let musical = InstrumentClock {
+        arrangement: None,
         timing: &timing,
         start: 96000,
     };
     assert_eq!(musical.beat_at_offset(0), Some(4 << 32));
     assert_eq!(musical.arrangement_beat_at_offset(0), None);
+    let aligned = InstrumentClock {
+        arrangement: context.arrangement_clock(),
+        ..musical
+    };
+    assert_eq!(aligned.beat_at_offset(0), Some(4 << 32));
+    assert_eq!(aligned.arrangement_beat_at_offset(0), Some(1 << 32));
+    assert_eq!(aligned.performance_frame_at_offset(48), Some(96048));
+    assert_eq!(aligned.arrangement_frame_at_offset(48), Some(24048));
+    assert_eq!(aligned.loop_pass_at_offset(48), Some(3));
+    assert_eq!(
+        aligned.arrangement_beat_at_offset(48),
+        context
+            .arrangement_clock()
+            .unwrap()
+            .arrangement_beat_at_offset(48)
+    );
     assert_eq!(value(&context, 0), Some(ParameterValue::Float(4.0)));
     let Some(ParameterValue::Float(end)) = value(&context, 48) else {
         panic!("float control")

@@ -9,6 +9,7 @@ mod observed_page_tests {
         let project = hex_project::Project::new(48_000).unwrap();
         let timing = crate::PreparedTempoMap::prepare(project.tempo_map().clone(), 48_000).unwrap();
         let clock = InstrumentClock {
+            arrangement: None,
             timing: &timing,
             start: 96_000,
         };
@@ -20,6 +21,7 @@ mod observed_page_tests {
             timing.frame_to_beat(96_256).ok().map(|b| b.raw())
         );
         let exhausted = InstrumentClock {
+            arrangement: None,
             timing: &timing,
             start: u64::MAX,
         };

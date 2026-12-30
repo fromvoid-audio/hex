@@ -362,6 +362,7 @@ pub(super) fn render_mutable_instrument_inner<
             });
     let arrangement_clock = parameter_context.arrangement_clock();
     let clock = InstrumentClock {
+        arrangement: arrangement_clock,
         timing,
         start: performance_frame,
     };
@@ -519,10 +520,22 @@ pub(super) fn render_mutable_instrument_inner<
 
 /// One borrowed effective performance timeline shared by every voice in a chunk.
 pub(super) struct InstrumentClock<'a, T: ?Sized> {
+    pub(super) arrangement: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
     pub(super) timing: &'a T,
     pub(super) start: u64,
 }
 impl<T: MidiTiming + ?Sized> hex_lattice::NativeInstrumentClock for InstrumentClock<'_, T> {
+    // Voices keep a monotonic performance timeline. Only an explicit,
+    // compensation-aligned source origin can answer Arrangement queries.
+    fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+        self.arrangement?.arrangement_beat_at_offset(offset)
+    }
+    fn arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        self.arrangement?.arrangement_frame_at_offset(offset)
+    }
+    fn loop_pass_at_offset(&self, offset: usize) -> Option<u64> {
+        self.arrangement?.loop_pass_at_offset(offset)
+    }
     fn tempo_micro_bpm_at_offset(&self, offset: usize) -> Option<u32> {
         self.timing
             .tempo_micro_bpm_at_frame(self.start.checked_add(offset as u64)?)
@@ -549,6 +562,7 @@ mod tests {
         let project = hex_project::Project::new(48_000).unwrap();
         let timing = crate::PreparedTempoMap::prepare(project.tempo_map().clone(), 48_000).unwrap();
         let clock = InstrumentClock {
+            arrangement: None,
             timing: &timing,
             start: 100,
         };
