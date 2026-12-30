@@ -13,6 +13,12 @@ use std::{
 
 impl EditorView {
     pub(in crate::editor) fn toggle_audio_recording(&mut self) {
+        self.toggle_audio_take(None);
+    }
+
+    /// End the running take, or start one for the armed track. A `cell` takes
+    /// the recording as a new Console clip.
+    pub(in crate::editor) fn toggle_audio_take(&mut self, cell: Option<hex_project::SceneId>) {
         self.wake_poll();
         if self.recording.audio.record_after_monitor.take().is_some() {
             self.status = "audio recording canceled".into();
@@ -76,7 +82,7 @@ impl EditorView {
             );
             return;
         }
-        self.start_audio_take();
+        self.start_audio_take(cell);
     }
 
     // Both arms passed the normal record gates before MIDI input preparation.
@@ -93,10 +99,10 @@ impl EditorView {
             self.error = Some("paired audio track changed before recording".into());
             return;
         }
-        self.start_audio_take();
+        self.start_audio_take(None);
     }
 
-    fn start_audio_take(&mut self) {
+    fn start_audio_take(&mut self, cell: Option<hex_project::SceneId>) {
         let Some(state) = self.state.as_ref() else {
             self.error = Some("no project is available".into());
             return;
@@ -110,7 +116,7 @@ impl EditorView {
             return;
         };
         let inputs = super::routed::inputs(&state.project, track);
-        if self.mode != EditorMode::Arrangement && inputs.is_empty() {
+        if cell.is_none() && self.mode != EditorMode::Arrangement && inputs.is_empty() {
             self.error = Some("use the arrangement to record an external audio input".into());
             return;
         }
@@ -145,6 +151,7 @@ impl EditorView {
         let binding = Binding {
             source,
             track,
+            cell,
             context,
         };
         if self.recording.audio.paused_input.pending() {
@@ -317,7 +324,7 @@ impl EditorView {
                 if self.midi_editor.recorder.paired_audio == Some(binding.track) {
                     self.start_paired_audio_recording(binding.track);
                 } else {
-                    self.toggle_audio_recording();
+                    self.toggle_audio_take(binding.cell);
                 }
             } else {
                 self.error = Some("audio recording canceled · input target changed".into());
@@ -343,6 +350,13 @@ impl EditorView {
                         self.project_generation == pending.binding.context.project_generation
                             && state.revision >= pending.binding.context.revision
                             && state.project.track(pending.binding.track).is_some()
+                            && pending.binding.cell.is_none_or(|scene| {
+                                state.project.scenes().iter().any(|s| s.id() == scene)
+                                    && state
+                                        .project
+                                        .session_cell(pending.binding.track, scene)
+                                        .is_none()
+                            })
                     }) else {
                         self.error = Some(
                             format!(
@@ -703,7 +717,22 @@ impl EditorView {
             .and_then(|clock| clock.region)
             .filter(|r| r.enabled())
             .map(|r| r.start()..r.end());
-        let take = match outcome.arrangement_take_with_loop(binding.source, region) {
+        let take = if binding.cell.is_some() {
+            outcome
+                .console_take(binding.source)
+                .map(|path| (path.to_owned(), 0, 0))
+        } else {
+            outcome
+                .arrangement_take_with_loop(binding.source, region)
+                .map(|take| {
+                    (
+                        take.path.to_owned(),
+                        take.timeline_start,
+                        take.source_offset,
+                    )
+                })
+        };
+        let (path, timeline_start, source_offset) = match take {
             Ok(take) => take,
             Err(error) => {
                 let path = match &outcome {
@@ -721,12 +750,7 @@ impl EditorView {
                 return;
             }
         };
-        self.commit_or_defer_audio_take(
-            binding,
-            take.path.to_owned(),
-            take.timeline_start,
-            take.source_offset,
-        );
+        self.commit_or_defer_audio_take(binding, path, timeline_start, source_offset);
     }
 
     // Stop can revoke VST3 endpoints while the writer is sealing the WAV.
@@ -777,23 +801,31 @@ impl EditorView {
             );
             return;
         }
-        let (request, control) =
-            match Request::recorded_audio_take(
+        let request = match binding.cell {
+            Some(scene) => {
+                Request::recorded_console_take(path.clone(), binding.track, scene, binding.context)
+            }
+            None => Request::recorded_audio_take(
                 path.clone(),
                 binding.track,
                 timeline_start,
                 source_offset,
                 binding.context,
-            ) {
-                Ok(request) => request,
-                Err(error) => {
-                    self.error = Some(format!(
-                    "audio recording could not be committed · {error} · take retained at {}",
-                    hex_session::service::text::verbatim(path.display())
-                ).into());
-                    return;
-                }
-            };
+            ),
+        };
+        let (request, control) = match request {
+            Ok(request) => request,
+            Err(error) => {
+                self.error = Some(
+                    format!(
+                        "audio recording could not be committed · {error} · take retained at {}",
+                        hex_session::service::text::verbatim(path.display())
+                    )
+                    .into(),
+                );
+                return;
+            }
+        };
         if self.enqueue_captured_audio_import(request) {
             self.persistence.audio_batch = Some(control);
             self.persistence.audio_batch_progress = None;

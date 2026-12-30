@@ -3,7 +3,8 @@
 
 use crate::input_capture::{
     Block, ClockOverlapError, FRAMES, InputEnd, InputTake, MAX_CALLBACK_FRAMES, SharedClock,
-    TakeAlignmentError, take_alignment::align_audible_take_in_loop,
+    TakeAlignmentError,
+    take_alignment::{align_audible_take_in_loop, validate_input},
 };
 use crate::sample_recording::{End, OutputClockIndex, OutputClockIndexError};
 use std::{
@@ -216,23 +217,7 @@ impl CoordinatedOutcome {
         expected_source: crate::prepared::AppliedAudioSource,
         region: Option<std::ops::Range<u64>>,
     ) -> Result<AlignedAudioTake<'_>, ArrangementTakeError> {
-        let Self::Completed {
-            path,
-            input,
-            output,
-        } = self
-        else {
-            return Err(ArrangementTakeError::Interrupted);
-        };
-        if output.source_binding() != Some(expected_source) {
-            return Err(ArrangementTakeError::SourceChanged);
-        }
-        if *path != input.path
-            || input.sample_rate != input.input_config.sample_rate
-            || !(1..=2).contains(&input.input_config.channels)
-        {
-            return Err(ArrangementTakeError::InconsistentInput);
-        }
+        let (path, input, output) = self.completed(expected_source)?;
         let origin = crate::sample_recording::OutputClockOrigin::for_backend(
             input.input_device.cpal_id().host().name(),
         );
@@ -252,5 +237,41 @@ impl CoordinatedOutcome {
             frames: placement.frames,
             preroll_frames: input.preroll_frames,
         })
+    }
+
+    /// The file of a complete take for a console cell. The clip starts and ends
+    /// with the take, so only its own frames must be continuous: Arrangement
+    /// loops and clock alignment do not apply.
+    pub fn console_take(
+        &self,
+        expected_source: crate::prepared::AppliedAudioSource,
+    ) -> Result<&Path, ArrangementTakeError> {
+        let (path, input, _) = self.completed(expected_source)?;
+        validate_input(input).map_err(ArrangementTakeError::Alignment)?;
+        Ok(path)
+    }
+
+    fn completed(
+        &self,
+        expected_source: crate::prepared::AppliedAudioSource,
+    ) -> Result<(&Path, &InputTake, &OutputClockIndex), ArrangementTakeError> {
+        let Self::Completed {
+            path,
+            input,
+            output,
+        } = self
+        else {
+            return Err(ArrangementTakeError::Interrupted);
+        };
+        if output.source_binding() != Some(expected_source) {
+            return Err(ArrangementTakeError::SourceChanged);
+        }
+        if *path != input.path
+            || input.sample_rate != input.input_config.sample_rate
+            || !(1..=2).contains(&input.input_config.channels)
+        {
+            return Err(ArrangementTakeError::InconsistentInput);
+        }
+        Ok((path, input, output))
     }
 }

@@ -13,6 +13,8 @@ pub struct AudioImportOptions {
     pub warp: hex_project::AudioImportWarp,
     /// Captured passes hidden behind a recording’s left trim, in project frames.
     pub recording_offset: u64,
+    /// Repeat a clip imported into a console cell, as a recorded take does.
+    pub loop_console_clip: bool,
     pub overwrite: bool,
     /// With a new-track destination, concatenate onto the first created track.
     pub sequence_on_new_track: bool,
@@ -37,6 +39,7 @@ impl Default for AudioImportOptions {
         Self {
             warp: hex_project::AudioImportWarp::Off,
             recording_offset: 0,
+            loop_console_clip: false,
             overwrite: true,
             sequence_on_new_track: false,
             history_group: None,
@@ -526,6 +529,7 @@ impl Session {
                         conversion_version: member.conversion_version,
                         source_start: 0,
                         source_end: frames,
+                        looping: options.loop_console_clip,
                     })
                 }
                 AudioBatchDestination::Track { track, .. } if !options.overwrite => {

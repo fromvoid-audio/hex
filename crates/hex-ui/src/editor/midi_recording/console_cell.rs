@@ -22,8 +22,21 @@ enum Step {
 
 impl EditorView {
     /// Whether an empty cell of this track shows a record button.
-    pub(in crate::editor) fn cell_records_midi(&self, track: &hex_project::Track) -> bool {
+    pub(in crate::editor) fn cell_records(&self, track: &hex_project::Track) -> bool {
+        self.cell_records_midi(track) || self.cell_records_audio(track.id())
+    }
+
+    fn cell_records_midi(&self, track: &hex_project::Track) -> bool {
         track.instrument().is_some() && self.is_track_armed(track.id())
+    }
+
+    fn cell_records_audio(&self, track: TrackId) -> bool {
+        let audio = &self.recording.audio;
+        self.state
+            .as_ref()
+            .and_then(|state| state.project.track(track))
+            .is_some_and(|track| track.instrument().is_none())
+            && audio.is_audio_armed(self.project_generation, track)
     }
 
     /// The cell that is recording or about to.
@@ -33,6 +46,7 @@ impl EditorView {
         let binding = self.midi_editor.recorder.binding.as_ref();
         binding
             .and_then(|binding| binding.new_session_cell())
+            .or_else(|| self.recording.audio.cell())
             .or(waiting)
     }
 
@@ -41,17 +55,21 @@ impl EditorView {
     pub(in crate::editor) fn toggle_cell_recording(&mut self, track: TrackId, scene: SceneId) {
         self.wake_poll();
         let cell = (track, scene);
-        let taking = self.midi_editor.recorder.blocks_edits();
+        let taking = self.cell_take_runs();
         if self.recording_cell() == Some(cell) {
-            if !taking || self.midi_editor.recorder.preparing() {
+            if !taking || self.cell_take_prepares() {
                 self.cancel_cell_recording();
                 return;
             }
             self.session_grid.cell_recording = Some(self.cell_step(cell, Step::Launch));
-            self.toggle_midi_take(Some(track), Some(scene));
+            if self.midi_editor.recorder.blocks_edits() {
+                self.toggle_midi_take(Some(track), Some(scene));
+            } else {
+                self.end_cell_take();
+            }
             return;
         }
-        if taking || self.recording_cell().is_some() || self.recording.audio.blocks_edits() {
+        if taking || self.recording_cell().is_some() {
             self.error = Some("finish the current recording first".into());
             return;
         }
@@ -67,13 +85,30 @@ impl EditorView {
             return false;
         }
         self.wake_poll();
-        if !self.midi_editor.recorder.blocks_edits() || self.midi_editor.recorder.preparing() {
+        if !self.cell_take_runs() || self.cell_take_prepares() {
             self.cancel_cell_recording();
         } else {
             self.session_grid.cell_recording = None;
-            self.finish_midi_recording();
+            self.end_cell_take();
         }
         true
+    }
+
+    fn cell_take_runs(&self) -> bool {
+        self.midi_editor.recorder.blocks_edits() || self.recording.audio.blocks_edits()
+    }
+
+    fn cell_take_prepares(&self) -> bool {
+        self.midi_editor.recorder.preparing() || self.recording.audio.preparing()
+    }
+
+    /// End the running take. One that is already ending keeps going.
+    fn end_cell_take(&mut self) {
+        if self.midi_editor.recorder.blocks_edits() {
+            self.finish_midi_recording();
+        } else if self.recording.audio.capture_active_on_audio() {
+            self.toggle_audio_take(None);
+        }
     }
 
     fn cell_step(&self, (track, scene): (TrackId, SceneId), step: Step) -> CellRecording {
@@ -90,7 +125,10 @@ impl EditorView {
         if self.midi_editor.recorder.preparing() {
             self.midi_editor.recorder.clear();
         }
-        self.status = "midi recording cancelled".into();
+        if self.recording.audio.preparing() {
+            self.toggle_audio_take(None);
+        }
+        self.status = "recording cancelled".into();
     }
 
     pub(in crate::editor) fn tick_cell_recording(&mut self) -> bool {
@@ -110,6 +148,7 @@ impl EditorView {
         let revision = state.revision;
         let clip = match state.project.session_cell(take.track, take.scene) {
             Some(SessionCellContent::Midi(clip)) => Some(clip.id()),
+            Some(SessionCellContent::Audio(clip)) => Some(clip.id()),
             _ => None,
         };
         let playing = self
@@ -168,14 +207,41 @@ impl EditorView {
                 if self.current_route_snapshot().is_none() {
                     return false;
                 }
+                let audio = self.cell_records_audio(take.track);
+                if audio
+                    && (!self.audio_take_source_ready()
+                        || self.recording.audio.waiting_for_monitor_retirement())
+                {
+                    return false;
+                }
                 self.session_grid.cell_recording = None;
-                self.toggle_midi_take(Some(take.track), Some(take.scene));
-                if self.midi_editor.recorder.preparing() {
+                if audio {
+                    self.toggle_audio_take(Some(take.scene));
+                } else {
+                    self.toggle_midi_take(Some(take.track), Some(take.scene));
+                }
+                if self.cell_take_prepares() {
                     self.silence_track_for_take(take.track, revision);
                 }
                 true
             }
         }
+    }
+
+    fn audio_take_source_ready(&self) -> bool {
+        let source = self
+            .audio_status()
+            .and_then(|status| status.recording_source());
+        self.state
+            .as_ref()
+            .zip(source)
+            .is_some_and(|(state, source)| {
+                crate::editor::record_mode::recording_source_is_current(
+                    state,
+                    self.project_generation,
+                    source.context,
+                )
+            })
     }
 
     /// The new clip takes the track over, like any other launch on it.
