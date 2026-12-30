@@ -448,7 +448,7 @@ impl EditorView {
                                 .into_any_element()
                         } else if track.is_group() {
                             theme::text("·").into_any_element()
-                        } else if self.cell_records_midi(track)
+                        } else if self.cell_records(track)
                             || self.recording_cell() == Some((track_id, scene_id))
                         {
                             self.console_record_button(track_id, scene_id, generation, cx)

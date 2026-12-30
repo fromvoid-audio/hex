@@ -179,3 +179,143 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         );
     });
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut TestAppContext) {
+    use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
+    let root = crate::test_temp::TestTempDir::new("hex-console-take");
+    let mut fixture =
+        crate::editor::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
+            let project = edit(Command::from(TrackCommand::AddTrack {
+                name: "print".into(),
+            }));
+            edit(Command::from(RoutingCommand::AssignTrackAudioInput {
+                destination: project.tracks()[1].id(),
+                source: Some(RoutingOwner::Track(project.tracks()[0].id())),
+            }));
+        });
+    let editor = fixture.editor.clone();
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    let (track, scenes) = editor.update(&mut visual, |view, cx| {
+        // The take goes beside the saved project.
+        assert!(view.enqueue(Request::SaveNew(root.join("set.hex"))));
+        view.mode = EditorMode::Session;
+        cx.notify();
+        let project = &view.state.as_ref().unwrap().project;
+        let scenes = [project.scenes()[0].id(), project.scenes()[1].id()];
+        (project.tracks()[1].id(), scenes)
+    });
+    let selector = |kind: &str, scene: usize| -> &'static str {
+        let (track, scene) = (track.value(), scenes[scene].value());
+        Box::leak(format!("console-{kind}-cell-{track}-{scene}").into_boxed_str())
+    };
+    let mut offset = 0;
+    let mut wait = |visual: &mut VisualTestContext,
+                    cx: &mut TestAppContext,
+                    what: &str,
+                    done: &dyn Fn(&EditorView) -> bool| {
+        let deadline = crate::test_wait::hang_deadline();
+        while !editor.read_with(visual, |view, _| done(view)) {
+            let state =
+                editor.read_with(visual, |view, _| (view.error.clone(), view.status.clone()));
+            assert!(
+                Instant::now() < deadline,
+                "{what} never happened: {state:?}"
+            );
+            for _ in 0..4 {
+                fixture
+                    .backend
+                    .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+                    .unwrap();
+                offset += 64;
+            }
+            editor.update(cx, |view, cx| {
+                if view.tick(cx) {
+                    cx.notify();
+                }
+            });
+            visual.run_until_parked();
+        }
+    };
+    let press = |visual: &mut VisualTestContext, scene| {
+        let at = visual.debug_bounds(selector("record", scene)).unwrap();
+        visual.simulate_click(at.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+    };
+    let idle = |view: &EditorView| !view.edit_pending() && !view.audio_publication_pending();
+    let performance = |view: &EditorView| {
+        view.audio_status()
+            .map_or(0, |status| status.performance_frame.load(Acquire))
+    };
+    let clip = |view: &EditorView| {
+        let project = &view.state.as_ref().unwrap().project;
+        match project.session_cell(track, scenes[0]) {
+            Some(SessionCellContent::Audio(clip)) => Some(clip.clone()),
+            _ => None,
+        }
+    };
+    wait(&mut visual, cx, "the save", &|view| {
+        idle(view) && view.state.as_ref().unwrap().document_path.is_some()
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(selector("stop", 0)).is_some());
+    editor.update(&mut visual, |view, cx| {
+        view.toggle_track_arm(track, view.project_generation, false);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(selector("stop", 0)).is_none());
+
+    // Pressing record starts the stopped transport first.
+    press(&mut visual, 0);
+    wait(&mut visual, cx, "recording", &|view| {
+        let audio = &view.recording.audio;
+        audio.cell() == Some((track, scenes[0])) && !audio.preparing()
+    });
+    let started = editor.read_with(&visual, |view, _| performance(view));
+    wait(&mut visual, cx, "a long take", &|view| {
+        performance(view) > started + 30_000
+    });
+    press(&mut visual, 0);
+    wait(&mut visual, cx, "the launched clip", &|view| {
+        let Some((clip, snapshot)) = clip(view).zip(view.current_route_snapshot()) else {
+            return false;
+        };
+        let routes = &view.session_grid.routes;
+        routes
+            .entry_for_track(snapshot, true, track.value())
+            .is_some_and(|entry| {
+                entry.owner
+                    == hex_audio::prepared::SessionRouteOwner::Session {
+                        clip_id: clip.id().value(),
+                    }
+            })
+    });
+    editor.read_with(&visual, |view, _| {
+        let clip = clip(view).unwrap();
+        let cycle = clip.loop_range().unwrap();
+        assert!(clip.source_end() >= 30_000);
+        assert_eq!((cycle.start(), cycle.end()), (0, clip.source_end()));
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.track(track).unwrap().clips().is_empty());
+        assert!(!view.recording.audio.blocks_edits() && view.recording_cell().is_none());
+    });
+
+    // One undo removes it, and a take cancelled before its input adds nothing.
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    wait(&mut visual, cx, "the undo", &|view| {
+        clip(view).is_none() && idle(view)
+    });
+    visual.run_until_parked();
+    press(&mut visual, 1);
+    press(&mut visual, 1);
+    wait(&mut visual, cx, "the cancelled take's end", &|view| {
+        view.recording_cell().is_none() && idle(view)
+    });
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.session_cells().is_empty());
+    });
+    fixture.finish(cx);
+}

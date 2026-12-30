@@ -550,6 +550,17 @@ fn arrangement_candidate_refuses_mixed_clock_and_interruption_without_touching_t
         outcome.arrangement_take(source()),
         Err(ArrangementTakeError::UnsupportedClock)
     ));
+    // A console take stands on its own frames, without a common clock.
+    assert_eq!(outcome.console_take(source()).unwrap(), temp.0.as_path());
+    if let CoordinatedOutcome::Completed { input, .. } = &mut outcome {
+        input.timing[0].frames = 63;
+    }
+    assert!(matches!(
+        outcome.console_take(source()),
+        Err(ArrangementTakeError::Alignment(
+            input_capture::TakeAlignmentError::InvalidInput
+        ))
+    ));
     if let CoordinatedOutcome::Completed { input, .. } = &mut outcome {
         input.input_config.sample_rate = 44_100;
     }

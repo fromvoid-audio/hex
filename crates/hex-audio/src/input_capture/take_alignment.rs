@@ -167,32 +167,25 @@ pub(super) fn align_audible_take_in_loop(
     )
 }
 
-fn align_take(
-    shared: SharedClock,
-    take: &InputTake,
-    output: &OutputClockIndex,
-    graph_delay: u32,
-    region: Option<&Range<u64>>,
-) -> Result<CandidatePlacement, TakeAlignmentError> {
+/// Accept only a normally stopped take whose frames are continuous on the
+/// input clock from its first to its last.
+pub(super) fn validate_input(take: &InputTake) -> Result<(), TakeAlignmentError> {
+    input_stopped(take)?;
+    if !hex_lattice_contract::is_supported_device_sample_rate(take.sample_rate) {
+        return Err(TakeAlignmentError::InvalidRate);
+    }
+    input_continuous(take)
+}
+
+fn input_stopped(take: &InputTake) -> Result<(), TakeAlignmentError> {
     if !matches!(take.end, InputTakeEnd::Stopped) || take.frames == 0 || take.open_error.is_some() {
         return Err(TakeAlignmentError::InputNotStopped);
     }
-    match output
-        .completion()
-        .map_err(TakeAlignmentError::OutputEvidence)?
-    {
-        Some(End::Stopped) => {}
-        _ => return Err(TakeAlignmentError::OutputNotStopped),
-    }
+    Ok(())
+}
+
+fn input_continuous(take: &InputTake) -> Result<(), TakeAlignmentError> {
     let rate = take.sample_rate;
-    if !hex_lattice_contract::is_supported_device_sample_rate(rate)
-        || !hex_lattice_contract::is_supported_device_sample_rate(output.sample_rate())
-    {
-        return Err(TakeAlignmentError::InvalidRate);
-    }
-    if rate != output.sample_rate() {
-        return Err(TakeAlignmentError::RateMismatch);
-    }
     if take.timing.is_empty() || take.timing.len() > super::take::MAX_TIMING {
         return Err(TakeAlignmentError::InvalidInput);
     }
@@ -228,6 +221,34 @@ fn align_take(
     if expected_take != take.frames {
         return Err(TakeAlignmentError::InvalidInput);
     }
+    Ok(())
+}
+
+fn align_take(
+    shared: SharedClock,
+    take: &InputTake,
+    output: &OutputClockIndex,
+    graph_delay: u32,
+    region: Option<&Range<u64>>,
+) -> Result<CandidatePlacement, TakeAlignmentError> {
+    input_stopped(take)?;
+    match output
+        .completion()
+        .map_err(TakeAlignmentError::OutputEvidence)?
+    {
+        Some(End::Stopped) => {}
+        _ => return Err(TakeAlignmentError::OutputNotStopped),
+    }
+    let rate = take.sample_rate;
+    if !hex_lattice_contract::is_supported_device_sample_rate(rate)
+        || !hex_lattice_contract::is_supported_device_sample_rate(output.sample_rate())
+    {
+        return Err(TakeAlignmentError::InvalidRate);
+    }
+    if rate != output.sample_rate() {
+        return Err(TakeAlignmentError::RateMismatch);
+    }
+    input_continuous(take)?;
 
     // Reject overlapping packet clock ranges even when the rendered span in
     // one packet is missing: otherwise another packet could hide that gap.
