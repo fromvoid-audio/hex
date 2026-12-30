@@ -210,6 +210,25 @@ impl ModulationLfo {
         self.age = 0;
     }
 
+    /// Evaluate a single note without changing the shared oscillator. Elapsed
+    /// cycles track its rate, while the fade uses the note's age in frames.
+    #[inline]
+    pub fn voice_sample(
+        &self,
+        cycles: f64,
+        age: u64,
+        random_id: Option<u64>,
+    ) -> Result<f32, InvalidLfo> {
+        if !cycles.is_finite() || cycles < 0. {
+            return Err(InvalidLfo);
+        }
+        let mut voice = *self;
+        voice.note_on(random_id);
+        voice.phase = (voice.phase + cycles.fract()).fract();
+        voice.age = u32::try_from(age).unwrap_or(u32::MAX);
+        Ok(voice.next_sample())
+    }
+
     /// Explicitly retrigger at a phase in cycles, in the half-open range [0, 1).
     pub fn reset(&mut self, phase: f64) -> Result<(), InvalidLfo> {
         if !phase.is_finite() || !(0.0..1.0).contains(&phase) {
@@ -384,5 +403,46 @@ mod tests {
             let expected = (TAU * (0.125 + f64::from(frame) * 7.0 / 48_000.0)).sin();
             assert!((f64::from(source.next_sample()) - expected).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn individual_voice_lfo_matches_overlapping_oscillators_without_mutating_the_shared_phase() {
+        let mut source = ModulationLfo::new_with_waveform(
+            LfoRate::free(64., 4.).unwrap(),
+            0.125,
+            LfoWaveform::Triangle,
+        )
+        .unwrap();
+        source.set_shape(-0.25, false, 13).unwrap();
+        source.render(&mut [0.; 5]);
+        let original = source;
+        let reference = |id| {
+            let mut voice = source;
+            voice.note_on(id);
+            let mut out = [0.; 52];
+            voice.render(&mut out);
+            out
+        };
+        let a = reference(None);
+        let b = reference(Some(17));
+        assert_ne!(a, b);
+        for age in (0..52).rev() {
+            for (id, expected) in [(Some(17), b[age]), (None, a[age])] {
+                let cycles = age as f64 / 16.;
+                let actual = source.voice_sample(cycles, age as u64, id).unwrap();
+                assert_eq!(actual, expected, "age {age} note {id:?}");
+            }
+        }
+        assert_eq!(source.voice_sample(0., u64::MAX, None).unwrap(), a[16]);
+        assert_eq!(
+            source
+                .voice_sample(1_000_000_000.25, u64::MAX, None)
+                .unwrap(),
+            a[20]
+        );
+        for bad in [-1., f64::NAN, f64::INFINITY] {
+            assert!(source.voice_sample(bad, 5, None).is_err());
+        }
+        assert_eq!(source, original);
     }
 }

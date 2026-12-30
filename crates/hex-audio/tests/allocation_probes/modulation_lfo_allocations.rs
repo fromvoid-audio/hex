@@ -29,3 +29,31 @@ fn rendering_reusable_source_samples_does_not_allocate_or_free() {
     assert_eq!(info.count_current, 0);
     assert_eq!(info.bytes_current, 0);
 }
+
+#[test]
+fn overlapping_modulation_voices_use_only_caller_storage() {
+    let rate = LfoRate::free(48_000., 1.5).unwrap();
+    let mut lfo = ModulationLfo::new(rate, 0.25).unwrap();
+    lfo.set_shape(0.5, true, 240).unwrap();
+    let mut random = hex_dsp::RandomHold::new(17, 48_000, 1.5).unwrap();
+    random.shape(0.5, false).unwrap();
+    let info = allocation_counter::measure(|| {
+        for id in 1..=16_u64 {
+            for frame in 0..257 {
+                let age = black_box(frame + id * 1931);
+                let cycles = age as f64 * rate.cycles_per_frame();
+                black_box(lfo.voice_sample(cycles, age, Some(id)).unwrap());
+                black_box(random.voice_sample(cycles, id).unwrap());
+            }
+        }
+    });
+    assert_eq!(
+        (
+            info.count_total,
+            info.bytes_total,
+            info.count_current,
+            info.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}
