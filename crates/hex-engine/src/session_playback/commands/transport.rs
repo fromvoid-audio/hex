@@ -4,6 +4,9 @@ use crate::MidiTiming;
 
 impl SessionPlayback {
     pub(in crate::session_playback) fn stop_transport(&mut self) -> bool {
+        if let Some(compensation) = &mut self.compensation {
+            compensation.release_retained_input();
+        }
         self.device_transitions.main_pass_delay = None;
         self.device_transitions.jump_crossfade = None;
         self.aux_routers.browser_audition.voices = Default::default();

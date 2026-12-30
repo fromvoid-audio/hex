@@ -58,24 +58,26 @@ impl SignalGraph {
         if !any_changed {
             return Ok(UpdatedSignalGraph::Unchanged);
         }
-        let plan = self.plan.try_clone().map_err(error)?;
-        let mut tracks = self.tracks.clone();
-        for (plan_track, compiled_track) in tracks.iter_mut().zip(&project.tracks) {
+        let mut next = self.with_plan(self.plan.try_clone().map_err(error)?);
+        for (plan_track, compiled_track) in next.tracks.iter_mut().zip(&project.tracks) {
             for (old_send, new_send) in plan_track.sends.iter_mut().zip(&compiled_track.sends) {
                 old_send.gain = new_send.gain;
             }
         }
-        let mut returns = self.returns.clone();
         per_return_cursor.fill(0);
         for &(source, _, gain) in feeds {
             let cursor = &mut per_return_cursor[source];
-            returns[source].feeds[*cursor].gain = gain;
+            next.returns[source].feeds[*cursor].gain = gain;
             *cursor += 1;
         }
-        Ok(UpdatedSignalGraph::Updated(Arc::new(Self {
+        Ok(UpdatedSignalGraph::Updated(Arc::new(next)))
+    }
+
+    pub(in crate::signal_graph) fn with_plan(&self, plan: LatencyPlan) -> Self {
+        Self {
             plan,
-            tracks,
-            returns,
+            tracks: self.tracks.clone(),
+            returns: self.returns.clone(),
             owner_order: self.owner_order.clone(),
             owner_waves: self.owner_waves.clone(),
             track_indices: self.track_indices.clone(),
@@ -86,7 +88,7 @@ impl SignalGraph {
             pre_main_edges: self.pre_main_edges.clone(),
             key_stages: self.key_stages.clone(),
             typed: self.typed.clone(),
-        })))
+        }
     }
     #[cfg(test)]
     pub(crate) fn test_printed_branch(
