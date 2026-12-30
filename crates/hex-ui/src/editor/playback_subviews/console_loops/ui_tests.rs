@@ -82,7 +82,7 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
                 track,
                 scene,
                 color: 0,
-                label_right: 0.0,
+                place: ConsoleLoopPlace::Clip { label_right: 0.0 },
             };
             view.performance_position()
                 .map(|position| view.console_loop_state(slot, 60.0, position))
@@ -151,6 +151,65 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
         .into_boxed_str(),
     );
     assert!(visual.debug_bounds(bar).is_some());
+
+    // The stop row repeats the playing clip's position above the mixer.
+    let track_selector = |name: &str, track: usize| -> &'static str {
+        Box::leak(format!("console-{name}-{}", tracks[track].value()).into_boxed_str())
+    };
+    assert_eq!((short.length, long.length), (Some(10), Some(30)));
+    for part in ["track-playhead", "track-passes", "track-length"] {
+        assert!(visual.debug_bounds(track_selector(part, 1)).is_some());
+    }
+    let row = visual.debug_bounds("console-stop-row").unwrap();
+    let mixer = visual.debug_bounds("console-mixer-row").unwrap();
+    assert_eq!(row.bottom(), mixer.top());
+    // A stop square silences only its own track and leaves the selection alone.
+    let empty_cell: &'static str = Box::leak(
+        format!(
+            "console-stop-cell-{}-{}",
+            tracks[1].value(),
+            scenes[1].value()
+        )
+        .into_boxed_str(),
+    );
+    editor.update(&mut visual, |view, cx| {
+        view.session_grid.quantization = LaunchQuantization::Immediate;
+        view.select_session_cell(tracks[0], scenes[0]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    for (stop, clip) in [
+        (empty_cell, clips[1]),
+        (track_selector("stop-track", 1), clips[1]),
+    ] {
+        let at = visual.debug_bounds(stop).unwrap().center();
+        visual.simulate_click(at, gpui::Modifiers::default());
+        wait(&mut visual, cx, "the track stop", 1, &|visual| {
+            shown(visual, 1).bar.is_none()
+        });
+        assert!(shown(&visual, 0).bar.is_some(), "the other track plays on");
+        assert!(
+            visual
+                .debug_bounds(track_selector("track-playhead", 1))
+                .is_none()
+        );
+        editor.read_with(&visual, |view, _| {
+            let selected = view.session_grid.selected_cell;
+            assert_eq!(selected, Some((tracks[0], scenes[0])));
+            let project = &view.state.as_ref().unwrap().project;
+            assert!(project.session_cell(tracks[1], scenes[1]).is_none());
+        });
+        send(
+            &mut visual,
+            SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Immediate,
+            },
+        );
+        wait(&mut visual, cx, "the relaunch", 1, &|visual| {
+            shown(visual, 1).bar.is_some()
+        });
+    }
 
     send(
         &mut visual,
