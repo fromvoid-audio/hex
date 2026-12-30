@@ -1,5 +1,6 @@
 //! Typed pre-Main edge pairing, fresh-history isolation, and retained history mapping.
 
+use super::super::runtime::RetainedFaderCut;
 use super::super::*;
 
 impl SignalGraph {
@@ -58,11 +59,13 @@ impl SignalGraph {
     /// delay, so it holds no in-flight PCM—except when `fresh` is `None` and
     /// the edge is a sidechain detector key edge (a newly added key ring starts
     /// silent and a removed key ring never fed audible audio). A paired edge
-    /// must keep its delay. Returns false on any other mismatch.
+    /// must keep its delay. A primed fader cut replaces only the two serial
+    /// connections through the removed processor with its exact dry history.
     pub(in crate::signal_graph) fn pair_retained_pre_main_edges(
         &self,
         other: &Self,
         fresh: Option<FreshHistory>,
+        cut: Option<RetainedFaderCut>,
         mut visit: impl FnMut(usize, usize),
     ) -> bool {
         let key = |graph: &Self, position: usize| {
@@ -95,7 +98,11 @@ impl SignalGraph {
                     b += 1;
                 }
                 (Some((ka, ia)), kb) if kb.is_none_or(|(kb, _)| ka < kb) => {
-                    if delay(self, ia) != 0
+                    if let Some(cut) = cut {
+                        if ia != cut.edge {
+                            return false;
+                        }
+                    } else if delay(self, ia) != 0
                         && !(allow_key_edge_diff && self.is_sidechain_key_edge(a))
                     {
                         return false;
@@ -103,7 +110,14 @@ impl SignalGraph {
                     a += 1;
                 }
                 (_, Some((_, ib))) => {
-                    if delay(other, ib) != 0
+                    if let Some(cut) = cut {
+                        let edge = other.plan.edges()[ib];
+                        if edge.delay_frames != 0
+                            || (edge.from_index != cut.removed && edge.to_index != cut.removed)
+                        {
+                            return false;
+                        }
+                    } else if delay(other, ib) != 0
                         && !(allow_key_edge_diff && other.is_sidechain_key_edge(b))
                     {
                         return false;
@@ -387,8 +401,12 @@ impl SignalGraph {
     /// owners. Each graph uses its own topological order, while history follows
     /// the unchanged typed edges. History must be copied through
     /// `pair_retained_pre_main_edges`, never by position.
-    pub(in crate::signal_graph) fn pre_main_history_maps_from(&self, other: &Self) -> bool {
-        self.retained_pre_main_history_maps_from(other, None)
+    pub(in crate::signal_graph) fn pre_main_history_maps_from(
+        &self,
+        other: &Self,
+        cut: Option<RetainedFaderCut>,
+    ) -> bool {
+        self.retained_pre_main_history_maps_from(other, None, cut)
     }
     /// A changed owner is excluded only after the handoff proves its source
     /// contract. Removed tracks and approved cuts may retire outgoing PCM;
@@ -397,6 +415,7 @@ impl SignalGraph {
         &self,
         other: &Self,
         fresh: Option<FreshHistory>,
+        cut: Option<RetainedFaderCut>,
     ) -> bool {
         let owner_key = |graph: &Self, owner| match owner {
             Owner::Track(index) => graph.tracks[index].id.map(|id| (false, id.value())),
@@ -745,7 +764,7 @@ impl SignalGraph {
                     i += 1;
                 }
                 (_, Some((_, nb))) => {
-                    if nb.latency_frames != 0 {
+                    if nb.latency_frames != 0 && cut.is_none_or(|cut| cut.removed != j) {
                         return false;
                     }
                     j += 1;
@@ -753,6 +772,6 @@ impl SignalGraph {
                 (Some(_), None) | (None, None) => return false,
             }
         }
-        self.pair_retained_pre_main_edges(other, fresh, |_, _| {})
+        self.pair_retained_pre_main_edges(other, fresh, cut, |_, _| {})
     }
 }

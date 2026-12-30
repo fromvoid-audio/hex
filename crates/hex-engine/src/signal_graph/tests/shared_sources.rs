@@ -470,7 +470,7 @@ fn history_mapping_refuses_a_removed_latent_generator() {
     let (mut f, source, _) = shared_fixture();
     let bound = compile(&f);
     let bound = bound.signal_graph.as_ref().unwrap();
-    assert!(bound.pre_main_history_maps_from(bound));
+    assert!(bound.pre_main_history_maps_from(bound, None));
     f.editor
         .execute(Command::from(
             hex_project::LinkedSourceEdit::SetNativeSourceReceiver {
@@ -483,8 +483,8 @@ fn history_mapping_refuses_a_removed_latent_generator() {
     let unbound = unbound.signal_graph.as_ref().unwrap();
     assert!(unbound.tracks.iter().all(|track| track.generator.is_none()));
     assert!(!unbound.pre_main_compatible(bound));
-    assert!(!unbound.pre_main_history_maps_from(bound));
-    assert!(!bound.pre_main_history_maps_from(unbound));
+    assert!(!unbound.pre_main_history_maps_from(bound, None));
+    assert!(!bound.pre_main_history_maps_from(unbound, None));
 }
 #[test]
 fn duplicate_selected_root_for_one_shared_source_is_refused() {
