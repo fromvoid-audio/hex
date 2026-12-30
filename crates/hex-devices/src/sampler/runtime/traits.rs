@@ -689,6 +689,7 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         let unity = |_| 1.0;
         let mut next = 0;
         let constant = FrameModulation::constant(&self.prepared, values, mask, frames);
+        let per_voice = values.has_voice_modulation();
         for offset in 0..frames {
             let mut fm = constant.unwrap_or_else(|| {
                 FrameModulation::sample(&self.prepared, Some(values), mask, offset)
@@ -712,7 +713,8 @@ impl InstrumentParameterRuntime for SamplerRuntime {
                 )?;
                 next += 1;
             }
-            self.advance_dynamic_frame(&mut active, &mut fading, &midi, &fm, fade);
+            let voice_frame = per_voice.then(|| VoiceFrame::new(values, mask, offset, clock));
+            self.advance_dynamic_frame(&mut active, &mut fading, &midi, &fm, fade, voice_frame);
         }
         Ok(())
     }

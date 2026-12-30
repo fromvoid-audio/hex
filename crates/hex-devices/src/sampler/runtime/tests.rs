@@ -1656,6 +1656,7 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
         global_lfo_phase: 0.0,
     };
     runtime.active[0] = Some(ActiveVoice {
+        modulation_clock: Default::default(),
         occurrence: 7,
         pitch: 60,
         gain: 1.0,
@@ -3135,3 +3136,5 @@ fn grain_scrub_keeps_the_held_note_and_crossfades_into_new_reads() {
     assert_eq!(candidate.committed_sample_playheads(&mut heads), (2, 1));
     assert_ne!(heads[0].frame, heads[1].frame);
 }
+
+mod voice_modulation;

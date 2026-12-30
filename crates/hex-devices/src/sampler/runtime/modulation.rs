@@ -18,8 +18,77 @@ pub(super) struct RegionModulation {
     pub(super) loop_length: Option<f32>,
 }
 
-/// Global modulated sampler parameters evaluated once per output frame rather
-/// than once per voice per frame.
+// Only controls with a separate signal path on each voice may opt in. Region
+// edges, the latched envelope and the shared LFO keep their common values.
+pub(in crate::sampler) const VOICE_MASK: u32 = GAIN_PAN_MASK | PITCH_MASK | FILTER_MASK;
+
+struct VoiceValues<'a> {
+    values: &'a dyn NativeParameterAutomation,
+    voice: hex_lattice::ModulationVoice,
+}
+
+impl NativeParameterAutomation for VoiceValues<'_> {
+    fn parameter_ids(&self) -> &[ParameterId] {
+        self.values.parameter_ids()
+    }
+
+    fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+        self.values.voice_value_at(id, offset, self.voice)
+    }
+}
+
+/// One clock read per frame, shared by every active and fading voice.
+/// Dynamic preflight uses exactly the same lookup on its private cursors.
+#[derive(Clone, Copy)]
+pub(super) struct VoiceFrame<'a> {
+    values: &'a dyn NativeParameterAutomation,
+    mask: u32,
+    offset: usize,
+    tempo: Option<u32>,
+}
+
+impl<'a> VoiceFrame<'a> {
+    pub(super) fn new(
+        values: &'a dyn NativeParameterAutomation,
+        mask: u32,
+        offset: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Self {
+        Self {
+            values,
+            mask: mask & VOICE_MASK,
+            offset,
+            tempo: clock.and_then(|clock| clock.tempo_micro_bpm_at_offset(offset)),
+        }
+    }
+
+    fn sample(
+        self,
+        prepared: &PreparedSamplerRuntime,
+        shared: &FrameModulation,
+        cursor: &mut ActiveVoice,
+    ) -> FrameModulation {
+        let local = VoiceValues {
+            values: self.values,
+            voice: hex_lattice::ModulationVoice {
+                occurrence_id: cursor.occurrence,
+                age_frames: cursor.age,
+                clock: cursor.modulation_clock,
+            },
+        };
+        let controls = FrameModulation::sample(prepared, Some(&local), self.mask, self.offset);
+        cursor.modulation_clock.advance(self.tempo);
+        FrameModulation {
+            gain_pan: controls.gain_pan,
+            pitch_factor: controls.pitch_factor,
+            filter_cutoff_hz: controls.filter_cutoff_hz,
+            filter_resonance: controls.filter_resonance,
+            ..*shared
+        }
+    }
+}
+
+/// Shared control values for one frame, optionally specialized for a voice.
 #[derive(Clone, Copy, Default)]
 pub(super) struct FrameModulation {
     pub(super) sync_increment: f64,
@@ -507,6 +576,7 @@ impl SamplerRuntime {
                 };
                 *last_pitch = Some(pitch);
                 *entry = Some(ActiveVoice {
+                    modulation_clock: Default::default(),
                     occurrence: occurrence_id,
                     pitch,
                     gain: 1.0 - self.prepared.velocity_amount
@@ -551,6 +621,7 @@ impl SamplerRuntime {
         midi: &MidiState,
         fm: &FrameModulation,
         fade: u64,
+        voice_frame: Option<VoiceFrame<'_>>,
     ) {
         let max_tail = self.prepared.tail;
         for entry in active.iter_mut() {
@@ -559,6 +630,8 @@ impl SamplerRuntime {
                 *entry = None;
                 continue;
             };
+            let local = voice_frame.map(|frame| frame.sample(&self.prepared, fm, &mut cursor));
+            let fm = local.as_ref().unwrap_or(fm);
             let note = fm.apply_to(
                 &self.prepared,
                 &base_note,
@@ -588,6 +661,8 @@ impl SamplerRuntime {
                 *entry = None;
                 continue;
             };
+            let local = voice_frame.map(|frame| frame.sample(&self.prepared, fm, &mut item.voice));
+            let fm = local.as_ref().unwrap_or(fm);
             let note = fm.apply_to(
                 &self.prepared,
                 &base_note,
@@ -773,6 +848,7 @@ impl SamplerRuntime {
             let inv_output_rate = 1.0 / f64::from(self.prepared.v4.output_rate);
             let use_v4_mix =
                 self.prepared.v4.needs_per_sample_v4() || (mask & (FILTER_MASK | LFO_MASK)) != 0;
+            let per_voice = values.filter(|values| values.has_voice_modulation());
             let constant = values.and_then(|values| {
                 FrameModulation::constant(&self.prepared, values, mask, frames.len())
             });
@@ -787,6 +863,8 @@ impl SamplerRuntime {
                 if self.prepared.v4.sync_beats > 0. {
                     fm.sync_increment = self.prepared.v4.sync_increment(clock, offset);
                 }
+                let voice_frame =
+                    per_voice.map(|values| VoiceFrame::new(values, mask, offset, clock));
                 last_region = fm.region;
                 let lfo_inc = fm
                     .lfo_rate_hz
@@ -827,6 +905,9 @@ impl SamplerRuntime {
                         base_note.channel_gain[0] * cursor.gain,
                         base_note.channel_gain[1] * cursor.gain,
                     ];
+                    let local =
+                        voice_frame.map(|frame| frame.sample(&self.prepared, &fm, &mut cursor));
+                    let fm = local.as_ref().unwrap_or(&fm);
                     let mut note = if MODULATED {
                         fm.apply_to(&self.prepared, &base_note, cursor.gain, base_gain)
                     } else {
@@ -846,7 +927,7 @@ impl SamplerRuntime {
                             &mut cursor,
                             &mut note,
                             &midi,
-                            &fm,
+                            fm,
                             occ_gain,
                             global_lfo_phase,
                             lfo_inc,
@@ -877,6 +958,9 @@ impl SamplerRuntime {
                         base_note.channel_gain[0] * item.voice.gain,
                         base_note.channel_gain[1] * item.voice.gain,
                     ];
+                    let local =
+                        voice_frame.map(|frame| frame.sample(&self.prepared, &fm, &mut item.voice));
+                    let fm = local.as_ref().unwrap_or(&fm);
                     let mut note = if MODULATED {
                         fm.apply_to(&self.prepared, &base_note, item.voice.gain, base_gain)
                     } else {
@@ -898,7 +982,7 @@ impl SamplerRuntime {
                             &mut item.voice,
                             &mut note,
                             &midi,
-                            &fm,
+                            fm,
                             item.gain * declick,
                             global_lfo_phase,
                             lfo_inc,
