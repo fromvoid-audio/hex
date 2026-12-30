@@ -167,19 +167,28 @@ impl Project {
                 "unsolo the group children before bouncing in place",
             ));
         }
-        for route in self.sidechains() {
-            if children.iter().any(|track| track.id() == route.source)
-                && !members.iter().any(|track| {
-                    track
-                        .devices()
-                        .iter()
-                        .any(|device| device.id() == route.device)
-                })
-            {
-                return Err(Invalid(
-                    "cannot collapse group children used as external sidechain keys",
-                ));
-            }
+        let uses_child_outside = |source, device| {
+            children.iter().any(|track| track.id() == source)
+                && !members
+                    .iter()
+                    .any(|track| track.devices().iter().any(|d| d.id() == device))
+        };
+        if self
+            .sidechains()
+            .iter()
+            .any(|r| uses_child_outside(r.source, r.device))
+        {
+            return Err(Invalid(
+                "cannot collapse group children used as external sidechain keys",
+            ));
+        }
+        if self
+            .audio_modulation_inputs()
+            .any(|r| uses_child_outside(r.track, r.device))
+        {
+            return Err(Invalid(
+                "cannot collapse group children used as external modulation inputs",
+            ));
         }
         for route in self.device_output_routes() {
             let source_in_group = members.iter().any(|track| {
@@ -695,6 +704,9 @@ impl Project {
                     }
                     if self.sidechains().iter().any(|route| route.source == group) {
                         return Err(Invalid("cannot mute a group used as a sidechain key"));
+                    }
+                    if self.audio_modulation_inputs().any(|r| r.track == group) {
+                        return Err(Invalid("cannot mute a group used as a modulation input"));
                     }
                 }
                 self.validate_frozen_bounce_mutes(target)
@@ -1373,7 +1385,7 @@ impl Project {
                 ));
             }
         }
-        // External sidechain keys are render dependencies, never implicit mix members.
+        // External control inputs are render dependencies, never implicit mix members.
         let track = self.merged_bounce_anchor(tracks)?;
         Ok(BounceTrack {
             source: BounceSource::Arrangement,

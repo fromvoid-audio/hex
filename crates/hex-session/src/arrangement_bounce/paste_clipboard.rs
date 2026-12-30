@@ -5,13 +5,13 @@
 //! the paste frame, merging multi-track sources into one stereo float32 WAV
 //! without modifying the live project.
 use super::group_instruments::InstrumentGroups;
-use super::isolate::sidechain_key_dependencies;
+use super::isolate::control_dependencies;
 use crate::Project;
 use hex_project::{BouncePasteSource, TrackContentSnapshot, TrackId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Build an isolated bounce project containing only the clipboard's surviving
-/// source tracks (plus any sidechain key dependencies), with all existing clips
+/// source tracks (plus any control dependencies), with all existing clips
 /// cleared and the clipboard's captured material materialized at `start`.
 pub(super) fn isolate_paste_clipboard(
     project: &Project,
@@ -26,11 +26,7 @@ pub(super) fn isolate_paste_clipboard(
         .collect();
     let source_ids: BTreeSet<u64> = source_track_ids.iter().map(|id| id.value()).collect();
     let instrument_groups = InstrumentGroups::outside(project, &source_track_ids);
-    let mut key_only = if project.sidechains().is_empty() || source_track_ids.is_empty() {
-        BTreeMap::new()
-    } else {
-        sidechain_key_dependencies(project, &source_track_ids)
-    };
+    let mut key_only = control_dependencies(project, &source_track_ids);
     key_only.retain(|&track, _| !instrument_groups.keeps(track));
     let key_only = key_only;
     let mut snapshot = project.snapshot_for_bounce();

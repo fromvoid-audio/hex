@@ -6,7 +6,7 @@
 use super::group_instruments::InstrumentGroups;
 use super::{
     PrepareBounceError, PreparedBounceWork,
-    isolate::{isolate_merge_target, sidechain_key_dependencies},
+    isolate::{control_dependencies, isolate_merge_target},
 };
 use crate::{Project, Session};
 use hex_project::{
@@ -40,11 +40,7 @@ pub(super) fn isolate_merge_sources(
         super::isolate::merge_render_tracks(project, &plan.source_tracks, parent);
     let source_ids: BTreeSet<u64> = source_track_ids.iter().map(|id| id.value()).collect();
     let instrument_groups = InstrumentGroups::outside(project, &source_track_ids);
-    let mut key_only = if project.sidechains().is_empty() {
-        BTreeMap::new()
-    } else {
-        sidechain_key_dependencies(project, &source_track_ids)
-    };
+    let mut key_only = control_dependencies(project, &source_track_ids);
     key_only.retain(|&track, _| !instrument_groups.keeps(track));
     let key_only = key_only;
     let mut snapshot = project.snapshot_for_bounce();
