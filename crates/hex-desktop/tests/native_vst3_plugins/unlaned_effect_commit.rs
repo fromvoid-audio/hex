@@ -563,7 +563,7 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     }
 }
 
-fn insert_instrument_phrase(h: &mut ResidentHarness, mut applied: u64) -> (Event, u64) {
+pub(super) fn insert_instrument_phrase(h: &mut ResidentHarness, mut applied: u64) -> (Event, u64) {
     let added = h.run(Request::Edit(Command::from(
         hex_project::MidiCommand::AddMidiTrack {
             name: "unrelated instrument".into(),
