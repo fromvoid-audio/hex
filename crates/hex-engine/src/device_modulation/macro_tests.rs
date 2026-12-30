@@ -1230,6 +1230,23 @@ fn instrument_lfo_restarts_on_overlapping_notes_and_ignores_release() {
     assert_vector_note_modulation(settings.encode().unwrap(), [2., 2., 4., 2., 2., 4.]);
 }
 
+#[test]
+fn random_note_creates_a_fresh_instrument_level_even_at_zero_rate() {
+    use hex_devices::modulation::random_hold as random;
+    let settings = random::Settings {
+        seed: 0,
+        rate: random::Rate::Hertz(0.),
+        trigger: random::Trigger::Note,
+        ..Default::default()
+    };
+    // First independent draws for seeds 0 through 3, applied over the
+    // normalized 0..8 domain from a base of 2. Releases retain the value.
+    assert_vector_note_modulation(
+        settings.encode().unwrap(),
+        [8., 3.0649843, 3.0649843, 3.459035, 0., 0.],
+    );
+}
+
 fn assert_vector_note_modulation(
     state: hex_lattice_contract::NativeDeviceState,
     expected: [f32; 6],

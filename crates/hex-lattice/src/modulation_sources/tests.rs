@@ -199,6 +199,99 @@ fn transport_steps_follow_arrangement_jumps_and_hold_unavailable_positions() {
 }
 
 #[test]
+fn random_slew_obeys_sample_tempo_and_continues_across_graph_replacement() {
+    struct Clock(usize);
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, _: usize) -> Option<u64> {
+            None
+        }
+        fn tempo_micro_bpm_at_offset(&self, frame: usize) -> Option<u32> {
+            Some(if frame + self.0 < 2 {
+                120_000_000
+            } else {
+                60_000_000
+            })
+        }
+    }
+    let id = ModulationSourceId::new(1).unwrap();
+    let prepare = |beats| PreparedModulationSource::tempo_random_hold(id, 8, 0, beats, 120., 120.);
+    assert!(prepare(0.25).is_err());
+    let source = prepare(1.)
+        .unwrap()
+        .with_random_shape(0.5, true, RandomTrigger::Free)
+        .unwrap();
+    let mut bank = ModulationSourceBank::new(&[source], 8).unwrap();
+    bank.begin();
+    bank.render_chunk_with_clock(8, Some(&Clock(0))).unwrap();
+    let a = f32::from_bits(0x3f44_4150);
+    let b = f32::from_bits(0xbe0c_3b10);
+    let expected = [
+        a,
+        a,
+        a,
+        a + (b - a) * 0.25,
+        a + (b - a) * 0.5,
+        a + (b - a) * 0.75,
+        b,
+        b,
+    ];
+    assert_eq!(bank.samples(id).unwrap(), expected);
+    bank.rollback();
+    bank.begin();
+    bank.render_chunk_with_clock(4, Some(&Clock(0))).unwrap();
+    assert_eq!(bank.samples(id).unwrap(), &expected[..4]);
+    bank.commit().unwrap();
+    let mut replacement = ModulationSourceBank::new(&[source], 8).unwrap();
+    replacement.inherit_committed(&bank).unwrap();
+    replacement.begin();
+    replacement
+        .render_chunk_with_clock(4, Some(&Clock(4)))
+        .unwrap();
+    assert_eq!(replacement.samples(id).unwrap(), &expected[4..]);
+}
+
+#[test]
+fn random_note_draws_a_replayable_value_at_each_onset_even_at_zero_rate() {
+    let id = ModulationSourceId::new(1).unwrap();
+    let source = PreparedModulationSource::random_hold(id, 8, 0, 0.)
+        .unwrap()
+        .with_random_shape(0., true, RandomTrigger::Note)
+        .unwrap();
+    let mut bank = ModulationSourceBank::new(&[source], 8).unwrap();
+    let onset = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 62,
+        velocity: 111,
+    };
+    let mut render = |split: bool| {
+        bank.begin();
+        assert!(bank.render_chunk(2).is_err());
+        let mut out = Vec::new();
+        let mut run = |n, events: &[NativeInstrumentEvent]| {
+            bank.render_chunk_with_routes(n, None, None, Some(events), &[], 0)
+                .unwrap();
+            out.extend_from_slice(bank.samples(id).unwrap());
+        };
+        if split {
+            run(2, &[onset(1, 1)]);
+            run(3, &[onset(1, 2)]);
+        } else {
+            run(5, &[onset(1, 1), onset(3, 2)]);
+        }
+        bank.rollback();
+        out
+    };
+    let values = render(false);
+    assert_eq!(values, render(true));
+    assert_eq!(values[0].to_bits(), 0x3f44_4150);
+    assert_eq!(values[1].to_bits(), 0x3e08_5168);
+    assert_eq!(values[1], values[2]);
+    assert_ne!(values[2], values[3]);
+    assert_eq!(values[3], values[4]);
+}
+
+#[test]
 fn random_modulation_rolls_back_and_restarts_from_the_authored_seed() {
     let id = ModulationSourceId::new(1).unwrap();
     let source = PreparedModulationSource::random_hold(id, 8, 0, 2.0).unwrap();

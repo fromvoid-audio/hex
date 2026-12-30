@@ -302,14 +302,88 @@ pub(super) fn append_random_controls(
     if let SourceKind::Random = kind
         && let Ok(settings) = random::Settings::decode(&source.state)
     {
+        let note_trigger = ctx.has_notes && !has_external_route(ctx.bank, source_id);
+        let (mode, next) = match settings.trigger {
+            random::Trigger::Free => ("free", random::Trigger::Song),
+            random::Trigger::Song => (
+                "song",
+                if note_trigger {
+                    random::Trigger::Note
+                } else {
+                    random::Trigger::Free
+                },
+            ),
+            random::Trigger::Note => ("note", random::Trigger::Free),
+        };
+        let (value, units) = match settings.rate {
+            random::Rate::Hertz(hz) => (hz, "hz"),
+            random::Rate::BeatsPerCycle(beats) => (beats, "beats"),
+        };
         row = row
             .child(ctx.field(
                 cx,
                 source_key("rate"),
-                Domain::Rate { beats: false },
-                settings.rate_hz,
-                move |v| Edit::RandomRate(source_id, v),
+                Domain::Rate {
+                    beats: matches!(settings.rate, random::Rate::BeatsPerCycle(_)),
+                },
+                value,
+                move |v| Edit::Rate(source_id, v),
             ))
+            .child(ctx.button(
+                cx,
+                source_key("sync"),
+                theme::text(units),
+                Edit::Sync(source_id),
+            ))
+            .child(ctx.button(
+                cx,
+                source_key("trigger"),
+                theme::text(mode),
+                Edit::RandomSettings(
+                    source_id,
+                    random::Settings {
+                        trigger: next,
+                        ..settings
+                    },
+                ),
+            ))
+            .child(ctx.button(
+                cx,
+                source_key("polarity"),
+                theme::text(if settings.bipolar {
+                    "± bipolar"
+                } else {
+                    "+ positive"
+                }),
+                Edit::RandomSettings(
+                    source_id,
+                    random::Settings {
+                        bipolar: !settings.bipolar,
+                        ..settings
+                    },
+                ),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(theme::text("slew"))
+                    .child(ctx.field(
+                        cx,
+                        source_key("slew"),
+                        Domain::Percent { signed: false },
+                        f64::from(settings.slew) * 100.,
+                        move |percent| {
+                            Edit::RandomSettings(
+                                source_id,
+                                random::Settings {
+                                    slew: (percent / 100.) as f32,
+                                    ..settings
+                                },
+                            )
+                        },
+                    )),
+            )
             .child(ctx.button(
                 cx,
                 source_key("reseed"),

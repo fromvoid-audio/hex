@@ -8,8 +8,19 @@ fn source_bank_render_commit_rollback_and_inherit_do_not_allocate() {
     let source = PreparedModulationSource::free(id, 48_000.0, 7.0, 0.0).unwrap();
     let random_id = ModulationSourceId::new(2).unwrap();
     let random = PreparedModulationSource::random_hold(random_id, 48_000, 1, 3_000.0).unwrap();
-    let mut first = ModulationSourceBank::new(&[source, random], 128).unwrap();
-    let mut second = ModulationSourceBank::new(&[source, random], 128).unwrap();
+    let shaped = PreparedModulationSource::tempo_random_hold(
+        ModulationSourceId::new(3).unwrap(),
+        48000,
+        3,
+        0.5,
+        120.,
+        180.,
+    )
+    .unwrap()
+    .with_random_shape(0.75, false, hex_lattice::RandomTrigger::Song)
+    .unwrap();
+    let mut first = ModulationSourceBank::new(&[source, random, shaped], 128).unwrap();
+    let mut second = ModulationSourceBank::new(&[source, random, shaped], 128).unwrap();
     let meter = hex_lattice::ModulationOutputMeter::default();
     let info = allocation_counter::measure(|| {
         for _ in 0..32 {

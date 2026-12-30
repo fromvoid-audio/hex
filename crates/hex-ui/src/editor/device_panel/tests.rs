@@ -1698,6 +1698,7 @@ fn assert_modulation_mapping(
     }
 
     if type_id == hex_devices::modulation::random_hold::TYPE_ID {
+        use hex_devices::modulation::random_hold;
         let settings = |view: &EditorView| {
             let slot = view
                 .state
@@ -1720,11 +1721,11 @@ fn assert_modulation_mapping(
         );
         assert!(
             editor.read_with(cx, |view, _| pending(view)
-                || settings(view).is_some_and(|s| s.rate_hz == 2.0)),
+                || settings(view).is_some_and(|s| s.rate == random_hold::Rate::Hertz(2.))),
             "random rate edit did not dispatch"
         );
         pump_until(&editor, cx, |view| {
-            settings(view).is_some_and(|value| value.rate_hz == 2.0)
+            settings(view).is_some_and(|value| value.rate == random_hold::Rate::Hertz(2.))
         });
         visual.run_until_parked();
         let reseed = format!("random-{}-reseed", source_id.value());
@@ -1738,6 +1739,35 @@ fn assert_modulation_mapping(
         pump_until(&editor, cx, |view| {
             settings(view).is_some_and(|value| value.seed != initial.seed)
         });
+        visual.run_until_parked();
+        let control = |name: &str| format!("random-{}-{name}", source_id.value());
+        type_modulator_field(&mut visual, control("slew"), "75");
+        pump_until(&editor, cx, |v| settings(v).is_some_and(|s| s.slew == 0.75));
+        for key in ["sync", "polarity", "trigger"] {
+            visual.run_until_parked();
+            click_modulator_control(&mut visual, control(key), true);
+            pump_until(&editor, cx, |v| !v.edit_pending());
+        }
+        let current = editor.read_with(cx, |v, _| {
+            let current = settings(v).unwrap();
+            assert!(matches!(current.rate, random_hold::Rate::BeatsPerCycle(_)));
+            assert!(!current.bipolar);
+            assert_eq!(current.trigger, random_hold::Trigger::Song);
+            assert_eq!(current.slew, 0.75);
+            let project = &v.state.as_ref().unwrap().project;
+            let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
+            assert_eq!(
+                reopened.device(device).unwrap().modulation().sources()[0].state,
+                current.encode().unwrap()
+            );
+            current
+        });
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |v| {
+            settings(v).is_some_and(|s| s.trigger == random_hold::Trigger::Free)
+        });
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Redo)));
+        pump_until(&editor, cx, |v| settings(v) == Some(current));
         visual.run_until_parked();
         scroll_to(&mut visual, &format!("random-{}-map", source_id.value()));
     }

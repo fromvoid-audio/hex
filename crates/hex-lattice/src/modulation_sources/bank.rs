@@ -356,12 +356,7 @@ impl ModulationSourceBank {
                     timing,
                     trigger,
                 } => {
-                    let fixed = match *timing {
-                        Timing::Free(rate) => Some(rate),
-                        _ => constant_tempo
-                            .map(|tempo| timing.rate(source.sample_rate, tempo))
-                            .transpose()?,
-                    };
+                    let fixed = timing.constant_rate(source.sample_rate, constant_tempo)?;
                     if let Some(rate) = fixed
                         && *trigger == LfoTrigger::Free
                     {
@@ -410,7 +405,26 @@ impl ModulationSourceBank {
                 SourceState::Adsr(envelope) => {
                     envelope.render(gate.ok_or(Error::InvalidParameterValue)?, output);
                 }
-                SourceState::Random(random) => random.render(output),
+                SourceState::Random {
+                    random,
+                    timing,
+                    trigger,
+                } => {
+                    let fixed = timing.constant_rate(source.sample_rate, constant_tempo)?;
+                    if let Some(rate) = fixed
+                        && *trigger == RandomTrigger::Free
+                    {
+                        random.set_rate(rate);
+                        random.render(output);
+                    } else {
+                        lfo_input.render_random(*timing, *trigger, random, output, |frame| {
+                            match fixed {
+                                Some(rate) => Ok(rate),
+                                None => timing.rate(source.sample_rate, self.tempo_cache[frame]),
+                            }
+                        })?;
+                    }
+                }
                 SourceState::Steps(steps) => steps.render(output),
                 SourceState::Curve(curve) => curve.render(clock, output),
                 SourceState::TransportSteps(steps) => steps.render(clock, output),

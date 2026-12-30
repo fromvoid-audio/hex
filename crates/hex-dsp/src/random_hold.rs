@@ -1,6 +1,6 @@
-//! Deterministic bipolar sample-and-hold. One SplitMix64 step is consumed
-//! at construction and after each complete cycle. Playback partitioning
-//! does not affect the sequence. At zero hertz the first value holds.
+//! Seeded sample-and-hold with optional slew and polarity. Each cycle
+//! advances one SplitMix64 step. A note or explicit song position can
+//! restart the sequence independently of the block partition.
 const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,9 @@ pub struct RandomHold {
     seed: u64,
     cursor: u64,
     held: f32,
+    next: f32,
+    slew: f32,
+    bipolar: bool,
     last_phase: f32,
     phase: f64,
     increment: f64,
@@ -27,6 +30,9 @@ impl RandomHold {
             seed,
             cursor,
             held: bipolar(cursor),
+            next: bipolar(cursor.wrapping_add(STEP)),
+            slew: 0.,
+            bipolar: true,
             last_phase: 0.0,
             phase: 0.0,
             increment: hz / f64::from(sample_rate),
@@ -39,6 +45,7 @@ impl RandomHold {
         if self.seed == previous.seed {
             self.cursor = previous.cursor;
             self.held = previous.held;
+            self.next = previous.next;
             self.phase = previous.phase;
             self.last_phase = previous.last_phase;
         }
@@ -49,16 +56,73 @@ impl RandomHold {
         self.last_phase
     }
 
+    /// Slew is the fraction of each cycle spent moving to the next value.
+    pub fn shape(&mut self, slew: f32, bipolar: bool) -> Result<(), InvalidRandomHold> {
+        if !(0. ..=1.).contains(&slew) {
+            return Err(InvalidRandomHold);
+        }
+        self.slew = slew;
+        self.bipolar = bipolar;
+        Ok(())
+    }
+
+    /// The caller validates rates at preparation, including the fastest tempo.
+    pub fn set_rate(&mut self, rate: crate::LfoRate) {
+        self.increment = rate.cycles_per_frame();
+    }
+
+    fn set_cursor(&mut self, cursor: u64) {
+        self.cursor = cursor;
+        self.held = bipolar(cursor);
+        self.next = bipolar(cursor.wrapping_add(STEP));
+    }
+
+    /// A note starts a fresh held value even when the oscillator is stopped.
+    pub fn note_on(&mut self, occurrence: u64) {
+        self.phase = 0.;
+        self.set_cursor(self.seed.wrapping_add(occurrence).wrapping_add(STEP));
+    }
+
+    /// Direct indexing preserves the sequence across seeks without replaying prior cycles.
+    pub fn align(&mut self, cycles: f64) -> Result<(), InvalidRandomHold> {
+        if !cycles.is_finite() || cycles < 0. || cycles >= u64::MAX as f64 {
+            return Err(InvalidRandomHold);
+        }
+        let cursor = self
+            .seed
+            .wrapping_add(STEP.wrapping_mul((cycles as u64).wrapping_add(1)));
+        if self.cursor != cursor {
+            self.set_cursor(cursor)
+        }
+        self.phase = cycles.fract();
+        Ok(())
+    }
+
+    pub fn next_sample(&mut self) -> f32 {
+        self.last_phase = self.phase as f32;
+        let remaining = (1. - self.phase) as f32;
+        let value = if remaining < self.slew {
+            self.held + (self.next - self.held) * (1. - remaining / self.slew)
+        } else {
+            self.held
+        };
+        self.phase += self.increment;
+        if self.phase >= 1. {
+            self.phase -= 1.;
+            self.cursor = self.cursor.wrapping_add(STEP);
+            self.held = self.next;
+            self.next = bipolar(self.cursor.wrapping_add(STEP));
+        }
+        if self.bipolar {
+            value
+        } else {
+            (value + 1.) * 0.5
+        }
+    }
+
     pub fn render(&mut self, output: &mut [f32]) {
         for sample in output {
-            self.last_phase = self.phase as f32;
-            *sample = self.held;
-            self.phase += self.increment;
-            if self.phase >= 1.0 {
-                self.phase -= 1.0;
-                self.cursor = self.cursor.wrapping_add(STEP);
-                self.held = bipolar(self.cursor);
-            }
+            *sample = self.next_sample();
         }
     }
 }

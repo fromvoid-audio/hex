@@ -58,6 +58,15 @@ pub const MAX_MODULATION_SOURCE_SOURCES: usize = 32;
 pub const MAX_MODULATION_SOURCE_STORAGE_BYTES: usize = 262_144;
 pub const MAX_MODULATION_SOURCE_CHUNK_FRAMES: usize = 8192;
 
+/// Clock or event that starts each random cycle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RandomTrigger {
+    #[default]
+    Free,
+    Song,
+    Note,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Timing {
     Free(LfoRate),
@@ -67,6 +76,13 @@ enum Timing {
     },
 }
 impl Timing {
+    fn constant_rate(self, sample_rate: f64, tempo: Option<u32>) -> Result<Option<LfoRate>, Error> {
+        match self {
+            Self::Free(rate) => Ok(Some(rate)),
+            Self::Tempo { .. } => tempo.map(|value| self.rate(sample_rate, value)).transpose(),
+        }
+    }
+
     fn rate(self, sample_rate: f64, tempo_micro_bpm: u32) -> Result<LfoRate, Error> {
         match self {
             Self::Free(rate) => Ok(rate),
@@ -151,7 +167,11 @@ enum SourceState {
     Ramp(Ramp),
     Adsr(Adsr),
     AhdRelease(AhdRelease),
-    Random(RandomHold),
+    Random {
+        random: RandomHold,
+        timing: Timing,
+        trigger: RandomTrigger,
+    },
     Steps(Steps),
     TransportSteps(TransportSteps),
     Curve(Curve),
@@ -164,7 +184,7 @@ impl SourceState {
         use crate::ModulationPosition::{Note, Phase, Step};
         match self {
             Self::Lfo { oscillator, .. } => Some(Phase(oscillator.last_phase())),
-            Self::Random(random) => Some(Phase(random.last_phase())),
+            Self::Random { random, .. } => Some(Phase(random.last_phase())),
             Self::Steps(steps) => Some(Step(steps.last_step())),
             Self::TransportSteps(steps) => Some(Step(steps.last_step())),
             Self::Curve(curve) => {
@@ -185,6 +205,10 @@ impl SourceState {
     fn tempo_timing(self) -> Option<Timing> {
         match self {
             Self::Lfo {
+                timing: timing @ Timing::Tempo { .. },
+                ..
+            }
+            | Self::Random {
                 timing: timing @ Timing::Tempo { .. },
                 ..
             } => Some(timing),
@@ -212,7 +236,9 @@ impl SourceState {
             (Self::Ramp(ramp), Self::Ramp(old)) => ramp.inherit(old),
             (Self::Adsr(envelope), Self::Adsr(old)) => envelope.inherit(old),
             (Self::AhdRelease(envelope), Self::AhdRelease(old)) => envelope.inherit(old),
-            (Self::Random(random), Self::Random(old)) => random.inherit_history(&old),
+            (Self::Random { random, .. }, Self::Random { random: old, .. }) => {
+                random.inherit_history(&old)
+            }
             (Self::Steps(steps), Self::Steps(old)) => steps.inherit(old),
             (Self::Curve(curve), Self::Curve(old)) => curve.beat = old.beat,
             (Self::TransportSteps(steps), Self::TransportSteps(old)) => steps.inherit(old),
@@ -313,6 +339,9 @@ impl PreparedModulationSource {
             self.initial,
             SourceState::Lfo {
                 trigger: LfoTrigger::Note | LfoTrigger::RandomNote,
+                ..
+            } | SourceState::Random {
+                trigger: RandomTrigger::Note,
                 ..
             } | SourceState::NoteCounter(_)
                 | SourceState::NoteSnapshots(_)
@@ -694,6 +723,57 @@ impl PreparedModulationSource {
         })
     }
 
+    /// Prepare a tempo-following random source with a fallback if the clock is missing.
+    pub fn tempo_random_hold(
+        id: ModulationSourceId,
+        sample_rate: u32,
+        seed: u64,
+        beats: f64,
+        fallback_bpm: f64,
+        maximum_bpm: f64,
+    ) -> Result<Self, Error> {
+        let rate = f64::from(sample_rate);
+        let prepare =
+            |tempo| LfoRate::tempo(rate, tempo, beats).map_err(|_| Error::InvalidParameterValue);
+        prepare(maximum_bpm)?;
+        let fallback = prepare(fallback_bpm)?;
+        let mut random =
+            RandomHold::new(seed, sample_rate, 0.).map_err(|_| Error::InvalidParameterValue)?;
+        random.set_rate(fallback);
+        Ok(Self {
+            id,
+            output: ModulationOutputId::MAIN,
+            sample_rate: rate,
+            initial: SourceState::Random {
+                random,
+                timing: Timing::Tempo {
+                    beats_per_cycle: beats,
+                    fallback,
+                },
+                trigger: RandomTrigger::Free,
+            },
+        })
+    }
+
+    pub fn with_random_shape(
+        mut self,
+        slew: f32,
+        bipolar: bool,
+        mode: RandomTrigger,
+    ) -> Result<Self, Error> {
+        let SourceState::Random {
+            random, trigger, ..
+        } = &mut self.initial
+        else {
+            return Err(Error::InvalidParameterValue);
+        };
+        random
+            .shape(slew, bipolar)
+            .map_err(|_| Error::InvalidParameterValue)?;
+        *trigger = mode;
+        Ok(self)
+    }
+
     /// Prepare a free-running, seeded sample-and-hold source.
     pub fn random_hold(
         id: ModulationSourceId,
@@ -706,7 +786,14 @@ impl PreparedModulationSource {
         Ok(Self {
             id,
             output: ModulationOutputId::MAIN,
-            initial: SourceState::Random(random),
+            initial: SourceState::Random {
+                random,
+                trigger: RandomTrigger::Free,
+                timing: Timing::Free(
+                    LfoRate::free(f64::from(sample_rate), rate_hz)
+                        .map_err(|_| Error::InvalidParameterValue)?,
+                ),
+            },
             sample_rate: f64::from(sample_rate),
         })
     }

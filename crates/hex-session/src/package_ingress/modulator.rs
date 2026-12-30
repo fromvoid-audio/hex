@@ -116,7 +116,12 @@ pub(super) fn state(profile: Profile) -> Result<NativeDeviceState, DeviceContrac
             looping,
         }
         .encode(),
-        Profile::RandomHold { seed, rate_hz } => random_hold::Settings { seed, rate_hz }.encode(),
+        Profile::RandomHold { seed, rate_hz } => random_hold::Settings {
+            seed,
+            rate: random_hold::Rate::Hertz(rate_hz),
+            ..Default::default()
+        }
+        .encode(),
         Profile::Steps {
             timing,
             direction,
