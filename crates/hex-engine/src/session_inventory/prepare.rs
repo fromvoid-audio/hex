@@ -51,6 +51,7 @@ impl PreparedSessionInventory {
             previous,
             &instruments,
             None,
+            None,
             |asset, project_rate| resolve_resident(asset, project_rate, media),
         )
     }
@@ -69,6 +70,7 @@ impl PreparedSessionInventory {
             sine_table,
             previous,
             instruments,
+            None,
             None,
             |asset, project_rate| resolve_resident(asset, project_rate, media),
         )
@@ -92,33 +94,30 @@ impl PreparedSessionInventory {
             previous,
             &instruments,
             None,
+            None,
             |asset, project_rate| {
                 resolve_prepared(asset, project_rate, sources, expected_generation)
             },
         )
     }
 
-    pub(crate) fn prepare_with_prepared_audio_sources_and_shared_contexts(
-        project: &Project,
-        sources: &BTreeMap<AssetId, PreparedAudioSource>,
-        expected_generation: u64,
+    pub(crate) fn prepare_with_prepared_audio_sources_and_shared_contexts<'a>(
+        project: &'a Project,
+        sources: crate::compile::SourceBank<'a>,
+        transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
         sine_table: Arc<SineTable>,
         previous: Option<&Self>,
         instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
         shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
     ) -> Result<Self, crate::Invalid> {
-        if expected_generation == 0 {
-            return Err(crate::Invalid("stream source generation must be positive"));
-        }
         Self::prepare_with_resolver(
             project,
             sine_table,
             previous,
             instruments,
             Some(shared_contexts),
-            |asset, project_rate| {
-                resolve_prepared(asset, project_rate, sources, expected_generation)
-            },
+            transforms,
+            |asset, rate| sources.resolve(asset, rate),
         )
     }
 
@@ -151,6 +150,7 @@ impl PreparedSessionInventory {
         previous: Option<&Self>,
         instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
         shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+        transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
         resolve_source: impl FnMut(
             &'a hex_project::Asset,
             u32,
@@ -159,7 +159,7 @@ impl PreparedSessionInventory {
         Self::prepare_with_resolver_scoped(
             project,
             ScopedResolverOptions {
-                transforms: None,
+                transforms,
                 sine_table,
                 previous,
                 instrument_registry,

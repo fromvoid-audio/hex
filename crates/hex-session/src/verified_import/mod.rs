@@ -644,6 +644,7 @@ fn verified_import_command(
 
 pub(crate) fn project_uses_ordinary_verified_playback(project: &Project) -> bool {
     hex_engine::native_device_resources::requires_private_sampler_sources(project)
+        || project.session_audio_placements().next().is_some()
         || project
             .tracks()
             .iter()

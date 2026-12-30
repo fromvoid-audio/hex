@@ -402,18 +402,18 @@ impl PreparedRevision {
                 "shared instrument context revision budget exceeded",
             ));
         }
+        if expected_generation == 0 {
+            return Err(Invalid("stream source generation must be positive"));
+        }
+        let bank = if pitched.is_empty() {
+            crate::compile::SourceBank::Mixed(sources, expected_generation)
+        } else {
+            crate::compile::SourceBank::MixedWithPitch(sources, pitched, expected_generation)
+        };
         let (mut arrangement, midi_preview) =
             crate::compile::project_with_pitch_sources_and_effects(
                 project,
-                if pitched.is_empty() {
-                    crate::compile::SourceBank::Mixed(sources, expected_generation)
-                } else {
-                    crate::compile::SourceBank::MixedWithPitch(
-                        sources,
-                        pitched,
-                        expected_generation,
-                    )
-                },
+                bank,
                 crate::compile::CompileOptions {
                     sine_table: Some(Arc::clone(&sine_table)),
                     shared_contexts: Some(Arc::clone(&shared_contexts)),
@@ -424,8 +424,8 @@ impl PreparedRevision {
         let session =
             PreparedSessionInventory::prepare_with_prepared_audio_sources_and_shared_contexts(
                 project,
-                sources,
-                expected_generation,
+                bank,
+                transforms,
                 sine_table,
                 previous_session,
                 &instruments,

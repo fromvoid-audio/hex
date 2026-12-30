@@ -299,7 +299,7 @@ fn assets_requiring_resident_processing(
 ) -> std::collections::BTreeSet<hex_project::AssetId> {
     let mut required = unbounded.clone();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+    for clip in crate::audio_sources::audio_placements(project) {
         if clip.has_retained_audio_roots() {
             continue;
         }
@@ -381,7 +381,7 @@ pub(super) fn asset_used_as_clip_or_freeze(project: &Project, asset: hex_project
                     .any(|referenced| referenced == asset)
             })
     }) || project.session_cells().iter().any(|cell| {
-        matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == asset)
+        matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.referenced_assets().any(|id|id == asset))
     })
 }
 

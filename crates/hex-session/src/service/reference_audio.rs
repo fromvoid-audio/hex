@@ -232,7 +232,7 @@ pub(super) fn has_no_playback_binding(project: &Project, asset: AssetId) -> bool
     }
     for cell in project.session_cells() {
         if let hex_project::SessionCellContent::Audio(clip) = cell.content()
-            && clip.asset() == asset
+            && clip.referenced_assets().any(|id| id == asset)
         {
             return false;
         }

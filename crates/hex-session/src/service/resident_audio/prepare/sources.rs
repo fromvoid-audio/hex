@@ -172,7 +172,7 @@ impl Inputs<'_> {
         };
         let mut repitch_count = 0usize;
         let mut granular_count = 0usize;
-        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        for clip in crate::audio_sources::audio_placements(project) {
             self.check_cancelled()?;
             let Some(edit) = clip.audio_edit() else {
                 continue;
@@ -264,7 +264,7 @@ impl Inputs<'_> {
                     .ok_or(SessionError::Invalid("derived root size overflow"))
             };
             let mut root_bytes = 0usize;
-            for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+            for clip in crate::audio_sources::audio_placements(project) {
                 self.check_cancelled()?;
                 let Some(edit) = clip.audio_edit().filter(|edit| {
                     edit.is_streamed_repitch_root() || edit.is_streamed_granular_root()
