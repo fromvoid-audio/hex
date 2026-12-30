@@ -257,6 +257,7 @@ use protocol::{
 pub use resident_audio::device_insert::{
     DeviceInsertConfirmation, GraphEditOperation, VerifiedGraphEditAttempt,
 };
+pub use resident_audio::is_recording_track_mix;
 #[cfg(test)]
 use worker::run_export_worker;
 use worker::{
