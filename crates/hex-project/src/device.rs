@@ -122,6 +122,20 @@ pub struct Device {
     pub(crate) comparison: Option<crate::DeviceComparison>,
 }
 impl Device {
+    /// An effect inserted before another effect is its sibling. A new root
+    /// between a parent and its descendants would split the serial unit.
+    /// At an instrument or section boundary the next effect is always a root.
+    pub(crate) fn insert_serial_leaf(
+        chain: &mut Vec<Self>,
+        index: usize,
+        id: DeviceId,
+        state: NativeDeviceState,
+    ) {
+        let mut device = Self::fresh_serial_leaf(id, state);
+        device.parent = chain.get(index).and_then(Self::parent);
+        chain.insert(index, device);
+    }
+
     pub(crate) fn fresh_serial_leaf(id: DeviceId, state: NativeDeviceState) -> Self {
         Self {
             modulation: Default::default(),

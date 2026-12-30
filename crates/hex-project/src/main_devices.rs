@@ -46,9 +46,7 @@ pub(crate) fn insert_in_section(
     }
     let index = anchor_in_section(project, section, before)?;
     let id = DeviceId(project.allocate_id()?);
-    project
-        .main_devices
-        .insert(index, Device::fresh_serial_leaf(id, state));
+    Device::insert_serial_leaf(&mut project.main_devices, index, id, state);
     if section == DeviceChainSection::Out {
         project.main_out_device_count = project
             .main_out_device_count

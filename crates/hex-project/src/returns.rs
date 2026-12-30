@@ -275,9 +275,7 @@ pub(crate) fn insert_return_device_in_section(
     };
     let id = DeviceId(project.allocate_id()?);
     let target = find_mut(project, return_track)?;
-    target
-        .devices
-        .insert(index, Device::fresh_serial_leaf(id, state));
+    Device::insert_serial_leaf(&mut target.devices, index, id, state);
     if section == crate::DeviceChainSection::Out {
         target.out_device_count = target
             .out_device_count

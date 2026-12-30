@@ -796,3 +796,96 @@ fn exercise_nested_effects(cx: &mut TestAppContext, host: hex_lattice_contract::
         assert_eq!(view.state.as_ref().unwrap().project, original)
     });
 }
+
+#[gpui::test]
+fn browser_drop_after_a_collapsed_parent_skips_its_hidden_effects(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, _, track, parent, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: hex_engine::default_native_device_state(
+                    hex_devices::utility::UTILITY_TYPE_ID,
+                )
+                .unwrap(),
+            },
+        )))
+        .unwrap();
+    let nested = receive_service_event(&service);
+    let Some(Created::Device(child)) = nested.created else {
+        panic!("nested utility")
+    };
+    let (handle, editor) = actor_editor_window(cx, service, nested.state, track);
+    editor.update(cx, |view, cx| {
+        view.browser.section = crate::editor::browser::BrowserSection::Instruments;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(1050.0)));
+    visual.run_until_parked();
+    let toggle = Box::leak(format!("device-{}-nested-toggle", parent.value()).into_boxed_str());
+    let card: &'static str =
+        Box::leak(format!("device-drop-card-{}", parent.value()).into_boxed_str());
+    let child_card: &'static str =
+        Box::leak(format!("device-drop-card-{}", child.value()).into_boxed_str());
+    assert!(visual.debug_bounds(child_card).is_some());
+    let toggle_center = visual.debug_bounds(toggle).unwrap().center();
+    visual.simulate_click(toggle_center, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(child_card).is_none());
+
+    device_add::reveal_and_click_after(&editor, &mut visual, parent);
+    let picker_anchor = editor.read_with(cx, |view, _| {
+        device_add::before(view, DevicePanelOwner::Track(track)).expect("outer picker")
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-picker-search").is_none());
+
+    let start = visual
+        .debug_bounds("browser-device-effect-hex.utility")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + point(px(12.0), px(0.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds(card).unwrap();
+    let target = point(bounds.right() - px(16.0), bounds.center().y);
+    visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let drag = view.device_panel.active_native_drag.as_ref().unwrap();
+        let drop_anchor = drag.destination.get().unwrap().before;
+        assert_eq!((picker_anchor, drop_anchor), (None, None));
+    });
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices()
+            .len()
+            == 3
+    });
+    editor.read_with(cx, |view, _| {
+        let devices = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices();
+        assert_eq!(devices[1].id(), child);
+        assert_eq!(devices[1].parent(), Some(parent));
+        assert_eq!(devices[2].parent(), None);
+    });
+}
