@@ -726,6 +726,15 @@ fn vector_operator_modulation_renders_with_zero_callback_allocations() {
 
 #[test]
 fn sampler_core_parameter_modulation_renders_with_zero_callback_allocations() {
+    sampler_callback(false);
+}
+
+#[test]
+fn sampler_overlapping_voice_modulation_renders_with_zero_callback_allocations() {
+    sampler_callback(true);
+}
+
+fn sampler_callback(per_voice: bool) {
     use hex_devices::sampler::{
         catalog::{DEFINITION as SAMPLER_DEF, DETUNE, GAIN, PAN, SUSTAIN, TRANSPOSE},
         state::SamplerState,
@@ -767,7 +776,17 @@ fn sampler_core_parameter_modulation_renders_with_zero_callback_allocations() {
     let prepared = SAMPLER_DEF.prepare_instrument(&state, &context).unwrap();
     let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
 
-    let ids = [GAIN, PAN, TRANSPOSE, DETUNE, SUSTAIN];
+    let ids = [
+        GAIN,
+        PAN,
+        TRANSPOSE,
+        DETUNE,
+        if per_voice {
+            hex_devices::sampler::catalog::FILTER_CUTOFF
+        } else {
+            SUSTAIN
+        },
+    ];
     let declared = ids.map(|id| ModulationTarget {
         descriptor: *factory
             .parameter_automation_descriptors()
@@ -791,6 +810,15 @@ fn sampler_core_parameter_modulation_renders_with_zero_callback_allocations() {
         LfoWaveform::Sine,
     )
     .unwrap();
+    let source = if per_voice {
+        source
+            .with_lfo_trigger(hex_lattice::LfoTrigger::RandomNote)
+            .unwrap()
+            .with_per_voice()
+            .unwrap()
+    } else {
+        source
+    };
     let program = PreparedModulation::new(&declared, &routes, 1).unwrap();
     let mut modulation = PreparedModulationState::new(vec![source], program, 64)
         .unwrap()
@@ -806,31 +834,44 @@ fn sampler_core_parameter_modulation_renders_with_zero_callback_allocations() {
         },
     )
     .unwrap();
-    let events = [NativeInstrumentEvent::NoteOn {
-        frame_offset: 0,
-        occurrence_id: 1,
-        pitch: 60,
-        velocity: 120,
-    }];
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 120,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 17,
+            occurrence_id: 2,
+            pitch: 62,
+            velocity: 115,
+        },
+    ];
+    let events = if per_voice { &events[..] } else { &events[..1] };
     let mut out = [[0.0_f32; 2]; 64];
 
     let counts = allocation_counter::measure(|| {
         pair.begin_block();
         modulation.begin();
-        modulation
-            .render_chunk(64, None, |auto| {
-                pair.process_block_with_clock_and_automation(
-                    &events,
-                    &mut out,
-                    None,
-                    &[],
-                    auto,
-                    &resources,
-                )
-                .unwrap();
-                Ok(())
-            })
+        let mut render = |auto: &dyn hex_lattice::NativeParameterAutomation| {
+            pair.process_block_with_clock_and_automation(
+                events,
+                &mut out,
+                None,
+                &[],
+                auto,
+                &resources,
+            )
             .unwrap();
+            Ok(())
+        };
+        if per_voice {
+            modulation.render_instrument_chunk(64, None, None, events, |auto| render(auto))
+        } else {
+            modulation.render_chunk(64, None, render)
+        }
+        .unwrap();
         pair.commit_block();
         modulation.commit().unwrap();
     });

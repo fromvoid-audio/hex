@@ -544,6 +544,7 @@ struct ActiveVoice {
     pitch: u8,
     gain: f64,
     age: u64,
+    modulation_clock: hex_lattice::VoiceModulationClock,
     // Monotonic Q32 source distance, independent of the envelope age. Retuning
     // changes future increments without reinterpreting the rendered prefix.
     position: u128,
@@ -716,7 +717,8 @@ pub(super) mod grains;
 mod modulation;
 mod stretch;
 mod traits;
-use modulation::{DYNAMIC_CURSOR_MASK, FrameModulation};
+pub(super) use modulation::VOICE_MASK;
+use modulation::{DYNAMIC_CURSOR_MASK, FrameModulation, VoiceFrame};
 
 #[cfg(test)]
 mod tests;

@@ -255,6 +255,11 @@ pub(super) const fn parameter_index(parameter: ParameterId) -> Option<usize> {
     }
 }
 
+/// Controls evaluated independently for active and fading sample voices.
+pub fn supports_voice_modulation(parameter: ParameterId) -> bool {
+    parameter_index(parameter).is_some_and(|index| (super::runtime::VOICE_MASK & (1 << index)) != 0)
+}
+
 pub(super) fn parameter_semantics(parameter: ParameterId) -> Option<ParameterSemantics> {
     parameter_index(parameter).map(|_| {
         let normalization = if matches!(parameter, FILTER_CUTOFF | LFO_RATE) {
