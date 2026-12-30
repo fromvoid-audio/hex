@@ -166,6 +166,7 @@ impl Panel {
 }
 
 struct Creation {
+    recording: Option<hex_session::device_gesture::EqCreationRecording>,
     key: GestureKey,
     terminal: Option<(GesturePhase, u64)>,
     expected: NativeDeviceState,

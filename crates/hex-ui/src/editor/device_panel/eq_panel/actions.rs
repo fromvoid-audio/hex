@@ -97,6 +97,34 @@ impl EditorView {
         true
     }
 
+    // A created node first has valid automation targets in the accepted
+    // canonical state. Only reveal the axes actually written by this drag.
+    pub(in crate::editor) fn reveal_created_eq_automation(&mut self, device: DeviceId, id: NodeId) {
+        use hex_lattice_contract::DeviceAutomationTarget;
+        let mut revealed = false;
+        for field in [
+            eq::NodeParameter::Frequency,
+            eq::NodeParameter::Gain,
+            eq::NodeParameter::Q,
+        ] {
+            let Ok(parameter) = id.parameter(field) else {
+                continue;
+            };
+            let target = DeviceAutomationTarget::Parameter(parameter);
+            if self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.device(device))
+                .is_some_and(|entry| entry.automation_target(target).is_some())
+            {
+                revealed |= self.remember_automation_parameter(device, target);
+            }
+        }
+        if revealed {
+            self.show_recording_automation();
+        }
+    }
+
     pub(in crate::editor) fn eq_creation_request_complete(
         &mut self,
         event: &hex_session::service::Event,

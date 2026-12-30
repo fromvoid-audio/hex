@@ -91,6 +91,11 @@ pub(super) fn default_preparation(
             }?;
             Ok(Some(prepared))
         }
+        GesturePreparation::CommitRecordedEq(command) => {
+            let (_, prepared) =
+                session.command_prepared_revision(*command, previous.map(Arc::as_ref))?;
+            Ok(Some((session.project_arc(), prepared)))
+        }
         GesturePreparation::Commit(active) => {
             let prepared = if active.track_gains.is_some()
                 || active.creation.is_some()

@@ -451,7 +451,7 @@ impl EditorView {
         ack: &hex_session::device_gesture::GestureAck,
         snapshot: Option<hex_session::device_gesture::GestureSnapshot>,
     ) -> bool {
-        let committed_display = (ack.phase == GesturePhase::Commit
+        let committed = (ack.phase == GesturePhase::Commit
             && ack.accepted
             && !ack.preview_retained
             && !ack.source_lost)
@@ -459,12 +459,12 @@ impl EditorView {
                 let active = self.device_panel.gesture.snapshot()?;
                 (active.key == ack.key
                     && active.sequence == ack.sequence
-                    && active.plugin_value.is_some()
                     && self.device_panel.gesture.terminal()
                         == Some((GesturePhase::Commit, ack.sequence)))
                 .then_some(active)
             })
             .flatten();
+        let committed_display = committed.filter(|active| active.plugin_value.is_some());
         let committed_plugin = committed_display.filter(|_| !self.owns_vst3_recording(ack.key));
         let terminal =
             matches!(ack.phase, GesturePhase::Commit | GesturePhase::Cancel) || ack.source_lost;
@@ -488,6 +488,12 @@ impl EditorView {
             self.recording.console_automation.graph_pair = None;
         }
         self.settle_capture_gesture(ack);
+        if let Some(active) = committed
+            && let GestureTarget::EqNodeCreation { device } = active.target
+            && let Some(creation) = active.creation
+        {
+            self.reveal_created_eq_automation(device, creation.node.id);
+        }
         if let Some(snapshot) = committed_plugin {
             self.accept_touched_vst3_commit(snapshot);
         }

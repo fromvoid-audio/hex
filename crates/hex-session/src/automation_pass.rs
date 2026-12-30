@@ -963,7 +963,7 @@ pub fn vst3_editor_edits<'a>(
     Ok(edits)
 }
 
-fn build_device_touch_spans(
+pub(crate) fn build_device_touch_spans(
     project: &Project,
     events: &[AutomationPassEvent],
     end: AutomationPassClock,

@@ -653,8 +653,58 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
     let (applied, metadata) = h.applied(applied);
     assert!(metadata.device_preview.is_none());
 
-    let (key, draft) = begin(&mut h, 3, &cancelled.state.project);
-    render_preview(&mut h, applied, key, 1, draft);
+    // Recording a later band commits two lanes alongside the hosted
+    // automation, even after the preceding preview has been cancelled.
+    let (key, mut draft) = begin(&mut h, 3, &cancelled.state.project);
+    let clock = |frame| hex_session::automation_pass::AutomationPassClock {
+        performance_frame: frame,
+        content_frame: frame,
+        loop_pass: 0,
+    };
+    let position = |h: &ResidentHarness| {
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .position
+            .load(Acquire)
+    };
+    let mut take = hex_session::device_gesture::EqCreationRecording::new(key, draft);
+    take.push(draft, clock(position(&h))).unwrap();
+    let applied = render_preview(&mut h, applied, key, 1, draft);
+    draft.node.frequency_hz = 1300.;
+    draft.node.gain_db = 3.;
+    let release = position(&h);
+    take.push(draft, clock(release)).unwrap();
+    let recorded = edit_with_running_callback(
+        &mut h,
+        Request::device_gesture(GestureRequest::CommitRecordedEqCreation {
+            key,
+            sequence: 2,
+            snapshot: draft,
+            recording: std::sync::Arc::new(take),
+            end: clock(release + 1),
+        }),
+    );
+    let ack = recorded.gesture_ack.unwrap();
+    assert!(ack.accepted, "{ack:?}");
+    assert_eq!(
+        recorded
+            .state
+            .project
+            .device(eq)
+            .unwrap()
+            .automation()
+            .len(),
+        2
+    );
+    assert_eq!(
+        recorded.state.project.device(plugin).unwrap().automation(),
+        before.device(plugin).unwrap().automation()
+    );
+    let (_, metadata) = h.applied(applied);
+    assert!(metadata.device_preview.is_none());
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.playing.load(Acquire));
     assert!(h.publication_refusals.is_empty());

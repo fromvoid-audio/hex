@@ -19,7 +19,7 @@ pub(crate) struct GestureOutcome {
 
 /// The existing machine validates ordering/targets; the worker prepares and publishes before
 /// this operation may advance its active snapshot or canonical history.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum GesturePreparation {
     Plugin(PluginGesturePreparation),
     Preview(GestureSnapshot),
@@ -28,6 +28,7 @@ pub(crate) enum GesturePreparation {
     /// revision and audio owner still hold that exact preview.
     UnchangedPairPreview(GestureSnapshot),
     Commit(GestureSnapshot),
+    CommitRecordedEq(Box<hex_project::Command>),
     Restore(Option<GestureKey>),
 }
 pub(crate) type PreparedGesture =
@@ -123,6 +124,7 @@ impl GestureRequest {
             | Self::CommitSnapshot { key, .. }
             | Self::BeginEqCreation { key, .. }
             | Self::ChangeEqCreation { key, .. }
+            | Self::CommitRecordedEqCreation { key, .. }
             | Self::CommitEqCreation { key, .. }
             | Self::Cancel { key } => key,
         }
@@ -143,6 +145,7 @@ impl GestureRequest {
             Self::Commit { .. } => GesturePhase::Commit,
             Self::CommitPair { .. }
             | Self::CommitSnapshot { .. }
+            | Self::CommitRecordedEqCreation { .. }
             | Self::CommitEqCreation { .. } => GesturePhase::Commit,
             Self::Cancel { .. } => GesturePhase::Cancel,
         }
@@ -158,6 +161,7 @@ impl GestureRequest {
             | Self::ChangeSnapshot { sequence, .. }
             | Self::CommitSnapshot { sequence, .. }
             | Self::ChangeEqCreation { sequence, .. }
+            | Self::CommitRecordedEqCreation { sequence, .. }
             | Self::CommitEqCreation { sequence, .. } => sequence,
             _ => 0,
         }
@@ -362,6 +366,7 @@ impl GestureMachine {
             }
             GestureRequest::BeginEqCreation { .. }
             | GestureRequest::ChangeEqCreation { .. }
+            | GestureRequest::CommitRecordedEqCreation { .. }
             | GestureRequest::CommitEqCreation { .. } => {
                 self.apply_eq_creation(session, request, outcome, prepare)
             }

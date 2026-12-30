@@ -280,3 +280,78 @@ fn creation_coalescer_keeps_reserved_terminal_and_worker_rejects_changed_origin(
         0
     );
 }
+
+#[test]
+fn recorded_cut_uses_q_preserves_other_lanes_and_refuses_a_mismatched_clock() {
+    use crate::automation_pass::AutomationPassClock;
+    use hex_devices::eq::NodeParameter;
+    use hex_lattice_contract::DeviceAutomationTarget as Target;
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+    };
+    let (mut session, device, prepared, mut snapshot) = fixture();
+    let (_, prepared) = session
+        .command_prepared_revision(
+            Command::from(AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: Target::HostOutputGain,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.4).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            }),
+            Some(&prepared),
+        )
+        .unwrap();
+    let before = session.project().device(device).unwrap().clone();
+    snapshot.node.kind = NodeKind::LowCut;
+    let mut machine = GestureMachine::default();
+    let mut client = GestureClient::default();
+    let key = client.begin_eq_creation(1, device, snapshot).unwrap();
+    let begin = client.next_request().unwrap();
+    client.mark_submitted();
+    let clock = |frame| AutomationPassClock {
+        performance_frame: frame,
+        content_frame: frame,
+        loop_pass: 0,
+    };
+    let mut take = EqCreationRecording::new(key, snapshot);
+    take.push(snapshot, clock(100)).unwrap();
+    snapshot.node.q = 3.;
+    take.push(snapshot, clock(400)).unwrap();
+    assert!(take.push(snapshot, clock(399)).is_err());
+    client
+        .finish_recorded_eq_creation(snapshot, take, clock(401))
+        .unwrap();
+    let ack = machine.handle(&mut session, begin, Some(&prepared), 1).ack;
+    assert!(client.acknowledge(&ack));
+    let commit = client.next_request().unwrap();
+    let mut invalid = commit.clone();
+    let GestureRequest::CommitRecordedEqCreation { end, .. } = &mut invalid else {
+        panic!("recorded terminal")
+    };
+    end.content_frame += 1;
+    let refused = machine.handle_prepared(&mut session, invalid, Some(&prepared), 1, |_, _| {
+        panic!("discontinuous clocks cannot reach publication")
+    });
+    assert!(!refused.ack.accepted && refused.ack.preview_retained);
+    assert_eq!(session.project().device(device).unwrap(), &before);
+    let outcome = machine.handle(&mut session, commit, Some(&prepared), 1);
+    assert!(outcome.ack.accepted, "{:?}", outcome.ack.reason);
+    let after = session.project().device(device).unwrap();
+    assert_eq!(
+        after.automation_target(Target::HostOutputGain),
+        before.automation_target(Target::HostOutputGain)
+    );
+    assert_eq!(after.automation().len(), 2);
+    let q = Target::Parameter(snapshot.node.id.parameter(NodeParameter::Q).unwrap());
+    assert!(
+        after
+            .automation_target(q)
+            .unwrap()
+            .points
+            .windows(2)
+            .any(|p| p[0].value != p[1].value)
+    );
+}
