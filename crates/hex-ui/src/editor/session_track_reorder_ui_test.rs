@@ -127,7 +127,30 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     }
 
     assert!(f32::from(outer_band.size.width) >= f32::from(h.size.width) - 2.0);
-    assert_eq!(f32::from(outer_band.size.height), 1.0);
+    // Identically coloured headers still need a clear step below each parent.
+    let scale = visual.update(|window, _| window.scale_factor());
+    let separator: gpui::Hsla = gpui::rgb(super::theme::color_in(
+        &visual,
+        super::theme::PaletteRole::Border,
+    ))
+    .into();
+    for (ancestor, bounds) in [(outer, outer_band), (inner, inner_band)] {
+        assert!(
+            bounds.size.height >= px(4.),
+            "missing group ribbon: {bounds:?}"
+        );
+        let selector = Box::leak(
+            format!("session-group-band-{}-{}", ids[0].value(), ancestor.value()).into_boxed_str(),
+        );
+        let (color, widths, _) = visual.rendered_border(selector).expect("group separator");
+        assert_eq!(widths.bottom, px(1.).scale(scale));
+        assert_eq!(color, separator);
+    }
+    assert_eq!(inner_box.top(), inner_band.top());
+    assert_eq!(
+        outer_band.right(),
+        band(&mut visual, ids[1], outer).unwrap().left()
+    );
     assert_eq!(
         inner_band.origin.y,
         outer_band.origin.y + outer_band.size.height
@@ -187,6 +210,27 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
 fn session_group_band_survives_paging_past_its_parent(cx: &mut TestAppContext) {
     let (mut visual, editor, ids) = live_tracks(cx, 12, false);
     let parent = group(&mut visual, &editor, &ids[5..7]);
+    let color = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(parent)
+            .unwrap()
+            .color()
+    });
+    for command in [
+        hex_project::TrackCommand::ApplyGroupColorToTracks(parent),
+        hex_project::TrackCommand::SetTrackColor {
+            track: ids[7],
+            color,
+        },
+    ] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command.into())))
+        });
+        receive(&mut visual, &editor);
+    }
     switch(&mut visual, &editor);
     editor.update(&mut visual, |view, cx| {
         let project = &view.state.as_ref().unwrap().project;
@@ -205,7 +249,19 @@ fn session_group_band_survives_paging_past_its_parent(cx: &mut TestAppContext) {
     let band = Box::leak(
         format!("session-group-band-{}-{}", ids[5].value(), parent.value()).into_boxed_str(),
     );
-    assert!(visual.debug_bounds(band).is_some());
+    let ribbon = visual.debug_bounds(band).unwrap();
+    assert_eq!(
+        ribbon.size.height,
+        px(super::track_hierarchy_indent::RAIL_WIDTH)
+    );
+    let next = Box::leak(
+        format!("session-group-band-{}-{}", ids[7].value(), parent.value()).into_boxed_str(),
+    );
+    assert!(visual.debug_bounds(next).is_none());
+    let scale = visual.update(|window, _| window.scale_factor());
+    let outline = Box::leak(format!("console-group-outline-{}", parent.value()).into_boxed_str());
+    let (_, widths, _) = visual.rendered_border(outline).unwrap();
+    assert_eq!(widths.right, px(2.).scale(scale));
     let parent_header = Box::leak(format!("session-track-{}", parent.value()).into_boxed_str());
     assert!(visual.debug_bounds(parent_header).is_none());
     let outline = enclosure(&mut visual, parent).expect("group continues from the left");

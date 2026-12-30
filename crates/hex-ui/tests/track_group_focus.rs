@@ -67,6 +67,7 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     let project = editor.project();
     let mut indent = track_hierarchy_indent::HierarchyIndent::default();
     indent.reconcile(1, 1, project);
+    assert_eq!(indent.console_band_height(), 4.0);
     assert_eq!(indent.pixels(outer), 0.0);
     assert_eq!(indent.pixels(inner), track_hierarchy_indent::RAIL_WIDTH);
     assert_eq!(
@@ -224,6 +225,10 @@ fn matching_tracks_keep_nested_ancestors_and_revealed_track_context() {
     assert!(!projection.enabled);
 
     indent.reconcile(1, 2, editor.project());
+    assert_eq!(
+        indent.console_band_height(),
+        track_hierarchy_indent::RAIL_WIDTH
+    );
     assert_eq!(indent.pixels(inside), track_hierarchy_indent::RAIL_WIDTH);
     assert_eq!(indent.pixels(outside), track_hierarchy_indent::RAIL_WIDTH);
     editor
