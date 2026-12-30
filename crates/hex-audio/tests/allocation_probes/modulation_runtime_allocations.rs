@@ -1444,3 +1444,78 @@ fn button_modulation_handoff_and_reversals_do_not_allocate() {
         (0, 0, 0, 0)
     );
 }
+
+#[test]
+fn instrument_voice_reads_do_not_allocate_or_free() {
+    use hex_lattice::{LfoTrigger, ModulationVoice, NativeInstrumentEvent, RandomTrigger};
+    let target = gain_target();
+    let id = target.descriptor.id;
+    let route = |source| ModulationRoute {
+        source,
+        target: id,
+        amount: 0.2,
+        range: [-1., 1.],
+    };
+    let program = PreparedModulation::new(&[target], &[route(0), route(1)], 2).unwrap();
+    let oscillator = PreparedModulationSource::tempo(
+        ModulationSourceId::new(1).unwrap(),
+        48_000.,
+        120.,
+        0.5,
+        0.,
+    )
+    .unwrap()
+    .with_lfo_trigger(LfoTrigger::RandomNote)
+    .unwrap()
+    .with_per_voice()
+    .unwrap();
+    let random =
+        PreparedModulationSource::random_hold(ModulationSourceId::new(2).unwrap(), 48_000, 7, 18.)
+            .unwrap()
+            .with_random_shape(0.8, true, RandomTrigger::Note)
+            .unwrap()
+            .with_per_voice()
+            .unwrap();
+    let mut runtime = ModulationRuntime::new(
+        ModulationSourceBank::new(&[oscillator, random], 128).unwrap(),
+        program,
+    )
+    .unwrap();
+    let events: [_; 16] = std::array::from_fn(|i| NativeInstrumentEvent::NoteOn {
+        frame_offset: i,
+        occurrence_id: i as u64 + 1,
+        pitch: 60,
+        velocity: 127,
+    });
+    let counts = allocation_counter::measure(|| {
+        runtime.begin();
+        runtime
+            .render_instrument_chunk(128, None, None, &events, |values| {
+                assert!(values.has_voice_modulation());
+                for (index, event) in events.iter().enumerate() {
+                    let mut voice = ModulationVoice {
+                        occurrence_id: index as u64 + 1,
+                        age_frames: 0,
+                        clock: Default::default(),
+                    };
+                    for offset in event.frame_offset()..128 {
+                        black_box(values.voice_value_at(id, offset, voice).unwrap());
+                        voice.age_frames += 1;
+                        voice.clock.advance(Some(120_000_000));
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        runtime.commit().unwrap();
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}

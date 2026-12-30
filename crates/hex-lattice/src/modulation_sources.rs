@@ -213,6 +213,7 @@ enum SourceState {
         oscillator: ModulationLfo,
         timing: Timing,
         trigger: LfoTrigger,
+        per_voice: bool,
     },
     Follower(EnvelopeFollower),
     AudioRate(AudioRate),
@@ -229,6 +230,7 @@ enum SourceState {
         random: RandomHold,
         timing: Timing,
         trigger: RandomTrigger,
+        per_voice: bool,
     },
     Steps(Steps),
     TransportSteps(TransportSteps),
@@ -319,6 +321,9 @@ pub struct PreparedModulationSource {
 impl PreparedModulationSource {
     /// Set how this oscillator restarts before preparing a source bank.
     pub fn with_lfo_trigger(mut self, mode: LfoTrigger) -> Result<Self, Error> {
+        if self.is_per_voice() && !mode.needs_notes() {
+            return Err(Error::UnsupportedProcessingClass);
+        }
         let SourceState::Lfo { trigger, .. } = &mut self.initial else {
             return Err(Error::InvalidParameterValue);
         };
@@ -372,6 +377,7 @@ impl PreparedModulationSource {
                     SourceModulationParameter::FreeLfoRate,
                     SourceState::Lfo {
                         timing: Timing::Free(_),
+                        per_voice: false,
                         ..
                     }
                 )
@@ -379,6 +385,7 @@ impl PreparedModulationSource {
                     SourceModulationParameter::TempoLfoRate,
                     SourceState::Lfo {
                         timing: Timing::Tempo { .. },
+                        per_voice: false,
                         ..
                     }
                 )
@@ -454,6 +461,7 @@ impl PreparedModulationSource {
             initial: SourceState::Lfo {
                 oscillator: lfo,
                 trigger: LfoTrigger::Free,
+                per_voice: false,
                 timing: Timing::Free(rate),
             },
         })
@@ -497,6 +505,7 @@ impl PreparedModulationSource {
             initial: SourceState::Lfo {
                 oscillator: lfo,
                 trigger: LfoTrigger::Free,
+                per_voice: false,
                 timing: Timing::Tempo {
                     beats_per_cycle,
                     fallback: rate,
@@ -916,6 +925,7 @@ impl PreparedModulationSource {
                     fallback,
                 },
                 trigger: RandomTrigger::Free,
+                per_voice: false,
             },
         })
     }
@@ -926,6 +936,9 @@ impl PreparedModulationSource {
         bipolar: bool,
         mode: RandomTrigger,
     ) -> Result<Self, Error> {
+        if self.is_per_voice() && mode != RandomTrigger::Note {
+            return Err(Error::UnsupportedProcessingClass);
+        }
         let SourceState::Random {
             random, trigger, ..
         } = &mut self.initial
@@ -954,6 +967,7 @@ impl PreparedModulationSource {
             initial: SourceState::Random {
                 random,
                 trigger: RandomTrigger::Free,
+                per_voice: false,
                 timing: Timing::Free(
                     LfoRate::free(f64::from(sample_rate), rate_hz)
                         .map_err(|_| Error::InvalidParameterValue)?,
@@ -964,6 +978,8 @@ impl PreparedModulationSource {
     }
 }
 
+mod voice;
+pub use voice::{ModulationVoice, VoiceModulationClock};
 mod oscillator;
 pub use oscillator::LfoTrigger;
 use oscillator::{LfoInput, render_lfo};

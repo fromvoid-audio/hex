@@ -91,6 +91,23 @@ impl NativeTransientOperation {
 pub trait NativeParameterAutomation {
     fn parameter_ids(&self) -> &[ParameterId];
 
+    /// Only providers with voice-local destinations need to opt into these
+    /// additional reads. Ordinary lanes stay on the shared path.
+    fn has_voice_modulation(&self) -> bool {
+        false
+    }
+
+    /// Compose an individual occurrence at the same offset as its shared
+    /// automation. All base, depth and mapping rules remain unchanged.
+    fn voice_value_at(
+        &self,
+        parameter: ParameterId,
+        offset: usize,
+        _voice: crate::ModulationVoice,
+    ) -> Option<ParameterValue> {
+        self.value_at(parameter, offset)
+    }
+
     /// Whether an active sample-rate route targets this value in the block.
     /// A route remains present at zero offset. Authored automation alone
     /// never reports a modulation route.

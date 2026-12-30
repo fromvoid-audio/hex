@@ -890,3 +890,218 @@ fn one_prepared_declaration_builds_independent_source_transactions() {
         .is_err()
     );
 }
+
+#[test]
+fn overlapping_note_routes_compose_before_clipping_without_changing_shared_reads() {
+    struct Base([ParameterId; 1]);
+    impl NativeParameterAutomation for Base {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.0
+        }
+        fn value_at(&self, _: ParameterId, offset: usize) -> Option<ParameterValue> {
+            (offset == 1).then_some(ParameterValue::Float(0.9))
+        }
+    }
+
+    let id = ParameterId::from_static(1);
+    let fixture = prepared(6000.);
+    let target = ModulationTarget {
+        descriptor: fixture.program().descriptor(id).unwrap(),
+        semantics: fixture.program().semantics(id).unwrap(),
+        base: ParameterValue::Float(0.5),
+    };
+    let route = |source, amount| ModulationRoute {
+        source,
+        target: id,
+        amount,
+        range: [-1., 1.],
+    };
+    let program = PreparedModulation::new(&[target], &[route(0, -0.5), route(1, 0.5)], 2).unwrap();
+    let oscillator =
+        PreparedModulationSource::free(ModulationSourceId::new(1).unwrap(), 48_000., 12_000., 0.)
+            .unwrap()
+            .with_lfo_trigger(crate::LfoTrigger::Note)
+            .unwrap()
+            .with_per_voice()
+            .unwrap();
+    let constant =
+        PreparedModulationSource::macro_value(ModulationSourceId::new(2).unwrap(), 48_000, 0.5)
+            .unwrap();
+    let mut runtime = crate::PreparedModulationState::new(vec![oscillator, constant], program, 8)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let on = |frame_offset, occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 60,
+        velocity: 127,
+    };
+    let events = [on(0, 3), on(1, 4)];
+    let render = |runtime: &mut ModulationRuntime| {
+        runtime.begin();
+        runtime
+            .render_instrument_chunk(4, Some(&Base([id])), None, &events, |block| {
+                assert!(block.has_voice_modulation());
+                let at = |occurrence_id, age_frames| {
+                    let Some(ParameterValue::Float(value)) = block.voice_value_at(
+                        id,
+                        1,
+                        crate::ModulationVoice {
+                            occurrence_id,
+                            age_frames,
+                            clock: Default::default(),
+                        },
+                    ) else {
+                        panic!("missing parameter");
+                    };
+                    value
+                };
+                assert_eq!(at(4, 0), 1.);
+                assert!((at(3, 1) - 0.65).abs() < 1e-6, "older note {}", at(3, 1));
+                assert_eq!(block.value_at(id, 1), Some(ParameterValue::Float(1.)));
+                Ok(())
+            })
+            .unwrap();
+    };
+    render(&mut runtime);
+    runtime.rollback();
+    render(&mut runtime);
+    runtime.commit().unwrap();
+}
+
+#[test]
+fn voice_time_integrates_tempo_and_fallback_while_random_holds_each_occurrence() {
+    use crate::{LfoTrigger, ModulationVoice, RandomTrigger, VoiceModulationClock};
+    let tempo =
+        PreparedModulationSource::tempo(ModulationSourceId::new(1).unwrap(), 48_000., 60., 1., 0.)
+            .unwrap()
+            .with_lfo_trigger(LfoTrigger::Note)
+            .unwrap()
+            .with_per_voice()
+            .unwrap();
+    let random =
+        PreparedModulationSource::random_hold(ModulationSourceId::new(2).unwrap(), 48_000, 13, 0.)
+            .unwrap()
+            .with_random_shape(0., true, RandomTrigger::Note)
+            .unwrap()
+            .with_per_voice()
+            .unwrap();
+    let mut runtime =
+        crate::PreparedModulationState::new(vec![tempo, random], prepared(1.).program().clone(), 8)
+            .unwrap()
+            .prepare()
+            .unwrap();
+    let id = ParameterId::from_static(1);
+    let mut clock = VoiceModulationClock::default();
+    for tempo in [Some(120_000_000), Some(60_000_000), None] {
+        for _ in 0..3000 {
+            clock.advance(tempo);
+        }
+    }
+    let old = ModulationVoice {
+        occurrence_id: 7,
+        age_frames: 9000,
+        clock,
+    };
+    let new = ModulationVoice {
+        occurrence_id: 8,
+        age_frames: 0,
+        clock: Default::default(),
+    };
+    let random_value = |occurrence| {
+        let mut reference = hex_dsp::RandomHold::new(13, 48_000, 0.).unwrap();
+        reference.shape(0., true).unwrap();
+        reference.note_on(occurrence);
+        reference.next_sample()
+    };
+    assert_ne!(random_value(7), random_value(8));
+    let on = |occurrence_id| NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id,
+        pitch: 60,
+        velocity: 127,
+    };
+    for (events, voice, expected) in [
+        (
+            &[on(7)][..],
+            ModulationVoice {
+                occurrence_id: 7,
+                ..new
+            },
+            0.5 + 0.1 * random_value(7),
+        ),
+        (&[on(8)][..], new, 0.5 + 0.1 * random_value(8)),
+        (&[][..], old, 0.6 + 0.1 * random_value(7)),
+    ] {
+        runtime.begin();
+        runtime
+            .render_instrument_chunk(1, None, None, events, |block| {
+                let Some(ParameterValue::Float(actual)) = block.voice_value_at(id, 0, voice) else {
+                    panic!("missing voice")
+                };
+                assert!((actual - expected).abs() < 1e-6);
+                assert_eq!(block.voice_value_at(id, 1, voice), None);
+                assert_eq!(
+                    block.voice_value_at(
+                        id,
+                        0,
+                        ModulationVoice {
+                            age_frames: 0,
+                            ..old
+                        }
+                    ),
+                    None
+                );
+                Ok(())
+            })
+            .unwrap();
+        runtime.commit().unwrap();
+    }
+}
+
+#[test]
+fn only_note_oscillators_without_shared_rate_routes_support_voice_mode() {
+    use crate::{LfoTrigger, SourceModulationParameter, SourceModulationRoute};
+    let first = ModulationSourceId::new(1).unwrap();
+    let second = ModulationSourceId::new(2).unwrap();
+    let lfo = PreparedModulationSource::free(first, 48_000., 9., 0.).unwrap();
+    assert!(lfo.with_per_voice().is_err());
+    let local = lfo
+        .with_lfo_trigger(LfoTrigger::RandomNote)
+        .unwrap()
+        .with_per_voice()
+        .unwrap();
+    assert!(local.with_lfo_trigger(LfoTrigger::Song).is_err());
+    let shared = PreparedModulationSource::free(second, 48_000., 7., 0.).unwrap();
+    let route = |source, target| SourceModulationRoute {
+        source,
+        target,
+        amount: 0.2,
+        range: [-1., 1.],
+        parameter: SourceModulationParameter::FreeLfoRate,
+    };
+    for link in [route(0, 1), route(1, 0)] {
+        assert!(
+            crate::PreparedModulationState::with_source_routes(
+                vec![local, shared],
+                prepared(1.).program().clone(),
+                8,
+                &[link],
+            )
+            .is_err()
+        );
+        assert!(
+            crate::PreparedModulationState::with_source_routes(
+                vec![lfo, shared],
+                prepared(1.).program().clone(),
+                8,
+                &[link],
+            )
+            .is_ok()
+        );
+    }
+    let mut bank = ModulationSourceBank::new(&[local], 8).unwrap();
+    bank.begin();
+    assert!(bank.retarget(lfo).is_err());
+}

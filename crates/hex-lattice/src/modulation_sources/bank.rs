@@ -19,8 +19,22 @@ pub struct ModulationSourceBank {
     active: bool,
     follows_input: bool,
     follows_notes: bool,
+    has_voices: bool,
 }
 impl ModulationSourceBank {
+    pub(crate) fn voice_sources(&self) -> Option<&Self> {
+        self.has_voices.then_some(self)
+    }
+
+    pub(crate) fn voice_sample(
+        &self,
+        index: usize,
+        voice: ModulationVoice,
+    ) -> Result<Option<f32>, Error> {
+        let source = self.sources.get(index).ok_or(Error::InvalidDescriptor)?;
+        source.scratch.voice_sample(source.sample_rate, voice)
+    }
+
     pub(crate) fn quoted_heap_bytes(
         sources: usize,
         frames: usize,
@@ -150,6 +164,7 @@ impl ModulationSourceBank {
             follows_input: sources
                 .iter()
                 .any(PreparedModulationSource::reads_audio_input),
+            has_voices: sources.iter().any(PreparedModulationSource::is_per_voice),
             follows_notes: sources
                 .iter()
                 .any(PreparedModulationSource::reads_note_events),
@@ -370,6 +385,7 @@ impl ModulationSourceBank {
                     oscillator,
                     timing,
                     trigger,
+                    ..
                 } => {
                     let fixed = timing.constant_rate(source.sample_rate, constant_tempo)?;
                     if let Some(rate) = fixed
@@ -427,6 +443,7 @@ impl ModulationSourceBank {
                     random,
                     timing,
                     trigger,
+                    ..
                 } => {
                     let fixed = timing.constant_rate(source.sample_rate, constant_tempo)?;
                     if let Some(rate) = fixed
@@ -555,6 +572,7 @@ impl ModulationSourceBank {
                         oscillator,
                         timing: Timing::Free(authored),
                         trigger,
+                        ..
                     },
                 ) => {
                     render_lfo(
@@ -573,6 +591,7 @@ impl ModulationSourceBank {
                         oscillator,
                         timing: timing @ Timing::Tempo { .. },
                         trigger,
+                        ..
                     },
                 ) => {
                     if let Some(tempo) = constant_tempo {
@@ -620,6 +639,7 @@ impl ModulationSourceBank {
             .map_err(|_| Error::InvalidId)?;
         let source = self.sources.get_mut(index).ok_or(Error::InvalidId)?;
         if source.sample_rate != prepared.sample_rate
+            || source.initial.is_per_voice() != prepared.is_per_voice()
             || (prepared.reads_note_events() && !self.follows_notes)
         {
             return Err(Error::InvalidParameterValue);
