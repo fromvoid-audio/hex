@@ -28,6 +28,9 @@ struct CapturedAudio {
 #[derive(Clone, Debug)]
 struct CapturedMidi {
     clip: MidiClip,
+    // Only a cut through the middle of a clip materializes note tails. Keep
+    // its shared source until the destination tells us how those tails round.
+    cut_source: Option<Box<MidiClip>>,
     beat_offset: BeatTime,
 }
 
@@ -52,6 +55,9 @@ pub struct SectionClipboard {
     sample_rate: u32,
     name: String,
     color: ElementColor,
+    /// Scenes that a duplicate repeats, placed from the start of the interval.
+    /// While empty, the whole interval becomes one new scene.
+    scenes: Vec<ArrangementSection>,
     length: BeatTime,
     frame_length: u64,
     tempo_start: Tempo,
@@ -261,6 +267,7 @@ pub(super) fn capture_interval(
                 .map_err(|_| Invalid("could not reserve section midi capture"))?;
             midi.push(CapturedMidi {
                 clip: fragment,
+                cut_source: (a != clip_start).then(|| Box::new(clip.clone())),
                 beat_offset: BeatTime::from_raw(a - start.raw()),
             });
         }
@@ -338,6 +345,7 @@ pub(super) fn capture_interval(
         sample_rate: project.sample_rate(),
         name,
         color,
+        scenes: Vec::new(),
         length,
         frame_length,
         tempo_start,
@@ -375,6 +383,7 @@ fn silence_clipboard(
         sample_rate: project.sample_rate(),
         name,
         color,
+        scenes: Vec::new(),
         length,
         frame_length: 1,
         tempo_start,
@@ -408,7 +417,8 @@ pub(super) fn duplicate_time(
     gap_name: String,
     gap_color: ElementColor,
 ) -> Result<Created, Invalid> {
-    let captured = capture_interval(project, start, end, name, color)?;
+    let mut captured = capture_interval(project, start, end, name, color)?;
+    captured.scenes = super::scene_time::captured(project, start, end)?;
     paste(project, &captured, end, gap_name, gap_color)
 }
 
@@ -431,6 +441,7 @@ pub(super) fn preview_duplicate_time(
     let captured = silence_clipboard(project, start, length, name.into(), color)?;
     // Preserve interior tempo points of [start, end) in the metadata preview.
     let mut preview_clip = captured;
+    preview_clip.scenes = super::scene_time::captured(project, start, end)?;
     preview_clip.tempo_start = project.tempo_map.tempo_at(start);
     for point in project.tempo_map.points() {
         if start < point.beat() && point.beat() < end {

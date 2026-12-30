@@ -129,6 +129,11 @@ pub enum MidiCaptureRoute {
         origin: crate::SessionMidiOrigin,
         clock_anchor: Option<crate::SessionClockAnchor>,
     },
+    /// An open-ended take for an empty Console cell. It owns no clip yet, so
+    /// neither the track's playback nor the Arrangement loop can end it.
+    SessionCell {
+        clock_anchor: Option<crate::SessionClockAnchor>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +148,7 @@ pub struct MidiCaptureBinding {
     pub first_frame: u64,
     pub end_frame: u64,
     /// Enabled Arrangement loop interval `(start_frame, end_frame)`, if any.
-    /// Must be `None` for `MidiCaptureRoute::SessionMidi`.
+    /// Must be `None` for both Console routes.
     pub loop_region: Option<(u64, u64)>,
     pub route: MidiCaptureRoute,
 }

@@ -253,6 +253,9 @@ pub(super) fn created(value: &hex_project::Created) -> Description {
         hex_project::Created::SessionClip(value0) => {
             describe!("session_clip"; ["value0" => value0.value()]; omitted="")
         }
+        hex_project::Created::SessionCells { scene } => {
+            describe!("session_cells"; ["scene" => scene.value()]; omitted="")
+        }
         hex_project::Created::Notes { clip, first, last } => {
             describe!("notes"; ["clip" => clip.value(), "first" => first.value(), "last" => last.value()]; omitted="")
         }

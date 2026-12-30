@@ -51,7 +51,10 @@ inline bool audio_bus_info(IComponent* component,BusDirection direction,int32 in
 }
 inline constexpr int32 max_audio_inputs=16;
 using AudioInputLayout=std::array<SpeakerArrangement,max_audio_inputs>;
-inline constexpr int32 max_instrument_outputs=16;
+// The ordinary stereo mix includes every active instrument output, with
+// one mask bit per SDK index. Discrete transport has its own smaller limit.
+inline constexpr int32 max_instrument_outputs=32;
+static_assert(max_instrument_outputs<=std::numeric_limits<uint32_t>::digits);
 // Bounded discrete auxiliary stereo output buses transported alongside Main
 // (bus 0) inside one fixed SHM ring slot (16384 bytes) at up to 256 frames.
 inline constexpr int32 max_discrete_aux_stereo_buses=4;

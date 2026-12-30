@@ -56,7 +56,7 @@ struct TrackFaderEnv<'a> {
     mixer_recording_track: bool,
     override_gain: Option<f32>,
     ctx: &'a RouteBlockContext<'a>,
-    compensation: &'a crate::signal_graph::SignalRuntime,
+    compensation: &'a mut crate::signal_graph::SignalRuntime,
     fader: &'a mut track_fader::TrackFader,
     live_gain: &'a mut gain_recording::LiveGain,
     mixer_recording: &'a mut gain_recording::LiveMixerState,
@@ -93,6 +93,9 @@ fn apply_compensated_track_fader(
         live_gain,
         mixer_recording,
     } = env;
+    compensation
+        .delay_fader_input(index, audio)
+        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
     let solo_key_only = track.solo_muted_key_source();
     let fader_arrival = compensation.graph.plan.nodes()[compensation.graph.tracks[index].fader]
         .output_arrival_frames;

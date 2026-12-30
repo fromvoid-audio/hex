@@ -6634,17 +6634,27 @@ fn visual_track_reorder_preserves_compensated_playback_and_playing_vst3_instrume
 #[test]
 fn adding_and_removing_streamed_audio_track_preserves_compensated_playback_and_playing_vst3_instrument()
  {
-    streamed_track_edits(None);
+    streamed_track_edits(StreamedEdit::Plain);
+}
+
+#[test]
+fn live_streamed_audio_track_with_effects_preserves_held_instrument() {
+    streamed_track_edits(StreamedEdit::WithEffects);
+}
+
+#[test]
+fn imported_effects_cannot_reuse_retimed_group_history() {
+    streamed_track_edits(StreamedEdit::RetimesSibling);
 }
 
 #[test]
 fn live_two_track_bounce_and_mute_keeps_playing_instrument_and_solo() {
-    streamed_track_edits(Some(BatchEdit::Bounce));
+    streamed_track_edits(StreamedEdit::Batch(BatchEdit::Bounce));
 }
 
 #[test]
 fn live_two_track_duplicate_keeps_playing_instrument_and_solo() {
-    streamed_track_edits(Some(BatchEdit::Duplicate));
+    streamed_track_edits(StreamedEdit::Batch(BatchEdit::Duplicate));
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -6653,7 +6663,14 @@ enum BatchEdit {
     Duplicate,
 }
 
-fn streamed_track_edits(batch: Option<BatchEdit>) {
+enum StreamedEdit {
+    Plain,
+    WithEffects,
+    RetimesSibling,
+    Batch(BatchEdit),
+}
+
+fn streamed_track_edits(edit: StreamedEdit) {
     use crate::native_device_resources::{PreparedDeviceResources, ResidentDeviceAssets};
     use crate::{BorrowedMediaPage, MediaPages, StreamSourceKey, StreamedSourceMetadata};
     use std::collections::BTreeMap;
@@ -6675,7 +6692,11 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
         }
     }
 
-    let rate = if batch.is_some() { 44_100 } else { 48_000 };
+    let rate = if matches!(edit, StreamedEdit::Plain) {
+        48_000
+    } else {
+        44_100
+    };
     let (mut editor, identity) = fixture_at_rate(rate, BeatTime::ONE);
     let synth_track = editor.project().tracks()[0].id();
     editor
@@ -6797,9 +6818,9 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
         .render_with_foreign_processors(&mut warm, Some(&mut pages), None, None, &mut ep)
         .unwrap();
 
-    // Insert a new plain audio track with a streamed clip BEFORE existing_audio
-    // (inside the group, shifting existing track indices) while the unrelated
-    // VST3 instrument is playing with active latency compensation.
+    // A library drop at Main keeps every existing arrival time. Inserting
+    // its limiter inside the group instead would delay a playing sibling.
+    let inside_group = !matches!(edit, StreamedEdit::WithEffects);
     let Created::Imported {
         track: added_track,
         asset: added_asset,
@@ -6808,7 +6829,7 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
         .execute(Command::from(
             hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                 name: "bounced".into(),
-                before_track: Some(existing_audio),
+                before_track: inside_group.then_some(existing_audio),
                 start: 0,
                 path: "bounced.wav".into(),
                 source_sample_rate: rate,
@@ -6823,8 +6844,22 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
     };
     assert_eq!(
         editor.project().track(added_track).unwrap().parent_group(),
-        Some(group)
+        inside_group.then_some(group)
     );
+    if matches!(
+        edit,
+        StreamedEdit::WithEffects | StreamedEdit::RetimesSibling
+    ) {
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: added_track,
+                before: None,
+                state: hex_devices::limiter::LimiterDefinition
+                    .default_state()
+                    .unwrap(),
+            }))
+            .unwrap();
+    }
     let added_key = StreamSourceKey::new(1, added_asset);
     sources.insert(
         added_asset,
@@ -6844,6 +6879,13 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
     pages.pages.insert(added_key, added_samples.as_slice());
 
     let mut after_add = prepare_streamed(editor.project(), &sources, 1);
+    if matches!(edit, StreamedEdit::RetimesSibling) {
+        let target = after_add.compensation.as_ref().unwrap();
+        let donor = current.compensation.as_ref().unwrap();
+        let owner = crate::signal_graph::FreshHistory::Track(added_track);
+        assert!(!target.can_copy_from(donor, Some(owner)));
+        return;
+    }
     let mut demanded_added = false;
     after_add
         .preview_stream_handoff_with_continuation_and_report(
@@ -6863,14 +6905,14 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
                 Ok(())
             },
         )
-        .expect("adding streamed audio track inside group must pass streaming preflight with playing VST3");
+        .expect("adding streamed audio track must pass streaming preflight with playing VST3");
     assert!(
         demanded_added,
         "streaming preflight must demand pages for the newly added audio track"
     );
     let report = after_add
         .try_inherit_state_live_from(&mut current)
-        .expect("adding streamed audio track inside group must inherit live with playing VST3");
+        .expect("adding streamed audio track must inherit live with playing VST3");
     assert!(!report.running_audio_restart());
 
     let mut after_add_out = [[0.0_f32; 2]; 128];
@@ -6885,7 +6927,29 @@ fn streamed_track_edits(batch: Option<BatchEdit>) {
         "newly added streamed audio track must become audible after handoff"
     );
 
-    if let Some(batch) = batch {
+    if matches!(edit, StreamedEdit::WithEffects) {
+        assert_eq!(ep.notes.len(), 1);
+        assert_eq!(ep.notes[0].1.kind, On);
+        editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleMute(
+                added_track,
+            )))
+            .unwrap();
+        let mut next = prepare_streamed(editor.project(), &sources, 1);
+        let cursor = after_add.performance_frame();
+        let report = next.try_inherit_state_live_from(&mut after_add).unwrap();
+        assert!(!report.running_audio_restart());
+        assert_eq!(next.performance_frame(), cursor);
+        ep.next_offset = 0;
+        let mut block = [[0.; 2]; 128];
+        next.render_with_foreign_processors(&mut block, Some(&mut pages), None, None, &mut ep)
+            .unwrap();
+        assert_eq!(ep.notes.len(), 1);
+        assert!(block.last().unwrap()[0].abs() > 0.001);
+        assert_eq!(block.last().unwrap()[0], block.last().unwrap()[1]);
+        return;
+    }
+    if let StreamedEdit::Batch(batch) = edit {
         let tracks = [added_track, existing_audio];
         let command = match batch {
             BatchEdit::Duplicate => Command::from(hex_project::TrackCommand::DuplicateTracks {

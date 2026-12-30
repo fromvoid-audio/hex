@@ -224,6 +224,7 @@ impl EditorView {
                 | Request::DuplicateClips { .. }
                 | Request::DuplicateAliasClips { .. }
                 | Request::DuplicateSessionCell { .. }
+                | Request::DuplicateSessionCells { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
                 | Request::NormalizeAudio { .. }
@@ -393,8 +394,9 @@ impl EditorView {
             return false;
         }
         let effect_insert = is_track_effect_insert(&request);
+        let mix_edit = self.is_recording_mix_edit(&request);
         let live_midi_control = (self.midi_editor.recorder.permits_device_controls()
-            && (is_device_control(&request) || effect_insert))
+            && (is_device_control(&request) || effect_insert || mix_edit))
             || (loop_toggle && self.midi_editor.recorder.permits_loop_toggle());
         if self.midi_editor.recorder.blocks_edits()
             && !live_midi_control
@@ -415,10 +417,21 @@ impl EditorView {
         let live_audio_loop = loop_toggle
             && self.pending_loop_matches(&request)
             && self.recording.audio.permits_loop_toggle();
-        let live_audio_insert = effect_insert && self.recording.audio.can_follow_source_change();
+        let live_audio_edit =
+            (effect_insert || mix_edit) && self.recording.audio.can_follow_source_change();
+        let live_keyboard = matches!(&request, Request::PrepareComputerKeyboard {
+            project_generation, revision, request_id, track, input,
+        } if *project_generation == self.project_generation
+            && self.recording.computer_keyboard.request_id == *request_id
+            && self.recording.computer_keyboard.target == Some((*project_generation, *revision, *track))
+            && self.recording.computer_keyboard.input.as_ref().is_some_and(|active| std::sync::Arc::ptr_eq(active, input))
+            && !input.is_note_audition()
+            && input.is_output_bound()
+            && self.can_switch_recording_keyboard());
         if self.recording.audio.blocks_edits()
+            && !live_keyboard
             && !live_audio_loop
-            && !live_audio_insert
+            && !live_audio_edit
             && !audio_lifecycle_restore
             && !paired_midi_commit
             && !concurrent_automation_request
@@ -748,6 +761,7 @@ impl EditorView {
                 | Request::DuplicateClips { .. }
                 | Request::DuplicateAliasClips { .. }
                 | Request::DuplicateSessionCell { .. }
+                | Request::DuplicateSessionCells { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
                 | Request::NormalizeAudio { .. }
@@ -817,6 +831,7 @@ impl EditorView {
         if self.holds_stopped_vst3_requests()
             || !self.pending_requests.is_empty()
             || self.reference_edit_waits(&request)
+            || self.graph_pass_waits_for_solo(&request)
             || self.duplicate_waits_for_edits(&request)
         {
             if self.pending_requests.len() + self.device_panel.gesture_barriers.len()

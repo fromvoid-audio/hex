@@ -5,6 +5,7 @@
 use super::{
     EditorMode, EditorView,
     pending_edit::{Disposition, Receipt},
+    session_grid::CellBlock,
 };
 use hex_project::{ClipId, Created, SceneId, SessionCellContent, TrackId};
 use hex_session::service::{
@@ -36,6 +37,10 @@ enum Target {
         track: TrackId,
         scene: SceneId,
         clip: ClipId,
+    },
+    ConsoleBlock {
+        block: CellBlock,
+        clips: Vec<ClipId>,
     },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,6 +99,10 @@ impl DuplicateIntent {
 impl EditorView {
     fn duplicate_target(&self) -> Option<Target> {
         if self.mode == EditorMode::Session {
+            if let Some(block) = self.selected_cell_block() {
+                let clips = block.clips(&self.state.as_ref()?.project);
+                return (!clips.is_empty()).then_some(Target::ConsoleBlock { block, clips });
+            }
             let (track, scene) = self.session_grid.selected_cell?;
             let clip = match self.state.as_ref()?.project.session_cell(track, scene)? {
                 SessionCellContent::Midi(c) => c.id(),
@@ -131,6 +140,13 @@ impl EditorView {
                         clip: c,
                     }),
                 ) => (*track, *scene, *clip) == (t, s, c),
+                (
+                    Target::ConsoleBlock { block, clips },
+                    Some(Target::ConsoleBlock {
+                        block: current,
+                        clips: members,
+                    }),
+                ) => *block == current && *clips == members,
                 _ => false,
             }
     }
@@ -220,6 +236,13 @@ impl EditorView {
                 scene: *scene,
                 alias: kind == DuplicateKind::Alias,
             },
+            Target::ConsoleBlock { block, .. } => Request::DuplicateSessionCells {
+                project_generation: self.project_generation,
+                revision,
+                tracks: block.tracks.clone(),
+                scenes: block.scenes.clone(),
+                alias: kind == DuplicateKind::Alias,
+            },
         };
         self.interaction.duplicate_intent.pending = Some(Pending {
             start,
@@ -299,6 +322,25 @@ impl EditorView {
                         pending.kind == DuplicateKind::Alias,
                     )
             }
+            (
+                Request::DuplicateSessionCells {
+                    project_generation,
+                    revision,
+                    tracks,
+                    scenes,
+                    alias,
+                },
+                Target::ConsoleBlock { block, .. },
+            ) => {
+                (*project_generation, *revision, *alias)
+                    == (
+                        pending.generation,
+                        pending.revision,
+                        pending.kind == DuplicateKind::Alias,
+                    )
+                    && *tracks == block.tracks
+                    && *scenes == block.scenes
+            }
             _ => false,
         }
     }
@@ -343,7 +385,8 @@ impl EditorView {
         match request {
             Request::DuplicateClips { revision, .. }
             | Request::DuplicateAliasClips { revision, .. }
-            | Request::DuplicateSessionCell { revision, .. } => {
+            | Request::DuplicateSessionCell { revision, .. }
+            | Request::DuplicateSessionCells { revision, .. } => {
                 *revision = state.revision;
                 pending.revision = state.revision;
                 true
@@ -501,6 +544,10 @@ impl EditorView {
                     false
                 }
             }
+            Target::ConsoleBlock { block, .. } => match completion.created {
+                Some(Created::SessionCells { scene }) => self.select_copied_block(&block, scene),
+                _ => false,
+            },
         };
         if !selected {
             self.error
@@ -519,7 +566,7 @@ impl EditorView {
             return;
         }
         let ids = match self.duplicate_target() {
-            Some(Target::Arrangement { clips, .. }) => clips,
+            Some(Target::Arrangement { clips, .. } | Target::ConsoleBlock { clips, .. }) => clips,
             Some(Target::Console { clip, .. }) => vec![clip],
             None => return,
         };

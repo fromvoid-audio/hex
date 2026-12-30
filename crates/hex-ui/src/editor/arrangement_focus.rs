@@ -538,7 +538,7 @@ impl EditorView {
             });
             toggle.update(cx, |toggle, cx| toggle.set_tab_navigation(true, cx));
             let sub = cx.subscribe(&toggle, |view, toggle, event: &ToggleChanged, cx| {
-                if view.arrangement_view_change_available(cx)
+                if view.arrangement_navigation_available(cx)
                     && view.timeline_nav.arrangement_focus.projection.enabled != event.checked
                 {
                     view.toggle_arrangement_focus();
@@ -550,7 +550,7 @@ impl EditorView {
             self.timeline_nav.arrangement_focus.toggle = Some(toggle);
             self.timeline_nav.arrangement_focus.toggle_subscription = Some(sub);
         }
-        let enabled = self.arrangement_view_change_available_with_tempo(tempo_editing, cx);
+        let enabled = self.arrangement_navigation_available_with_tempo(tempo_editing, cx);
         let focus_enabled = self.timeline_nav.arrangement_focus.projection.enabled;
         let sweepable = self.arrangement_focus_sweepable_count();
         let pending_cursor_section = self.timeline_nav.arrangement_focus.cursor_section.is_some();

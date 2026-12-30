@@ -89,13 +89,17 @@ impl<'a> ResidentEffectPreparation<'a> {
     pub fn hosted_instrument_move(&self) -> Option<&ResidentHostedInstrumentMove> {
         match self.hosted_move.as_ref()? {
             ResidentHostedMove::Instrument(route) => Some(route),
-            ResidentHostedMove::TrackEffect(_) | ResidentHostedMove::Reorder(_) => None,
+            ResidentHostedMove::TrackEffect(_)
+            | ResidentHostedMove::Reorder(_)
+            | ResidentHostedMove::ShiftAfterRemoval { .. } => None,
         }
     }
 
     pub fn hosted_track_effect_move(&self) -> Option<&ResidentHostedTrackEffectMove> {
         match self.hosted_move.as_ref()? {
-            ResidentHostedMove::Instrument(_) | ResidentHostedMove::Reorder(_) => None,
+            ResidentHostedMove::Instrument(_)
+            | ResidentHostedMove::Reorder(_)
+            | ResidentHostedMove::ShiftAfterRemoval { .. } => None,
             ResidentHostedMove::TrackEffect(route) => Some(route),
         }
     }
@@ -103,7 +107,9 @@ impl<'a> ResidentEffectPreparation<'a> {
     pub fn hosted_track_effect_reorder(&self) -> Option<&ResidentHostedTrackEffectReorder> {
         match self.hosted_move.as_ref()? {
             ResidentHostedMove::Reorder(route) => Some(route),
-            ResidentHostedMove::Instrument(_) | ResidentHostedMove::TrackEffect(_) => None,
+            ResidentHostedMove::Instrument(_)
+            | ResidentHostedMove::TrackEffect(_)
+            | ResidentHostedMove::ShiftAfterRemoval { .. } => None,
         }
     }
 
@@ -266,11 +272,9 @@ impl<'a> ResidentEffectPreparation<'a> {
             && current.eq(authored_plugin_lanes(previous.project, device))
     }
 
-    /// Whether the ordered device topology upstream of this surviving effect
-    /// changed relative to `previous`. Removing, inserting, replacing, or
-    /// reordering a preceding device shifts a surviving foreign processor's
-    /// input clock, so live host preparation must allocate a fresh worker at
-    /// the confirmed cut rather than reusing the predecessor's binding.
+    /// Whether a change before this effect requires a fresh worker. A staged
+    /// native removal can retain the old binding only at the same input clock,
+    /// with the same instrument and all other preceding stages in order.
     pub fn upstream_chain_topology_changed(
         &self,
         previous: &Self,
@@ -307,7 +311,21 @@ impl<'a> ResidentEffectPreparation<'a> {
                     .instrument()
                     .filter(|_| old.receives_source_audio())
                     .map(hex_project::Device::id);
-                current_instrument != old_instrument || current_prefix.ne(old_prefix)
+                let skip = match self.hosted_move {
+                    Some(ResidentHostedMove::ShiftAfterRemoval {
+                        track,
+                        removed,
+                        predecessor,
+                    }) if track == track_id
+                        && predecessor == previous.context
+                        && self.project.device(removed).is_none() =>
+                    {
+                        Some(removed)
+                    }
+                    _ => None,
+                };
+                current_instrument != old_instrument
+                    || current_prefix.ne(old_prefix.filter(|&id| Some(id) != skip))
             }
             PluginEffectDestination::Return(return_id)
             | PluginEffectDestination::ReturnOut(return_id)

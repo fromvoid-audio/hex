@@ -529,19 +529,7 @@ fn insert_in_section(
         .iter_mut()
         .find(|candidate| candidate.id == track)
         .ok_or(Invalid("track no longer exists"))?;
-    target.devices.insert(
-        index,
-        Device {
-            combined_automation: None,
-            modulation: Default::default(),
-            parent: None,
-            automation: Vec::new(),
-            comparison: None,
-            id,
-            state,
-            bypassed: false,
-        },
-    );
+    Device::insert_serial_leaf(&mut target.devices, index, id, state);
     if section == crate::DeviceChainSection::Out {
         target.out_device_count = target
             .out_device_count

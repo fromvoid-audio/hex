@@ -42,6 +42,10 @@ impl RoutedTake {
         self.started && !self.stopping && !self.invalidated
     }
 
+    pub(super) fn preparing(&self) -> bool {
+        !self.started && !self.stopping
+    }
+
     pub(super) fn waveform(&self) -> Option<std::sync::Arc<super::TakeWaveform>> {
         self.job.waveform()
     }
@@ -102,7 +106,7 @@ fn placement(take: &Take, region: Option<LoopRegion>, input_offset: u64) -> Opti
 
 fn completed(
     result: Result<Takes, TakeWriteError>,
-    destination: TrackId,
+    binding: Binding,
     invalidated: bool,
     region: Option<LoopRegion>,
     input_offset: u64,
@@ -117,7 +121,7 @@ fn completed(
         return Err("no complete routed audio take".into());
     };
     let failed = |reason: &str| format!("{reason} · take path {}", verbatim(take.path.display()));
-    if invalidated || take.source != Source::Track(destination.value()) {
+    if invalidated || take.source != Source::Track(binding.track.value()) {
         return Err(failed("recording target changed"));
     }
     if let Some(error) = batch.write_error {
@@ -125,6 +129,10 @@ fn completed(
     }
     if batch.end != End::Stopped {
         return Err(failed("routed audio recording interrupted"));
+    }
+    if binding.cell.is_some() {
+        // The clip starts and ends with the take, wherever the Arrangement was.
+        return Ok((take.path.clone(), 0, 0));
     }
     if input_offset >= take.frames && input_offset != 0 {
         return Err(failed(
@@ -246,7 +254,7 @@ impl EditorView {
             }
             Ok(result) => completed(
                 result,
-                binding.track,
+                binding,
                 take.invalidated,
                 self.recording
                     .audio

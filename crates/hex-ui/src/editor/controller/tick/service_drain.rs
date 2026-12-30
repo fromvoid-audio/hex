@@ -278,6 +278,7 @@ impl EditorView {
         {
             while self.pending_requests.front().is_some_and(|request| {
                 !self.reference_edit_waits(request)
+                    && !self.graph_pass_waits_for_solo(request)
                     && !self.duplicate_waits_for_edits(request)
                     && (!self.holds_stopped_vst3_requests()
                         || matches!(request, Request::RestoreStoppedPlayback))

@@ -153,17 +153,22 @@ fn try_live_parameter_preview(
     if draft.creation.is_some() || draft.track_gains.is_some() {
         return false;
     }
-    if let GestureTarget::TrackGain { track } = draft.target {
-        let ParameterValue::Float(gain) = draft.value else {
-            return false;
+    if let ParameterValue::Float(value) = draft.value {
+        let preview = match draft.target {
+            GestureTarget::TrackGain { track } => {
+                hex_engine::TrackGainPreview::prepare(&canonical.prepared, track, value)
+            }
+            GestureTarget::TrackBalance { track } => {
+                hex_engine::TrackGainPreview::prepare_balance(&canonical.prepared, track, value)
+            }
+            _ => None,
         };
-        return target.sink.resident_playing()
-            && hex_engine::TrackGainPreview::prepare(&canonical.prepared, track, gain)
-                .is_some_and(|preview| {
-                    target
-                        .sink
-                        .set_track_gain_preview(context, draft.key, preview)
-                });
+        if let Some(preview) = preview {
+            return target.sink.resident_playing()
+                && target
+                    .sink
+                    .set_track_gain_preview(context, draft.key, preview);
+        }
     }
     let mut params = [(ParameterId::from_static(1), ParameterValue::Bool(false));
         hex_engine::MAX_TRANSIENT_BATCH];
@@ -260,6 +265,20 @@ fn preview_device_draft(
     if try_live_parameter_preview(session, draft, context, &mut target) {
         return Ok(None);
     }
+    if target.preview.is_none()
+        && (draft.target.track_gain_anchor().is_some()
+            || matches!(
+                draft.target,
+                crate::device_gesture::GestureTarget::TrackBalance { .. }
+            ))
+        && target.sink.bound_recording_active()
+    {
+        // A linked fader or an output without live controls cannot audition the
+        // change in place. Validate the draft and keep the take on its current
+        // source. Release still applies the full edit as one history entry.
+        session.stage_preview(command_for_snapshot(session, draft)?)?;
+        return Ok(None);
+    }
     if let Some(batch) = live_creation_batch(draft, context, &mut target)
         && let Some(overlay) = target.preview.as_mut()
     {
@@ -329,6 +348,9 @@ pub(super) fn observed_device_operation(
         GesturePreparation::Preview(draft) => {
             preview_device_draft(session, draft, context, target, phases)
         }
+        GesturePreparation::CommitRecordedEq(command) => {
+            commit_preview(session, *command, context, target, phases)
+        }
         GesturePreparation::Commit(draft) => commit_preview(
             session,
             command_for_snapshot(session, draft)?,
@@ -338,7 +360,10 @@ pub(super) fn observed_device_operation(
         ),
         GesturePreparation::Restore(key) => {
             if target.preview.is_none()
-                && key.is_some_and(|key| target.sink.clear_live_parameter_preview(context, key))
+                && key.is_some_and(|key| {
+                    target.sink.clear_live_parameter_preview(context, key)
+                        || target.sink.bound_recording_active()
+                })
             {
                 return Ok(None);
             }

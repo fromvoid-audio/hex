@@ -212,7 +212,8 @@ mod playhead_views;
 mod transport_views;
 
 pub(super) use console_loops::{
-    ConsoleLoopSlot, ConsoleLoopsView, LABEL_WIDTH as CONSOLE_LOOP_LABEL_WIDTH, PlacedConsoleLoop,
+    ConsoleLoopPlace, ConsoleLoopSlot, ConsoleLoopsView, LABEL_WIDTH as CONSOLE_LOOP_LABEL_WIDTH,
+    PlacedConsoleLoop,
 };
 pub(super) use live_meters::LiveMetersView;
 pub(super) use playhead_views::{

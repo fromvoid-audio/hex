@@ -1835,6 +1835,14 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
         SessionPlayback::new(Arc::new(revision)).unwrap()
     };
     let mut predecessor = prepare(f.editor.project());
+    assert_eq!(
+        predecessor.revision.zero_latency_removal_track(eq),
+        (location == 0).then_some(track)
+    );
+    assert_eq!(
+        predecessor.revision.zero_latency_removal_track(hosted),
+        None
+    );
     let mut reference = prepare(f.editor.project());
     f.editor
         .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
@@ -1935,6 +1943,133 @@ fn verify_effect_removal(location: usize, remove_hosted: bool, paused: bool) {
     assert_eq!(after_cut, expected[8..]);
     assert!(after_cut.iter().any(|frame| *frame != [0.0; 2]));
     assert_eq!(endpoint.next_offset, after_cut.len());
+}
+
+#[test]
+fn paused_monitored_eq_insert_keeps_the_hosted_effect_and_limiter_in_one_chain() {
+    use crate::live_keyboard_runtime::{ComputerKeyboardInput, ComputerKeyboardRuntime};
+    use hex_devices::{eq::EQ_DEFINITION, limiter};
+
+    let mut f = fixture(&[&[], &[]], 4096);
+    let track = f.tracks[0];
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::test_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    let insert = |editor: &mut hex_project::Editor, state, before| {
+        let Created::Device(id) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("track effect")
+        };
+        id
+    };
+    let hosted = insert(&mut f.editor, state(19).unwrap(), None);
+    let limiter = insert(
+        &mut f.editor,
+        limiter::DEFINITION.default_state().unwrap(),
+        None,
+    );
+    let owner = ProcessorChainOwner::Track(track.value());
+    let definition = BorrowedDefinition {
+        binding_epoch: Some(1),
+        instances: vec![(
+            ProcessorInstanceIdentity::new(owner, hosted.value()).unwrap(),
+            3,
+        )],
+        unbounded_tail: false,
+    };
+    let definitions: [&dyn NativeDeviceDefinition; 3] =
+        [&definition, &EQ_DEFINITION, &limiter::DEFINITION];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let input = Arc::new(ComputerKeyboardInput::default());
+    let prepare = |project: &hex_project::Project| {
+        let revision = PreparedRevision::prepare_with_registries(
+            project,
+            &f.media,
+            Arc::new(SineTable::new()),
+            None,
+            &registry,
+            &hex_devices::native_instrument_registry().unwrap(),
+        )
+        .unwrap();
+        let mut runtime = SessionPlayback::new(Arc::new(revision)).unwrap();
+        runtime.live_input.computer_keyboard = Some(Box::new(
+            ComputerKeyboardRuntime::prepare(project, track, Arc::clone(&input)).unwrap(),
+        ));
+        runtime
+    };
+    let mut playing = prepare(f.editor.project());
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut foreign = Borrowed::new(owner, hosted.value());
+    playing
+        .render_with_foreign_processors(&mut [[0.0; 2]; 7], None, None, None, &mut foreign)
+        .unwrap();
+    playing.apply(SessionPlaybackCommand::Pause).unwrap();
+    assert_eq!(playing.clocks.performance_frame, 7);
+    assert!(!playing.renders_no_device_chains());
+    let eq = insert(
+        &mut f.editor,
+        EQ_DEFINITION.default_state().unwrap(),
+        Some(limiter),
+    );
+    let mut next = prepare(f.editor.project());
+    // A second new stage cannot use the single-insert transition. Refusing
+    // this candidate must leave the pending audio untouched for the valid one.
+    insert(
+        &mut f.editor,
+        EQ_DEFINITION.default_state().unwrap(),
+        Some(limiter),
+    );
+    let mut incompatible = prepare(f.editor.project());
+    incompatible.handoff_policy.require_continuous_insert = true;
+    assert_eq!(
+        incompatible.try_inherit_state_live_from(&mut playing),
+        Err(SessionPlaybackError::ForeignTailSourceBusy)
+    );
+    next.handoff_policy.require_continuous_insert = true;
+    next.preview_stream_handoff_with_policy_and_report(
+        &mut playing,
+        128,
+        None,
+        &mut |_| Ok(()),
+        true,
+        false,
+    )
+    .unwrap();
+    let report = next.try_inherit_state_live_from(&mut playing).unwrap();
+    assert!(!report.running_audio_restart());
+    assert!(!next.clocks.playing);
+    assert_eq!(next.clocks.performance_frame, 7);
+    assert_eq!(foreign.processed, 7);
+    next.apply(SessionPlaybackCommand::Play).unwrap();
+    foreign.next_offset = 0;
+    let mut eq_output = [[0.0; 2]; 128];
+    let identity = crate::PostNodeIdentity::new(owner, eq.value(), hex_devices::eq::EQ_TYPE_ID);
+    let mut observe = |node, phase, offset: usize, frames: &[Frame]| {
+        if node == identity && phase == crate::NodeSignalPhase::Output {
+            eq_output[offset..offset + frames.len()].copy_from_slice(frames);
+        }
+    };
+    next.render_with_foreign_processors(
+        &mut [[0.0; 2]; 128],
+        None,
+        Some(&mut observe),
+        None,
+        &mut foreign,
+    )
+    .unwrap();
+    assert_eq!(foreign.processed, 135);
+    assert_eq!(eq_output[19 - 7], f.samples[0].map(|sample| sample * 0.25));
 }
 
 #[test]

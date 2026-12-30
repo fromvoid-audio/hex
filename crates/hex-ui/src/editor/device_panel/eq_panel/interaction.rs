@@ -284,7 +284,20 @@ pub(super) fn begin_creation(
             let _ = view.cancel_device_gesture();
             return Err(error.to_owned());
         }
+        let recording = if view.automation_record_active() {
+            let mut take = hex_session::device_gesture::EqCreationRecording::new(key, snapshot);
+            if let Some(clock) = view.current_pass_clock()
+                && let Err(error) = take.push(snapshot, clock)
+            {
+                let _ = view.cancel_device_gesture();
+                return Err(error.to_owned());
+            }
+            Some(take)
+        } else {
+            None
+        };
         Ok(Creation {
+            recording,
             key,
             terminal: None,
             expected,
@@ -373,41 +386,55 @@ pub(super) fn creation_event(
         if !valid {
             view.device_panel.message = Some("eq creation cancelled · source changed".into());
         }
-    } else if matches!(
-        event.phase,
-        ResponseGraphPhase::Commit
-            | ResponseGraphPhase::Release
-            | ResponseGraphPhase::ReleaseOutside
-    ) {
-        if !view.device_panel.gesture.has_pending_terminal() {
+    } else {
+        let released = matches!(
+            event.phase,
+            ResponseGraphPhase::Commit
+                | ResponseGraphPhase::Release
+                | ResponseGraphPhase::ReleaseOutside
+        );
+        if (released || event.phase == ResponseGraphPhase::Change)
+            && !view.device_panel.gesture.has_pending_terminal()
+        {
             creation.update(event.position);
-            let result = creation
-                .snapshot()
-                .and_then(|snapshot| view.device_panel.gesture.finish_eq_creation(snapshot));
+            let result = creation.snapshot().and_then(|snapshot| {
+                if let Some(take) = &mut creation.recording {
+                    let clock = view
+                        .current_pass_clock()
+                        .or_else(|| if released { take.last_clock() } else { None });
+                    if let Some(clock) = clock {
+                        take.push(snapshot, clock)?;
+                    }
+                }
+                if !released {
+                    return view
+                        .device_panel
+                        .gesture
+                        .change_eq_creation(snapshot)
+                        .map(|_| ());
+                }
+                let Some(take) = creation.recording.take() else {
+                    return view.device_panel.gesture.finish_eq_creation(snapshot);
+                };
+                let clock = take.last_clock().ok_or("eq automation clock unavailable")?;
+                let region = view
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.project.loop_region());
+                let end = crate::editor::automation_modes::toggle_end(clock, region)
+                    .ok_or("eq automation clock exhausted")?;
+                view.device_panel
+                    .gesture
+                    .finish_recorded_eq_creation(snapshot, take, end)
+            });
             if let Err(error) = result {
+                let _ = view.cancel_device_gesture();
                 view.device_panel.message = Some(error.into());
             } else {
                 view.pump_device_gesture();
             }
         }
         creation.terminal = view.device_panel.gesture.terminal();
-        if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
-            panel.creation = Some(creation);
-        }
-    } else {
-        if event.phase == ResponseGraphPhase::Change
-            && !view.device_panel.gesture.has_pending_terminal()
-        {
-            creation.update(event.position);
-            let result = creation
-                .snapshot()
-                .and_then(|snapshot| view.device_panel.gesture.change_eq_creation(snapshot));
-            if let Err(error) = result {
-                view.device_panel.message = Some(error.into());
-            } else {
-                view.pump_device_gesture();
-            }
-        }
         if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
             panel.creation = Some(creation);
         }

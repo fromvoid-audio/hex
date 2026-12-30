@@ -8,9 +8,9 @@ use crate::{Error, Result};
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
 use hex_plugin_state::buses::{BusAddress, BusDescriptor, BusDirection, BusKind, BusMedia};
 
-const MAX_OUTPUTS: u8 = 16;
+const MAX_OUTPUTS: usize = hex_plugin_state::buses::MAX_AUDIO_BUSES;
 const MAX_NAME_UNITS: usize = 127;
-pub(super) const BODY_LIMIT: usize = 51 + MAX_OUTPUTS as usize * (4 + 2 * MAX_NAME_UNITS);
+pub(super) const BODY_LIMIT: usize = 51 + MAX_OUTPUTS * (4 + 2 * MAX_NAME_UNITS);
 
 /// Maximum number of discrete auxiliary stereo output buses transported
 /// alongside Main (VST3 output bus 0) per quantum inside one bounded SHM slot.
@@ -258,7 +258,7 @@ impl DiscreteAuxOutputBlock {
 /// Maximum retained descriptor and UTF-8 name capacities on the control lane.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) const MAX_RETAINED_BYTES: usize =
-    MAX_OUTPUTS as usize * (size_of::<BusDescriptor>() + MAX_NAME_UNITS * 3);
+    MAX_OUTPUTS * (size_of::<BusDescriptor>() + MAX_NAME_UNITS * 3);
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) fn retained_bytes(buses: &[BusDescriptor]) -> Option<usize> {
@@ -280,7 +280,7 @@ pub(crate) fn decode(body: &[u8], config: &Configuration) -> Result<Option<Box<[
         input.end()?;
         return Ok(None);
     }
-    if count > MAX_OUTPUTS || (config.input_channels != 0 && count != 1) {
+    if usize::from(count) > MAX_OUTPUTS || (config.input_channels != 0 && count != 1) {
         return Err(Error::Protocol("invalid negotiated audio output bus count"));
     }
     let mut buses = Vec::new();
@@ -353,6 +353,37 @@ pub(crate) fn decode(body: &[u8], config: &Configuration) -> Result<Option<Box<[
 mod tests {
     use super::*;
     use crate::protocol::{stamp, tests::config};
+
+    #[test]
+    fn instrument_inventory_accepts_all_32_stereo_outputs_and_rejects_overflow() {
+        let mut instrument = config();
+        instrument.input_channels = 0;
+        let inventory = |count: u8| {
+            let mut bytes = Vec::new();
+            stamp(&mut bytes, instrument.binding);
+            bytes.extend(instrument.identity.class.bytes());
+            bytes.push(count);
+            for index in 0..count {
+                bytes.extend([index, 2, 3, 127]);
+                for _ in 0..127 {
+                    bytes.extend(u16::from(b'A').to_le_bytes());
+                }
+            }
+            bytes
+        };
+        let full = inventory(32);
+        let buses = decode(&full, &instrument).unwrap().unwrap();
+        assert_eq!(full.len(), BODY_LIMIT);
+        assert_eq!(buses.len(), 32);
+        for (index, bus) in buses.iter().enumerate() {
+            assert_eq!(usize::from(bus.address.index), index);
+            assert!(bus.active && bus.default_active);
+            assert_eq!(bus.channel_count, 2);
+            assert_eq!(bus.name.len(), 127);
+        }
+        assert!(decode(&inventory(33), &instrument).is_err());
+        assert!(decode(&full, &config()).is_err());
+    }
 
     #[test]
     fn inventory_refuses_wrong_source_slots_width_names_and_trailing_data() {

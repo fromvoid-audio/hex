@@ -189,7 +189,7 @@ pub mod missing_media;
 pub mod preset;
 mod project_rate;
 mod recovery;
-pub use project_rate::ProjectSampleRate;
+pub use project_rate::{BLANK_PROJECT_SCENES, ProjectSampleRate};
 #[cfg(feature = "recovery-checkpoint-test-support")]
 pub use recovery::{HeldCheckpoint, hold_next_checkpoint};
 #[cfg(test)]
@@ -256,7 +256,9 @@ use protocol::{
 };
 pub use resident_audio::device_insert::{
     DeviceInsertConfirmation, GraphEditOperation, VerifiedGraphEditAttempt,
+    recording_effect_operation,
 };
+pub use resident_audio::is_recording_track_mix;
 #[cfg(test)]
 use worker::run_export_worker;
 use worker::{

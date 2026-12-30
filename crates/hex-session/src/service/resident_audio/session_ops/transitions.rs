@@ -517,10 +517,24 @@ impl Session {
             Transition::PluginEffect { control, .. } => Some(Arc::clone(control)),
             _ => None,
         };
-        let loop_toggle = matches!(&transition, Transition::Command(command)
-            if matches!(command.as_track(), Some(hex_project::TrackCommand::ToggleLoopRegion)));
+        let recording_change = match &transition {
+            Transition::Command(command)
+                if matches!(
+                    command.as_track(),
+                    Some(hex_project::TrackCommand::ToggleLoopRegion)
+                ) =>
+            {
+                Some(RecordingChange::ToggleLoop)
+            }
+            Transition::Command(command) if is_recording_track_mix(command) => {
+                Some(RecordingChange::TrackMix)
+            }
+            _ => None,
+        };
         let native_parameter_input = match &transition {
-            _ if loop_toggle => current.and_then(|s| s.prepared.native_parameter_input_target()),
+            _ if matches!(recording_change, Some(RecordingChange::ToggleLoop)) => {
+                current.and_then(|s| s.prepared.native_parameter_input_target())
+            }
             // A global take must not turn its last touched parameter into
             // an exclusive arm on the successor graph.
             Transition::DeviceAutomationTake { target, .. } => target.native().filter(|input| {
@@ -699,8 +713,14 @@ impl Session {
                 sink.confirm_section_edit_recovery(context, accepted)
                     .map_err(SessionError::NativeAudio)?;
             } else {
-                let accepted = if changed && loop_toggle {
-                    inputs.publish_loop_toggle(&mut snapshot, project, sink, context)?
+                let accepted = if changed && let Some(change) = recording_change {
+                    inputs.publish_recording_change(
+                        &mut snapshot,
+                        project,
+                        sink,
+                        context,
+                        change,
+                    )?
                 } else if changed
                     && let Some((target_track, target_frame, timing)) = paste_audition.as_ref()
                     && let Some((audition_track, midi)) =
@@ -910,6 +930,7 @@ mod tests {
         active: Option<ResidentRuntimeLoop>,
         published: Vec<ResidentPublicationMetadata>,
         loop_source: Option<hex_engine::playback::RecordingLoopSource>,
+        mix_source: Option<hex_engine::playback::RecordingEditSource>,
         finished: Vec<(hex_engine::AudioSourceContext, bool)>,
         refuse_next_publish: bool,
     }
@@ -975,6 +996,7 @@ mod tests {
             self.revision += 1;
             self.published.push(metadata);
             self.loop_source = playback.recording_loop_source();
+            self.mix_source = playback.recording_mix_source();
             let installed = ResidentRuntimeLoop {
                 output_identity: 1,
                 audio_revision: self.revision,
@@ -1034,6 +1056,72 @@ mod tests {
             ResidentSourceOrigin::CanonicalCandidate
         );
         (session, sink, snapshot, track)
+    }
+
+    #[test]
+    fn track_mix_changes_name_only_the_current_canonical_recording_source() {
+        use hex_project::TrackCommand::*;
+        let (mut session, mut sink, mut current, track) = resident_session_with_track();
+        for (command, carries) in [
+            (ToggleMute(track), true),
+            (ToggleMute(track), true),
+            (
+                ToggleSolo {
+                    track,
+                    exclusive: false,
+                },
+                true,
+            ),
+            (ClearAllSolos, true),
+            (Gain { track, gain: 0.6 }, true),
+            (
+                Balance {
+                    track,
+                    balance: -0.5,
+                },
+                true,
+            ),
+            (
+                RenameTrack {
+                    track,
+                    name: "different".into(),
+                },
+                false,
+            ),
+            (
+                AddTrack {
+                    name: "independent".into(),
+                },
+                false,
+            ),
+            (ToggleMute(track), false),
+        ] {
+            let previous = current.submission.unwrap();
+            if !carries && matches!(command, ToggleMute(_)) {
+                sink.active.as_mut().unwrap().audio_revision += 1;
+            }
+            let mut context = previous.context;
+            context.editor_revision += 1;
+            (_, current) = session
+                .command_resident_snapshot(
+                    Command::from(command),
+                    context,
+                    &mut sink,
+                    sampler_export::Admission::default(),
+                    Some(&current),
+                )
+                .unwrap();
+            assert_eq!(
+                sink.mix_source,
+                carries.then_some(hex_engine::playback::RecordingEditSource {
+                    output_identity: previous.output_identity,
+                    audio_revision: previous.audio_revision,
+                    context: previous.context,
+                })
+            );
+            assert_eq!(sink.loop_source, None);
+            assert_eq!(current.loop_predecessor, None);
+        }
     }
 
     #[test]

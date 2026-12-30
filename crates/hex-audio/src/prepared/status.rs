@@ -39,6 +39,7 @@ pub struct Status {
     pub(super) admitted_ticket: AtomicU64,
     pub(crate) closing: AtomicBool,
     pub(super) publication_pending: admission::PublicationAdmission,
+    pub(super) bound_recording: AtomicBool,
     pub(super) preview_used: AtomicBool,
     pub(super) constructor_mode: AtomicBool,
     pub(super) verified_streaming_mode: AtomicBool,
@@ -184,6 +185,12 @@ fn pack_metronome(settings: MetronomeSettings) -> u64 {
 }
 
 impl Status {
+    /// Control-side hint for avoiding disruptive previews. The recording callback
+    /// still checks the exact source at every installation.
+    pub fn bound_recording_active(&self) -> bool {
+        self.bound_recording.load(Acquire)
+    }
+
     /// Output-wide monitor preferences, independent of graph and transport
     /// ownership. One atomic word coalesces slider changes without queueing
     /// commands. No other data is published with it.
@@ -410,6 +417,7 @@ impl Status {
             admitted_ticket: AtomicU64::new(0),
             closing: AtomicBool::new(false),
             publication_pending: admission::PublicationAdmission::default(),
+            bound_recording: AtomicBool::new(false),
             preview_used: AtomicBool::new(false),
             constructor_mode: AtomicBool::new(false),
             ordinary_owner_active: AtomicBool::new(false),

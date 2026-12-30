@@ -538,6 +538,7 @@ impl Inputs<'_> {
             submission: None,
             first_submission: None,
             loop_predecessor: None,
+            recording_delay: None,
             file_sources,
             resources,
             prepared: Arc::new(prepared),

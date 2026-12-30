@@ -38,9 +38,11 @@ impl Client {
         if endpoints.status.closing.load(Acquire) || endpoints.status.device_fault.load(Acquire) {
             return Err(Invalid("sample recording output is unavailable"));
         }
-        endpoints
+        let reader = endpoints
             .sample_recording
-            .start(project_generation, outputs, main)
+            .start(project_generation, outputs, main)?;
+        endpoints.status.bound_recording.store(false, Release);
+        Ok(reader)
     }
 
     /// Reserve output timing for exactly the currently applied source. The
@@ -50,7 +52,7 @@ impl Client {
         &mut self,
         source: AppliedAudioSource,
     ) -> Result<crate::sample_recording::Reader, Invalid> {
-        self.bound_recording_control(source)?.start_bound(source)
+        self.start_bound_recording(source, |control| control.start_bound(source))
     }
 
     /// Capture the input mix for a single Arrangement take from the exact
@@ -61,14 +63,18 @@ impl Client {
         destination: crate::sample_recording::OutputCaptureId,
         inputs: &[(crate::sample_recording::OutputCaptureId, f32)],
     ) -> Result<crate::sample_recording::Reader, Invalid> {
-        self.bound_recording_control(source)?
-            .start_bound_input(source, destination, inputs)
+        self.start_bound_recording(source, |control| {
+            control.start_bound_input(source, destination, inputs)
+        })
     }
 
-    fn bound_recording_control(
+    fn start_bound_recording(
         &mut self,
         source: AppliedAudioSource,
-    ) -> Result<&mut crate::sample_recording::Control, Invalid> {
+        start: impl FnOnce(
+            &mut crate::sample_recording::Control,
+        ) -> Result<crate::sample_recording::Reader, Invalid>,
+    ) -> Result<crate::sample_recording::Reader, Invalid> {
         let generation = self.project_generation;
         let endpoints = self
             .endpoints
@@ -81,7 +87,9 @@ impl Client {
         {
             return Err(Invalid("audio recording source is unavailable or changed"));
         }
-        Ok(&mut endpoints.sample_recording)
+        let reader = start(&mut endpoints.sample_recording)?;
+        endpoints.status.bound_recording.store(true, Release);
+        Ok(reader)
     }
 
     pub fn sample_recording_phase(&self) -> Option<crate::sample_recording::Phase> {
@@ -97,6 +105,9 @@ impl Client {
     pub fn reclaim_sample_recording(&mut self) {
         if let Some(endpoints) = self.endpoints.owner_mut() {
             endpoints.sample_recording.reclaim();
+            if endpoints.sample_recording.phase().is_none() {
+                endpoints.status.bound_recording.store(false, Release);
+            }
         }
     }
 

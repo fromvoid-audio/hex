@@ -1710,6 +1710,47 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
     };
     let baseline = editor.project().clone();
 
+    // A native stage can move a later worker left without changing its
+    // input clock. Only the exact predecessor and that one removal qualify.
+    let Created::Device(utility) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: Some(fx2),
+            state: hex_engine::default_native_device_state(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+            )
+            .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected utility")
+    };
+    let with_utility = editor.project().clone();
+    assert!(editor.undo());
+    let previous = prep(&with_utility, 1);
+    let mut next = prep(editor.project(), 2);
+    let destination = PluginEffectDestination::Track(track);
+    assert!(next.upstream_chain_topology_changed(&previous, destination, fx2.value()));
+    next.hosted_move = Some(ResidentHostedMove::ShiftAfterRemoval {
+        track,
+        removed: utility,
+        predecessor: previous.context,
+    });
+    assert!(!next.upstream_chain_topology_changed(&previous, destination, fx2.value()));
+    assert!(next.upstream_chain_topology_changed(
+        &prep(&with_utility, 0),
+        destination,
+        fx2.value()
+    ));
+    let proof = next.hosted_move;
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(fx1)))
+        .unwrap();
+    let mut missing_two = prep(editor.project(), 2);
+    missing_two.hosted_move = proof;
+    assert!(missing_two.upstream_chain_topology_changed(&previous, destination, fx2.value()));
+    assert!(editor.undo());
+
     // Bypassing an upstream effect does not change ordered chain topology.
     editor
         .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {

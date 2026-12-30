@@ -43,7 +43,7 @@ impl PreparedImport {
     pub(crate) fn replacement_command(
         &self,
         clip: hex_project::ClipId,
-        event: Option<u64>,
+        event: Option<hex_project::AudioEventSampleTarget>,
         expected_asset: AssetId,
     ) -> Result<Command, SessionError> {
         Ok(Command::from(
@@ -382,7 +382,7 @@ impl Session {
         &mut self,
         prepared: PreparedImport,
         clip: hex_project::ClipId,
-        event: Option<u64>,
+        event: Option<hex_project::AudioEventSampleTarget>,
         expected_asset: AssetId,
         previous: Option<&hex_engine::PreparedRevision>,
         prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
@@ -566,6 +566,7 @@ impl Session {
                 conversion_version: prepared.conversion_version,
                 source_start: 0,
                 source_end,
+                looping: false,
             }),
             |candidate| {
                 let asset_id = new_import_asset(&original, candidate, &candidate_media)?;

@@ -3,7 +3,7 @@ use super::super::*;
 
 pub(super) struct OrdinaryInstallContext {
     pub(super) confirmed_insert: bool,
-    pub(super) recording_insert: Option<(AppliedAudioSource, AppliedAudioSource)>,
+    pub(super) recording_edit: Option<(AppliedAudioSource, AppliedAudioSource)>,
     pub(super) frames: Option<usize>,
     pub(super) monitor_handoff: Option<(AppliedAudioSource, AppliedAudioSource, u64)>,
 }
@@ -56,32 +56,71 @@ pub(super) fn decide_and_commit_ordinary_promotions(
 impl Callback {
     // Check before any fade or transfer. A running take must never discover
     // an incompatible graph only after losing its original source.
-    pub(super) fn recording_insert_transition(
+    pub(super) fn recording_edit_transition(
         &mut self,
         next: &Publication,
     ) -> Result<Option<(AppliedAudioSource, AppliedAudioSource)>, PlaybackHandoffRejection> {
-        let PublicationPolicy::DeviceInsert { predecessor, .. } = next.policy else {
-            return Ok(None);
+        let stale = PlaybackHandoffRejection::RuntimeFenceChanged;
+        let predecessor = match next.policy {
+            PublicationPolicy::DeviceInsert { predecessor, .. } => predecessor,
+            PublicationPolicy::InheritRuntime
+                if next.playback.keyboard_selection_requested()
+                    || next.playback.recording_mix_source().is_some() =>
+            {
+                let Some(source) = self.recording_source() else {
+                    return Ok(None);
+                };
+                source
+            }
+            _ => return Ok(None),
         };
         let Some((layout, partial_block)) = self.capture.sample_recording_mut().bound_layout()
         else {
             return Ok(None);
         };
-        let stale = PlaybackHandoffRejection::RuntimeFenceChanged;
-        let old = &self
+        let active = self
             .custody
             .active()
             .and_then(ActivePublication::ordinary)
-            .ok_or(stale)?
-            .playback;
+            .ok_or(stale)?;
+        let old = &active.playback;
         let context = next.source_context.ok_or(stale)?;
+        // Keyboard selection publishes fresh inputs on the same immutable
+        // project. A matching editor revision alone cannot prove that.
+        let authorized = match next.policy {
+            PublicationPolicy::InheritRuntime => {
+                next.explicit_control_context
+                    && active.explicit_control_context
+                    && next.control_context_generation == context.project_generation
+                    && active.control_context_generation == context.project_generation
+                    && next.revision > predecessor.audio_revision
+                    && if let Some(source) = next.playback.recording_mix_source() {
+                        source.context == predecessor.context
+                            && source.output_identity == predecessor.output_identity
+                            && source.audio_revision == predecessor.audio_revision
+                            && predecessor.context.project_generation == context.project_generation
+                            && predecessor.context.editor_revision.checked_add(1)
+                                == Some(context.editor_revision)
+                    } else {
+                        predecessor.context == context
+                            && old
+                                .prepared_revision()
+                                .zip(next.playback.prepared_revision())
+                                .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+                    }
+            }
+            _ => {
+                next.playback.recording_effect_insert()
+                    && predecessor.context.editor_revision.checked_add(1)
+                        == Some(context.editor_revision)
+            }
+        };
         if partial_block
             || next.approved_device_insert().is_some()
-            || !next.playback.recording_effect_insert()
+            || !authorized
             || !old.playing()
             || layout.expected_source != Some(predecessor)
             || layout.generation != context.project_generation
-            || predecessor.context.editor_revision.checked_add(1) != Some(context.editor_revision)
             || next.playback.section_loop() != old.section_loop()
             || !next
                 .playback
@@ -312,7 +351,7 @@ impl Callback {
             self.release_device_insert_fade_pins();
         }
         let loop_transition = self.recording_loop_transition(&next);
-        let recording_transition = ctx.recording_insert.or(loop_transition);
+        let recording_transition = ctx.recording_edit.or(loop_transition);
         let previous = self
             .custody
             .replace_active(ActivePublication::Ordinary(next));

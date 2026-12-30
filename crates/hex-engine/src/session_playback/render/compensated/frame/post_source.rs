@@ -244,7 +244,10 @@ impl SessionPlayback {
         if let Some(err) = routing_error {
             return Err(SessionPlaybackError::ProcessorMidiRouting(err));
         }
-        let processed = processed_res?;
+        let mut processed = processed_res?;
+        compensation
+            .delay_fader_input(index, std::slice::from_mut(&mut processed))
+            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
         let recording_track = self.revision.gain_recording_track() == Some(route.id);
         let mixer_recording_track = self.scratch.mixer_recording.affects_track(route.id);
         let override_gain = self

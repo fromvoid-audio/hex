@@ -39,6 +39,14 @@ use publish::{
 };
 pub(super) use runtime_inputs::{LIVE_EXPRESSION_UNSUPPORTED, RequiredInput, RuntimeInputs};
 
+/// Pass-local timing, scoped to the installed submission and this transport run.
+#[derive(Clone, Copy)]
+pub(super) struct RecordingDelay {
+    epoch: u64,
+    track: hex_project::TrackId,
+    frames: u32,
+}
+
 pub(super) struct Snapshot {
     /// Preparation origin is descriptive, not a source or installation proof.
     pub(super) source_origin: ResidentSourceOrigin,
@@ -53,6 +61,7 @@ pub(super) struct Snapshot {
     /// Applied predecessor named by a saved Loop switch. This can keep a
     /// writer open but cannot prove delivery of the successor's audio.
     pub(super) loop_predecessor: Option<ResidentGraphSubmission>,
+    pub(super) recording_delay: Option<RecordingDelay>,
     pub(super) prepared: Arc<PreparedRevision>,
     /// Graph whose foreign programs this one continues. It keeps playing if
     /// the callback refuses this one, so the next edit must continue it too.
@@ -240,6 +249,37 @@ pub(super) enum PluginParameterCommit {
         capture: Box<PluginParameterCapture>,
     },
     Override(Box<Command>),
+}
+
+/// Static track controls that preserve the input, routing and timing of
+/// a take. The output must still verify the graph it actually installed.
+pub fn is_recording_track_mix(command: &Command) -> bool {
+    use hex_project::TrackCommand::*;
+    matches!(
+        command.as_track(),
+        Some(
+            Mute { .. }
+                | ToggleMute(_)
+                | ToggleTracksMute(_)
+                | ToggleSolo { .. }
+                | ToggleSoloTracks { .. }
+                | IsolateSoloTracks { .. }
+                | ClearAllSolos
+                | ToggleSoloLock { .. }
+                | ToggleSoloLockTracks { .. }
+                | Gain { .. }
+                | GainBy { .. }
+                | SetTrackGains { .. }
+                | Balance { .. }
+                | BalanceBy { .. }
+        )
+    )
+}
+
+#[derive(Clone, Copy)]
+enum RecordingChange {
+    ToggleLoop,
+    TrackMix,
 }
 
 enum Transition {

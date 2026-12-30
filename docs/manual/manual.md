@@ -76,7 +76,7 @@ eq8 opens as [eq](#eq) with its bands, automation and modulation. listen back to
 
 ## templates
 
-choose **file → save as default template** to start new projects from the current one. **reset default template** goes back to a blank start.
+choose **file → save as default template** to start new projects from the current one, including its console scenes. **reset default template** goes back to a blank start with five empty console scenes.
 
 ## collecting samples
 
@@ -242,6 +242,7 @@ use a scene with resident audio. hex renders hosted plug-ins in private instance
 ## selecting and moving clips
 
 - click a clip's header to select it. drag the header to move it.
+- `shift`- or `command`-click another header to select both clips and everything between them, across tracks too. a selection never skips a clip, so you can duplicate, move or delete it as if it were one clip. `command`-click a clip at either end to leave it out.
 - hold `option` and drag a single clip into a gap between tracks or below the last track to move it onto a new track with the same device chain. the original track keeps its devices. dropping on an existing track with `option` makes a copy of the clip.
 - drag just inside either end of a clip header to trim that clip, even when both touching clips are selected. hold `option` on an edge to loop or `shift` to stretch.
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
@@ -326,11 +327,12 @@ a scene is a named section of the song, such as a verse. scenes sit in the lane 
 
 - click in the scene lane and press `e` to split a scene. `command+r` renames it.
 - select time below the scene headers on **main** and press `g` to create a scene in a gap or merge two or more scenes. the clips stay in place.
-- the clip shortcuts work on that selection too: `command+x`, `command+c`, `command+v`, `command+d`, `delete` and `e` to split at its edges. drag its top edge to move the scenes, with `option` to copy them. only the scenes change. the clips, automation and tempo stay in place.
+- press `command+d` on that selection to repeat its scenes right after it, or `delete` to remove them. the clips, automation and tempo inside come along, and later music moves to fit. each copied scene and clip stays separate.
+- `command+x`, `command+c`, `command+v` and `e` to split at the edges change only the scenes. so does dragging the top edge of the selection to move the scenes, with `option` to copy them. the music stays in place.
 - drag a scene's header to move the section with its clips, automation and tempo.
 - hold `option` while dragging to copy it. drop it on another scene to replace that one.
 - hold `command+option` while dragging to move only the marker. `command+option+backspace` removes the marker and keeps the music.
-- `command+d` duplicates the selected scenes as one.
+- `command+d` duplicates the selected scenes together.
 - click a scene's play triangle to start there. during playback it waits for the launch quantization set in the toolbar. hold `w` and click to loop the scene.
 
 ## scene focus
@@ -354,8 +356,12 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - click a track header to highlight the whole column, from the clip slots to the mixer. each selected track has its own highlight.
 - a line in the group's color surrounds its column and the tracks inside it. nested groups have their own lines. fold a group to hide its members.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
+- `shift`-click a second cell to select the whole block between them, across tracks and scenes. `d` copies the block to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears the block. the clips stay separate.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
+- click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.
+- arm a track to turn the **■** in its empty cells into **●**. click **●** to record a new clip there for as long as you like. click it again to finish; the clip starts looping from its beginning right away. midi clip lengths round to whole beats, and audio clips keep the exact length you recorded. an audio track records the input chosen for it, from another track or from your audio interface. the **■** above the mixer finishes the recording without playing the clip.
+- while a clip plays, the row above the mixer shows how many times it has repeated and its length in beats. a line moves from left to right to show where you are in the clip.
 - open an audio cell in the clip editor. set source in and out, gain and loop points on the left. the waveform shows the selected source and its playhead when the cell is playing. hold `option` while adjusting a boundary to move by one frame.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
 - right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
@@ -1711,6 +1717,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | move only the scene marker | `command+option`-drag its header |
 | remove a marker and keep the music | `command+option+backspace` or `command+option+delete` |
 | move between console cells | arrow keys |
+| select a block of console cells | click one, then `shift`-click another |
 | launch the selected console clip or scene | `return` |
 | move a console scene earlier / later | `command+option+up` / `command+option+down` |
 | previous / next console return header | `left` / `right` |
@@ -1893,7 +1900,7 @@ press `g` to group the selected events, including the silence between them. if a
 - choose **follow with…** to play another clip on the same track after a set number of passes.
 - choose **random clip from the pool** in that menu on several clips to vary a part.
 - right-click a console scene to launch the next row after a set number of bars.
-- select time below scene headers on **main** to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place.
+- select time below scene headers on **main** and press `command+d` or `delete` to duplicate or delete the scenes with their music. cut, copy, paste, split and move change the scenes alone.
 - `command`-drag a piano roll note off the grid to see how early or late it starts.
 
 ### devices and mixing

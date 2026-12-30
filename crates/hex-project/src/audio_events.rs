@@ -85,6 +85,14 @@ fn source_by_id<T>(sources: &[T], id: u64, key: impl Fn(&T) -> u64) -> Option<&T
         .or_else(|| sources.iter().find(|source| key(source) == id))
 }
 
+/// Sample assignment within one audio clip. Positions use the signed
+/// placement clock visible in the event editor, never the project playhead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioEventSampleTarget {
+    Replace(u64),
+    Place { start: i64 },
+}
+
 /// Inner edits of an Arrangement clip's retained processing root. Console
 /// source-window one-shots have no such root and refuse these edits explicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]

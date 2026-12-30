@@ -475,7 +475,7 @@ fn parameter_observations_preserve_audio_and_midi_resize_custody(cx: &mut TestAp
     }
 }
 
-// Match the worker's automatic section and initial scene before deriving
+// Match the worker's automatic section and initial scenes before deriving
 // IDs for subsequent fixture commands.
 fn audition_fixture_editor() -> Editor {
     let mut editor = Editor::new(
@@ -486,11 +486,7 @@ fn audition_fixture_editor() -> Editor {
         8,
     )
     .unwrap();
-    editor
-        .execute(Command::from(hex_project::ClipCommand::AddScene {
-            name: "scene 1".into(),
-        }))
-        .unwrap();
+    crate::editor::worker_ui_fixture::seed_blank_scenes(&mut editor);
     editor
 }
 

@@ -4467,3 +4467,196 @@ fn locked_solo_group_and_regular_solo_in_muted_group_renders_both_through_group_
         restored_out[64]
     );
 }
+
+#[test]
+fn retained_fader_input_keeps_the_mix_and_recording_aligned_until_stop() {
+    for parallel in [&[][..], &[8][..]] {
+        let f = fixture(&[&[3], parallel], 300);
+        let revision = prepare(&f).unwrap();
+        let normal = session(Arc::clone(&revision), 308, 256);
+        let reference = prepare(&fixture(&[&[3, 5], parallel], 300)).unwrap();
+        let expected = session(reference, 308, 256);
+        for partition in [1, 63, 256] {
+            let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+            playback
+                .retain_recording_input_on_control(f.tracks[0], 5)
+                .unwrap();
+            playback
+                .prime_recording_input(f.tracks[0], &[[0.0; 2]; 5], &[])
+                .unwrap();
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            let ids = [crate::OutputCaptureId::Track(f.tracks[0])];
+            let mut main = [[0.; 2]; 308];
+            let mut recorded = [[0.; 2]; 308];
+            for (output, tap) in main
+                .chunks_mut(partition)
+                .zip(recorded.chunks_mut(partition))
+            {
+                let plan = playback.output_capture_plan(&ids, output.len()).unwrap();
+                let mut views = [tap];
+                let mut capture = crate::OutputCapture::new(&plan, &mut views);
+                playback.render_with_capture(output, &mut capture).unwrap();
+            }
+            assert_eq!(
+                recorded.iter().position(|v| *v != [0.; 2]),
+                Some(8),
+                "the fader input lost its five retained frames"
+            );
+            assert_eq!(recorded[8..], f.samples);
+            assert_eq!(main.as_slice(), expected);
+            assert_eq!(playback.main_output_latency_frames(), 8);
+            playback.apply(SessionPlaybackCommand::Stop).unwrap();
+            assert_eq!(
+                playback.main_output_latency_frames(),
+                revision.arrangement().main_latency_frames()
+            );
+            playback.apply(SessionPlaybackCommand::Play).unwrap();
+            playback.render(&mut main).unwrap();
+            assert_eq!(main.as_slice(), normal);
+        }
+    }
+}
+
+#[test]
+fn retained_fader_input_accounts_for_both_plans_and_releases_only_once() {
+    use crate::audio_storage::Owner;
+
+    let f = fixture(&[&[3], &[]], 300);
+    let revision = prepare(&f).unwrap();
+    let (graph, declaration) =
+        SignalGraph::prepare_owned(revision.arrangement(), &[], f.editor.project())
+            .unwrap()
+            .into_paired_parts_on_control();
+    let mut runtime = SignalRuntime::new(Arc::clone(&graph)).unwrap();
+    let normal_bytes = runtime.storage_bytes().unwrap();
+    assert!(
+        runtime
+            .retain_input_on_control(f.tracks[0], MAX_COMPENSATION_FRAMES)
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&runtime.graph, &graph));
+    runtime.retain_input_on_control(f.tracks[0], 5).unwrap();
+    assert!(runtime.retain_input_on_control(f.tracks[1], 5).is_err());
+    assert!(
+        runtime
+            .prime_retained_input(f.tracks[1], &[[1.; 2]; 5], &[])
+            .is_err()
+    );
+    assert!(
+        runtime
+            .prime_retained_input(f.tracks[0], &[[1.; 2]; 4], &[])
+            .is_err()
+    );
+    assert_eq!(runtime.graph.track_output_arrival(0), Some(8));
+    let bytes = runtime.storage_bytes().unwrap();
+    assert!(bytes > normal_bytes);
+    {
+        let mut ledger = crate::AudioRootStorageLedger::try_new_on_control(
+            crate::AudioStorageLedgerReservation {
+                data_rows: 32,
+                handle_rows: 32,
+                root_rows: 1,
+                max_retained_bytes: usize::MAX,
+                max_construction_peak_bytes: usize::MAX,
+            },
+        )
+        .unwrap();
+        ledger
+            .shared(
+                &graph,
+                declaration.parts(&graph),
+                Owner::exclusive(&graph),
+                crate::audio_only_inputs::handle().unwrap(),
+                None,
+            )
+            .unwrap();
+        runtime
+            .visit_fresh_candidate_storage(&graph, &mut ledger)
+            .unwrap();
+        ledger.validate_closed_shared_handles().unwrap();
+    }
+    runtime.release_retained_input();
+    runtime.release_retained_input();
+    assert!(Arc::ptr_eq(&runtime.graph, &graph));
+    assert_eq!(runtime.storage_bytes(), Some(bytes));
+    assert!(
+        runtime
+            .prime_retained_input(f.tracks[0], &[[1.; 2]; 5], &[])
+            .is_err()
+    );
+}
+
+fn fader_runtime(f: &Fixture) -> SignalRuntime {
+    let revision = prepare(f).unwrap();
+    SignalRuntime::new(Arc::clone(
+        revision.arrangement().signal_graph.as_ref().unwrap(),
+    ))
+    .unwrap()
+}
+
+fn remove_fader_device(f: &mut Fixture, position: usize) {
+    let device = f.editor.project().track(f.tracks[0]).unwrap().devices()[position].id();
+    f.editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
+}
+
+#[test]
+fn retained_fader_removal_carries_the_wrapped_input_and_parallel_history() {
+    let mut f = fixture(&[&[3, 5], &[2]], 300);
+    let track = f.tracks[0];
+    let mut old = fader_runtime(&f);
+    let TrackOutput::Main { edge } = old.graph.tracks[1].output else {
+        panic!("expected direct track")
+    };
+    let sibling = [
+        [0.10; 2], [0.20; 2], [0.30; 2], [0.40; 2], [0.50; 2], [0.60; 2],
+    ];
+    old.delays
+        .prime_edge_history(old.graph.pre_main_edges[edge], &sibling, &[])
+        .unwrap();
+
+    remove_fader_device(&mut f, 1);
+    let mut candidate = fader_runtime(&f);
+    candidate.retain_input_on_control(track, 5).unwrap();
+    assert!(candidate.can_preview_fader_cut(&old));
+    assert!(!candidate.can_copy_from(&old, None));
+    assert!(candidate.copy_from(&old, None).is_err());
+    let pcm = [[0.11; 2], [0.22; 2], [0.33; 2], [0.44; 2], [0.55; 2]];
+    candidate
+        .prime_retained_input(track, &pcm[..3], &pcm[3..])
+        .unwrap();
+    assert!(candidate.can_copy_from(&old, None));
+    candidate.copy_from(&old, None).unwrap();
+
+    // A later edit must take over the running delay, without another retired endpoint.
+    let mut next = fader_runtime(&f);
+    next.retain_input_on_control(track, 5).unwrap();
+    next.copy_from(&candidate, None).unwrap();
+    next.delays.begin_transaction().unwrap();
+    let mut frames = [[0.0; 2]; 5];
+    next.delay_fader_input(0, &mut frames).unwrap();
+    assert_eq!(frames, pcm);
+    for sample in sibling {
+        assert_eq!(next.route_track_output(1, [0.0; 2]).unwrap(), sample);
+    }
+    next.delays.commit_transaction().unwrap();
+}
+
+#[test]
+fn retained_fader_removal_rejects_another_stage_owner_or_duration() {
+    for (position, owner, delay) in [(0, 0, 5), (1, 1, 5), (1, 0, 4)] {
+        let mut f = fixture(&[&[5, 5], &[5], &[12]], 300);
+        let old = fader_runtime(&f);
+        remove_fader_device(&mut f, position);
+        let mut candidate = fader_runtime(&f);
+        let track = f.tracks[owner];
+        candidate.retain_input_on_control(track, delay).unwrap();
+        candidate
+            .prime_retained_input(track, &[[0.25; 2]; 5][..delay as usize], &[])
+            .unwrap();
+        assert!(candidate.copy_from(&old, None).is_err());
+    }
+}

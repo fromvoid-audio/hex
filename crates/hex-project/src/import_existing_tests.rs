@@ -827,7 +827,7 @@ fn replace_selected_event_preserves_sibling_and_history() {
         let before = editor.project().clone();
         let command = Command::from(ClipCommand::ImportAudioClipReplacement {
             clip,
-            event: Some(event),
+            event: Some(crate::AudioEventSampleTarget::Replace(event)),
             expected_asset: original,
             path: "kick.wav".into(),
             source_sample_rate: before.sample_rate(),
@@ -872,4 +872,109 @@ fn replace_selected_event_preserves_sibling_and_history() {
         undone.next_id = before.snapshot().next_id;
         assert_eq!(undone, before.snapshot());
     }
+}
+
+#[test]
+fn sample_drop_carves_only_its_span_and_imports_one_independent_root() {
+    let (mut editor, track, expected_asset) = fixture();
+    let before = editor.project().clone();
+    let original = &before.track(track).unwrap().clips()[0];
+    let clip = original.id();
+    let drop = Command::from(crate::ClipCommand::ImportAudioClipReplacement {
+        clip,
+        event: Some(crate::AudioEventSampleTarget::Place { start: 30 }),
+        expected_asset,
+        path: "dropped.wav".into(),
+        source_sample_rate: 24_000,
+        source_frames: 10,
+        playback_frames: 20,
+        conversion_version: crate::SINC_CONVERSION_V2,
+    });
+    let candidate = editor.stage_preview(drop.clone()).unwrap();
+    assert_eq!(editor.project(), &before);
+    let Created::Asset(asset) = editor.execute(drop).unwrap() else {
+        panic!("missing imported asset")
+    };
+    let placed = editor.project().clip(clip).unwrap();
+    let events = placed.audio_events();
+    assert_eq!(
+        events
+            .events
+            .iter()
+            .map(|e| (
+                e.start,
+                e.end,
+                e.source_start,
+                events.retained_source(e.source).unwrap().clip.asset()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (0, 30, 0, expected_asset),
+            (30, 50, 0, asset),
+            (50, 100, 50, expected_asset)
+        ]
+    );
+    assert_eq!((placed.start(), placed.duration()), (0, 100));
+    assert_eq!(editor.project().track(track).unwrap().clips().len(), 1);
+    assert_eq!(editor.project(), candidate.as_ref());
+    assert!(editor.undo());
+    assert_eq!(editor.project().clip(clip), Some(original));
+    assert!(editor.project().asset(asset).is_none());
+    assert!(editor.redo());
+    assert_eq!(editor.project(), candidate.as_ref());
+}
+
+#[test]
+fn sample_drop_extends_the_event_timeline_without_moving_a_looped_clip() {
+    use crate::{AudioEventSampleTarget, AudioViewResizeOperation, ClipCommand};
+    let (mut editor, track, asset) = fixture();
+    let clip = editor.project().track(track).unwrap().clips()[0].id();
+    editor
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::ScopeRange {
+                start: 20,
+                end: 90,
+                looping: true,
+            },
+        }))
+        .unwrap();
+    let before = editor.project().clone();
+    let old = before.clip(clip).unwrap();
+    let request = |start| {
+        Command::from(ClipCommand::ReplaceAudioClipAsset {
+            clip,
+            event: Some(AudioEventSampleTarget::Place { start }),
+            expected_asset: asset,
+            asset,
+        })
+    };
+    for start in [i64::MAX, i64::MIN] {
+        assert!(editor.execute(request(start)).is_err());
+        assert_eq!(editor.project(), &before);
+    }
+    editor.execute(request(-110)).unwrap();
+    editor.execute(request(250)).unwrap();
+    let placed = editor.project().clip(clip).unwrap();
+    let root = placed.audio_event_root();
+    assert_eq!((root.view_start, root.view_end), (130, 200));
+    assert_eq!(
+        (placed.start(), placed.duration()),
+        (old.start(), old.duration())
+    );
+    assert_eq!(root.placement, old.audio_event_root().placement);
+    assert_eq!(root.domain.clock.length(), 350);
+    let list = placed.audio_events();
+    assert_eq!(
+        list.events
+            .iter()
+            .map(|e| (e.start, e.end))
+            .collect::<Vec<_>>(),
+        [(0, 100), (110, 210), (250, 350)]
+    );
+    assert_eq!(editor.project().assets().count(), 1);
+    assert_eq!(
+        Project::from_snapshot(editor.project().snapshot()).unwrap(),
+        *editor.project()
+    );
 }

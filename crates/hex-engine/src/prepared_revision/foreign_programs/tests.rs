@@ -569,3 +569,27 @@ fn shared_mixer_edit_retries_with_fresh_chains_when_the_predecessor_has_newer_pr
     keys(&preview, &[1, 2], &[3]);
     keys(&current, &[1], &[2, 3]);
 }
+
+#[test]
+fn rebuilt_eq_chain_with_a_canonical_program_older_than_the_live_preview_needs_recompile() {
+    let current = revision(1, 1)
+        .with_foreign_program_history_from(&empty_revision(), |_| ForeignProgramFrontier::Empty)
+        .unwrap();
+    let preview = revision(2, 1)
+        .with_foreign_program_history_from(&current, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    // A native EQ change owns a new main chain, but its untouched VST3
+    // automation still comes from the canonical graph preceding the preview.
+    let mut changed = preview.arrangement().as_ref().clone();
+    changed.main_device_chain = Arc::from(current.arrangement().main_device_chain.to_vec());
+    let incremental = wrap(changed)
+        .try_with_foreign_program_history_from(&preview, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    assert!(incremental.is_none());
+    let fresh = revision(3, 1)
+        .with_foreign_program_history_from(&preview, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    keys(&fresh, &[1, 2, 3], &[]);
+    keys(&preview, &[1, 2], &[3]);
+    keys(&current, &[1], &[2, 3]);
+}

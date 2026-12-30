@@ -23,8 +23,8 @@ pub enum ClipCommand {
     /// clip in a single candidate. Returns the new asset, never a new clip.
     ImportAudioClipReplacement {
         clip: ClipId,
-        /// A local event identity selects only that event within the clip.
-        event: Option<u64>,
+        /// None replaces the whole clip. An event target edits only its own span.
+        event: Option<crate::AudioEventSampleTarget>,
         expected_asset: AssetId,
         path: PathBuf,
         source_sample_rate: u32,
@@ -36,8 +36,8 @@ pub enum ClipCommand {
     /// source interval, processing, placement or other users of either asset.
     ReplaceAudioClipAsset {
         clip: ClipId,
-        /// A local event identity selects only that event within the clip.
-        event: Option<u64>,
+        /// None replaces the whole clip. An event target edits only its own span.
+        event: Option<crate::AudioEventSampleTarget>,
         expected_asset: AssetId,
         asset: AssetId,
     },
@@ -80,6 +80,19 @@ pub enum ClipCommand {
         track: TrackId,
         scene: crate::SceneId,
         alias: bool,
+    },
+    /// Copy a block of Console cells, stop cells included, to the next rows
+    /// where every target cell is empty, adding scenes as necessary. `scenes`
+    /// must be consecutive. Returns [`Created::SessionCells`](crate::Created).
+    DuplicateSessionCells {
+        tracks: Vec<TrackId>,
+        scenes: Vec<crate::SceneId>,
+        alias: bool,
+    },
+    /// Clear every cell in a block of Console cells as one edit.
+    ClearSessionCells {
+        tracks: Vec<TrackId>,
+        scenes: Vec<crate::SceneId>,
     },
     /// Adopt all prepared track bounces as one reversible edit. No file I/O.
     /// `adoption` deactivates the bounced clip/range sources in that same
@@ -282,6 +295,8 @@ pub enum ClipCommand {
         conversion_version: u32,
         source_start: u64,
         source_end: u64,
+        /// Repeat the whole clip, as a recorded take does.
+        looping: bool,
     },
     /// Place an existing ordinary, online project asset as one import member,
     /// following the same placement law as the new-asset import commands

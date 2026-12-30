@@ -139,6 +139,7 @@ class EditorFrame final : public IPlugFrame {
     IPlugView* view;
     NSSize accepted_size;
     bool resizing=false,focused=false;
+    std::optional<NSTimeInterval> transport_ready_since;
     // 0 = no down, 1 = AppKit, 2 = SDK, 3 = reentrant SDK plus AppKit, 4 = Hex transport.
     std::array<uint8_t,128> key_owners{};
     std::array<int16,128> key_values{};
@@ -148,6 +149,9 @@ class EditorFrame final : public IPlugFrame {
 public:
     EditorFrame(NSWindow* parent,IPlugView* editor):window(parent),view(editor),
         accepted_size([[parent contentView] bounds].size) {}
+    void begin_transport_input() {
+        transport_ready_since=[[NSProcessInfo processInfo] systemUptime];
+    }
     void invalidate() { ++focus_epoch;key_owners.fill(0);window=nil;view=nullptr; }
     void focus_changed(bool active) {
         if(![NSThread isMainThread] || !window || !view || focused==active) return;
@@ -168,14 +172,19 @@ public:
         const auto code=[event keyCode];
         if(code>=key_owners.size()) return false;
         auto& owner=key_owners[code];
+        // AppKit can deliver a queued key after a new panel opens. Compare the
+        // event's uptime with this panel's, before changing either half of a
+        // key pair. An old down may have no up, or an old up may follow a new down.
+        if(!transport_ready_since || !([event timestamp]>=*transport_ready_since))
+            return owner==4 || (!owner && is_plain_transport_space(event));
         if(owner==4) {
             if(type==NSEventTypeKeyUp) { owner=0;++key_serials[code]; }
             return true;
         }
         if(!owner && is_plain_transport_space(event)) {
-            if(type==NSEventTypeKeyDown) {
+            if(type==NSEventTypeKeyDown && ![event isARepeat]) {
                 owner=4;++key_serials[code];
-                if(transport_press) *transport_press=![event isARepeat];
+                if(transport_press) *transport_press=true;
             }
             return true;
         }
@@ -192,12 +201,12 @@ public:
         if(code>=key_owners.size()) return false;
         auto& owner=key_owners[code];
         const auto flags=[event modifierFlags];
+        if(transport_press && try_reserve_transport_space(event,transport_press,true))
+            return true;
         if(owner==4) {
             if([event type]==NSEventTypeKeyUp) { owner=0;++key_serials[code]; }
             return true;
         }
-        if(transport_press && try_reserve_transport_space(event,transport_press,true))
-            return true;
         if([event type]==NSEventTypeKeyUp && !owner) return false;
         // An unhandled down gives the complete pair, including repeats and
         // release, to AppKit. Never offer those later events to both owners.

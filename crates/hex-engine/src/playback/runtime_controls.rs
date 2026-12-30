@@ -723,7 +723,8 @@ impl Playback {
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
-    /// Called on control only for an effect insertion on the installed project.
+    /// Mark a DeviceInsert publication for a direct effect insert, power change
+    /// or removal on the installed project.
     /// The output must still verify the predecessor, taps and actual delay.
     pub fn mark_recording_effect_insert_on_control(&mut self, previous: &PreparedRevision) {
         let Some(runtime) = self.runtime.session_mut() else {
@@ -739,7 +740,19 @@ impl Playback {
                 .same_map(previous.session().timing());
     }
 
-    /// The worker staged a single effect without changing the recording timeline.
+    /// Reserve pass-local timing on the control thread before publication.
+    pub fn retain_recording_input_on_control(
+        &mut self,
+        track: hex_project::TrackId,
+        frames: u32,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("track delay requires session playback"))?
+            .retain_recording_input_on_control(track, frames)
+    }
+
+    /// The worker staged a direct effect edit without changing the recording timeline.
     pub fn recording_effect_insert(&self) -> bool {
         self.runtime
             .session()
@@ -759,7 +772,7 @@ impl Playback {
         };
         let old_loop = previous.arrangement().loop_region();
         let new_loop = self.project.loop_region();
-        runtime.handoff_policy.recording_loop_source = old_loop
+        runtime.handoff_policy.recording_edit = old_loop
             .zip(new_loop)
             .filter(|(old, new)| {
                 old.start() == new.start()
@@ -771,12 +784,48 @@ impl Playback {
                     && source.audio_revision != 0
                     && source.output_identity != 0
             })
-            .map(|_| source);
+            .map(|_| RecordingEdit::Loop(source));
     }
 
     /// Proposed predecessor for a saved loop toggle, not an output acknowledgment.
     pub fn recording_loop_source(&self) -> Option<RecordingLoopSource> {
-        self.runtime.session()?.handoff_policy.recording_loop_source
+        match self.runtime.session()?.handoff_policy.recording_edit? {
+            RecordingEdit::Loop(source) => Some(source),
+            RecordingEdit::Mix(_) => None,
+        }
+    }
+
+    /// Only a worker-confirmed track mix change may use this handoff. The
+    /// callback still checks the exact source, recording taps and latency.
+    pub fn mark_recording_mix_on_control(
+        &mut self,
+        previous: &PreparedRevision,
+        source: RecordingEditSource,
+        next: crate::AudioSourceContext,
+    ) {
+        let Some(runtime) = self.runtime.session_mut() else {
+            return;
+        };
+        runtime.handoff_policy.recording_edit = (source.context.project_generation
+            == next.project_generation
+            && source.context.editor_revision.checked_add(1) == Some(next.editor_revision)
+            && source.audio_revision != 0
+            && source.output_identity != 0
+            && self.project.sample_rate() == previous.arrangement().sample_rate()
+            && self.project.loop_region() == previous.arrangement().loop_region()
+            && runtime
+                .prepared_revision()
+                .session()
+                .timing()
+                .same_map(previous.session().timing()))
+        .then_some(RecordingEdit::Mix(source));
+    }
+
+    pub fn recording_mix_source(&self) -> Option<RecordingEditSource> {
+        match self.runtime.session()?.handoff_policy.recording_edit? {
+            RecordingEdit::Mix(source) => Some(source),
+            RecordingEdit::Loop(_) => None,
+        }
     }
 
     /// Actual graph-local audition loop; independent of the saved loop marker.

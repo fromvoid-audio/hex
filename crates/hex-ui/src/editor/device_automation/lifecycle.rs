@@ -248,11 +248,7 @@ impl EditorView {
         }
         if let Some((preview, receipt)) = &self.recording.console_automation.pending_graph
             && receipt.is_queued()
-            && let Request::CommitAutomationPass { project_generation, revision, pass } = request
-            && *project_generation == preview.provenance.project_generation
-            && *revision == preview.provenance.canonical_revision
-            && pass.automation_commands.iter().any(|command| matches!(command.as_automation(),
-                Some(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {device,..}) if *device == preview.device))
+            && preview.matches_pass(request)
         {
             return true;
         }

@@ -590,15 +590,28 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
         };
         let ack = event.gesture_ack.unwrap();
         assert!(ack.accepted, "{ack:?}");
-        let (applied, metadata) = h.applied(applied);
-        assert_eq!(metadata.device_preview.unwrap().sequence, sequence);
+        assert_eq!((ack.key, ack.sequence), (key, sequence));
+        let applied = if sequence == 1 {
+            let (revision, metadata) = h.applied(applied);
+            let preview = metadata.device_preview.unwrap();
+            assert_eq!((preview.key, preview.sequence), (key, sequence));
+            revision
+        } else {
+            // Held motion updates the installed preview in place.
+            let (revision, metadata) = h.submitted.unwrap();
+            assert_eq!(revision, applied);
+            let preview = metadata.device_preview.unwrap();
+            assert_eq!((preview.key, preview.sequence), (key, 1));
+            applied
+        };
         for _ in 0..8 {
             h.render_worker_step();
         }
         applied
     };
-    let (key, draft) = begin(&mut h, 1, before);
+    let (key, mut draft) = begin(&mut h, 1, before);
     applied = render_preview(&mut h, applied, key, 1, draft);
+    draft.node.gain_db = -6.0;
     applied = render_preview(&mut h, applied, key, 2, draft);
     let committed = edit_with_running_callback(
         &mut h,
@@ -615,8 +628,8 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
         EqState::decode(committed.state.project.device(eq).unwrap().state())
             .unwrap()
             .nodes
-            .len(),
-        1,
+            .as_slice(),
+        &[draft.node],
     );
     let (revision, metadata) = h.applied(applied);
     assert!(metadata.device_preview.is_none());
@@ -640,8 +653,58 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
     let (applied, metadata) = h.applied(applied);
     assert!(metadata.device_preview.is_none());
 
-    let (key, draft) = begin(&mut h, 3, &cancelled.state.project);
-    render_preview(&mut h, applied, key, 1, draft);
+    // Recording a later band commits two lanes alongside the hosted
+    // automation, even after the preceding preview has been cancelled.
+    let (key, mut draft) = begin(&mut h, 3, &cancelled.state.project);
+    let clock = |frame| hex_session::automation_pass::AutomationPassClock {
+        performance_frame: frame,
+        content_frame: frame,
+        loop_pass: 0,
+    };
+    let position = |h: &ResidentHarness| {
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .position
+            .load(Acquire)
+    };
+    let mut take = hex_session::device_gesture::EqCreationRecording::new(key, draft);
+    take.push(draft, clock(position(&h))).unwrap();
+    let applied = render_preview(&mut h, applied, key, 1, draft);
+    draft.node.frequency_hz = 1300.;
+    draft.node.gain_db = 3.;
+    let release = position(&h);
+    take.push(draft, clock(release)).unwrap();
+    let recorded = edit_with_running_callback(
+        &mut h,
+        Request::device_gesture(GestureRequest::CommitRecordedEqCreation {
+            key,
+            sequence: 2,
+            snapshot: draft,
+            recording: std::sync::Arc::new(take),
+            end: clock(release + 1),
+        }),
+    );
+    let ack = recorded.gesture_ack.unwrap();
+    assert!(ack.accepted, "{ack:?}");
+    assert_eq!(
+        recorded
+            .state
+            .project
+            .device(eq)
+            .unwrap()
+            .automation()
+            .len(),
+        2
+    );
+    assert_eq!(
+        recorded.state.project.device(plugin).unwrap().automation(),
+        before.device(plugin).unwrap().automation()
+    );
+    let (_, metadata) = h.applied(applied);
+    assert!(metadata.device_preview.is_none());
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.playing.load(Acquire));
     assert!(h.publication_refusals.is_empty());

@@ -124,6 +124,25 @@ fn double_click_empty_console_cell_creates_and_opens_one_midi_clip(cx: &mut Test
 }
 
 #[gpui::test]
+fn console_navigation_stays_available_while_recording(cx: &mut TestAppContext) {
+    let (mut visual, editor, ids) = live_tracks(cx, 16, false);
+    session(&mut visual, &editor);
+    let before = header(&mut visual, ids[1]).left();
+    editor.update(&mut visual, |view, cx| {
+        view.recording.audio.set_test_blocks_edits(ids[0], true);
+        assert!(view.edit_pending());
+        assert!(!view.drag_available());
+        assert!(
+            view.scroll_console_horizontal_by(27., cx),
+            "scroll during recording"
+        );
+        view.recording.audio.set_test_blocks_edits(ids[0], false);
+    });
+    visual.run_until_parked();
+    assert!(header(&mut visual, ids[1]).left() < before);
+}
+
+#[gpui::test]
 fn selected_console_columns_span_the_grid_and_mixer_through_horizontal_scroll(
     cx: &mut TestAppContext,
 ) {
@@ -449,4 +468,91 @@ fn a_group_cell_launches_the_scene_inside_the_group(cx: &mut TestAppContext) {
             Some("session playback requires an audio output")
         );
     });
+}
+
+#[gpui::test]
+fn shift_click_selects_a_block_that_duplicates_and_deletes_as_one(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) = live_tracks(cx, 2, false);
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(900.0)));
+    let run = |visual: &mut VisualTestContext, command| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))))
+        });
+        receive(visual, &editor);
+    };
+    for name in ["one", "two"] {
+        let name = name.into();
+        run(&mut visual, hex_project::ClipCommand::AddScene { name });
+    }
+    let scenes = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let ids = project.scenes().iter().map(|scene| scene.id());
+            ids.collect::<Vec<_>>()
+        })
+    };
+    let clips = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            view.state.as_ref().unwrap().project.session_cells().len()
+        })
+    };
+    let rows = scenes(&visual);
+    for index in 0..2 {
+        run(
+            &mut visual,
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: tracks[index],
+                scene: rows[index],
+                name: "clip".into(),
+                source_length: hex_project::BeatTime::ONE,
+            },
+        );
+    }
+    session(&mut visual, &editor);
+    let press =
+        |visual: &mut VisualTestContext, track: TrackId, scene: hex_project::SceneId, modifiers| {
+            let selector = format!("console-cell-{}-{}", track.value(), scene.value());
+            let cell = visual
+                .debug_bounds(Box::leak(selector.into_boxed_str()))
+                .unwrap();
+            visual.simulate_click(cell.center(), modifiers);
+            visual.run_until_parked();
+        };
+    let block = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let block = view.selected_cell_block()?;
+            Some((block.tracks, block.scenes))
+        })
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    press(&mut visual, tracks[0], rows[0], Modifiers::default());
+    assert_eq!(block(&visual), None);
+    press(&mut visual, tracks[1], rows[1], shift);
+    assert_eq!(block(&visual), Some((tracks.clone(), rows.clone())));
+
+    // The copies land on new rows, stay separate and become the selection.
+    visual.simulate_keystrokes("d");
+    receive(&mut visual, &editor);
+    assert_eq!(clips(&visual), 4);
+    let after = scenes(&visual);
+    assert_eq!(after.len(), 4);
+    assert_eq!(block(&visual), Some((tracks.clone(), after[2..].to_vec())));
+
+    visual.simulate_keystrokes("delete");
+    receive(&mut visual, &editor);
+    assert_eq!(clips(&visual), 2);
+    assert_eq!(block(&visual), None);
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    receive(&mut visual, &editor);
+    assert_eq!(clips(&visual), 4);
+
+    // A plain click is a single cell again. The last row is in view.
+    press(&mut visual, tracks[0], after[3], Modifiers::default());
+    press(&mut visual, tracks[1], after[3], shift);
+    assert_eq!(block(&visual), Some((tracks.clone(), after[3..].to_vec())));
+    press(&mut visual, tracks[1], after[3], Modifiers::default());
+    assert_eq!(block(&visual), None);
 }

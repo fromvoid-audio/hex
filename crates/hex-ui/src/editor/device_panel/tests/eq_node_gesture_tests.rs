@@ -94,12 +94,7 @@ fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAp
     });
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
-    // Mirror the worker's initial scene before predicting track and device IDs.
-    model
-        .execute(Command::from(hex_project::ClipCommand::AddScene {
-            name: "scene 1".into(),
-        }))
-        .unwrap();
+    worker_ui_fixture::seed_blank_scenes(&mut model);
     let Created::Track(track) = model.execute(insert.clone()).unwrap() else {
         panic!("expected an audio track");
     };
@@ -2516,14 +2511,10 @@ fn eq_overlay_history_shortcuts_restore_the_whole_node_drag(cx: &mut TestAppCont
     }
 }
 
-#[gpui::test]
-fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContext) {
-    use hex_devices::eq::{Node, NodeId, NodeParameter};
-    use hex_lattice_contract::DeviceAutomationTarget;
-    let id = NodeId::new(1).unwrap();
-    let mut eq = EqState::default();
-    eq.add(Node::new(id, 1000., 0., 0).unwrap()).unwrap();
-    let original = eq.encode().unwrap();
+fn open_recording_eq(
+    cx: &mut TestAppContext,
+    original: hex_lattice_contract::NativeDeviceState,
+) -> (crate::editor::worker_ui_fixture::WorkerUiFixture, DeviceId) {
     let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
         cx,
         vec![Command::from(
@@ -2531,7 +2522,7 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
                 name: "eq recording".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Effect,
-                state: original.clone(),
+                state: original,
             },
         )],
         false,
@@ -2540,6 +2531,7 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
     let editor = fixture.editor.clone();
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     visual.simulate_resize(size(px(1500.0), px(650.0)));
+    visual.update(|window, _| window.activate_window());
     let device = editor.update(&mut visual, |view, cx| {
         let track = &view.state.as_ref().unwrap().project.tracks()[0];
         let device = track.devices()[0].id();
@@ -2553,28 +2545,293 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
         cx.notify();
         device
     });
-    let drain = |visual: &mut VisualTestContext,
-                 backend: &mut hex_audio::worker_fixture::HeadlessBackend,
-                 playing: bool| {
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    editor.update(&mut visual, |view, _| view.toggle_play());
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, true);
+    (fixture, device)
+}
+
+fn drain_recording_eq(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    backend: &mut hex_audio::worker_fixture::HeadlessBackend,
+    playing: bool,
+) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        backend.render(&mut [[0.; 2]; 64]).unwrap();
+        if editor.update(visual, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            cx.notify();
+            settled(view) && view.automation_record_active() == playing
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    visual.run_until_parked();
+}
+
+fn replay_recorded_eq(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    backend: &mut hex_audio::worker_fixture::HeadlessBackend,
+) {
+    let recorded = editor.update(visual, |v, _| {
+        let project = v.state.as_ref().unwrap().project.clone();
+        if v.automation_record_armed() {
+            v.toggle_normal_record();
+        }
+        v.play_from(0);
+        project
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        backend.render(&mut [[0.; 2]; 64]).unwrap();
+        if editor.update(visual, |v, cx| {
+            v.tick(cx);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            v.audio_status()
+                .is_some_and(|s| s.playing.load(std::sync::atomic::Ordering::Acquire))
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "replay did not start");
+        std::thread::yield_now();
+    }
+    for _ in 0..16 {
+        backend.render(&mut [[0.; 2]; 64]).unwrap();
+    }
+    editor.update(visual, |v, _| v.toggle_play());
+    drain_recording_eq(editor, visual, backend, false);
+    editor.read_with(visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, recorded);
+    });
+}
+
+#[gpui::test]
+fn eq_solo_recording_keeps_the_latched_pair_across_solo(cx: &mut TestAppContext) {
+    check_solo_during_eq_take(cx, false);
+}
+
+#[gpui::test]
+fn eq_solo_recording_keeps_both_axes_when_stop_precedes_the_receipt(cx: &mut TestAppContext) {
+    check_solo_during_eq_take(cx, true);
+}
+
+fn check_solo_during_eq_take(cx: &mut TestAppContext, immediate: bool) {
+    use hex_devices::eq::{Node, NodeId, NodeParameter};
+    use hex_lattice_contract::DeviceAutomationTarget;
+    let id = NodeId::new(1).unwrap();
+    let mut eq = EqState::default();
+    eq.add(Node::new(id, 1000., 0., 0).unwrap()).unwrap();
+    let original = eq.encode().unwrap();
+    let (mut fixture, device) = open_recording_eq(cx, original.clone());
+    let editor = fixture.editor.clone();
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, _| {
+        v.recording.console_automation.latch_for_test()
+    });
+    let [x, y] = editor.read_with(&visual, |v, cx| {
+        eq_panel::graph_for_test(v, device)
+            .read(cx)
+            .node_position(id.value())
+            .unwrap()
+    });
+    let start = plot(&mut visual, device, x, y);
+    let mid = plot(&mut visual, device, x + 0.06, y + 0.08);
+    let end = plot(&mut visual, device, x + 0.12, y + 0.15);
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(start, MouseButton::Left, mods);
+    visual.simulate_mouse_move(mid, Some(MouseButton::Left), mods);
+    for _ in 0..8 {
+        fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+        editor.update(&mut visual, |v, cx| v.tick(cx));
+    }
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), mods);
+    visual.simulate_mouse_up(end, MouseButton::Left, mods);
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.recording.console_automation.has_latched())
+    });
+    visual.simulate_keystrokes("s");
+    if immediate {
+        // Both toggles race Stop along with the first Solo.
+        editor.update(&mut visual, |v, _| {
+            v.clear_all_solos();
+            v.isolate_selected_tracks_solo();
+        });
+    } else {
         let deadline = crate::test_wait::hang_deadline();
         loop {
-            backend.render(&mut [[0.; 2]; 64]).unwrap();
-            if editor.update(visual, |view, cx| {
-                view.tick(cx);
-                assert!(view.error.is_none(), "{:?}", view.error);
-                cx.notify();
-                settled(view) && view.automation_record_active() == playing
+            fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+            if editor.update(&mut visual, |v, cx| {
+                v.tick(cx);
+                assert!(v.error.is_none(), "{:?}", v.error);
+                v.state.as_ref().unwrap().project.tracks()[0].soloed()
             }) {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Solo must work while latched"
+            );
             std::thread::yield_now();
         }
-        visual.run_until_parked();
+    }
+    editor.update(&mut visual, |v, _| v.toggle_play());
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    replay_recorded_eq(&editor, &mut visual, &mut fixture.backend);
+    editor.update(&mut visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(project.tracks()[0].soloed());
+        let eq = project.device(device).unwrap();
+        assert_eq!(eq.automation().len(), 2);
+        assert_eq!(eq.state(), &original);
+        for field in [NodeParameter::Frequency, NodeParameter::Gain] {
+            let axis = DeviceAutomationTarget::Parameter(id.parameter(field).unwrap());
+            let lane = eq.automation_target(axis).expect("recorded EQ axis");
+            assert!(lane.points.len() >= 2 && lane.touch.is_empty());
+            assert!(
+                lane.points.windows(2).any(|p| p[0].value != p[1].value),
+                "{field:?}"
+            );
+        }
+        assert!(v.enqueue(Request::Undo));
+    });
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(project.tracks()[0].soloed());
+        assert!(project.device(device).unwrap().automation().is_empty());
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn creating_an_eq_node_records_both_axes_before_the_first_preview_receipt(cx: &mut TestAppContext) {
+    check_creation_recording(cx, false);
+}
+
+#[gpui::test]
+fn stopping_at_eq_creation_release_preserves_the_unacknowledged_drag(cx: &mut TestAppContext) {
+    check_creation_recording(cx, true);
+}
+
+fn check_creation_recording(cx: &mut TestAppContext, immediate_stop: bool) {
+    use hex_devices::eq::NodeParameter;
+    use hex_lattice_contract::DeviceAutomationTarget;
+    let original = EqState::default().encode().unwrap();
+    let (mut fixture, device) = open_recording_eq(cx, original.clone());
+    let editor = fixture.editor.clone();
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    let start = plot(&mut visual, device, 0.42, 0.45);
+    let mid = plot(&mut visual, device, 0.67, 0.75);
+    let end = plot(&mut visual, device, 0.52, 0.33);
+    let mods = Modifiers::default();
+    let frame = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| v.current_pass_clock().unwrap().content_frame)
     };
-    drain(&mut visual, &mut fixture.backend, false);
-    editor.update(&mut visual, |view, _| view.toggle_play());
-    drain(&mut visual, &mut fixture.backend, true);
+    let first = frame(&visual);
+    eq_double_click_down(&mut visual, start);
+    // Advance the actual applied clock without servicing the gesture reply.
+    for _ in 0..8 {
+        fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+    }
+    let turn = frame(&visual);
+    visual.simulate_mouse_move(mid, Some(MouseButton::Left), mods);
+    for _ in 0..8 {
+        fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+    }
+    let release = frame(&visual);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), mods);
+    visual.simulate_mouse_up(end, MouseButton::Left, mods);
+    if !immediate_stop {
+        drain_recording_eq(&editor, &mut visual, &mut fixture.backend, true);
+    }
+    editor.update(&mut visual, |v, _| v.toggle_play());
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    let id = editor.read_with(&visual, |v, _| {
+        let eq = v.state.as_ref().unwrap().project.device(device).unwrap();
+        let state = EqState::from_editor(eq.state()).unwrap();
+        assert_eq!(state.nodes.len(), 1);
+        let id = state.nodes[0].id;
+        assert_eq!(
+            eq.automation().len(),
+            2,
+            "a single creation drag must record frequency and gain"
+        );
+        for field in [NodeParameter::Frequency, NodeParameter::Gain] {
+            let axis = DeviceAutomationTarget::Parameter(id.parameter(field).unwrap());
+            let lane = eq.automation_target(axis).expect("recorded new EQ axis");
+            let project = &v.state.as_ref().unwrap().project;
+            for (at, x, y) in [
+                (first, 0.42, 0.45),
+                (turn, 0.67, 0.75),
+                (release, 0.52, 0.33),
+            ] {
+                let value = if field == NodeParameter::Frequency {
+                    hex_ui_model::eq_panel::group_move::frequency_from_x(x, project.sample_rate())
+                } else {
+                    y * 48. - 24.
+                };
+                let expected = field
+                    .normalized(hex_lattice_contract::ParameterValue::Float(value))
+                    .unwrap();
+                // Permit sub-pixel rounding of the simulated pointer.
+                assert!(
+                    lane.points.iter().any(|point| project
+                        .tempo_map()
+                        .beat_to_frame(point.beat)
+                        .unwrap()
+                        == at
+                        && (point.value.get() - expected).abs() < 0.001),
+                    "{field:?} did not reach {expected} at frame {at}: {:?}",
+                    lane.points
+                );
+            }
+        }
+        id
+    });
+    for field in [NodeParameter::Frequency, NodeParameter::Gain] {
+        let parameter = id.parameter(field).unwrap().value();
+        assert!(
+            [true, false].into_iter().any(|main| {
+                let selector = Box::leak(
+                    format!("automation-plot-{}-{parameter}-{main}", device.value())
+                        .into_boxed_str(),
+                );
+                visual.debug_bounds(selector).is_some()
+            }),
+            "the new {field:?} lane should be visible after release"
+        );
+    }
+    replay_recorded_eq(&editor, &mut visual, &mut fixture.backend);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    drain_recording_eq(&editor, &mut visual, &mut fixture.backend, false);
+    editor.read_with(&visual, |v, _| {
+        let eq = v.state.as_ref().unwrap().project.device(device).unwrap();
+        assert_eq!(eq.state(), &original);
+        assert!(eq.automation().is_empty());
+    });
+}
+
+#[gpui::test]
+fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContext) {
+    use hex_devices::eq::{Node, NodeId, NodeParameter};
+    use hex_lattice_contract::DeviceAutomationTarget;
+    let id = NodeId::new(1).unwrap();
+    let mut eq = EqState::default();
+    eq.add(Node::new(id, 1000., 0., 0).unwrap()).unwrap();
+    let original = eq.encode().unwrap();
+    let (mut fixture, device) = open_recording_eq(cx, original.clone());
+    let editor = fixture.editor.clone();
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
     for (modifiers, fields) in [
         (
             Modifiers::default(),
@@ -2652,7 +2909,7 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
         visual.simulate_mouse_up(end, MouseButton::Left, modifiers);
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| check_live(view, true));
-        drain(&mut visual, &mut fixture.backend, true);
+        drain_recording_eq(&editor, &mut visual, &mut fixture.backend, true);
         editor.update(&mut visual, |view, _| {
             let eq = view.state.as_ref().unwrap().project.device(device).unwrap();
             assert!(view.recording.console_automation.pending_graph.is_none());
@@ -2665,7 +2922,7 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
             assert_eq!(eq.state(), &original);
             assert!(view.enqueue(Request::Undo));
         });
-        drain(&mut visual, &mut fixture.backend, true);
+        drain_recording_eq(&editor, &mut visual, &mut fixture.backend, true);
         editor.read_with(&visual, |view, _| {
             let eq = view.state.as_ref().unwrap().project.device(device).unwrap();
             assert!(eq.automation().is_empty());

@@ -74,6 +74,7 @@ struct Fixture {
     pending_observed: Option<std::sync::mpsc::SyncSender<()>>,
     no_output: bool,
     playing: bool,
+    recording: bool,
 }
 
 impl WorkerAudioSink for Arc<Mutex<Fixture>> {
@@ -87,6 +88,10 @@ impl WorkerAudioSink for Arc<Mutex<Fixture>> {
 
     fn resident_publication_enabled(&self) -> bool {
         true
+    }
+
+    fn bound_recording_active(&mut self) -> bool {
+        self.lock().unwrap().recording
     }
 
     fn resident_playing(&mut self) -> bool {
@@ -1096,6 +1101,72 @@ fn playing_removal_history_waits_for_main_effect_restoration() {
     assert!(removed.state.project.main_devices().is_empty());
     assert_eq!(apply(Request::Undo).state.project, before.state.project);
     assert_eq!(apply(Request::Redo).state.project, removed.state.project);
+}
+
+#[test]
+fn recording_effect_power_and_removal_wait_for_the_bound_output() {
+    use hex_project::DeviceCommand;
+    let (service, fixture, _) = service();
+    insert_utility(&service);
+    let initial = install_candidate(&service, &fixture);
+    let device = initial.state.project.main_devices()[0].id();
+    {
+        let mut state = fixture.lock().unwrap();
+        state.playing = true;
+        state.recording = true;
+    }
+    let stage = |command: DeviceCommand, before: &Event| {
+        service.submit(Request::Edit(command.into())).unwrap();
+        let pending = receive(&service);
+        assert!(
+            !pending.request_complete,
+            "the document changed before the recording output accepted the edit"
+        );
+        assert_eq!(pending.state.project, before.state.project);
+        assert_eq!(pending.state.revision, before.state.revision);
+        let candidate = fixture.lock().unwrap().candidate.clone().unwrap();
+        assert!(candidate.recording_effect_insert);
+        candidate
+    };
+    let failed = stage(DeviceCommand::ToggleDeviceBypass { device }, &initial);
+    failed.state.store(REFUSED, Ordering::Release);
+    let refused = service
+        .events
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .unwrap();
+    assert!(refused.request_complete && refused.error.is_some());
+    assert_eq!(refused.state.project, initial.state.project);
+    assert_eq!(refused.state.revision, initial.state.revision);
+    assert!(refused.device_insert_confirmation.is_none());
+
+    stage(
+        DeviceCommand::SetDevicesBypass {
+            devices: vec![device],
+            bypassed: true,
+        },
+        &refused,
+    );
+    let off = install_candidate(&service, &fixture);
+    assert!(off.state.project.device(device).unwrap().bypassed());
+    stage(
+        DeviceCommand::SetDeviceBypass {
+            device,
+            bypassed: false,
+        },
+        &off,
+    );
+    let on = install_candidate(&service, &fixture);
+    assert_eq!(on.state.project, initial.state.project);
+    stage(
+        DeviceCommand::RemoveDevices {
+            owner: hex_project::DeviceChainOwner::Main,
+            selected: hex_project::DeviceSelectionIds::new(&[device]).unwrap(),
+        },
+        &on,
+    );
+    let removed = install_candidate(&service, &fixture);
+    assert!(removed.state.project.device(device).is_none());
+    assert_eq!(removed.state.revision, initial.state.revision + 3);
 }
 
 #[test]

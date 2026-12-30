@@ -176,6 +176,17 @@ pub trait WorkerAudioSink: Send {
         false
     }
 
+    /// A bound take must keep its exact source until a compatible edit commits.
+    fn bound_recording_active(&mut self) -> bool {
+        false
+    }
+
+    /// Callback transport generation of a running output. A temporary
+    /// recording delay must never be revived after Stop and another Play.
+    fn resident_transport_epoch(&mut self) -> Option<u64> {
+        None
+    }
+
     /// Share the source-fenced live preview lifecycle for one static fader.
     fn set_track_gain_preview(
         &mut self,

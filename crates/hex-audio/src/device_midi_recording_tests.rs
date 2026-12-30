@@ -1021,6 +1021,37 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
     );
 }
 
+/// A take for an empty console cell owns no clip, so stopping its track passes
+/// it by, also at zero callback allocations.
+#[test]
+fn console_cell_recording_continues_through_a_track_stop() {
+    let (mut control, mut callback, input, mut target) =
+        fixture(hex_engine::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME);
+    target.capture.route =
+        hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+    control.midi_recording.begin(target).unwrap();
+    input.set_key(0, Some((64, 100, 1))).unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    control
+        .session_command_with_ticket(hex_engine::SessionPlaybackCommand::StopTrack {
+            track: target.capture.track,
+            quantization: hex_engine::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    input.set_key(0, None).unwrap();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    control.midi_recording.finish();
+    assert!(deliver(&mut callback, &mut [[0.0; 2]; 16], 2));
+    let seen = receipts(&mut control);
+    let notes = seen.iter().filter(|r| matches!(r, Receipt::Note { .. }));
+    assert_eq!(notes.count(), 2, "{seen:?}");
+    assert!(matches!(
+        seen.last(),
+        Some(Receipt::Finished { clock: Some(_), .. })
+    ));
+}
+
 #[test]
 fn per_note_expression_recording_delivers_distinct_occurrences_at_zero_callback_allocations() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();

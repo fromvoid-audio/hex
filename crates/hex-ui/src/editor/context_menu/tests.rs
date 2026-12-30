@@ -3604,7 +3604,7 @@ fn normalize_selected_clip_headers_keeps_gaps_and_unselected_audio(cx: &mut Test
             v.select_clip_header(track, ids[0], Modifiers::default(), window, cx);
             v.select_clip_header(
                 track,
-                ids[2],
+                ids[1],
                 Modifiers {
                     platform: true,
                     ..Modifiers::default()
@@ -3612,7 +3612,7 @@ fn normalize_selected_clip_headers_keeps_gaps_and_unselected_audio(cx: &mut Test
                 window,
                 cx,
             );
-            v.open_clip_context_menu(point(px(430.), px(120.)), track, ids[2], window, cx);
+            v.open_clip_context_menu(point(px(430.), px(120.)), track, ids[1], window, cx);
             let action = v
                 .interaction
                 .context_menu
@@ -3631,7 +3631,7 @@ fn normalize_selected_clip_headers_keeps_gaps_and_unselected_audio(cx: &mut Test
     editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let mut files = std::collections::BTreeSet::new();
-        for id in [ids[0], ids[2]] {
+        for id in [ids[0], ids[1]] {
             let original = before.clip(id).unwrap();
             let changed = p.clip(id).unwrap();
             assert_ne!(original.asset(), changed.asset());
@@ -3644,7 +3644,7 @@ fn normalize_selected_clip_headers_keeps_gaps_and_unselected_audio(cx: &mut Test
             assert!(path.is_file());
             assert!(files.insert(path));
         }
-        assert_eq!(p.clip(ids[1]), before.clip(ids[1]));
+        assert_eq!(p.clip(ids[2]), before.clip(ids[2]));
     });
     editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
     pump(&editor, &mut visual);

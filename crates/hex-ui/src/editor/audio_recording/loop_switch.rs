@@ -1,6 +1,7 @@
-//! The saved loop and effect chain follow editor receipts. The take source follows audio installs.
+//! The loop, mixer and effect chain follow editor receipts. The take source follows audio installs.
 //! They can arrive in either order, and Stop can close the file between them.
 use super::{Binding, EditorView, Recorder, Stage};
+use crate::editor::pending_edit::{Disposition, Receipt};
 use hex_audio::{
     prepared::AppliedAudioSource,
     sample_recording::{BoundSource, Reader},
@@ -9,6 +10,7 @@ use hex_project::LoopRegion;
 
 pub(super) struct TakeClock {
     output: BoundSource,
+    mix_request: Option<Receipt>,
     // Retain a range once enabled. The writer's timing spans determine whether
     // a wrap actually occurred, including when Loop is off at Stop.
     pub(super) region: Option<LoopRegion>,
@@ -18,6 +20,7 @@ impl TakeClock {
     pub(super) fn new(reader: &Reader, region: Option<LoopRegion>) -> Option<Self> {
         Some(Self {
             output: reader.bound_source()?,
+            mix_request: None,
             region,
         })
     }
@@ -70,9 +73,48 @@ impl Recorder {
             return false;
         };
         self.clock.as_ref().is_some_and(|clock| {
-            clock.output.current() == Some(binding.source)
+            clock.mix_request.is_none()
+                && clock.output.current() == Some(binding.source)
                 && binding.context.revision == binding.source.context.editor_revision
         })
+    }
+
+    pub(in crate::editor) fn mix_submitted(&mut self, generation: u64, pending: usize) {
+        let Some(clock) = self.clock.as_mut() else {
+            return;
+        };
+        let mut receipt = Receipt::new(generation);
+        if clock.mix_request.is_none() && receipt.submitted(pending) {
+            clock.mix_request = Some(receipt);
+        }
+    }
+
+    // The editor can finish before the audio callback, or after it. Only
+    // advance the project here. The recorder's own clock proves the audio.
+    pub(in crate::editor) fn observe_mix(
+        &mut self,
+        generation: u64,
+        event: &hex_session::service::Event,
+    ) {
+        let Some(clock) = self.clock.as_mut() else {
+            return;
+        };
+        let Some(receipt) = clock.mix_request.as_mut() else {
+            return;
+        };
+        let outcome = receipt.observe(generation, event.project_replaced, event.request_complete);
+        if outcome == Disposition::Waiting {
+            return;
+        }
+        clock.mix_request = None;
+        if outcome == Disposition::Terminal
+            && event.error.is_none()
+            && let Some(binding) = self.stage.binding_mut()
+            && generation == binding.context.project_generation
+            && binding.context.revision.checked_add(1) == Some(event.state.revision)
+        {
+            binding.context.revision = event.state.revision;
+        }
     }
 
     pub(in crate::editor) fn loop_installed(
@@ -141,23 +183,26 @@ impl Recorder {
         wave.is_some_and(|peaks| self.show_preview(binding, peaks))
     }
 
-    fn follow_loop_output(&mut self, applied: Option<AppliedAudioSource>) -> bool {
+    fn follow_take_output(&mut self, applied: Option<AppliedAudioSource>) -> bool {
         let (Some(binding), Some(clock)) = (self.stage.binding_mut(), self.clock.as_ref()) else {
             return false;
         };
         let old = binding.source;
-        if binding.context.revision == old.context.editor_revision {
-            return false;
-        }
         let Some(source) = clock.output.current() else {
-            return true;
+            return binding.context.revision != old.context.editor_revision;
         };
         if source == old {
             // Stop can retire the reader before the switch reaches the audio
             // thread. Its sealed packets still belong to the previous source.
             return false;
         }
-        if !binding.recording_successor(source) {
+        // A keyboard selection can advance just the audio revision. Only
+        // the recorder's own clock can attest to that continuous switch.
+        let input_change = binding.context.revision == old.context.editor_revision
+            && source.context == old.context
+            && source.output_identity == old.output_identity
+            && source.audio_revision > old.audio_revision;
+        if !input_change && !binding.recording_successor(source) {
             return false;
         }
         if applied == Some(old) || applied.is_none() {
@@ -191,9 +236,9 @@ impl EditorView {
     // Defer finalization while the installed source can still change.
     // The writer, waveform preview and Stop request remain live.
     pub(super) fn awaiting_take_edit(&mut self) -> bool {
-        if self.recording.audio.clock.is_none() {
+        let Some(clock) = self.recording.audio.clock.as_ref() else {
             return false;
-        }
+        };
         let Some(status) = self.audio_status() else {
             return false;
         };
@@ -207,11 +252,13 @@ impl EditorView {
         {
             return false;
         }
-        if self.pending_recording_loop_toggle() || self.device_panel.pending_plugin_effect.is_some()
+        if self.pending_recording_loop_toggle()
+            || self.device_panel.pending_plugin_effect.is_some()
+            || (!self.persistence.service_disconnected && clock.mix_request.is_some())
         {
             return true;
         }
         let applied = status.recording_source();
-        self.recording.audio.follow_loop_output(applied)
+        self.recording.audio.follow_take_output(applied)
     }
 }

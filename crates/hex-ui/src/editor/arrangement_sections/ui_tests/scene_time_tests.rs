@@ -1,4 +1,5 @@
-//! Clip shortcuts and dragging on a range drawn in Main change scenes alone.
+//! Clip shortcuts and dragging on a range drawn in Main. Duplicate and delete
+//! include the music; the other edits change scenes alone.
 use super::range_scope_tests::{drag, frames, main_body};
 use super::*;
 
@@ -95,20 +96,138 @@ fn a_scene_range_cuts_pastes_splits_and_deletes(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("e");
     let split = [(0, 1), (1, 4), (4, 6), (6, 8), (10, 12), (12, 16)];
     check(&mut visual, &editor, &before, &split, (1, 6));
+}
 
-    visual.simulate_keystrokes("backspace");
-    let deleted = [(0, 1), (6, 8), (10, 12), (12, 16)];
-    check(&mut visual, &editor, &before, &deleted, (1, 6));
+/// Beats covered by the midi clips of the last track, in order.
+fn clips(view: &EditorView) -> Vec<(u64, u64)> {
+    let quarter = BeatTime::ONE.raw();
+    let project = &view.state.as_ref().unwrap().project;
+    let clips = project.tracks().last().unwrap().midi_clips().iter();
+    clips
+        .map(|clip| {
+            let start = clip.start().raw();
+            (start / quarter, (start + clip.length().raw()) / quarter)
+        })
+        .collect()
+}
+
+/// `selected` with a new track that has a clip on beats 0..2 and another on 4..6.
+fn selected_with_clips(
+    cx: &mut TestAppContext,
+    range: (u64, u64),
+) -> (
+    VisualTestContext,
+    Entity<EditorView>,
+    Arc<hex_project::Project>,
+) {
+    let (handle, editor, _) = touching_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let edit = |visual: &mut VisualTestContext, command: Command| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command)));
+        });
+        settle(&editor, visual);
+    };
+    edit(
+        &mut visual,
+        Command::from(hex_project::TrackCommand::AddTrack {
+            name: "pattern".into(),
+        }),
+    );
+    let track = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        project.tracks().last().unwrap().id()
+    });
+    for start in [0, 4] {
+        edit(
+            &mut visual,
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(start).unwrap(),
+                length: BeatTime::from_quarters(2).unwrap(),
+            }),
+        );
+    }
+    let (from, to, before) = editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        (
+            main_body(view, range.0),
+            main_body(view, range.1),
+            view.state.as_ref().unwrap().project.clone(),
+        )
+    });
+    drag(&mut visual, from, to, false);
+    (visual, editor, before)
 }
 
 #[gpui::test]
-fn repeated_duplicates_of_a_scene_range_follow_each_other(cx: &mut TestAppContext) {
-    let (mut visual, editor, before) = selected(cx, (4, 6));
+fn duplicating_a_scene_range_repeats_its_scenes_and_clips(cx: &mut TestAppContext) {
+    let (mut visual, editor, before) = selected_with_clips(cx, (0, 8));
     // The second press arrives while the first copy is still being applied.
     visual.simulate_keystrokes("cmd-d");
     visual.simulate_keystrokes("cmd-d");
-    let expected = [(0, 4), (4, 6), (6, 8), (8, 10)];
-    check(&mut visual, &editor, &before, &expected, (8, 10));
+    settle(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let expected = [(0, 4), (4, 8), (8, 12), (12, 16), (16, 20), (20, 24)];
+        assert_eq!(scenes(view), expected);
+        assert_eq!(clips(view), expected.map(|(start, _)| (start, start + 2)));
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        for (copy, original) in sections[2..].iter().zip(sections) {
+            assert_eq!(copy.name(), original.name());
+            assert_eq!(copy.color(), original.color());
+            assert_ne!(copy.id(), original.id());
+        }
+        assert_eq!(view.scene_time_range(), Some(frames(view, 16, 24)));
+    });
+    // Each Undo takes back one copy and returns the range to its source.
+    for (count, range) in [(4, (8, 16)), (2, (0, 8))] {
+        visual.simulate_keystrokes("cmd-z");
+        settle(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(scenes(view).len(), count);
+            assert_eq!(clips(view).len(), count);
+            assert_eq!(
+                view.scene_time_range(),
+                Some(frames(view, range.0, range.1))
+            );
+        });
+    }
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(
+            project.arrangement_sections(),
+            before.arrangement_sections()
+        );
+        assert_eq!(project.tracks(), before.tracks());
+    });
+}
+
+#[gpui::test]
+fn deleting_a_scene_range_removes_its_scenes_and_clips(cx: &mut TestAppContext) {
+    let (mut visual, editor, before) = selected_with_clips(cx, (0, 4));
+    visual.simulate_keystrokes("backspace");
+    settle(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(scenes(view), [(0, 4)]);
+        assert_eq!(clips(view), [(0, 2)]);
+        assert_eq!(
+            view.state.as_ref().unwrap().project.arrangement_sections()[0].name(),
+            before.arrangement_sections()[1].name()
+        );
+    });
+    visual.simulate_keystrokes("cmd-z");
+    settle(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(
+            project.arrangement_sections(),
+            before.arrangement_sections()
+        );
+        assert_eq!(project.tracks(), before.tracks());
+    });
 }
 
 #[gpui::test]

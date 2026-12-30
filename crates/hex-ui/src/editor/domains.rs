@@ -182,11 +182,14 @@ impl AudioEventEditorState {
 pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) cells: super::session_grid::CellLookup,
     pub(in crate::editor) jam: super::session_grid::JamRecorder,
+    pub(in crate::editor) cell_recording: Option<super::midi_recording::CellRecording>,
     pub(super) active_clip_drag: Option<super::console_clip_drag::ConsoleClipDrag>,
     pub(super) clip_drag_preview: Option<super::drag::DropPreview>,
     pub(super) pending_clip_drop: Option<super::console_clip_drag::PendingConsoleClipDrop>,
     pub(in crate::editor) selected_scene: Option<SceneId>,
     pub(in crate::editor) selected_cell: Option<(TrackId, SceneId)>,
+    /// Read through `selected_cell_block`, which checks it is current.
+    pub(in crate::editor) cell_block: Option<super::session_grid::CellBlock>,
     pub(in crate::editor) copy_source: Option<ClipId>,
     pub(in crate::editor) track_start: usize,
     pub(in crate::editor) visible_columns: usize,
@@ -210,11 +213,13 @@ impl Default for SessionGridState {
         Self {
             cells: Default::default(),
             jam: Default::default(),
+            cell_recording: None,
             active_clip_drag: None,
             clip_drag_preview: None,
             pending_clip_drop: None,
             selected_scene: None,
             selected_cell: None,
+            cell_block: None,
             copy_source: None,
             track_start: 0,
             visible_columns: 1,

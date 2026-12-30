@@ -24,7 +24,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::DuplicateClips { .. }
         | Request::DuplicateAliasClips { .. }
-        | Request::DuplicateSessionCell { .. } => {
+        | Request::DuplicateSessionCell { .. }
+        | Request::DuplicateSessionCells { .. } => {
             ctx.outcome.error = Some("clip duplication target was not resolved".into());
         }
 

@@ -1,5 +1,6 @@
 //! Typed pre-Main edge pairing, fresh-history isolation, and retained history mapping.
 
+use super::super::runtime::RetainedFaderCut;
 use super::super::*;
 
 impl SignalGraph {
@@ -58,11 +59,13 @@ impl SignalGraph {
     /// delay, so it holds no in-flight PCM—except when `fresh` is `None` and
     /// the edge is a sidechain detector key edge (a newly added key ring starts
     /// silent and a removed key ring never fed audible audio). A paired edge
-    /// must keep its delay. Returns false on any other mismatch.
+    /// must keep its delay. A primed fader cut replaces only the two serial
+    /// connections through the removed processor with its exact dry history.
     pub(in crate::signal_graph) fn pair_retained_pre_main_edges(
         &self,
         other: &Self,
         fresh: Option<FreshHistory>,
+        cut: Option<RetainedFaderCut>,
         mut visit: impl FnMut(usize, usize),
     ) -> bool {
         let key = |graph: &Self, position: usize| {
@@ -95,7 +98,11 @@ impl SignalGraph {
                     b += 1;
                 }
                 (Some((ka, ia)), kb) if kb.is_none_or(|(kb, _)| ka < kb) => {
-                    if delay(self, ia) != 0
+                    if let Some(cut) = cut {
+                        if ia != cut.edge {
+                            return false;
+                        }
+                    } else if delay(self, ia) != 0
                         && !(allow_key_edge_diff && self.is_sidechain_key_edge(a))
                     {
                         return false;
@@ -103,7 +110,14 @@ impl SignalGraph {
                     a += 1;
                 }
                 (_, Some((_, ib))) => {
-                    if delay(other, ib) != 0
+                    if let Some(cut) = cut {
+                        let edge = other.plan.edges()[ib];
+                        if edge.delay_frames != 0
+                            || (edge.from_index != cut.removed && edge.to_index != cut.removed)
+                        {
+                            return false;
+                        }
+                    } else if delay(other, ib) != 0
                         && !(allow_key_edge_diff && other.is_sidechain_key_edge(b))
                     {
                         return false;
@@ -123,14 +137,10 @@ impl SignalGraph {
             .is_some_and(|(from, to)| owner.contains(from) || owner.contains(to))
     }
 
-    /// Independent added/removed plain audio tracks and cold tracks may have
+    /// Independent added/removed audio tracks and cold tracks may have
     /// a Group output. Cold tracks and staged removals may have ordinary Return
     /// sends. Incoming routes, authored feeds and keys still need their own proof.
-    pub(in crate::signal_graph) fn is_independent_track(
-        &self,
-        id: TrackId,
-        owner: FreshHistory,
-    ) -> bool {
+    fn is_independent_track(&self, id: TrackId, owner: FreshHistory, new_audio: bool) -> bool {
         let cold = matches!(owner, FreshHistory::ColdTrack(_));
         let allow_group = matches!(
             owner,
@@ -139,17 +149,17 @@ impl SignalGraph {
         let allow_sends = cold || matches!(owner, FreshHistory::RemovedTrack { staged: true, .. });
         let local = self.tracks.iter().find(|track| track.id == Some(id));
         let group_edge = if let Some(track) = local {
-            // Zero-latency effects have no delayed PCM of their own. An
-            // inserted track starts fresh and a staged removal drains its
-            // fader first. Keep every device node in the timing proof.
+            // Only a new track can own new local latency. A staged removal
+            // drains its fader first and still requires zero-latency inserts.
             if !track.devices.is_empty()
                 && (!matches!(
                     owner,
                     FreshHistory::Track(_) | FreshHistory::RemovedTrack { staged: true, .. }
-                ) || track
-                    .devices
-                    .iter()
-                    .any(|&node| self.plan.nodes()[node].latency_frames != 0))
+                ) || (!new_audio
+                    && track
+                        .devices
+                        .iter()
+                        .any(|&node| self.plan.nodes()[node].latency_frames != 0)))
             {
                 return false;
             }
@@ -391,8 +401,12 @@ impl SignalGraph {
     /// owners. Each graph uses its own topological order, while history follows
     /// the unchanged typed edges. History must be copied through
     /// `pair_retained_pre_main_edges`, never by position.
-    pub(in crate::signal_graph) fn pre_main_history_maps_from(&self, other: &Self) -> bool {
-        self.retained_pre_main_history_maps_from(other, None)
+    pub(in crate::signal_graph) fn pre_main_history_maps_from(
+        &self,
+        other: &Self,
+        cut: Option<RetainedFaderCut>,
+    ) -> bool {
+        self.retained_pre_main_history_maps_from(other, None, cut)
     }
     /// A changed owner is excluded only after the handoff proves its source
     /// contract. Removed tracks and approved cuts may retire outgoing PCM;
@@ -401,6 +415,7 @@ impl SignalGraph {
         &self,
         other: &Self,
         fresh: Option<FreshHistory>,
+        cut: Option<RetainedFaderCut>,
     ) -> bool {
         let owner_key = |graph: &Self, owner| match owner {
             Owner::Track(index) => graph.tracks[index].id.map(|id| (false, id.value())),
@@ -476,6 +491,30 @@ impl SignalGraph {
                             nb.output_arrival_frames,
                         )
                 });
+        // Only a wholly new track with fresh device identities can start its
+        // processors empty. Group, Main and every surviving edge still have
+        // to keep their arrival times and delays.
+        let inserted: &[usize] = match fresh {
+            Some(FreshHistory::Track(id)) if other.track_index(id).is_none() => {
+                let Some(index) = self.track_index(id) else {
+                    return false;
+                };
+                let track = &self.tracks[index];
+                let devices = &track.devices;
+                if devices
+                    .iter()
+                    .any(|&node| other.typed.binary_search(&self.typed[node]).is_ok())
+                {
+                    return false;
+                }
+                if track.generator.is_none() && track.printed_merge.is_none() {
+                    devices
+                } else {
+                    &[]
+                }
+            }
+            _ => &[],
+        };
         if (!same_keys && !sidechain_key_change_allowed)
             || match fresh {
                 Some(
@@ -511,13 +550,13 @@ impl SignalGraph {
                                 || !other.isolated_input_pair(source, destination)
                         }
                         FreshHistory::Track(track) | FreshHistory::ColdTrack(track) => {
-                            !self.is_independent_track(track, owner)
-                                || !other.is_independent_track(track, owner)
+                            !self.is_independent_track(track, owner, !inserted.is_empty())
+                                || !other.is_independent_track(track, owner, false)
                         }
                         FreshHistory::RemovedTrack { track, .. } => {
                             self.tracks.iter().any(|entry| entry.id == Some(track))
                                 || !other.tracks.iter().any(|entry| entry.id == Some(track))
-                                || !other.is_independent_track(track, owner)
+                                || !other.is_independent_track(track, owner, false)
                         }
                         FreshHistory::ChangedTrack { track, .. } => {
                             // Shared Group and Return inputs and their downstream nodes
@@ -719,13 +758,13 @@ impl SignalGraph {
                     j += 1;
                 }
                 (Some((a, na)), b) if b.is_none_or(|(b, _)| a < b) => {
-                    if na.latency_frames != 0 {
+                    if na.latency_frames != 0 && !inserted.contains(&i) {
                         return false;
                     }
                     i += 1;
                 }
                 (_, Some((_, nb))) => {
-                    if nb.latency_frames != 0 {
+                    if nb.latency_frames != 0 && cut.is_none_or(|cut| cut.removed != j) {
                         return false;
                     }
                     j += 1;
@@ -733,6 +772,6 @@ impl SignalGraph {
                 (Some(_), None) | (None, None) => return false,
             }
         }
-        self.pair_retained_pre_main_edges(other, fresh, |_, _| {})
+        self.pair_retained_pre_main_edges(other, fresh, cut, |_, _| {})
     }
 }

@@ -2,11 +2,15 @@
 use super::*;
 use hex_audio::prepared::{SessionRouteOwner, SessionRouteTarget};
 use hex_project::{BeatTime, SceneId, SessionCellContent};
-use hex_ui_model::loop_progress::{LaunchedSource, beats_until};
+use hex_ui_model::loop_progress::{
+    LaunchedSource, beat_tenths, beats_until, frame_tenths, tenths_label,
+};
 
 /// Room a clip cell keeps free for the repeat count or countdown.
 pub(in crate::editor) const LABEL_WIDTH: f32 = 28.0;
 const BAR_HEIGHT: f32 = 2.0;
+/// Keeps the stop row readouts clear of the stop button.
+const STOP_ROW_BUTTON_ROOM: f32 = 28.0;
 /// Larger counts would not fit the cell.
 const MAX_COUNT: u64 = 999;
 
@@ -16,8 +20,15 @@ pub(in crate::editor) struct ConsoleLoopSlot {
     pub(in crate::editor) track: TrackId,
     pub(in crate::editor) scene: SceneId,
     pub(in crate::editor) color: u32,
-    /// Distance from the cell's right edge to the label.
-    pub(in crate::editor) label_right: f32,
+    pub(in crate::editor) place: ConsoleLoopPlace,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::editor) enum ConsoleLoopPlace {
+    /// On the clip, with the distance from the cell's right edge to the label.
+    Clip { label_right: f32 },
+    /// In the track's stop row, with the clip color behind the playhead.
+    StopRow { fill: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +45,8 @@ pub(in crate::editor) struct ConsoleLoopState {
     pub(in crate::editor) bar: Option<u32>,
     pub(in crate::editor) repeats: u64,
     pub(in crate::editor) launch_in: Option<u64>,
+    /// Length of the playing pass, in tenths of a beat.
+    pub(in crate::editor) length: Option<u64>,
 }
 
 impl ConsoleLoopState {
@@ -46,8 +59,60 @@ impl ConsoleLoopState {
         }
     }
 
-    /// Fills a cell-sized box with the bar and label.
     fn element(self, slot: ConsoleLoopSlot) -> Div {
+        match slot.place {
+            ConsoleLoopPlace::Clip { label_right } => self.clip_element(slot, label_right),
+            ConsoleLoopPlace::StopRow { fill } => self.stop_row_element(slot, fill),
+        }
+    }
+
+    /// Finished passes, clip length and a playhead over the part already played.
+    fn stop_row_element(self, slot: ConsoleLoopSlot, fill: u32) -> Div {
+        let track = slot.track.value();
+        let Some(played) = self.bar else {
+            return div();
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .text_xs()
+            .text_color(rgb(slot.color))
+            .child(
+                div()
+                    .debug_selector(move || format!("console-track-playhead-{track}"))
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(played as f32 + 1.0))
+                    .bg(gpui::Hsla::from(rgb(fill)).alpha(0.3))
+                    .border_r_1()
+                    .border_color(rgb(slot.color)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .pl(px(STOP_ROW_BUTTON_ROOM))
+                    .pr(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .debug_selector(move || format!("console-track-passes-{track}"))
+                            .children(self.label().map(theme::text)),
+                    )
+                    .children(self.length.map(|length| {
+                        div()
+                            .debug_selector(move || format!("console-track-length-{track}"))
+                            .child(theme::text(tenths_label(length)))
+                    })),
+            )
+    }
+
+    /// Fills a cell-sized box with the bar and label.
+    fn clip_element(self, slot: ConsoleLoopSlot, label_right: f32) -> Div {
         let id = (slot.track.value(), slot.scene.value());
         div()
             .absolute()
@@ -70,7 +135,7 @@ impl ConsoleLoopState {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(px(slot.label_right))
+                    .right(px(label_right))
                     .w(px(LABEL_WIDTH))
                     .flex()
                     .items_center()
@@ -233,7 +298,7 @@ impl EditorView {
         let (Some(route), Some(content)) = (route, content) else {
             return ConsoleLoopState::default();
         };
-        let (clip_id, launched, elapsed) = match content {
+        let (clip_id, launched, elapsed, length) = match content {
             SessionCellContent::Stop => return ConsoleLoopState::default(),
             SessionCellContent::Midi(clip) => {
                 let source = clip.source();
@@ -249,7 +314,8 @@ impl EditorView {
                     .active_origin
                     .and_then(|origin| origin.elapsed_at(position.beat))
                     .map(BeatTime::raw);
-                (clip.id().value(), launched, elapsed)
+                let length = Some(beat_tenths(launched.pass_length()));
+                (clip.id().value(), launched, elapsed, length)
             }
             SessionCellContent::Audio(clip) => {
                 let end = clip
@@ -263,7 +329,15 @@ impl EditorView {
                 let elapsed = route
                     .audio_launch_frame
                     .and_then(|launch| position.frame.checked_sub(launch));
-                (clip.id().value(), launched, elapsed)
+                let length = self.state.as_ref().and_then(|state| {
+                    let tempo = state.project.tempo_map().tempo_at(position.beat);
+                    frame_tenths(
+                        launched.pass_length(),
+                        state.project.sample_rate(),
+                        u64::from(tempo.micro_bpm()),
+                    )
+                });
+                (clip.id().value(), launched, elapsed, length)
             }
         };
         let progress = (route.owner == SessionRouteOwner::Session { clip_id })
@@ -277,6 +351,7 @@ impl EditorView {
                 .pending
                 .filter(|pending| pending.target == SessionRouteTarget::Session { clip_id })
                 .map(|pending| beats_until(position.beat.raw(), pending.beat_raw)),
+            length: progress.and(length),
         }
     }
 }

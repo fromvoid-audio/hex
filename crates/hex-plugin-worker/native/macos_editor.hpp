@@ -189,7 +189,9 @@ public:
             }
         }
         next_application_check=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
-        return is_open()?std::optional<EditorState>(EditorState::Open):unavailable();
+        if(!is_open()) return unavailable();
+        frame->begin_transport_input();
+        return EditorState::Open;
     }
     template<class TransportPress>
     bool pump(bool reserve_space,TransportPress send_transport_press) {

@@ -100,6 +100,7 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
                 | GestureRequest::CommitPair { .. }
                 | GestureRequest::CommitSnapshot { .. }
                 | GestureRequest::CommitEqCreation { .. }
+                | GestureRequest::CommitRecordedEqCreation { .. }
                 | GestureRequest::Cancel { .. }
         ),
         Request::Edit(command) => {

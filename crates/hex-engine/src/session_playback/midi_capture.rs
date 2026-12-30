@@ -12,15 +12,18 @@ impl SessionPlayback {
                 performance_frame: self.clocks.performance_frame,
                 loop_pass: self.clocks.arrangement_loop_pass,
             },
-            MidiCaptureRoute::SessionMidi { .. } => MidiCaptureClock {
-                content_frame: self.clocks.performance_frame,
-                performance_frame: self.clocks.performance_frame,
-                loop_pass: 0,
-            },
+            MidiCaptureRoute::SessionMidi { .. } | MidiCaptureRoute::SessionCell { .. } => {
+                MidiCaptureClock {
+                    content_frame: self.clocks.performance_frame,
+                    performance_frame: self.clocks.performance_frame,
+                    loop_pass: 0,
+                }
+            }
         }
     }
     fn route_matches_binding(&self, route: &TrackRoute, binding: MidiCaptureBinding) -> bool {
-        if route.id != binding.track || route.pending.is_some() {
+        let cell = matches!(binding.route, MidiCaptureRoute::SessionCell { .. });
+        if route.id != binding.track || (route.pending.is_some() && !cell) {
             return false;
         }
         match binding.route {
@@ -40,6 +43,7 @@ impl SessionPlayback {
                         } if active_clip == clip && active_origin == origin
                     )
             }
+            MidiCaptureRoute::SessionCell { clock_anchor } => self.clock_anchor() == clock_anchor,
         }
     }
     pub(crate) fn arm_midi_capture(
@@ -68,6 +72,10 @@ impl SessionPlayback {
                 self.clocks.performance_frame >= binding.first_frame
                     && self.clocks.performance_frame < binding.end_frame,
             ),
+            MidiCaptureRoute::SessionCell { .. } => (
+                binding.loop_region.is_none(),
+                (binding.first_frame..binding.end_frame).contains(&self.clocks.performance_frame),
+            ),
         };
         if binding.take_id == 0
             || binding.output_epoch == 0
@@ -80,7 +88,7 @@ impl SessionPlayback {
                 "midi capture requires a playing arrangement or active console clip",
             ));
         }
-        let latency = u64::from(self.revision.arrangement().main_latency_frames());
+        let latency = u64::from(self.graph_output_latency_frames());
         binding
             .end_frame
             .checked_add(latency)
@@ -155,6 +163,7 @@ impl SessionPlayback {
                 MidiCaptureRoute::SessionMidi { .. } => {
                     binding.loop_region.is_none() && active_loop.is_none()
                 }
+                MidiCaptureRoute::SessionCell { .. } => binding.loop_region.is_none(),
             };
             let route_supported = self
                 .route_state
@@ -208,6 +217,7 @@ impl SessionPlayback {
             MidiCaptureRoute::SessionMidi { .. } => {
                 binding.loop_region.is_none() && active_loop.is_none()
             }
+            MidiCaptureRoute::SessionCell { .. } => binding.loop_region.is_none(),
         };
         let route_supported = self
             .route_state
@@ -410,8 +420,7 @@ impl SessionPlayback {
             || !self.capture_loop_compatible(previous)
             || self.revision.arrangement().sample_rate()
                 != previous.revision.arrangement().sample_rate()
-            || self.revision.arrangement().main_latency_frames()
-                != previous.revision.arrangement().main_latency_frames()
+            || self.graph_output_latency_frames() != previous.graph_output_latency_frames()
         {
             return false;
         }

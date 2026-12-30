@@ -24,7 +24,7 @@ pub enum Request {
         project_generation: u64,
         revision: u64,
         clip: hex_project::ClipId,
-        event: Option<u64>,
+        event: Option<hex_project::AudioEventSampleTarget>,
         expected_asset: hex_project::AssetId,
         path: PathBuf,
     },
@@ -139,6 +139,14 @@ pub enum Request {
         revision: u64,
         track: hex_project::TrackId,
         scene: hex_project::SceneId,
+        alias: bool,
+    },
+    /// Captured Console block to copy as one edit.
+    DuplicateSessionCells {
+        project_generation: u64,
+        revision: u64,
+        tracks: Vec<hex_project::TrackId>,
+        scenes: Vec<hex_project::SceneId>,
         alias: bool,
     },
     /// Captured Arrangement selection to consolidate as one clip. The project

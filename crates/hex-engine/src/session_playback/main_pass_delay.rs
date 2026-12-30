@@ -14,8 +14,54 @@ use hex_lattice::{MAX_MAIN_PASS_DELAY_FRAMES, MainPassDelay, NativeRemovalTransi
 use hex_project::ReturnId;
 
 impl SessionPlayback {
+    /// Reserve the outgoing effect's delay at the track fader of a fresh
+    /// replacement. Its normal timing is restored by the next Stop.
+    pub fn retain_recording_input_on_control(
+        &mut self,
+        track: hex_project::TrackId,
+        frames: u32,
+    ) -> Result<(), crate::Invalid> {
+        if self.clocks.playing || self.device_transitions.main_pass_delay.is_some() {
+            return Err(crate::Invalid("track delay needs a stopped candidate"));
+        }
+        self.compensation
+            .as_mut()
+            .ok_or(crate::Invalid("track delay requires a compensated source"))?
+            .retain_input_on_control(track, frames)
+    }
+
+    /// Seed only the reserved track input at the accepted removal boundary.
+    pub fn prime_recording_input(
+        &mut self,
+        track: hex_project::TrackId,
+        first: &[crate::Frame],
+        last: &[crate::Frame],
+    ) -> Result<(), crate::Invalid> {
+        if self.clocks.playing {
+            return Err(crate::Invalid("track delay is already playing"));
+        }
+        self.compensation
+            .as_mut()
+            .ok_or(crate::Invalid("track delay requires a compensated source"))?
+            .prime_retained_input(track, first, last)
+    }
+
+    pub(crate) fn retained_signal_graph(&self) -> Option<&crate::signal_graph::SignalGraph> {
+        self.compensation.as_ref()?.retained_graph()
+    }
+
+    pub(super) fn graph_output_latency_frames(&self) -> u32 {
+        self.retained_signal_graph().map_or_else(
+            || self.revision.arrangement().main_latency_frames(),
+            |graph| {
+                let output = graph.main_devices.last().copied().unwrap_or(graph.main);
+                graph.plan.nodes()[output].output_arrival_frames
+            },
+        )
+    }
+
     pub(crate) fn main_output_latency_frames(&self) -> u32 {
-        self.revision.arrangement().main_latency_frames()
+        self.graph_output_latency_frames()
             + self
                 .device_transitions
                 .main_pass_delay
@@ -31,10 +77,14 @@ impl SessionPlayback {
     /// Serial latency added by Main's device chain and retained pass delay,
     /// excluding upstream track/return alignment before Main.
     pub(crate) fn main_serial_latency_frames(&self) -> u32 {
-        let pre_main = self
-            .revision
-            .arrangement()
-            .pre_main_arrival_latency_frames();
+        let pre_main = self.retained_signal_graph().map_or_else(
+            || {
+                self.revision
+                    .arrangement()
+                    .pre_main_arrival_latency_frames()
+            },
+            |graph| graph.main_latency(),
+        );
         self.main_output_latency_frames().saturating_sub(pre_main)
     }
 
@@ -265,6 +315,30 @@ impl SessionPlayback {
         if needed_floor == 0 || needed_floor > MAX_MAIN_PASS_DELAY_FRAMES {
             return None;
         }
+        self.hosted_pass_removal_from(old)
+    }
+
+    /// Retire the effect with the usual fade and instance checks, but
+    /// replace its local latency before the fader. Main may not move at all
+    /// when a parallel track determines the mix latency.
+    pub(super) fn recording_track_pass_from(&self, old: &Self) -> Option<NativeRemovalTransition> {
+        if !self.handoff_policy.recording_effect_insert
+            || old.device_transitions.main_pass_delay.is_some()
+            || self.graph_output_latency_frames() != old.graph_output_latency_frames()
+        {
+            return None;
+        }
+        let (track, frames) = self.compensation.as_ref()?.retained_track_input()?;
+        let transition = self.hosted_pass_removal_from(old)?;
+        let (_, latency) = transition.foreign_track_pass()?;
+        (transition.identity().owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+            && frames == latency)
+            .then_some(transition)
+    }
+
+    fn hosted_pass_removal_from(&self, old: &Self) -> Option<NativeRemovalTransition> {
+        let before = old.revision.arrangement();
+        let after = self.revision.arrangement();
         if self.revision.contains_streamed_sources()
             || old.revision.contains_streamed_sources()
             || before.master_mix() != after.master_mix()

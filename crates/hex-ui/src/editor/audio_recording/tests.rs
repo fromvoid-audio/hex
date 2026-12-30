@@ -14,6 +14,44 @@ use std::sync::{
 };
 
 #[gpui::test]
+fn recording_still_allows_clip_selection_and_browser_navigation(cx: &mut TestAppContext) {
+    let (project, source, destination, clip) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    editor.update(&mut visual, |view, cx| {
+        view.toggle_track_arm(destination, view.project_generation, false);
+        view.selected_track = Some(destination);
+        view.recording
+            .audio
+            .set_test_blocks_edits(destination, true);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let label = Box::leak(format!("clip-name-{}", clip.value()).into_boxed_str());
+    let bounds = visual.debug_bounds(label).expect("clip label");
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_track, Some(source));
+        assert!(view.clip_is_selected(clip));
+        assert!(!view.drag_available());
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let open = view.browser.open;
+            view.toggle_browser(window, cx);
+            assert_ne!(view.browser.open, open);
+            view.toggle_browser(window, cx);
+            assert!(view.is_track_armed(destination));
+            assert!(view.recording.audio.blocks_edits());
+            view.recording
+                .audio
+                .set_test_blocks_edits(destination, false);
+        });
+    });
+}
+
+#[gpui::test]
 fn track_arm_is_exclusive_and_owns_recording_target_until_disarmed(cx: &mut TestAppContext) {
     let (project, first, second, _) = audio_project();
     let (window, editor) = editor_window(cx, project, Default::default());
@@ -95,6 +133,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
                     output_identity: 2,
                 },
                 track: first,
+                cell: None,
                 context,
             },
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
@@ -211,6 +250,7 @@ fn monitored_fixture(
             Binding {
                 source,
                 track,
+                cell: None,
                 context,
             },
             reader,
@@ -620,6 +660,79 @@ fn check_input_preview(cx: &mut TestAppContext, action: InputAction) {
     std::fs::remove_file(path).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_console_cell_keeps_the_whole_input_across_arrangement_loops(cx: &mut TestAppContext) {
+    let (mut fixture, observer, path) = monitored_fixture(cx, true);
+    let editor = fixture.editor.clone();
+    let (track, scene) = editor.update(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let cell = (project.tracks()[0].id(), project.scenes()[0].id());
+        let Stage::Capturing { binding, .. } = &mut view.recording.audio.stage else {
+            panic!("the fixture is not capturing")
+        };
+        binding.cell = Some(cell.1);
+        assert_eq!(view.recording_cell(), Some(cell));
+        cell
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
+    // The input fixture holds 1,024 frames, four passes of the 256 frame loop.
+    let captured = |view: &mut EditorView| {
+        view.tick_audio_recording();
+        let audio = &view.recording.audio;
+        assert!(
+            audio
+                .live_waveform(view.project_generation, track)
+                .is_none()
+        );
+        let preview = audio.preview.as_ref();
+        preview.and_then(|preview| preview.peaks.timeline_start()) == Some(0)
+            && preview.is_some_and(|preview| {
+                preview.peaks.frames() == (u64::from(offset - 1536 + 128) + 1024 - 1) % 256 + 1
+            })
+    };
+    while !editor.update(cx, |view, _| captured(view)) {
+        assert!(Instant::now() < deadline, "the input was not captured");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    editor.update(cx, |view, _| {
+        assert!(!view.recording.audio.preparing());
+        view.toggle_audio_recording();
+    });
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        let filled = editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            assert!(project.tracks()[0].clips().is_empty());
+            let Some(hex_project::SessionCellContent::Audio(clip)) =
+                project.session_cell(track, scene)
+            else {
+                return false;
+            };
+            let cycle = clip.loop_range().unwrap();
+            assert_eq!((clip.source_start(), clip.source_end()), (0, 1024));
+            assert_eq!((cycle.start(), cycle.end()), (0, 1024));
+            true
+        });
+        if filled {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the take did not reach its cell");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_fixture_take(&path);
+    assert_monitor_reusable(&mut fixture, cx);
+    fixture.finish(cx);
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui::test]
 fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestAppContext) {
     let (mut fixture, observer, path) = monitored_fixture(cx, false);
@@ -830,6 +943,7 @@ fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppC
                     output_identity: 2,
                 },
                 track,
+                cell: None,
                 context,
             },
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
@@ -1085,6 +1199,7 @@ fn close_is_refused_during_audio_preparation(cx: &mut TestAppContext) {
                         output_identity: 2,
                     },
                     track,
+                    cell: None,
                     context,
                 },
                 setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
@@ -1118,6 +1233,7 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
                 output_identity: 2,
             },
             track,
+            cell: None,
             context: AudioBatchContext {
                 project_generation: view.project_generation,
                 revision: view.state.as_ref().unwrap().revision,
@@ -1274,6 +1390,7 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
         let binding = Binding {
             source,
             track,
+            cell: None,
             context: AudioBatchContext {
                 project_generation: view.project_generation,
                 revision: state.revision,
@@ -1383,6 +1500,37 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
     let zoomed = visual.debug_bounds("live-audio-recording-clip").unwrap();
     assert!(zoomed.size.width > preview.size.width);
     assert!(zoomed.left() < preview.left());
+    if matches!(mode, TakeLoop::Off) {
+        let header =
+            Box::leak(format!("arrangement-track-header-{}", track.value()).into_boxed_str());
+        let before = visual.debug_bounds(header).unwrap().size.height;
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                let other = view.state.as_ref().unwrap().project.tracks()[0].id();
+                view.select_track(other, window);
+                view.focus.focus(window);
+                assert!(view.is_track_armed(track));
+                assert!(!view.drag_available());
+                assert!(!view.arrangement_view_change_available(cx));
+            });
+        });
+        visual.simulate_keystrokes("cmd-h");
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(header).unwrap().size.height < before,
+            "overview during recording"
+        );
+        visual.simulate_keystrokes("cmd-h a");
+        assert!(editor.read_with(&visual, |view, _| view.tracks.automation_view.enabled));
+        visual.simulate_keystrokes("a tab");
+        assert!(editor.read_with(&visual, |view, _| view.mode == EditorMode::Session));
+        visual.simulate_keystrokes("tab");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("live-audio-recording-clip").is_some());
+        assert!(editor.read_with(&visual, |view, _| {
+            view.recording.audio.capture_active_on_audio()
+        }));
+    }
     let mut total = 256;
     let mut last_pass = (u64::from(start) + 256 - 128 - 1) % 96 + 1;
     if matches!(mode, TakeLoop::Switch) {
@@ -1557,8 +1705,66 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
     fixture.finish(cx);
 }
 
+fn recorded_binding(view: &EditorView, track: hex_project::TrackId) -> Binding {
+    let context = AudioBatchContext {
+        project_generation: view.project_generation,
+        revision: view.state.as_ref().unwrap().revision,
+        active_gesture: false,
+    };
+    Binding {
+        source: AppliedAudioSource {
+            context: hex_engine::AudioSourceContext {
+                project_generation: context.project_generation,
+                editor_revision: context.revision,
+            },
+            audio_revision: 1,
+            output_identity: 2,
+        },
+        track,
+        cell: None,
+        context,
+    }
+}
+
+#[gpui::test]
+fn recovered_output_cannot_import_a_pending_recording_into_a_different_project(
+    cx: &mut TestAppContext,
+) {
+    let (project, track, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let files = super::super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("Sealed.wav", 48_000, 480);
+    editor.update(&mut visual, |view, _| {
+        let binding = recorded_binding(view, track);
+        view.audio_pub.recovery.begin(0).unwrap();
+        view.commit_or_defer_audio_take(binding, path.clone(), 128, 0);
+        view.tick_audio_recording();
+        assert!(view.recording.audio.pending_commit.is_some());
+        assert!(view.persistence.audio_batch.is_none());
+        view.project_generation += 1;
+        view.audio_pub.recovery.fail();
+        assert!(view.tick_audio_recording());
+        assert!(view.recording.audio.pending_commit.is_none());
+        assert!(view.persistence.audio_batch.is_none());
+        assert!(view.error.as_deref().unwrap().contains("Sealed.wav"));
+        assert!(path.exists());
+    });
+}
+
 #[gpui::test]
 fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut TestAppContext) {
+    recorded_take_commit(cx, false);
+}
+
+#[gpui::test]
+fn recorded_take_waits_for_stopped_vst3_restore(cx: &mut TestAppContext) {
+    recorded_take_commit(cx, true);
+}
+
+fn recorded_take_commit(cx: &mut TestAppContext, restoring: bool) {
+    use crate::editor::audio_admission::StoppedPlaybackRestore;
     use hex_session::service::Service;
     use std::time::{Duration, Instant};
 
@@ -1596,24 +1802,38 @@ fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut Tes
             editor.update(cx, |view, _| {
                 view.state = Some(state);
                 view.set_auto_warp_imports_for_test(true);
-                let context = AudioBatchContext {
-                    project_generation: view.project_generation,
-                    revision: view.state.as_ref().unwrap().revision,
-                    active_gesture: false,
-                };
-                let binding = Binding {
-                    source: AppliedAudioSource {
-                        context: hex_engine::AudioSourceContext {
-                            project_generation: context.project_generation,
-                            editor_revision: context.revision,
-                        },
-                        audio_revision: 1,
-                        output_identity: 2,
-                    },
-                    track,
-                    context,
-                };
-                view.commit_audio_take(binding, path.clone(), 128, 0);
+                let binding = recorded_binding(view, track);
+                if restoring {
+                    // Stop has revoked the plug-in, but an automation terminal
+                    // must drain before the worker can restore the source.
+                    view.audio_pub.stopped_playback_restore =
+                        Some(StoppedPlaybackRestore::WaitingForEdits {
+                            generation: binding.context.project_generation,
+                            output: binding.source.output_identity,
+                        });
+                }
+                view.commit_or_defer_audio_take(binding, path.clone(), 128, 0);
+                if restoring {
+                    assert!(view.persistence.audio_batch.is_none(), "import raced Stop");
+                    assert!(view.recording.audio.blocks_edits());
+                    assert!(!view.edit_pending_for_stopped_restore());
+                    for phase in [
+                        StoppedPlaybackRestore::Preparing,
+                        StoppedPlaybackRestore::Ready,
+                        StoppedPlaybackRestore::Published(2),
+                    ] {
+                        view.audio_pub.stopped_playback_restore = Some(phase);
+                        view.tick_audio_recording();
+                        assert!(view.persistence.audio_batch.is_none());
+                        assert_eq!(
+                            view.recording.audio.pending_commit.as_ref().unwrap().path,
+                            path
+                        );
+                    }
+                    view.audio_pub.stopped_playback_restore = None;
+                    assert!(view.tick_audio_recording());
+                    assert!(view.recording.audio.pending_commit.is_none());
+                }
                 assert!(view.persistence.audio_batch.is_some());
             });
             editor
@@ -1746,6 +1966,7 @@ fn recording_lanes_comp_three_committed_passes_and_undo(cx: &mut TestAppContext)
                     output_identity: 2,
                 },
                 track: lane,
+                cell: None,
                 context,
             };
             v.commit_audio_take(binding, path, 128, 0);

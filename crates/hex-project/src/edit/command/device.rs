@@ -160,7 +160,8 @@ pub enum DeviceCommand {
         before: Option<DeviceId>,
     },
     /// Insert an effect into an explicit chain section (`Main` or `Out`).
-    /// `before: None` appends at the end of `section`.
+    /// `before: Some(id)` inserts a sibling of the anchor. `None` appends
+    /// a root at the end of `section`.
     InsertDeviceInSection {
         owner: crate::DeviceChainOwner,
         section: crate::DeviceChainSection,

@@ -55,6 +55,20 @@ fn receive(service: &Service, backend: &mut hex_audio::worker_fixture::HeadlessB
     event
 }
 
+/// Mirror the worker's blank project scenes, so IDs that a fixture predicts from
+/// its own model match the ones the worker allocates.
+pub(super) fn seed_blank_scenes(editor: &mut hex_project::Editor) {
+    for number in 1..=hex_session::service::BLANK_PROJECT_SCENES {
+        editor
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: format!("scene {number}"),
+                },
+            ))
+            .unwrap();
+    }
+}
+
 /// Open with authoritative canonical state and an acknowledged ordinary graph.
 /// Commands are fixture setup, before the view exists. Keep callbacks paused by
 /// withholding `backend.render`; UI ticks/repaints alone never imply an ACK.

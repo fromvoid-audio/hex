@@ -245,35 +245,58 @@ impl EditorView {
                         _ => None,
                     }
                 });
+            // A duplicate can repeat several scenes; the created one is the first.
+            let duplicated = self
+                .timeline_nav
+                .sections
+                .pending
+                .as_ref()
+                .filter(|_| time_chunk_kind == Some("duplicate"))
+                .and_then(|pending| scene_time::placed_span(&pending.command));
             if event.error.is_none()
                 && !event.project_replaced
                 && let Some(kind) = time_chunk_kind
                 && let Some(hex_project::Created::ArrangementSection(id)) = event.created.as_ref()
             {
-                if self.device_panel.main_selected == Some(self.project_generation) {
-                    self.timeline_nav.sections.selected = Some(*id);
-                    self.timeline_nav.sections.selection = vec![*id];
-                }
-                if let Some(created_section) = event.state.project.arrangement_section(*id) {
+                let scene_range = self.scene_time_range().is_some();
+                let created = || {
+                    let created = event.state.project.arrangement_section(*id)?;
+                    Some((created.start(), created.end()))
+                };
+                if let Some((start, end)) = duplicated.or_else(created) {
+                    if !scene_range
+                        && self.device_panel.main_selected == Some(self.project_generation)
+                    {
+                        let placed = event.state.project.arrangement_sections().iter();
+                        self.timeline_nav.sections.selected = Some(*id);
+                        self.timeline_nav.sections.selection = placed
+                            .filter(|section| start <= section.start() && section.end() <= end)
+                            .map(ArrangementSection::id)
+                            .collect();
+                    }
                     self.timeline_nav.sections.cursor = Some(SectionCursor {
-                        beat: created_section.end(),
+                        beat: end,
                         generation: self.project_generation,
                         revision: event.state.revision,
                     });
                     let tempo = event.state.project.tempo_map();
                     let source = self.duplicate_selection_snapshot();
                     if kind == "duplicate"
-                        && let Some(selection) = self.interaction.time_selection.as_mut()
-                        && let (Ok(start_frame), Ok(end_frame)) = (
-                            tempo.beat_to_frame(created_section.start()),
-                            tempo.beat_to_frame(created_section.end()),
-                        )
+                        && let Some(mut selection) = self.interaction.time_selection
+                        && let (Ok(start_frame), Ok(end_frame)) =
+                            (tempo.beat_to_frame(start), tempo.beat_to_frame(end))
                     {
                         selection.anchor_frame = start_frame;
                         selection.end_frame = end_frame;
+                        if scene_range {
+                            self.retire_section_pointer_context_for_range();
+                            self.enter_scene_range(selection);
+                        } else {
+                            self.interaction.time_selection = Some(selection);
+                        }
                         self.remember_time_duplicate(event, source);
                     } else if kind == "paste"
-                        && let Ok(end_frame) = tempo.beat_to_frame(created_section.end())
+                        && let Ok(end_frame) = tempo.beat_to_frame(end)
                     {
                         self.place_time_edit_cursor(end_frame, &event.state.project);
                     }

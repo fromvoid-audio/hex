@@ -59,6 +59,7 @@ impl EditorView {
             .has_group_tracks()
             .then(|| state.project.track_hierarchy().ok())
             .flatten();
+        let block = self.selected_cell_block();
         for column in page.displayed_columns() {
             let Some(column) = column else {
                 row = row.child(pending_device_column(active_theme, column_width));
@@ -82,7 +83,10 @@ impl EditorView {
                 .cells
                 .cell(&state.project, track_id, scene_id);
             let route = self.route_entry_for_track(track_id.value(), route_snapshot, routes_ready);
-            let selected_cell = self.session_grid.selected_cell == Some((track_id, scene_id));
+            let selected_cell = self.session_grid.selected_cell == Some((track_id, scene_id))
+                || block
+                    .as_ref()
+                    .is_some_and(|block| block.contains(track_id, scene_id));
             let mut cell = div()
                 .id(ElementId::Name(
                     format!("session-cell-{}-{}", track_id.value(), scene_id.value()).into(),
@@ -227,21 +231,29 @@ impl EditorView {
                                 scene_id.value(),
                             )
                         }))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.session_callback_current(revision, generation)
-                                && view.cell_still_contains(
-                                    track_id,
-                                    scene_id,
-                                    CellExpectation::Midi(clip_id),
-                                )
-                                && view.focus_clip_details(window, cx)
-                            {
-                                view.focus.focus(window);
-                                view.advance_selection_intent();
-                                view.select_session_midi(track_id, scene_id, clip_id);
-                            }
-                            cx.notify();
-                        }));
+                        .on_click(cx.listener(
+                            move |view, event: &gpui::ClickEvent, window, cx| {
+                                if view.session_callback_current(revision, generation)
+                                    && view.extend_cell_block(track_id, scene_id, event, window, cx)
+                                {
+                                    cx.notify();
+                                    return;
+                                }
+                                if view.session_callback_current(revision, generation)
+                                    && view.cell_still_contains(
+                                        track_id,
+                                        scene_id,
+                                        CellExpectation::Midi(clip_id),
+                                    )
+                                    && view.focus_clip_details(window, cx)
+                                {
+                                    view.focus.focus(window);
+                                    view.advance_selection_intent();
+                                    view.select_session_midi(track_id, scene_id, clip_id);
+                                }
+                                cx.notify();
+                            },
+                        ));
                 }
                 Some(SessionCellContent::Audio(clip)) => {
                     let clip_id = clip.id();
@@ -356,21 +368,29 @@ impl EditorView {
                                 scene_id.value(),
                             )
                         }))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.session_callback_current(revision, generation)
-                                && view.cell_still_contains(
-                                    track_id,
-                                    scene_id,
-                                    CellExpectation::Audio(clip_id),
-                                )
-                                && view.focus_clip_details(window, cx)
-                            {
-                                view.focus.focus(window);
-                                view.advance_selection_intent();
-                                view.select_session_cell(track_id, scene_id);
-                            }
-                            cx.notify();
-                        }));
+                        .on_click(cx.listener(
+                            move |view, event: &gpui::ClickEvent, window, cx| {
+                                if view.session_callback_current(revision, generation)
+                                    && view.extend_cell_block(track_id, scene_id, event, window, cx)
+                                {
+                                    cx.notify();
+                                    return;
+                                }
+                                if view.session_callback_current(revision, generation)
+                                    && view.cell_still_contains(
+                                        track_id,
+                                        scene_id,
+                                        CellExpectation::Audio(clip_id),
+                                    )
+                                    && view.focus_clip_details(window, cx)
+                                {
+                                    view.focus.focus(window);
+                                    view.advance_selection_intent();
+                                    view.select_session_cell(track_id, scene_id);
+                                }
+                                cx.notify();
+                            },
+                        ));
                 }
                 Some(SessionCellContent::Stop) => {
                     cell = cell
@@ -380,31 +400,30 @@ impl EditorView {
                         )))
                         .child(theme::text("stop"))
                         .child(theme::text("■"))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.session_callback_current(revision, generation)
-                                && view.cell_still_contains(
-                                    track_id,
-                                    scene_id,
-                                    CellExpectation::Stop,
-                                )
-                            {
-                                view.focus_track_details(window);
-                                view.focus.focus(window);
-                                view.advance_selection_intent();
-                                view.select_session_cell(track_id, scene_id);
-                                view.queue_session_command(
-                                    with_quantization(
-                                        SessionPlaybackCommand::StopTrack {
-                                            track: track_id,
-                                            quantization: LaunchQuantization::Immediate,
-                                        },
-                                        view.session_grid.quantization,
-                                    ),
-                                    revision,
-                                );
-                            }
-                            cx.notify();
-                        }));
+                        .on_click(cx.listener(
+                            move |view, event: &gpui::ClickEvent, window, cx| {
+                                if view.session_callback_current(revision, generation)
+                                    && view.extend_cell_block(track_id, scene_id, event, window, cx)
+                                {
+                                    cx.notify();
+                                    return;
+                                }
+                                if view.session_callback_current(revision, generation)
+                                    && view.cell_still_contains(
+                                        track_id,
+                                        scene_id,
+                                        CellExpectation::Stop,
+                                    )
+                                {
+                                    view.focus_track_details(window);
+                                    view.focus.focus(window);
+                                    view.advance_selection_intent();
+                                    view.select_session_cell(track_id, scene_id);
+                                    view.stop_console_track(track_id, revision);
+                                }
+                                cx.notify();
+                            },
+                        ));
                 }
                 None => {
                     let launches = track.is_group()
@@ -424,14 +443,38 @@ impl EditorView {
                             active_theme,
                             theme::PaletteRole::Muted,
                         )))
-                        .child(match launches {
-                            true => self
-                                .group_scene_button(track_id, scene_id, revision, generation, cx)
-                                .into_any_element(),
-                            false => theme::text("·").into_any_element(),
+                        .child(if launches {
+                            self.group_scene_button(track_id, scene_id, revision, generation, cx)
+                                .into_any_element()
+                        } else if track.is_group() {
+                            theme::text("·").into_any_element()
+                        } else if self.cell_records(track)
+                            || self.recording_cell() == Some((track_id, scene_id))
+                        {
+                            self.console_record_button(track_id, scene_id, generation, cx)
+                                .into_any_element()
+                        } else {
+                            self.console_stop_button(
+                                track_id,
+                                format!(
+                                    "console-stop-cell-{}-{}",
+                                    track_id.value(),
+                                    scene_id.value()
+                                ),
+                                (revision, generation),
+                                theme::PaletteRole::Muted,
+                                cx,
+                            )
+                            .into_any_element()
                         })
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
+                                if view.session_callback_current(revision, generation)
+                                    && view.extend_cell_block(track_id, scene_id, event, window, cx)
+                                {
+                                    cx.notify();
+                                    return;
+                                }
                                 if view.session_callback_current(revision, generation)
                                     && view.cell_still_contains(
                                         track_id,

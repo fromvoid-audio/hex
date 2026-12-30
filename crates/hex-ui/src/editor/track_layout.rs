@@ -334,7 +334,7 @@ impl EditorView {
             || !(self.focus.is_focused(window)
                 || self.track_header_focused(window)
                 || self.section_focus_toggle_focused(window, cx))
-            || !self.arrangement_view_change_available(cx)
+            || !self.arrangement_navigation_available(cx)
         {
             return false;
         }
@@ -384,7 +384,7 @@ impl EditorView {
     }
     /// Toggling or revealing Arrangement automation lanes is transient display
     /// state: permit it during live parameter adjustments while still blocking
-    /// text entry, overlays, recordings, and held Arrangement/lane gestures.
+    /// text entry, overlays, and held Arrangement/lane gestures.
     pub(super) fn automation_view_change_available(&self, cx: &Context<Self>) -> bool {
         self.mode == super::EditorMode::Arrangement
             && self.state.is_some()
@@ -392,7 +392,6 @@ impl EditorView {
             && !self.track_reorder_active()
             && self.interaction.clip_name_edit.is_none()
             && !self.pending_clip_move_active()
-            && !self.any_recording_blocks_edits()
             && !self.tracks.name.is_editing()
             && !self.timeline_nav.sections.naming()
             && !self.timeline_nav.sections.held()
@@ -432,9 +431,12 @@ impl EditorView {
             && !cx.has_active_drag()
     }
     pub(super) fn arrangement_view_change_available(&self, cx: &Context<Self>) -> bool {
-        self.arrangement_view_change_available_with_tempo(self.project_tempo_editing(cx), cx)
+        !self.any_recording_blocks_edits() && self.arrangement_navigation_available(cx)
     }
-    pub(super) fn arrangement_view_change_available_with_tempo(
+    pub(super) fn arrangement_navigation_available(&self, cx: &Context<Self>) -> bool {
+        self.arrangement_navigation_available_with_tempo(self.project_tempo_editing(cx), cx)
+    }
+    pub(super) fn arrangement_navigation_available_with_tempo(
         &self,
         tempo_editing: bool,
         cx: &Context<Self>,
@@ -450,8 +452,7 @@ impl EditorView {
         tempo_editing: bool,
         cx: &Context<Self>,
     ) -> bool {
-        !(!self.drag_available()
-            || self.edit_pending()
+        !(!self.track_layout_available()
             || self.tracks.name.is_editing()
             || self.timeline_nav.sections.naming()
             || self.timeline_nav.sections.held()
@@ -687,7 +688,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if !Self::row_size_wheel(event)
-            || !self.arrangement_view_change_available(cx)
+            || !self.arrangement_navigation_available(cx)
             || !f32::from(event.position.x).is_finite()
             || !f32::from(event.position.y).is_finite()
             || track.is_some_and(|id| {

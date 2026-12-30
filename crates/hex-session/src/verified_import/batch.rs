@@ -167,6 +167,7 @@ impl Session {
                     VerifiedImportDestination::Session {
                         track: cell.track,
                         scene: cell.scene,
+                        looping: options.loop_console_clip,
                     }
                 }
                 AudioBatchDestination::Track { track, .. } => VerifiedImportDestination::Track {
