@@ -104,7 +104,23 @@ impl EditorView {
         indexed
     }
 
-    fn focus_visible_random_sample(&mut self, path: &std::path::Path, cx: &App) -> bool {
+    /// Highlight one row alone; earlier click rows no longer match a moved selection.
+    fn select_revealed_row(&mut self, row: usize) {
+        if self.browser.selected_index != row {
+            self.browser.selected_indices.clear();
+            self.browser.selection_anchor = None;
+        }
+        self.browser.selected_index = row;
+        self.browser
+            .scroll
+            .scroll_to_item(row, gpui::ScrollStrategy::Top);
+    }
+
+    pub(super) fn focus_visible_browser_sample(
+        &mut self,
+        path: &std::path::Path,
+        cx: &App,
+    ) -> bool {
         let visible = self.browser_visible_entries(cx);
         let files_start = self.browser_file_row_start(cx);
         let Some(visible_index) = visible.iter().position(|entry| entry.path == path) else {
@@ -113,14 +129,15 @@ impl EditorView {
         let Some(row) = files_start.checked_add(visible_index) else {
             return false;
         };
-        self.browser.selected_index = row;
-        self.browser
-            .scroll
-            .scroll_to_item(row, gpui::ScrollStrategy::Top);
+        self.select_revealed_row(row);
         true
     }
 
-    fn deepest_visible_ancestor_path(&self, path: &std::path::Path, cx: &App) -> Option<PathBuf> {
+    pub(super) fn deepest_visible_ancestor_path(
+        &self,
+        path: &std::path::Path,
+        cx: &App,
+    ) -> Option<PathBuf> {
         let visible = self.browser_visible_entries(cx);
         visible
             .iter()
@@ -129,7 +146,7 @@ impl EditorView {
             .map(|entry| entry.path.clone())
     }
 
-    fn highlight_deepest_visible_ancestor(&mut self, path: &std::path::Path, cx: &App) {
+    pub(super) fn highlight_deepest_visible_ancestor(&mut self, path: &std::path::Path, cx: &App) {
         let visible = self.browser_visible_entries(cx);
         let files_start = self.browser_file_row_start(cx);
         if let Some(ancestor_index) = visible
@@ -142,16 +159,14 @@ impl EditorView {
             .map(|(index, _)| index)
             && let Some(row) = files_start.checked_add(ancestor_index)
         {
-            self.browser.selected_index = row;
-            self.browser
-                .scroll
-                .scroll_to_item(row, gpui::ScrollStrategy::Top);
+            self.select_revealed_row(row);
         }
     }
 
-    /// Completes focus/scroll to a `Cmd+Option+R` sample once its automatically
-    /// expanded ancestor folders finish scanning. Keeps audition running across
-    /// intermediate directory completions.
+    /// Completes focus/scroll to a pending random or shown sample once its
+    /// automatically expanded ancestor folders finish scanning. Keeps audition
+    /// running across intermediate directory completions. A complete listing
+    /// without the sample ends the reveal at its containing folder.
     pub(super) fn reconcile_random_context_reveal(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(picked) = self.browser.random_context_sample.clone() else {
             return false;
@@ -160,10 +175,16 @@ impl EditorView {
             self.browser.random_context_sample = None;
             return false;
         }
-        if self.focus_visible_random_sample(&picked.path, cx) {
+        if self.focus_visible_browser_sample(&picked.path, cx) {
             self.browser.random_context_sample = None;
         } else {
             self.highlight_deepest_visible_ancestor(&picked.path, cx);
+            if let Some(ancestor) = self.deepest_visible_ancestor_path(&picked.path, cx)
+                && let Some(reason) = self.browser.tree.missing_child_reason(&ancestor)
+            {
+                self.browser.tree.status = Some(reason);
+                self.browser.random_context_sample = None;
+            }
         }
         true
     }
@@ -194,14 +215,14 @@ impl EditorView {
             return;
         };
         self.checkpoint_browser_history(cx);
-        if self.focus_visible_random_sample(&picked.path, cx) {
+        if self.focus_visible_browser_sample(&picked.path, cx) {
             self.browser.random_context_sample = None;
         } else {
             self.browser.random_context_sample = Some(picked.clone());
             if let Some(ancestor) = self.deepest_visible_ancestor_path(&picked.path, cx) {
                 self.expand_browser_ancestors(&ancestor, &picked.path, cx);
             }
-            if self.focus_visible_random_sample(&picked.path, cx) {
+            if self.focus_visible_browser_sample(&picked.path, cx) {
                 self.browser.random_context_sample = None;
             } else {
                 self.highlight_deepest_visible_ancestor(&picked.path, cx);

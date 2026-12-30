@@ -379,6 +379,12 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.browser.project_mix = None;
+        if let Some(path) = path
+            .as_ref()
+            .filter(|path| hex_library::is_supported_audio_extension(path.extension()))
+        {
+            self.browser.last_sample = Some(path.clone());
+        }
         if self.browser.playback_path != path {
             if self.browser.playback_output.is_some() {
                 self.cancel_browser_sample_playback();

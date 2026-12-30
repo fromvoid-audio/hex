@@ -391,11 +391,14 @@ pub(super) struct BrowserState {
     project_sample_selection: Option<BrowserItemKey>,
     replacement: Option<replacement::Target>,
     replacement_file: Option<PathBuf>,
-    /// Randomly auditioned sample awaiting automatic ancestor folder expansion
-    /// (`Cmd+R`), or retained as fallback if expansion hits tree limits; cleared
+    /// Sample awaiting automatic ancestor folder expansion, from a random pick
+    /// (`Cmd+Option+R`) or "show selected sample", or retained as fallback if expansion hits tree limits; cleared
     /// once the file is focused or on any selection, navigation, filter, or
     /// source change.
     pub(super) random_context_sample: Option<LibraryEntry>,
+    /// Last sample the user selected. Collapsing its folder or changing the
+    /// results drops the row, but "show selected sample" can still find it.
+    last_sample: Option<PathBuf>,
     scroll: gpui::UniformListScrollHandle,
     scrollbar: scrollbar::State,
     _search_observer: gpui::Subscription,
@@ -526,6 +529,7 @@ impl BrowserState {
             replacement: None,
             replacement_file: None,
             random_context_sample: None,
+            last_sample: None,
             scroll: gpui::UniformListScrollHandle::new(),
             scrollbar: scrollbar::State::default(),
             _search_observer: observer,
