@@ -39,7 +39,7 @@ const NOTE_CORNER_RADIUS: f32 = 5.0;
 
 mod gestures;
 mod keys_bar;
-pub(super) use keys_bar::DrumKeys;
+pub(super) use keys_bar::{DrumKeys, Fold};
 mod paint;
 pub(super) mod pattern;
 

@@ -226,6 +226,13 @@ impl EditorView {
             .gap(px(2.))
             .border_b_1()
             .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .child(self.midi_button(mode(self.midi_editor.fold.is_some()), "fold", "fold notes",
+                cx.listener(|v, _, window, cx| {
+                    v.toggle_fold();
+                    v.midi_editor.focus.focus(window);
+                    cx.notify();
+                }),
+            ))
             .children(self.pattern_available().then(|| self.pattern_switch(clip_id, false, cx)))
             .children(arrangement.then(|| self.midi_button_with_id(
                 mode(self.midi_editor.references.enabled),

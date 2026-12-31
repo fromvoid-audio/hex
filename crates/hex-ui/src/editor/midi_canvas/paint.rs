@@ -159,6 +159,9 @@ impl EditorView {
                 self.midi_editor.piano_pitch = viewport;
                 self.midi_editor.piano_pitch_note_fit = true;
             }
+            if self.midi_editor.fold.is_some() {
+                self.remember_unfolded_rows();
+            }
         } else if self.midi_editor.piano_pitch_grid_height != grid_height
             && !self.midi_editor.piano_pitch_note_fit
         {
@@ -180,6 +183,7 @@ impl EditorView {
         if source.pattern_mode() && self.pattern_available() {
             return Some(self.pattern_panel(clip_id, source_values, source, cx));
         }
+        self.refresh_fold(revision, source);
         let beat_start = self.midi_editor.piano_beat_start;
         let beat_span = self.midi_editor.piano_beat_span;
         let pitch = self.midi_editor.piano_pitch;
@@ -430,6 +434,17 @@ impl EditorView {
             )
             .absolute()
             .inset_0()])
+            .children((pitch.pitches() == 0).then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .debug_selector(|| "no-loaded-pads".into())
+                    .child(theme::text("load a pad or turn off fold to show all keys"))
+            }))
             .children([self.piano_roll_playhead_element(cx)]);
         let width = self
             .audio_detail

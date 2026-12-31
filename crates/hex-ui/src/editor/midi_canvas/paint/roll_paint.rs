@@ -204,7 +204,12 @@ pub(super) fn paint_roll_content(
         .clamp_radii_for_quad_size(bounds.size);
         Some(fill(bounds, color).corner_radii(corners))
     };
-    for (row, note) in pitch.coverage().rev().enumerate() {
+    for (row, note) in pitch
+        .coverage()
+        .rev()
+        .filter(|&p| pitch.contains(p))
+        .enumerate()
+    {
         let Some(top) = pitch.note_top(note) else {
             continue;
         };

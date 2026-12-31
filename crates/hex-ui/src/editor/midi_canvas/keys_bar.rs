@@ -2,40 +2,103 @@
 use super::*;
 
 pub(in crate::editor) struct DrumKeys {
-    state: hex_lattice_contract::NativeDeviceState,
+    owner: (u64, u64, hex_project::TrackId),
     pub(super) pads: Box<[Option<hex_devices::drum_rack_drop::DrumRackPadSummary>; 128]>,
 }
 
+pub(in crate::editor) struct Fold {
+    original: crate::editor::PitchViewport,
+    note_fit: bool,
+    rows: Option<(u64, u128)>,
+}
+
 impl EditorView {
+    pub(super) fn remember_unfolded_rows(&mut self) {
+        self.midi_editor.fold = Some(Fold {
+            original: self.midi_editor.piano_pitch,
+            note_fit: self.midi_editor.piano_pitch_note_fit,
+            rows: None,
+        });
+    }
+
+    pub(super) fn toggle_fold(&mut self) {
+        self.cancel_midi_note_gesture();
+        self.timeline_nav.zoom_fit.clear_clip();
+        if let Some(fold) = self.midi_editor.fold.take() {
+            self.midi_editor.piano_pitch = fold.original;
+            self.midi_editor.piano_pitch_note_fit = fold.note_fit;
+        } else {
+            self.remember_unfolded_rows();
+        }
+    }
+
+    pub(super) fn refresh_fold(&mut self, revision: u64, source: &hex_project::MidiSource) {
+        let editor = &mut self.midi_editor;
+        let Some(fold) = &mut editor.fold else { return };
+        let pitches = if let Some((previous, pitches)) = fold.rows
+            && previous == revision
+        {
+            pitches
+        } else {
+            let pitches = if let Some(keys) = &editor.drum_keys {
+                keys.pads
+                    .iter()
+                    .flatten()
+                    .fold(0, |mask, pad| mask | (1u128 << pad.receive_note))
+            } else if source.notes().is_empty() {
+                u128::MAX
+            } else {
+                source
+                    .notes()
+                    .iter()
+                    .fold(0, |mask, note| mask | (1u128 << note.pitch()))
+            };
+            fold.rows = Some((revision, pitches));
+            pitches
+        };
+        if pitches != editor.piano_pitch.pitches() {
+            editor.piano_pitch = if pitches == u128::MAX {
+                fold.original
+            } else {
+                crate::editor::PitchViewport::folded(pitches, editor.piano_pitch_grid_height)
+            };
+            editor.piano_pitch_note_fit = pitches == u128::MAX && fold.note_fit;
+        }
+    }
+
     // Resolve the retained clip, which may belong to a different track than the selection.
     pub(super) fn refresh_drum_keys(&mut self) -> f32 {
-        let rack = self
-            .detail_midi_clip_owner_track()
-            .and_then(|id| self.state.as_ref()?.project.track(id)?.instrument())
-            .map(|device| device.state())
-            .filter(|state| state.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID);
-        let Some(state) = rack else {
+        let rack = self.detail_midi_clip_owner_track().and_then(|id| {
+            let snapshot = self.state.as_ref()?;
+            let state = snapshot.project.track(id)?.instrument()?.state();
+            (state.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID)
+                .then_some((id, snapshot, state))
+        });
+        let Some((id, snapshot, state)) = rack else {
             self.midi_editor.drum_keys = None;
             return 38.;
         };
+        let owner = (self.project_generation, snapshot.revision, id);
         if self
             .midi_editor
             .drum_keys
             .as_ref()
-            .is_none_or(|keys| &keys.state != state)
+            .is_none_or(|keys| keys.owner != owner)
         {
             self.midi_editor.drum_keys = hex_devices::drum_rack_drop::pad_summaries(state)
                 .ok()
                 .map(|pads| {
+                    let mut pads = std::rc::Rc::new(pads);
+                    crate::editor::device_panel::project_pads(&mut pads, &snapshot.project, id);
                     let mut loaded = Box::new(std::array::from_fn(|_| None));
-                    for pad in pads {
+                    for pad in std::rc::Rc::unwrap_or_clone(pads) {
                         if pad.occupied_type.is_some() {
                             let note = usize::from(pad.receive_note);
                             loaded[note] = Some(pad);
                         }
                     }
                     DrumKeys {
-                        state: state.clone(),
+                        owner,
                         pads: loaded,
                     }
                 });
@@ -78,7 +141,7 @@ impl EditorView {
                 .and_then(|pad| pad.color.checked_sub(1))
                 .and_then(|index| hex_project::ElementColor::TRACK_CHOICES.get(usize::from(index)));
             let label = if let Some(pad) = drum {
-                format!("{pitch}  {}", pad.name)
+                pad.name.clone()
             } else if is_c {
                 format!("c{} {}", i16::from(pitch) / 12 - 2, pitch)
             } else {
@@ -260,6 +323,126 @@ mod tests {
     use hex_session::service::Request;
     use std::num::NonZeroU64;
 
+    fn fold(visual: &mut gpui::VisualTestContext) {
+        let button = visual.debug_bounds("fold notes").unwrap();
+        visual.simulate_click(button.center(), gpui::Modifiers::default());
+        visual.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn fold_uses_played_pitches_and_restores_the_original_view(cx: &mut TestAppContext) {
+        use crate::editor::midi_canvas::creation_tests::double_down;
+        let (mut visual, editor, _env, _) = fixture(cx);
+        let original = editor.read_with(&visual, |v, _| v.midi_editor.piano_pitch);
+        fold(&mut visual);
+        assert!(visual.debug_bounds("midi-piano-key-60").is_some());
+        fold(&mut visual);
+        for (index, pitch) in [51, 68, 51].into_iter().enumerate() {
+            if index == 2 {
+                fold(&mut visual);
+                assert!(visual.debug_bounds("midi-piano-key-60").is_none());
+                assert!(visual.debug_bounds("midi-piano-key-68").is_some());
+            }
+            let key = visual
+                .debug_bounds(if pitch == 51 {
+                    "midi-piano-key-51"
+                } else {
+                    "midi-piano-key-68"
+                })
+                .unwrap();
+            let roll = visual.debug_bounds("midi-note-roll").unwrap();
+            let at = gpui::point(
+                roll.left() + roll.size.width * (0.2 + 0.3 * index as f32),
+                key.center().y,
+            );
+            double_down(&mut visual, at, gpui::Modifiers::default());
+            visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+            pump(&editor, &mut visual);
+        }
+        fold(&mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.midi_editor.piano_pitch, original);
+            assert_eq!(
+                view.midi_clip()
+                    .unwrap()
+                    .notes()
+                    .iter()
+                    .map(|n| n.pitch())
+                    .collect::<Vec<_>>(),
+                [51, 68, 51]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn folded_empty_rack_tracks_channel_load_rename_and_undo(cx: &mut TestAppContext) {
+        use hex_project::{DeviceCommand, TrackCommand};
+        let (mut visual, editor, _env, _) = fixture(cx);
+        let rack = editor.read_with(&visual, |v, _| v.selected_track.unwrap());
+        let registry = hex_devices::native_instrument_registry().unwrap();
+        let state = registry
+            .default_state(hex_lattice_contract::DRUM_RACK_TYPE_ID)
+            .unwrap();
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(
+                DeviceCommand::InsertInstrument { track: rack, state }.into()
+            )))
+        });
+        pump(&editor, &mut visual);
+        fold(&mut visual);
+        assert!(visual.debug_bounds("midi-piano-key-60").is_none());
+        assert!(visual.debug_bounds("no-loaded-pads").is_some());
+        editor.update(&mut visual, |v, _| {
+            assert!(
+                v.enqueue(Request::Edit(
+                    TrackCommand::InsertDrumPad {
+                        rack,
+                        receive_note: 36,
+                        play_note: 60,
+                        name: "kick".into(),
+                        state: registry
+                            .default_state(hex_devices::TEST_INSTRUMENT_TYPE_ID)
+                            .unwrap(),
+                    }
+                    .into()
+                ))
+            )
+        });
+        pump(&editor, &mut visual);
+        assert!(visual.debug_bounds("midi-piano-key-36").is_some());
+        assert!(visual.debug_bounds("no-loaded-pads").is_none());
+        let track = editor.read_with(&visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .drum_pad_track(rack, 36)
+                .unwrap()
+                .id()
+        });
+        editor.update(&mut visual, |v, _| {
+            assert!(
+                v.enqueue(Request::Edit(
+                    TrackCommand::RenameTrack {
+                        track,
+                        name: "thump".into()
+                    }
+                    .into()
+                ))
+            )
+        });
+        pump(&editor, &mut visual);
+        for name in ["thump", "kick"] {
+            editor.update(&mut visual, |v, _| {
+                let keys = v.midi_editor.drum_keys.as_ref().unwrap();
+                assert_eq!(keys.pads[36].as_ref().unwrap().name, name);
+                assert!(v.enqueue(Request::Undo));
+            });
+            pump(&editor, &mut visual);
+        }
+        assert!(visual.debug_bounds("no-loaded-pads").is_some());
+    }
+
     #[gpui::test]
     fn drum_keys_follow_clip_instrument_and_history(cx: &mut TestAppContext) {
         let (mut visual, editor, _env, _) = fixture(cx);
@@ -304,8 +487,13 @@ mod tests {
         assert_eq!(lane.size.width, roll.size.width);
         assert!(keys.size.width > width);
         assert!((ruler.left() - roll.left()).abs() <= px(1.));
+        fold(&mut visual);
+        assert!(visual.debug_bounds("midi-piano-key-60").is_some());
+        assert!(visual.debug_bounds("midi-piano-key-61").is_none());
+        assert!(visual.debug_bounds("midi-piano-key-59").is_none());
         editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
         pump(&editor, &mut visual);
+        assert!(visual.debug_bounds("midi-piano-key-61").is_some());
         assert_eq!(
             visual.debug_bounds("midi-piano-keys").unwrap().size.width,
             width
