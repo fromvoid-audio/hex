@@ -13,6 +13,15 @@ use std::time::Instant;
 
 #[gpui::test]
 fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut TestAppContext) {
+    check_loop_progress(cx, false);
+}
+
+#[gpui::test]
+fn reflected_window_counts_console_passes_on_the_full_placement(cx: &mut TestAppContext) {
+    check_loop_progress(cx, true);
+}
+
+fn check_loop_progress(cx: &mut TestAppContext, reflected: bool) {
     let _guard = graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, _) = fixture(cx);
     let edit = |visual: &mut VisualTestContext, command: Command| {
@@ -39,6 +48,57 @@ fn clips_show_their_own_loops_and_a_queued_launch_until_it_is_cancelled(cx: &mut
         (tracks[1], scenes[0], 3),
         (tracks[0], scenes[1], 4),
     ] {
+        if reflected && track == tracks[1] {
+            let length = BeatTime::from_quarters(beats).unwrap();
+            edit(
+                &mut visual,
+                MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length,
+                }
+                .into(),
+            );
+            let source = editor.read_with(&visual, |v, _| {
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .midi_clips()[0]
+                    .id()
+            });
+            edit(
+                &mut visual,
+                MidiCommand::SetMidiClipSource {
+                    clip: source,
+                    source_length: BeatTime::ONE,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::ONE,
+                    looping: true,
+                    length,
+                }
+                .into(),
+            );
+            edit(&mut visual, ClipCommand::ReverseClips(vec![source]).into());
+            edit(
+                &mut visual,
+                ClipCommand::CopyArrangementMidiToSession { source, scene }.into(),
+            );
+            clips.push(editor.read_with(&visual, |v, _| {
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .session_cell(track, scene)
+                    .unwrap()
+                    .clip_id()
+                    .unwrap()
+            }));
+            continue;
+        }
         let create = ClipCommand::CreateSessionMidiClip {
             track,
             scene,
