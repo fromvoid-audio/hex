@@ -5,24 +5,45 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-// 512 KiB at maximum detail. Merge adjacent bins only when the view fills.
+// 512 KiB at maximum detail, plus 2 KiB for the overview. Merge adjacent bins only when the view fills.
 const MAX_BINS: usize = 65_536;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct TakeWaveform {
     timeline_start: Option<u64>,
     frames: u64,
+    detail: Bins<MAX_BINS>,
+    overview: Bins<256>,
+}
+
+#[derive(Clone, Debug)]
+struct Bins<const LIMIT: usize> {
     bin_frames: u64,
     peaks: Vec<[f32; 2]>,
 }
 
-impl Default for TakeWaveform {
+impl<const LIMIT: usize> Default for Bins<LIMIT> {
     fn default() -> Self {
         Self {
-            timeline_start: None,
-            frames: 0,
             bin_frames: 1,
             peaks: Vec::new(),
+        }
+    }
+}
+
+impl<const LIMIT: usize> Bins<LIMIT> {
+    fn push(&mut self, frame: u64, peak: [f32; 2]) {
+        if frame.is_multiple_of(self.bin_frames) {
+            if self.peaks.len() == LIMIT {
+                for i in 0..LIMIT / 2 {
+                    self.peaks[i] = merge(self.peaks[i * 2], self.peaks[i * 2 + 1]);
+                }
+                self.peaks.truncate(LIMIT / 2);
+                self.bin_frames *= 2;
+            }
+            self.peaks.push(peak);
+        } else if let Some(last) = self.peaks.last_mut() {
+            *last = merge(*last, peak);
         }
     }
 }
@@ -42,32 +63,39 @@ impl TakeWaveform {
         self.frames
     }
 
+    /// Signed stereo extrema and their half-open sample ranges, with at most
+    /// 256 bins for a small Console preview. No allocation or detailed scan.
+    pub fn overview(&self) -> impl ExactSizeIterator<Item = (Range<u64>, [f32; 2])> + '_ {
+        self.overview
+            .peaks
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, peak)| {
+                let first = index as u64 * self.overview.bin_frames;
+                (
+                    first..(first + self.overview.bin_frames).min(self.frames),
+                    peak,
+                )
+            })
+    }
+
     /// Signed stereo extrema of the bins intersecting a half-open frame range.
     pub fn extrema(&self, range: Range<u64>) -> Option<[f32; 2]> {
         let end = range.end.min(self.frames);
         if range.start >= end {
             return None;
         }
-        let start = (range.start / self.bin_frames) as usize;
-        let end = end.div_ceil(self.bin_frames) as usize;
-        self.peaks[start..end].iter().copied().reduce(merge)
+        let start = (range.start / self.detail.bin_frames) as usize;
+        let end = end.div_ceil(self.detail.bin_frames) as usize;
+        self.detail.peaks[start..end].iter().copied().reduce(merge)
     }
 
     fn append(&mut self, frames: &[[f32; 2]]) {
         for &[left, right] in frames {
             let peak = [left.min(right), left.max(right)];
-            if self.frames.is_multiple_of(self.bin_frames) {
-                if self.peaks.len() == MAX_BINS {
-                    for i in 0..MAX_BINS / 2 {
-                        self.peaks[i] = merge(self.peaks[i * 2], self.peaks[i * 2 + 1]);
-                    }
-                    self.peaks.truncate(MAX_BINS / 2);
-                    self.bin_frames *= 2;
-                }
-                self.peaks.push(peak);
-            } else if let Some(last) = self.peaks.last_mut() {
-                *last = merge(*last, peak);
-            }
+            self.detail.push(self.frames, peak);
+            self.overview.push(self.frames, peak);
             self.frames += 1;
         }
     }
@@ -113,6 +141,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn overview_covers_only_the_retained_prefix_in_bounded_work() {
+        let live = LiveWaveform::default();
+        let mut frames = vec![[0.0_f32; 2]; 131_075];
+        frames[1] = [-0.5, 0.25];
+        frames[65_535] = [0.75, -0.125];
+        frames[65_536] = [-1.0, 0.375];
+        frames[131_074] = [0.25, 1.0];
+        let check = |wave: &TakeWaveform| {
+            let peaks = wave.overview();
+            assert!(peaks.len() <= 256, "{} bins for one tile", peaks.len());
+            let mut first = 0;
+            for (range, peak) in peaks {
+                assert_eq!(range.start, first);
+                assert!(range.end > first && range.end <= wave.frames());
+                let expected = frames[first as usize..range.end as usize]
+                    .iter()
+                    .map(|&[l, r]| [l.min(r), l.max(r)])
+                    .reduce(merge);
+                assert_eq!(Some(peak), expected, "{range:?}");
+                first = range.end;
+            }
+            assert_eq!(first, wave.frames());
+        };
+        check(&TakeWaveform::default());
+        live.append(&frames[..257]);
+        let early = live.snapshot().unwrap();
+        check(&early);
+        for packet in frames[257..].chunks(37) {
+            live.append(packet);
+        }
+        check(&live.snapshot().unwrap());
+        check(&early);
+        live.append_at(0, &frames[..5]);
+        check(&live.snapshot().unwrap());
+    }
+
+    #[test]
     fn arrangement_preview_isolates_the_latest_pass_and_its_peaks() {
         let live = LiveWaveform::default();
         live.append_at(102, &[[1.0, -1.0]; 2]);
@@ -142,8 +207,8 @@ mod tests {
         live.append(&[[0.0, -0.75], [0.875, 0.0]]);
         let wave = live.snapshot().unwrap();
         assert_eq!(first.frames(), 3);
-        assert!(wave.peaks.len() <= MAX_BINS);
-        assert_eq!(wave.bin_frames, 4);
+        assert!(wave.detail.peaks.len() <= MAX_BINS);
+        assert_eq!(wave.detail.bin_frames, 4);
         assert_eq!(wave.extrema(0..4), Some([-0.125, 0.25]));
         assert_eq!(wave.extrema(4..8), Some([0.0; 2]));
         assert_eq!(wave.extrema(0..wave.frames()), Some([-0.75, 0.875]));

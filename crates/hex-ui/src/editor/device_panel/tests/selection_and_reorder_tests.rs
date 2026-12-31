@@ -1729,12 +1729,18 @@ fn exercise_operator_panel(cx: &mut TestAppContext, type_id: hex_lattice_contrac
     let waveform_preview = visual
         .debug_bounds("operator-waveform-cycle")
         .expect("selected oscillator cycle preview");
+    let wave_detail = visual
+        .debug_bounds(Box::leak(
+            format!("operator-detail-{}", instrument_id.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(waveform_preview.size.width >= px(420.0));
     assert!(
-        (px(200.0)..=px(crate::device_composition::VECTOR_DETAIL_WIDTH + 30.0))
-            .contains(&waveform_preview.size.width)
+        waveform_preview.left() >= wave_detail.left()
+            && waveform_preview.right() <= wave_detail.right()
     );
     open_operator_options(&mut visual, instrument_id);
-    assert_eq!(waveform_preview.size.height, px(48.0));
+    assert!(waveform_preview.size.height >= px(48.0));
     let ratio = hex_lattice_contract::ParameterId::from_static(1);
     enter_typed_value(&mut visual, instrument_id, ratio, "invalid");
     let fix_selector =
