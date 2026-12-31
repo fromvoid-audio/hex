@@ -9,9 +9,11 @@ import unittest
 
 load = runpy.run_path(str(Path(__file__).resolve().parents[1] / "live_set.py"))
 PROFILE = """test mix::live_set_thousand_scenes ... live_set rate=44100 frames=128 scenes=1000 blocks=21533 first_ns=100 p50_ns=25 p99_ns=60 p999_ns=92 max_ns=115 budget_ns=2902494 misses=0
+live_peak rate=44100 frame=128 wall_ns=115 begin_ns=12 render_ns=97 finish_ns=6 cpu_ns=102 page_ins=0 wait_ns=0
 live_queue rate=44100 midi_peak=2 midi_capacity=33792 output_peak=1 output_capacity=512
 live_storage rate=44100 routes_peak=24 starved_callbacks=0 pages=4 page_bytes=131072 retained_bytes=1215264 construction_bytes=1248584
 live_set rate=48000 frames=64 scenes=1000 blocks=46875 first_ns=78 p50_ns=30 p99_ns=64 p999_ns=91 max_ns=110 budget_ns=1333333 misses=0
+live_peak rate=48000 frame=128 wall_ns=110 begin_ns=8 render_ns=95 finish_ns=7 cpu_ns=108 page_ins=1 wait_ns=0
 live_queue rate=48000 midi_peak=2 midi_capacity=33792 output_peak=1 output_capacity=512
 live_storage rate=48000 routes_peak=24 starved_callbacks=0 pages=4 page_bytes=131072 retained_bytes=1215264 construction_bytes=1248584
 ok
@@ -41,6 +43,19 @@ class LiveSetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(PROFILE + PROFILE)
 
+    def test_peak_frame_covers_the_whole_callback_and_all_misses_are_visible(self):
+        check = load["profiles"]
+        for old, new in [
+            ("live_peak", "missing"), ("frame=128", "frame=1"),
+            ("frame=128", "frame=0"), ("frame=128", "frame=2756352"),
+            ("cpu_ns=102", ""), ("page_ins=0", ""), ("wait_ns=0", "wait_ns=9"),
+            ("render_ns=97", "render_ns=95"), ("wall_ns=110", "wall_ns=111"),
+        ]:
+            with self.subTest(field=old, replacement=new), self.assertRaises(ValueError):
+                check(PROFILE.replace(old, new, 1))
+        with self.assertRaises(ValueError):
+            check(PROFILE + "live_late rate=44100 frame=128 wall_ns=3000000\n")
+
     @unittest.skipUnless(hasattr(os, "wait4"), "the native profile needs process accounting")
     def test_child_usage_and_faults_are_collected_even_on_test_failure(self):
         measure = load["measure"]
@@ -61,7 +76,8 @@ class LiveSetTests(unittest.TestCase):
                 self.assertGreaterEqual(record["minor_faults"], 0)
 
     def test_worker_waits_are_independent_from_callback_timing(self):
-        log = "\n".join(line for line in PROFILE.splitlines() if "live_set rate=" in line)
+        log = "\n".join(line for line in PROFILE.splitlines() if "live_set rate=" in line or "live_peak rate=" in line)
+        log = log.replace("wait_ns=0", "wait_ns=500")
         log += """
 live_worker rate=44100 calls=21533 wait_p50_ns=120 wait_p99_ns=150 wait_max_ns=3100000
 live_worker rate=48000 calls=46875 wait_p50_ns=100 wait_p99_ns=300 wait_max_ns=700
@@ -71,7 +87,7 @@ live_worker rate=48000 calls=46875 wait_p50_ns=100 wait_p99_ns=300 wait_max_ns=7
         self.assertEqual(measured[0]["wait_max_ns"], 3100000)
         for old, new in [
             ("calls=21533", "calls=21532"), ("wait_max_ns=700", "wait_max_ns=100"),
-            ("wait_p99_ns=300", ""), ("live_worker", "missing"), ("misses=0", "misses=1"),
+            ("wait_ns=500", "wait_ns=3300000"), ("wait_p99_ns=300", ""), ("live_worker", "missing"), ("misses=0", "misses=1"),
         ]:
             with self.subTest(field=old), self.assertRaises(ValueError):
                 check(log.replace(old, new, 1), hosted=True)

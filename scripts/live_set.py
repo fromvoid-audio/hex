@@ -52,7 +52,10 @@ def profiles(log, hosted=False):
             if (profile.keys() & row.keys()) - {"rate"}:
                 raise ValueError(f"duplicate {kind} fields")
             profile.update(row)
-    for (rate, block), p in zip(rates, combined):
+    peaks = rows(log, "live_peak")
+    if len(peaks) != len(rates) or rows(log, "live_late"):
+        raise ValueError("missing peak details or late callback")
+    for (rate, block), p, peak in zip(rates, combined, peaks):
         budget = block * 1_000_000_000 // rate
         try:
             if not (p["frames"] == block and p["scenes"] == 1000
@@ -61,6 +64,12 @@ def profiles(log, hosted=False):
                     and 0 < p["first_ns"] <= p["max_ns"]
                     and 0 < p["p50_ns"] <= p["p99_ns"] <= p["p999_ns"] <= p["max_ns"] <= budget):
                 raise ValueError(f"unqualified callback at {rate}/{block}: {p}")
+            if not (peak["rate"] == rate and peak["wall_ns"] == p["max_ns"]
+                    and 0 < peak["frame"] <= block * p["blocks"] and peak["frame"] % block == 0
+                    and peak["begin_ns"] + peak["render_ns"] + peak["finish_ns"] == peak["wall_ns"]
+                    and peak["cpu_ns"] > 0 and peak["page_ins"] >= 0
+                    and peak["wait_ns"] <= (p["wait_max_ns"] if hosted else 0)):
+                raise ValueError(f"incomplete peak callback at {rate}/{block}: {peak}")
             if hosted:
                 if not (p["calls"] == p["blocks"]
                         and 0 < p["wait_p50_ns"] <= p["wait_p99_ns"] <= p["wait_max_ns"]):
@@ -215,6 +224,8 @@ def main():
             output = path.read_text()
             record["passed"] = completed(output, groups)
             if name in ("first", "repeat", "mixed_worker"):
+                record["peak_callbacks"] = rows(output, "live_peak")
+                record["late_callbacks"] = rows(output, "live_late")
                 record["profiles"] = profiles(output, hosted=name == "mixed_worker")
             if name == "rapid":
                 expected = dict(batches=64, cells=1024, notes=1024, cuts=960, finishes=64, wraps=64)

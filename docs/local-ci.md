@@ -968,7 +968,12 @@ and minor and major page faults include setup and worker activity.
 
 The hosted mix runs the same 1,000 changes per rate with a controlled
 instrument in a separate process. The test records the time waiting for
-worker completion outside each callback.
+worker completion outside each callback. The peak and each late callback
+include the performance frame, elapsed time for setup, rendering and
+completion, thread CPU time and the worker wait for that block. Page-ins are
+process-wide changes measured outside the callback. Their presence does not
+prove that the rendering thread waited for a page. Every deadline uses the
+whole callback’s elapsed time, including time away from the CPU.
 
 Rapid recording checks 64 batches of 16 adjacent cells at 48 kHz. Separate
 cases cover playback, injected faults, controlled hosted processing, history
