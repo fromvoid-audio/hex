@@ -1067,7 +1067,9 @@ pub(crate) fn resize_view(
     id: crate::ClipId,
     operation: AudioViewResizeOperation,
 ) -> Result<crate::Created, Invalid> {
-    let original = project.clip(id).ok_or(Invalid("audio clip is missing"))?;
+    let original = project
+        .editable_audio_clip(id)
+        .ok_or(Invalid("audio clip is missing"))?;
     // Only the operation is admitted. Recompute all scalars from current state.
     let asset = project
         .asset(original.asset())

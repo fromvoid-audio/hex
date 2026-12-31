@@ -23,7 +23,9 @@ pub(crate) fn prepare(
     start: u64,
     end: u64,
 ) -> Result<Clip, Invalid> {
-    let original = project.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+    let original = project
+        .editable_audio_clip(clip)
+        .ok_or(Invalid("clip no longer exists"))?;
     let mut edit = original.audio_event_root();
     let length = edit.domain.clock.length();
     if start >= end || end > length {

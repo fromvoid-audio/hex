@@ -100,6 +100,7 @@ pub(super) fn command_validation_scope(
             | MidiCommand::RemoveMidiNotes { .. } => CommandValidationScope::MidiNotesOnly,
             _ => CommandValidationScope::Full,
         },
+        Command::Clip(c) if project.edits_console_audio_body(c) => CommandValidationScope::Full,
         Command::Clip(c) => match c.as_ref() {
             ClipCommand::PlaceClip { .. }
             | ClipCommand::MoveClip { .. }

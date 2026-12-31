@@ -157,6 +157,10 @@ pub(crate) fn validate_replacement(project: &mut Project) -> Result<(), Invalid>
 /// A prepared extent change uses the same final-row admission as a move.
 pub(crate) fn replace_audio(project: &mut Project, incoming: Clip) -> Result<Created, Invalid> {
     let id = incoming.id();
+    if project.clip(id).is_none() {
+        *project.editable_audio_clip_mut(id)? = incoming;
+        return Ok(Created::None);
+    }
     let old = project
         .clip(incoming.id())
         .ok_or(Invalid("audio clip no longer exists"))?;
