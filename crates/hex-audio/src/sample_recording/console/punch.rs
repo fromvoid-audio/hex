@@ -165,6 +165,7 @@ impl Callback {
             take.cancel();
             return false;
         }
+        self.console.replace_at(take.cell.track, at);
         take.admission.start_beat.store(beat, Relaxed);
         take.start.store(at, Release);
         true

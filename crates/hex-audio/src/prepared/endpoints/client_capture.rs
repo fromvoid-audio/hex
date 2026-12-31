@@ -131,6 +131,24 @@ impl Client {
             })
     }
 
+    /// Fetch only the launch that belongs to this exact sealed recording.
+    pub fn console_boundary_for(
+        &self,
+        cell: hex_engine::session_playback::RecordedCell,
+    ) -> Option<(u64, u64)> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_boundary_for(cell)
+    }
+
+    /// Withdraw one take without touching a later recording or a neighbor.
+    pub fn cancel_console_cell(&self, cell: hex_engine::session_playback::RecordedCell) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_cell(cell);
+        }
+    }
+
     pub fn cancel_console_loop(&self) {
         if let Some(control) = self.endpoints.owner_ref() {
             control.sample_recording.cancel_console();
