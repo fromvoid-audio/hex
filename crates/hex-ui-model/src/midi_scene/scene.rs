@@ -22,7 +22,8 @@ pub struct MidiSceneCache {
 impl MidiScene {
     pub fn build(key: SceneKey, notes: &[MidiNote]) -> Self {
         let mut visible = Vec::with_capacity(notes.len());
-        let mut rows = vec![Vec::new(); key.pitch.coverage().len()];
+        let coverage = key.pitch.coverage();
+        let mut rows = vec![Vec::new(); coverage.len()];
         let mut by_id = HashMap::with_capacity(notes.len());
         let view_end = key.beat_start.checked_add(i128::from(key.beat_span));
 
@@ -42,7 +43,7 @@ impl MidiScene {
                 let Some(y) = key.pitch.note_top(note.pitch()) else {
                     continue;
                 };
-                let row = usize::from(key.pitch.coverage().end - 1 - note.pitch());
+                let row = usize::from(coverage.end - 1 - note.pitch());
                 let visible_start = start.max(key.beat_start);
                 let visible_end = end.min(view_end);
                 let x = (visible_start - key.beat_start) as f64 / key.beat_span as f64;
@@ -473,6 +474,31 @@ mod tests {
                 .notes()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn folded_pitch_scene_hits_only_the_visible_notes() {
+        let (project, clip) = fixture(24, false);
+        let notes = project.midi_source(clip).unwrap().notes();
+        let pitch = crate::midi_pitch_viewport::PitchViewport::folded(
+            (1 << 48) | (1 << 60) | (1 << 71),
+            120.,
+        );
+        let scene = MidiScene::build(SceneKey { pitch, ..key(clip) }, notes);
+        assert_eq!(scene.notes().len(), 3);
+        for (i, p) in [71, 60, 48].into_iter().enumerate() {
+            let note = scene.notes().iter().find(|n| n.pitch == p).unwrap();
+            let (left, right) = pixel_bounds(*note, 1000.).unwrap();
+            let y = 20. + 40. * i as f32;
+            assert_eq!(
+                crate::midi_drag::pitch_at_point(y, [0., 0., 1000., 120.], pitch),
+                Some(p)
+            );
+            assert_eq!(
+                scene.hit((left + right) * 0.5, y, 1000., 120., &mut None),
+                Some(note.id)
+            );
+        }
     }
 
     #[test]
