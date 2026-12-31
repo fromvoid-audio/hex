@@ -245,6 +245,7 @@ impl EditorView {
         let Some(desired) = self.audio_pub.desired_metronome else {
             return false;
         };
+        let desired = desired || self.counting_on_transport();
         if self.metronome_enabled() == desired
             || self.metronome_pending()
             || self.audio.is_none()
