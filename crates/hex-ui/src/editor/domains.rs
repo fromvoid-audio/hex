@@ -195,6 +195,7 @@ pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) cells: super::session_grid::CellLookup,
     pub(in crate::editor) jam: super::session_grid::JamRecorder,
     pub(in crate::editor) cell_recording: Option<super::midi_recording::CellRecording>,
+    pub(in crate::editor) cell_feedback: Option<super::midi_recording::CellFeedback>,
     /// Output identity and Play ticket for the current stopped cell start.
     pub(in crate::editor) cell_start: Option<(u64, u64)>,
     pub(super) active_clip_drag: Option<super::console_clip_drag::ConsoleClipDrag>,
@@ -232,6 +233,7 @@ impl Default for SessionGridState {
             cells: Default::default(),
             jam: Default::default(),
             cell_recording: None,
+            cell_feedback: None,
             cell_start: None,
             active_clip_drag: None,
             console_scroll_scheduled: false,
