@@ -566,7 +566,7 @@ impl Session {
                 conversion_version: prepared.conversion_version,
                 source_start: 0,
                 source_end,
-                looping: false,
+                repeat: hex_project::SessionAudioRepeat::Once,
             }),
             |candidate| {
                 let asset_id = new_import_asset(&original, candidate, &candidate_media)?;

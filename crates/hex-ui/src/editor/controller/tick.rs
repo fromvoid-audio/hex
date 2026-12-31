@@ -67,6 +67,7 @@ impl EditorView {
         visible_change |= self.tick_record_mode();
         visible_change |= self.tick_midi_recording();
         visible_change |= self.tick_cell_recording();
+        visible_change |= self.tick_cell_joins();
         visible_change |= self.tick_capture_midi();
         visible_change |= self.tick_capture_automation(cx);
         visible_change |= self.tick_audio_recording();
@@ -243,8 +244,21 @@ impl EditorView {
             outcome_failure,
         );
         visible_change |= outcomes_changed;
+        // A consumed command may already have retired its temporary loop.
+        // On endpoints without receipts, read the prefix first and then poll
+        // the route. The previous tick's silent route cannot settle this join.
+        let consumed = if reliable_outcomes {
+            None
+        } else {
+            self.audio_status()
+                .map(|status| audio_command_prefix(status, self.audio_pub.document_audio_mode))
+        };
         visible_change |= self.reconcile_audio_faults_and_routes_for_tick(&action_errors);
+        if consumed.is_some() {
+            visible_change |= self.observe_cell_join(&mut [], false, consumed);
+        }
         visible_change |= self.tick_jam_recording();
+        visible_change |= self.refresh_cell_feedback();
         let playing = self
             .audio_status()
             .map(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));

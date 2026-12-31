@@ -1,6 +1,7 @@
 //! Nonblocking control job handle and phased off-callback worker for
 //! coordinating input capture writing with confirmed output timing.
 
+use super::console_clock;
 use super::preview::Preview;
 use super::types::{CoordinatedFailure, CoordinatedOutcome, PrerollOrder, Timeouts};
 use crate::input_capture::{
@@ -490,22 +491,13 @@ fn run_input_writer(
                 stop.stop_on_control();
                 return Err(CoordinatedFailure::ConsoleClockUnavailable);
             };
-            let clock = packet.clock;
-            let latency = clock
-                .graph_latency_frames
-                .ok_or(CoordinatedFailure::OutputLatencyUnavailable)?;
-            let offset = timeline_overlap::frame_offset(
+            Some(console_clock::first_performance(
                 input.source().1.sample_rate,
                 block.stamp,
-                u64::from(block.offset_frames),
-                clock.playback,
-                u64::from(clock.offset_frames) + u64::from(latency),
-            )
-            .map_err(CoordinatedFailure::PrerollClock)?;
-            Some(
-                u64::try_from(i128::from(first) + offset)
-                    .map_err(|_| CoordinatedFailure::InvalidPreroll)?,
-            )
+                block.offset_frames,
+                packet.clock,
+                first,
+            )?)
         } else {
             None
         };
@@ -610,7 +602,8 @@ fn run_input_writer(
     }
 }
 
-fn finish_output_stop(
+pub(super) fn finish_output_stop(
+    origin: OutputClockOrigin,
     mut output: Reader,
     mut index: OutputClockIndex,
     path: PathBuf,
@@ -625,6 +618,11 @@ fn finish_output_stop(
             Err(error) => return failure(path, Some(take), CoordinatedFailure::OutputIndex(error)),
             Ok(Some(End::Stopped)) => {
                 if matches!(take.end, InputTakeEnd::Stopped) {
+                    if let Some(recording) = output.console.as_ref().filter(|t| t.input_on_grid())
+                        && let Err(reason) = console_clock::verify(origin, recording, &take, &index)
+                    {
+                        return failure(path, Some(take), reason);
+                    }
                     return CoordinatedOutcome::Completed {
                         path,
                         input: take,
@@ -718,5 +716,5 @@ fn coordinate(
         Ok(take) => take,
         Err(reason) => return failure(path, None, reason),
     };
-    finish_output_stop(output, index, path, take, timeouts.stop)
+    finish_output_stop(origin, output, index, path, take, timeouts.stop)
 }
