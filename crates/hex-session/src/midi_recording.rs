@@ -18,7 +18,9 @@ mod finish;
 mod passes;
 pub use passes::MidiOverdub;
 mod quantization;
+#[cfg(test)]
 pub(crate) use finish::finish_ordered_take;
+pub(crate) use finish::{MidiTakeEdit, finish_worker_take};
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
