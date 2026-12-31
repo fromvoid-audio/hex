@@ -37,6 +37,123 @@ pub fn finish_take_with_expression(
     finish_ordered_take(project, binding, notes, expressions, None, stop_frame)
 }
 
+/// A worker admission keeps the original request and receipt together even
+/// when several passes accumulated before the editor could submit them.
+pub(crate) enum MidiTakeEdit {
+    Single(Command),
+    Batch(MidiRecordingBatch),
+}
+
+pub(crate) enum MidiRecordingBatch {
+    Cells {
+        track: TrackId,
+        cells: Vec<hex_project::CapturedMidiCell>,
+    },
+    Overdub {
+        clip: ClipId,
+        passes: Vec<CapturedNoteBatch>,
+    },
+}
+
+impl MidiRecordingBatch {
+    pub(crate) fn execute<T, E: From<hex_project::Invalid>>(
+        self,
+        editor: &mut hex_project::Editor,
+        prepare: impl FnOnce(&Project, &Project) -> Result<T, E>,
+    ) -> Result<(hex_project::Created, T), E> {
+        match self {
+            Self::Cells { track, cells } => {
+                editor.execute_midi_cells_prepared(track, cells, prepare)
+            }
+            Self::Overdub { clip, passes } => {
+                editor.execute_midi_overdub_prepared(clip, passes, prepare)
+            }
+        }
+    }
+}
+
+pub(crate) fn finish_worker_take(
+    project: &Project,
+    binding: &MidiTakeBinding,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    author_order: Option<&MidiAuthorOrder>,
+    stop_frame: u64,
+) -> Result<Option<MidiTakeEdit>, &'static str> {
+    if let MidiTakeTarget::NewSession {
+        scene,
+        start,
+        cuts,
+        scheduled_end,
+        ..
+    } = &binding.target
+        && !cuts.is_empty()
+    {
+        if author_order.is_some() {
+            return Err("consecutive console clips require performance order");
+        }
+        binding.validate(project)?;
+        let spans = segments::ranges(
+            binding.first_frame,
+            stop_frame,
+            notes,
+            expressions,
+            cuts.iter().map(|cut| cut.frame),
+        )?;
+        let mut cells = Vec::new();
+        cells
+            .try_reserve_exact(spans.len())
+            .map_err(|_| "could not reserve recorded midi cells")?;
+        let mut destination = (*scene, *start);
+        for (index, (end, range)) in spans.into_iter().enumerate() {
+            let following = cuts.get(index);
+            if !range.is_empty() {
+                cells.push(new_session_clip(
+                    binding,
+                    destination.0,
+                    destination.1,
+                    following.map(|cut| cut.beat).or(*scheduled_end),
+                    &notes[range.clone()],
+                    expressions.get(range).unwrap_or_default(),
+                    end,
+                )?);
+            }
+            if let Some(cut) = following {
+                destination = (cut.scene, cut.beat);
+            }
+        }
+        return Ok(
+            (!cells.is_empty()).then_some(MidiTakeEdit::Batch(MidiRecordingBatch::Cells {
+                track: binding.track,
+                cells,
+            })),
+        );
+    }
+    if stop_frame > binding.end_frame()
+        && let Some(overdub) = binding.overdub(hex_project::Editor::MAX_OVERDUB_PASSES)?
+    {
+        if author_order.is_some() {
+            return Err("console overdub requires performance order");
+        }
+        let passes = overdub.layers(project, notes, expressions, stop_frame)?;
+        return Ok((!passes.is_empty()).then_some(MidiTakeEdit::Batch(
+            MidiRecordingBatch::Overdub {
+                clip: overdub.clip(),
+                passes,
+            },
+        )));
+    }
+    finish_ordered_take(
+        project,
+        binding,
+        notes,
+        expressions,
+        author_order,
+        stop_frame,
+    )
+    .map(|edit| edit.map(MidiTakeEdit::Single))
+}
+
 pub(crate) fn finish_ordered_take(
     project: &Project,
     binding: &MidiTakeBinding,
@@ -46,6 +163,9 @@ pub(crate) fn finish_ordered_take(
     stop_frame: u64,
 ) -> Result<Option<Command>, &'static str> {
     binding.validate(project)?;
+    if matches!(&binding.target, MidiTakeTarget::NewSession { cuts, .. } if !cuts.is_empty()) {
+        return Err("a run of console cells requires a recording batch");
+    }
     if author_order
         .is_some_and(|order| order.0.len() != notes.len() || binding.loop_region.is_none())
     {
@@ -60,88 +180,18 @@ pub(crate) fn finish_ordered_take(
     } else {
         binding.first_frame
     };
-    if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < first_frame {
-        return Err("midi take exceeds its note or time bound");
-    }
-    if !expressions.is_empty() && expressions.len() != notes.len() {
-        return Err("midi take expression count does not match recorded notes");
-    }
-    let mut previous_start = None;
-    // Refuse malformed/unsorted capture before allocating the proposed command.
-    for (idx, note) in notes.iter().enumerate() {
-        if note.pitch > 127
-            || note.channel > 15
-            || !(1..=127).contains(&note.velocity)
-            || note.start_frame < first_frame
-            || note.start_frame >= binding.end_frame
-            || note.end_frame <= note.start_frame
-            || note.end_frame > stop_frame
-            || previous_start.is_some_and(|previous| note.start_frame < previous)
-        {
-            return Err("midi take contains invalid or unordered note spans");
-        }
-        if let Some(expr) = expressions.get(idx) {
-            expr.initial
-                .validate()
-                .map_err(|_| "midi take contains invalid per-note expression")?;
-            if expr.points.len() > hex_project::MAX_NOTE_EXPRESSION_POINTS {
-                return Err("midi take expression curve exceeds point limit");
-            }
-            let mut prev_frame: Option<u64> = None;
-            for point in &expr.points {
-                if point.frame < note.start_frame
-                    || point.frame > note.end_frame
-                    || prev_frame.is_some_and(|p| point.frame <= p)
-                {
-                    return Err("midi take contains invalid or unordered expression timestamps");
-                }
-                point
-                    .expression()
-                    .validate()
-                    .map_err(|_| "midi take contains invalid per-note expression point")?;
-                prev_frame = Some(point.frame);
-            }
-        }
-        previous_start = Some(note.start_frame);
-    }
+    validate_notes(
+        notes,
+        expressions,
+        first_frame,
+        binding.end_frame,
+        stop_frame,
+    )?;
     if notes.is_empty() {
         return Ok(None);
     }
-    if let MidiTakeTarget::ExistingSession {
-        clip,
-        anchor_source_beat,
-        pass_source_end,
-        overdub,
-        ..
-    } = &binding.target
-    {
-        let latest = binding.latest_grid_onset(
-            *anchor_source_beat,
-            pass_source_end.raw(),
-            binding.end_frame,
-        )?;
-        let batch = project_notes(
-            notes,
-            expressions,
-            author_order,
-            |note| {
-                let raw_start = binding.grid_beat(note.start_frame)?;
-                let raw_end = binding.grid_beat(note.end_frame.min(binding.end_frame))?;
-                if raw_end <= raw_start {
-                    return Err("recorded console midi note has no positive audible duration");
-                }
-                let (first, last) = binding.quantize_span(
-                    raw_start,
-                    raw_end,
-                    *anchor_source_beat,
-                    pass_source_end.raw(),
-                    binding.end_frame,
-                    latest,
-                )?;
-                Ok((first.raw(), last.raw() - first.raw(), raw_start.raw()))
-            },
-            |frame| binding.grid_beat(frame).map(BeatTime::raw),
-        )?;
+    if let MidiTakeTarget::ExistingSession { clip, overdub, .. } = &binding.target {
+        let batch = session_notes(binding, notes, expressions)?;
         let mut remove = Vec::new();
         if !*overdub {
             let source = project
@@ -170,7 +220,7 @@ pub(crate) fn finish_ordered_take(
             expressions,
             stop_frame,
         )
-        .map(Some);
+        .map(|cell| Some(cell.into_command(binding.track)));
     }
     // The recording window can start before the selected placement after
     // a loop wrap. Only widen the edit when a note actually landed there.
@@ -332,6 +382,7 @@ pub(crate) fn finish_ordered_take(
         notes,
         expressions,
         author_order,
+        u64::MAX,
         |note| {
             let raw_first = binding
                 .tempo
@@ -401,6 +452,103 @@ pub(crate) fn finish_ordered_take(
     Ok(Some(command))
 }
 
+pub(super) fn validate_notes(
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    first_frame: u64,
+    end_frame: u64,
+    stop_frame: u64,
+) -> Result<(), &'static str> {
+    if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < first_frame {
+        return Err("midi take exceeds its note or time bound");
+    }
+    if !expressions.is_empty() && expressions.len() != notes.len() {
+        return Err("midi take expression count does not match recorded notes");
+    }
+    let mut previous_start = None;
+    // Refuse malformed/unsorted capture before allocating the proposed command.
+    for (idx, note) in notes.iter().enumerate() {
+        if note.pitch > 127
+            || note.channel > 15
+            || !(1..=127).contains(&note.velocity)
+            || note.start_frame < first_frame
+            || note.start_frame >= end_frame
+            || note.end_frame <= note.start_frame
+            || note.end_frame > stop_frame
+            || previous_start.is_some_and(|previous| note.start_frame < previous)
+        {
+            return Err("midi take contains invalid or unordered note spans");
+        }
+        if let Some(expr) = expressions.get(idx) {
+            expr.initial
+                .validate()
+                .map_err(|_| "midi take contains invalid per-note expression")?;
+            if expr.points.len() > hex_project::MAX_NOTE_EXPRESSION_POINTS {
+                return Err("midi take expression curve exceeds point limit");
+            }
+            let mut prev_frame: Option<u64> = None;
+            for point in &expr.points {
+                if point.frame < note.start_frame
+                    || point.frame > note.end_frame
+                    || prev_frame.is_some_and(|p| point.frame <= p)
+                {
+                    return Err("midi take contains invalid or unordered expression timestamps");
+                }
+                point
+                    .expression()
+                    .validate()
+                    .map_err(|_| "midi take contains invalid per-note expression point")?;
+                prev_frame = Some(point.frame);
+            }
+        }
+        previous_start = Some(note.start_frame);
+    }
+    Ok(())
+}
+
+pub(super) fn session_notes(
+    binding: &MidiTakeBinding,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+) -> Result<CapturedNoteBatch, &'static str> {
+    let MidiTakeTarget::ExistingSession {
+        anchor_source_beat,
+        pass_source_end,
+        ..
+    } = &binding.target
+    else {
+        return Err("midi take has no console pass");
+    };
+    let latest = binding.latest_grid_onset(
+        *anchor_source_beat,
+        pass_source_end.raw(),
+        binding.end_frame,
+    )?;
+    project_notes(
+        notes,
+        expressions,
+        None,
+        u64::MAX,
+        |note| {
+            let raw_start = binding.grid_beat(note.start_frame)?;
+            let raw_end = binding.grid_beat(note.end_frame.min(binding.end_frame))?;
+            if raw_end <= raw_start {
+                return Err("recorded console midi note has no positive audible duration");
+            }
+            let (first, last) = binding.quantize_span(
+                raw_start,
+                raw_end,
+                *anchor_source_beat,
+                pass_source_end.raw(),
+                binding.end_frame,
+                latest,
+            )?;
+            Ok((first.raw(), last.raw() - first.raw(), raw_start.raw()))
+        },
+        |frame| binding.grid_beat(frame).map(BeatTime::raw),
+    )
+}
+
 /// Create the clip and its notes in one history step. Both clip edges lie on
 /// beat lines. Ending within half a beat after a line trims back to it, so a
 /// slightly late press does not add a silent beat to every repeat.
@@ -412,7 +560,7 @@ fn new_session_clip(
     notes: &[RecordedMidiNote],
     expressions: &[RecordedNoteExpression],
     stop_frame: u64,
-) -> Result<Command, &'static str> {
+) -> Result<hex_project::CapturedMidiCell, &'static str> {
     const TOO_LONG: &str = "recorded console clip is too long";
     let one = BeatTime::ONE.raw();
     let first_note = binding.grid_beat(notes[0].start_frame)?.raw();
@@ -443,9 +591,13 @@ fn new_session_clip(
         &notes[..kept],
         expressions.get(..kept).unwrap_or_default(),
         None,
+        stop_frame,
         |note| {
             let raw_first = binding.grid_beat(note.start_frame)?;
-            let raw_last = binding.grid_beat(note.end_frame)?.raw().min(end);
+            let raw_last = binding
+                .grid_beat(note.end_frame.min(stop_frame))?
+                .raw()
+                .min(end);
             let (first, last) = binding.quantize_span(
                 raw_first,
                 BeatTime::from_raw(raw_last),
@@ -464,18 +616,11 @@ fn new_session_clip(
         },
         |frame| binding.grid_beat(frame).map(BeatTime::raw),
     )?;
-    let create = hex_project::ClipCommand::CreateSessionMidiClip {
-        track: binding.track,
+    Ok(hex_project::CapturedMidiCell {
         scene,
-        name: "recorded midi".into(),
         source_length: BeatTime::from_raw(end - start.raw()),
-    };
-    Ok(Command::from(
-        hex_project::TrackCommand::RetrospectiveCapture {
-            commands: vec![Command::from(create)],
-            session_notes: Some(batch),
-        },
-    ))
+        notes: batch,
+    })
 }
 
 fn edit_clip_notes(
@@ -513,6 +658,7 @@ fn project_notes(
     notes: &[RecordedMidiNote],
     expressions: &[RecordedNoteExpression],
     author_order: Option<&MidiAuthorOrder>,
+    curve_end: u64,
     span: impl Fn(&RecordedMidiNote) -> Result<(u64, u64, u64), &'static str>,
     position: impl Fn(u64) -> Result<u64, &'static str>,
 ) -> Result<CapturedNoteBatch, &'static str> {
@@ -533,7 +679,11 @@ fn project_notes(
             CapturedNoteBatch::Expressive(insert) => {
                 // Nonempty expression slices have been validated as index-aligned.
                 let expr = &expressions[i];
-                let samples = expr.points.iter().map(|sample| {
+                // Never fold pressure from the next cell onto a held release.
+                let kept = expr
+                    .points
+                    .partition_point(|point| point.frame <= curve_end);
+                let samples = expr.points[..kept].iter().map(|sample| {
                     let offset = position(sample.frame)?.saturating_sub(raw_start);
                     Ok((offset, sample.expression()))
                 });
