@@ -476,7 +476,7 @@ fn ready_midi_input_does_not_cut_the_track_or_record_until_the_grid() {
         );
         assert_eq!(cuts, [3000]);
         assert_eq!(control.sample_recording.console_punch().unwrap().0, 3000);
-        input.set_key(0, Some((67, 110, 2))).unwrap();
+        input.set_key(0, Some((67, 120, 2))).unwrap();
         trace.play_to(&mut callback, quantum, 3200);
         input.set_key(0, None).unwrap();
         control
