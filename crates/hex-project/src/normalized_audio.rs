@@ -1,8 +1,7 @@
 //! Atomic adoption of normalized samples. No file operations or rendering.
 use crate::{
     AssetId, AudioEvents, Clip, ClipFade, ClipGain, ClipId, Created, IDENTITY_CONVERSION, Invalid,
-    Project, SessionAudioClip, SessionAudioLoop, SessionCellContent, audio_event_group,
-    audio_events,
+    Project, SessionAudioClip, SessionCellContent, audio_event_group, audio_events,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -39,7 +38,7 @@ impl SessionAudioClip {
             return Err(Invalid("normalized console length changed"));
         }
         if let Some(cycle) = self.loop_range {
-            self.loop_range = Some(SessionAudioLoop::new(cycle.start() - window.start, frames)?);
+            self.loop_range = Some(cycle.remap_frames(cycle.start() - window.start, frames)?);
         }
         self.replace_window(asset, self.source_start() - window.start..frames)?;
         self.body_mut().gain = ClipGain::UNITY;
@@ -466,7 +465,12 @@ mod tests {
                 .execute(
                     ClipCommand::SetSessionAudioClipLoop {
                         clip,
-                        loop_range: Some(SessionAudioLoop::new(24000, 72000).unwrap()),
+                        loop_range: Some(
+                            crate::SessionAudioLoop::new(24000, 72000)
+                                .unwrap()
+                                .with_period(crate::BeatTime::ONE)
+                                .unwrap(),
+                        ),
                     }
                     .into(),
                 )
@@ -487,6 +491,10 @@ mod tests {
                 .unwrap();
             let after = editor.project().session_audio_clip(clip).unwrap();
             assert_ne!(after.asset(), asset);
+            assert_eq!(
+                after.loop_range().unwrap().period(),
+                Some(crate::BeatTime::ONE)
+            );
             for t in [0, 71999 - launch, 72000 - launch, 143000, 9000000] {
                 assert_eq!(
                     after.source_frame_at(t).unwrap() + start,

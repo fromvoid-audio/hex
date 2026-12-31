@@ -15,8 +15,8 @@ fn signal(frame: usize, level: f32) -> f32 {
 #[test]
 fn streamed_scene_keeps_monitored_input_through_return_and_main_with_passive_meters() {
     let _serial = serial();
-    let dry = run(0.0, false);
-    let live = run(0.25, false);
+    let dry = run(0.0, Incident::None);
+    let live = run(0.25, Incident::None);
     assert_eq!(dry.len(), live.len());
     assert!(dry[2700][0] < 0. && dry[3100][0] > 0.);
     for (i, (a, b)) in dry.iter().zip(&live).enumerate() {
@@ -35,8 +35,8 @@ fn streamed_scene_keeps_monitored_input_through_return_and_main_with_passive_met
 #[test]
 fn a_late_scene_keeps_the_playing_route_and_monitor_on_the_recording_clock() {
     let _serial = serial();
-    let dry = run(0., true);
-    let live = run(0.25, true);
+    let dry = run(0., Incident::Late);
+    let live = run(0.25, Incident::Late);
     assert_eq!(dry.len(), live.len());
     for (i, (a, b)) in dry.iter().zip(&live).enumerate() {
         let contribution = signal(i, 0.25) * 1.125;
@@ -51,7 +51,30 @@ fn a_late_scene_keeps_the_playing_route_and_monitor_on_the_recording_clock() {
     }
 }
 
-fn run(level: f32, late: bool) -> Vec<Frame> {
+#[derive(PartialEq, Eq)]
+enum Incident {
+    None,
+    Late,
+    Disconnect,
+}
+
+const DISCONNECT: usize = 45;
+
+#[test]
+fn input_failure_at_a_scene_cut_removes_only_the_monitored_signal() {
+    let _serial = serial();
+    let dry = run(0., Incident::None);
+    let live = run(0.25, Incident::Disconnect);
+    let cut = DISCONNECT * 64;
+    assert_ne!(dry[cut - 1], live[cut - 1]);
+    assert_eq!(&dry[cut..], &live[cut..]);
+    assert!(dry[cut][0] < 0. && dry[3100][0] > 0.);
+}
+
+fn run(level: f32, incident: Incident) -> Vec<Frame> {
+    let late = incident == Incident::Late;
+    let disconnect = incident == Incident::Disconnect;
+    use crate::prepared::input_monitor::MonitorStatus;
     let frames = if late { 16_384 } else { 4096 };
     let answer = if late { 12_288 } else { 3200 };
     let mut editor = Editor::new(readiness::project_with_frames(frames), 16).unwrap();
@@ -271,6 +294,9 @@ fn run(level: f32, late: bool) -> Vec<Frame> {
                 ticket
             );
         }
+        if disconnect && i == DISCONNECT as u64 {
+            input.disconnect();
+        }
         if i == 8 {
             control
                 .status
@@ -302,14 +328,20 @@ fn run(level: f32, late: bool) -> Vec<Frame> {
         assert_eq!(timed, 64, "recording clock lost at block {i}");
         assert_eq!(
             control.input_monitor.status(),
-            crate::prepared::input_monitor::MonitorStatus::Running,
+            if disconnect && i >= DISCONNECT as u64 {
+                MonitorStatus::InputEnded
+            } else {
+                MonitorStatus::Running
+            },
             "block {i}"
         );
         assert_eq!(control.status.performance_frame.load(Acquire), 64 * (i + 2));
         heard.extend_from_slice(&output);
         let next: [f32; 64] =
             std::array::from_fn(|frame| signal(512 + i as usize * 64 + frame, level));
-        assert_eq!(input.submit(&next), 1);
+        if !disconnect || i < DISCONNECT as u64 {
+            assert_eq!(input.submit(&next), 1);
+        }
     }
     assert_eq!(control.status.consumed_command.load(Acquire), ticket);
     if late {
@@ -361,7 +393,9 @@ fn run(level: f32, late: bool) -> Vec<Frame> {
         .request_live_arrangement_edit_fence(7, revision)
         .unwrap();
     for _ in 0..2 {
-        assert_eq!(input.submit(&[level; 64]), 1);
+        if !disconnect {
+            assert_eq!(input.submit(&[level; 64]), 1);
+        }
         ordinary::measured_render(&mut data, &mut output);
     }
     assert_eq!(control.arrangement_edit_playing(fence), Some(true));
@@ -379,7 +413,9 @@ fn run(level: f32, late: bool) -> Vec<Frame> {
         )
         .unwrap();
     control.release_stopped_edit_fence(fence);
-    assert_eq!(input.submit(&[level; 64]), 1);
+    if !disconnect {
+        assert_eq!(input.submit(&[level; 64]), 1);
+    }
     ordinary::measured_render(&mut data, &mut output);
     assert_eq!(
         control.status.rejected_revision().map(|(id, _)| id),
@@ -388,7 +424,11 @@ fn run(level: f32, late: bool) -> Vec<Frame> {
     assert_eq!(control.status.recording_source(), Some(source));
     assert_eq!(
         control.input_monitor.status(),
-        crate::prepared::input_monitor::MonitorStatus::Running
+        if disconnect {
+            MonitorStatus::InputEnded
+        } else {
+            MonitorStatus::Running
+        }
     );
     assert_eq!(control.status.performance_frame.load(Acquire), 64 * 57);
     assert!(output.iter().all(|frame| frame[0] != 0.0));

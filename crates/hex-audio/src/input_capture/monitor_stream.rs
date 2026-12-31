@@ -1,8 +1,11 @@
 //! Bounded packet adaptation for a single live input monitor.
 //!
-//! The output owner fills at most 256 frames per call. A fixed 512-frame
-//! buffer is primed before sound starts. Each call stages at most 32 packets
-//! and 512 input frames, plus bounded output copying and compaction. Sequence
+//! The output owner fills at most 256 frames per call. Three steady input
+//! callbacks on the same device at a fixed 64 or 128 frames leave two bursts
+//! in reserve after the first read. Otherwise keep 512 frames, or five bursts
+//! on separate 128-frame endpoints to absorb short-term clock mismatch.
+//! Each call stages at most 32 packets and 640 input frames, plus bounded
+//! output copying and compaction. Sequence
 //! and within-callback offsets are checked; timestamps from distinct input
 //! callbacks do not prove physical continuity. A post-start shortage or
 //! sequence discontinuity latches a terminal instead of emitting a partial
@@ -12,9 +15,17 @@
 use super::{FRAMES, InputMonitor, InputMonitorEnd, InputPacket, PACKETS};
 use hex_engine::Frame;
 
-const BUFFER_FRAMES: usize = FRAMES * 2;
+const DEFAULT_PRIME: usize = FRAMES * 2;
+const BUFFER_FRAMES: usize = 128 * 5;
 
-/// A complete output chunk is available, or the fixed startup buffer is filling.
+#[derive(Clone, Copy)]
+enum Prime {
+    Default,
+    Shared(usize),
+    Separate,
+}
+
+/// A complete output chunk is available, or the startup buffer is filling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonitorBlock {
     Priming,
@@ -39,6 +50,7 @@ pub struct MonitorStream {
     buffered: usize,
     next_sequence: Option<u64>,
     previous_packet: Option<(cpal::StreamInstant, u32, u32)>,
+    prime: Prime,
     started: bool,
     terminal: Option<MonitorStreamError>,
 }
@@ -59,9 +71,56 @@ impl MonitorStream {
             buffered: 0,
             next_sequence: None,
             previous_packet: None,
+            prime: Prime::Default,
             started: false,
             terminal: None,
         })
+    }
+
+    /// Only a verified matching device with a fixed, unbridged output can
+    /// start earlier. Do all identity checks before callback publication.
+    pub(crate) fn configure_output_on_control(&mut self, output: Option<(&cpal::DeviceId, u32)>) {
+        if self.started || self.buffered != 0 {
+            return;
+        }
+        self.prime = match output {
+            Some((id, frames @ (64 | 128))) if id == self.monitor.source().0.cpal_id() => {
+                Prime::Shared(frames as usize)
+            }
+            Some((_, 128)) => Prime::Separate,
+            _ => Prime::Default,
+        };
+    }
+
+    /// The amount of PCM required before the first full output block.
+    /// This is separate from native device latency and processor delay.
+    pub fn prime_frames(&self) -> usize {
+        match self.prime {
+            Prime::Default => DEFAULT_PRIME,
+            Prime::Shared(burst) => burst * 3,
+            Prime::Separate => BUFFER_FRAMES,
+        }
+    }
+
+    fn observe_startup(&mut self, packet: &InputPacket, popped: usize, output: usize) {
+        let Prime::Shared(burst) = self.prime else {
+            return;
+        };
+        let regular = self.previous_packet.is_none_or(|(stamp, _, _)| {
+            let elapsed = packet.captured_at.duration_since(stamp).as_nanos();
+            let rate = u128::from(self.monitor.source().1.sample_rate);
+            // One sample of timestamp rounding. A larger deviation keeps
+            // the conservative reserve for this stream's entire lifetime.
+            (elapsed * rate).abs_diff(burst as u128 * 1_000_000_000) <= 1_000_000_000
+        });
+        if !regular
+            || output != burst
+            || popped != 1
+            || packet.frames().len() != burst
+            || packet.offset_frames != 0
+        {
+            self.prime = Prime::Default;
+        }
     }
 
     /// The original device identity and nominal input format.
@@ -97,7 +156,8 @@ impl MonitorStream {
             });
         }
         let mut popped = 0;
-        while self.buffered < BUFFER_FRAMES {
+        let staging = self.prime_frames().max(DEFAULT_PRIME);
+        while self.buffered < staging {
             if self.pending.is_none() {
                 if popped == PACKETS {
                     break;
@@ -130,6 +190,9 @@ impl MonitorStream {
                 {
                     return self.end(MonitorStreamError::Discontinuity);
                 }
+                if !self.started {
+                    self.observe_startup(&packet, popped, output.len());
+                }
                 self.previous_packet =
                     Some((packet.captured_at, packet.offset_frames, count as u32));
                 let Some(next) = packet.sequence.checked_add(1) else {
@@ -141,7 +204,7 @@ impl MonitorStream {
             }
             if let Some(packet) = self.pending.as_ref() {
                 let remaining = &packet.frames()[self.pending_offset..];
-                let count = remaining.len().min(BUFFER_FRAMES - self.buffered);
+                let count = remaining.len().min(staging - self.buffered);
                 self.buffer[self.buffered..self.buffered + count]
                     .copy_from_slice(&remaining[..count]);
                 self.buffered += count;
@@ -154,8 +217,13 @@ impl MonitorStream {
         if let Err(reason) = self.monitor.status() {
             return self.end(MonitorStreamError::Input(reason));
         }
-        if !self.started && self.buffered < BUFFER_FRAMES {
-            return Ok(MonitorBlock::Priming);
+        if !self.started {
+            if popped == 0 && self.buffered != 0 && matches!(self.prime, Prime::Shared(_)) {
+                self.prime = Prime::Default;
+            }
+            if self.buffered < self.prime_frames() {
+                return Ok(MonitorBlock::Priming);
+            }
         }
         if self.buffered < output.len() {
             return self.end(MonitorStreamError::Underrun);
@@ -179,6 +247,93 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering::{Acquire, Release};
 
+    #[test]
+    fn startup_reserve_survives_two_delayed_bursts_and_preserves_every_sample() {
+        for rate in [44_100, 48_000] {
+            for burst in [64, 128] {
+                for (shared_device, irregular) in [(true, false), (true, true), (false, false)] {
+                    let (mut writer, mut recording, mut monitor, shared) = monitored_channel(1);
+                    monitor.config.sample_rate = rate;
+                    let output = if shared_device {
+                        monitor.source().0.cpal_id().clone()
+                    } else {
+                        format!("{}:other-output", cpal::default_host().id())
+                            .parse()
+                            .unwrap()
+                    };
+                    let mut stream = MonitorStream::new_on_control(monitor, rate).ok().unwrap();
+                    stream.configure_output_on_control(Some((&output, burst as u32)));
+                    let prime = match (shared_device, irregular, burst) {
+                        (true, false, _) => burst * 3,
+                        (false, _, 128) => 640,
+                        _ => 512,
+                    };
+                    let mut sent = 0;
+                    let mut heard = 0;
+                    let value = |index: usize| (index + 1) as f32 / 8192.0;
+                    for n in 0_usize..32 {
+                        // Compress the two lost input periods of a slower device.
+                        let drift = if shared_device {
+                            0
+                        } else {
+                            usize::from(n >= 9) + usize::from(n >= 15)
+                        };
+                        let due = if (20..=21).contains(&n) { 20 } else { n + 1 };
+                        while sent < due - drift {
+                            let mut pcm = [0.0; 128];
+                            for (i, sample) in pcm[..burst].iter_mut().enumerate() {
+                                *sample = value(sent * burst + i);
+                            }
+                            let nanos = (sent * burst) as u64 * 1_000_000_000 / u64::from(rate);
+                            let skew = if irregular && sent == 1 { 600_000 } else { 0 };
+                            writer.submit(
+                                &pcm[..burst],
+                                cpal::StreamInstant::new(1, nanos as u32 + skew),
+                            );
+                            let take = read(&mut recording, &shared).unwrap().unwrap();
+                            assert_eq!(take.frames, burst);
+                            assert_eq!(take.pcm[0], [value(sent * burst); 2]);
+                            sent += 1;
+                        }
+                        let mut out = [[1.0; 2]; 128];
+                        let result = stream.read_block(&mut out[..burst]);
+                        if (n + 1) * burst < prime {
+                            assert_eq!(result, Ok(MonitorBlock::Priming));
+                            assert!(out[..burst].iter().all(|v| *v == [0.0; 2]));
+                        } else {
+                            assert_eq!(result, Ok(MonitorBlock::Ready));
+                            assert_eq!(stream.prime_frames(), prime);
+                            for frame in &out[..burst] {
+                                assert_eq!(*frame, [value(heard); 2]);
+                                heard += 1;
+                            }
+                        }
+                    }
+                    assert_eq!(heard, 33 * burst - prime);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_missed_input_callback_during_priming_restores_the_conservative_reserve() {
+        let (mut writer, mut recording, monitor, shared) = monitored_channel(1);
+        let id = monitor.source().0.cpal_id().clone();
+        let mut stream = MonitorStream::new_on_control(monitor, 48_000).ok().unwrap();
+        stream.configure_output_on_control(Some((&id, 64)));
+        writer.submit(&[0.5_f32; 64], cpal::StreamInstant::ZERO);
+        assert!(read(&mut recording, &shared).unwrap().is_some());
+        assert_eq!(
+            stream.read_block(&mut [[0.0; 2]; 64]),
+            Ok(MonitorBlock::Priming)
+        );
+        assert_eq!(stream.prime_frames(), 192);
+        assert_eq!(
+            stream.read_block(&mut [[0.0; 2]; 64]),
+            Ok(MonitorBlock::Priming)
+        );
+        assert_eq!(stream.prime_frames(), 512);
+    }
     #[test]
     fn primes_and_repartitions_mono_and_stereo_without_loss() {
         for channels in [1, 2] {
