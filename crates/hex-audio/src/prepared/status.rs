@@ -37,6 +37,8 @@ pub struct Status {
     pub(super) pending_stop_marker: AtomicU64,
     pub(super) audition_stop_marker: AtomicU64,
     pub(super) admitted_ticket: AtomicU64,
+    /// The sole stopped Play reserved for a Console recorder. Zero is idle.
+    pub(super) console_start: AtomicU64,
     pub(crate) closing: AtomicBool,
     pub(super) publication_pending: admission::PublicationAdmission,
     pub(super) bound_recording: AtomicBool,
@@ -415,6 +417,7 @@ impl Status {
             audition_stop_marker: AtomicU64::new(0),
             consumed_stop_generation: AtomicU64::new(0),
             admitted_ticket: AtomicU64::new(0),
+            console_start: AtomicU64::new(0),
             closing: AtomicBool::new(false),
             publication_pending: admission::PublicationAdmission::default(),
             bound_recording: AtomicBool::new(false),
