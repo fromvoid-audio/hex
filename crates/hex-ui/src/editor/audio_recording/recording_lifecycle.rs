@@ -173,10 +173,12 @@ impl EditorView {
             }
         };
         if let Some(scene) = binding.cell
-            && let Err(error) =
-                audio
-                    .control
-                    .arm_console_audio(binding.track.value(), scene.value(), &mut reader)
+            && let Err(error) = audio.control.arm_console_audio(
+                binding.track.value(),
+                scene.value(),
+                &mut reader,
+                self.session_grid.quantization,
+            )
         {
             reader.stop();
             self.error = Some(error.to_string().into());
@@ -528,7 +530,14 @@ impl EditorView {
                     stopping = true;
                     invalidated = true;
                 }
-                let became_started = !started && !stopping && job.input_capturing_on_control();
+                let became_started = !started
+                    && !stopping
+                    && job.input_capturing_on_control()
+                    && (binding.cell.is_none()
+                        || self
+                            .audio
+                            .as_ref()
+                            .is_some_and(|a| a.control.console_punch().is_some()));
                 if became_started {
                     started = true;
                     self.status = self
