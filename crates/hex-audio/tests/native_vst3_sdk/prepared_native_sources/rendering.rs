@@ -18,7 +18,7 @@ mod replacement;
 #[cfg(feature = "stream-test-support")]
 mod stream_refusal;
 
-fn close_backend(
+pub(in crate::prepared) fn close_backend(
     data: Guard<NativeCallbackOwner>,
     errors: Guard<ErrorCallbackOwner>,
     mut retirement: NativeRetirement,
