@@ -69,6 +69,7 @@ impl ReplayFrame {
         let active = scheduled.filter(|s| frame >= s.launch_frame && frame < s.stop_frame);
         self.serial = active.map_or(0, |s| s.serial);
         let mut cycle = active.map(|s| Cycle::at(s, timing, frame)).transpose()?;
+        let mut available = VOICES;
         for voice in held {
             if let Some(c) = cycle.as_mut()
                 && voice.token == self.serial
@@ -76,6 +77,7 @@ impl ReplayFrame {
                 && let Some(gate) = c.window.gate(voice.key)
                 && gate.end >= c.upper
             {
+                available = available.saturating_sub(1);
                 if let Some(p) = c.expression(gate, timing)? {
                     self.push(Change::Express(voice.id, p))?;
                 }
@@ -88,7 +90,17 @@ impl ReplayFrame {
                 .filter(|s| frame < s.launch_frame)
                 .map_or(u64::MAX, |s| s.launch_frame));
         };
-        for gate in c.window.attacks(c.lower..c.upper).take(VOICES) {
+        // Release and expression changes have priority. Only new attacks
+        // compete for remaining slots. Never fill the hosted ledger twice
+        // for a gate carried through this frame.
+        for gate in c.window.attacks(c.lower..c.upper) {
+            if available == 0 {
+                if let Some(source) = active {
+                    source.replay.report_voice_pressure();
+                }
+                break;
+            }
+            available -= 1;
             let expression = c.expression(gate, timing)?;
             if gate.end < c.upper {
                 c.next = c.next.min(frame.saturating_add(1));
@@ -346,4 +358,86 @@ impl ComputerKeyboardRuntime {
         }
         Ok(())
     }
+}
+
+#[test]
+fn native_replay_releases_every_admitted_gate_when_a_burst_overflows() {
+    use crate::midi_capture::{
+        AcceptedMidiNote, MidiCaptureEvent, MidiCaptureSource, replay::Replay,
+    };
+    let (project, track) = super::tests::fixture();
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(Arc::new(KeyboardActivationClock::default()))
+            .unwrap()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    let source = MidiCaptureSource::Hardware {
+        activation: input.begin_live_notes_activation_on_control().unwrap(),
+        channel: 3,
+    };
+    let mut keys = ComputerKeyboardRuntime::prepare(&project, track, input).unwrap();
+    let tempo = project.tempo_map();
+    let timing = crate::PreparedTempoMap::prepare(tempo.clone(), 48_000).unwrap();
+    let mut tape =
+        Replay::prepare(tempo.clone(), None, hex_project::ResolvedInputGrid::off()).unwrap();
+    for occurrence_id in 1..=66 {
+        let frame = if occurrence_id == 1 { 0 } else { 16 };
+        tape.record(
+            AcceptedMidiNote {
+                source,
+                occurrence_id,
+                performance_frame: frame,
+                event: MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+            },
+            frame,
+            false,
+        )
+        .unwrap();
+    }
+    let pressure = tape.voice_pressure();
+    let schedule = Scheduled {
+        serial: 1,
+        replay: &tape,
+        start_beat: 0,
+        launch_frame: 64,
+        launch_beat: tempo.frame_to_beat(64).unwrap().raw(),
+        stop_frame: 96,
+    };
+    let mut events = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 0,
+    }; 259];
+    let mut admitted = [false; VOICES + 1];
+    for (frame, expected) in [(64, 1), (80, VOICES - 1), (96, VOICES)] {
+        let mut len = 0;
+        keys.stage_recorded_midi(Some(schedule), &timing, frame)
+            .unwrap();
+        keys.apply_recorded_midi(&mut events, &mut len).unwrap();
+        assert_eq!(len, expected);
+        for event in &events[..len] {
+            match event {
+                NativeInstrumentEvent::NoteOn { occurrence_id, .. } if frame < 96 => {
+                    assert!(!std::mem::replace(
+                        &mut admitted[*occurrence_id as usize],
+                        true
+                    ));
+                }
+                NativeInstrumentEvent::NoteOff { occurrence_id, .. } if frame == 96 => {
+                    assert!(std::mem::take(&mut admitted[*occurrence_id as usize]));
+                }
+                _ => panic!("unexpected replay event"),
+            }
+        }
+        for voice in keys.scratch.iter_mut().flatten() {
+            voice.age += 16;
+        }
+    }
+    assert!(pressure.exceeded());
+    assert!(admitted.iter().all(|held| !held));
 }

@@ -2,14 +2,33 @@
 //! The reference does not arm a loop or use a recorded prefix.
 //!
 //! Replay with the routed print, timestamped interface and streamed action
-//! controls. These are isolated input cases until simultaneous monitoring and
-//! capture are supported on the streamed graph.
+//! controls. Output reset here occurs after a scene cut with both a loop
+//! finish and a new scene command outstanding.
 //!
 //! ```text
 //! cargo test --release --locked -p hex-audio --features allocation-probe --lib -- \
 //!   console_mixed_set routed_take_records_the_active_arrangement_or_console_owner_without_main_bleed \
 //!   output_lead_input_preroll_yields_alignable_recorded_samples \
 //!   split_client_reports_schedule_once_before_activation_and_cancel
+//! ```
+//!
+//! Fault qualification exercises each owner in addition to the complete set.
+//! Run on a native build with the test endpoints enabled.
+//!
+//! ```text
+//! python3 scripts/cargo-slot.py cargo test --release --locked -p hex-audio \
+//!   --features allocation-probe,stream-test-support --lib -- \
+//!   prepared::eligible_publication::tests::monitor:: console_mixed_set \
+//!   worker_pool::tests::live_ callback_stops_while_a_worker \
+//!   callback_recovers_a_late_chain streamed_worker_hold_preserves_hosted_effect \
+//!   one_endpoint_missing_its_reply late_native_effect_replies \
+//!   worker_failure_after_audible_pcm actual_callback_finishes_before_dispatch \
+//!   late_plugin_reply_after_audible_output \
+//!   device::tests::late_callbacks_keep_only_complete_recent_misses_since_reset \
+//!   device::tests::callback_timing_reports_start_intervals \
+//!   midi_receipt_pressure_preserves_delivered_prefix \
+//!   monitor_refuses_buffered_pcm_after_stop_or_input_failure \
+//!   pre_fault_session_launch_cannot_restart priority_stop_clears_pending
 //! ```
 use super::*;
 use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
@@ -75,6 +94,16 @@ fn performance(block: usize, record: bool, gain: f32) -> Trace {
 }
 
 fn performance_with_hold(block: usize, record: bool, gain: f32, hold: u64) -> Trace {
+    run_set(block, record, gain, hold, None)
+}
+
+#[derive(Clone, Copy)]
+enum Fault {
+    Device,
+    Render,
+}
+
+fn run_set(block: usize, record: bool, gain: f32, hold: u64, fault: Option<Fault>) -> Trace {
     let finish = CUT + 2 * LENGTH + hold + 192;
     let mut scene_backing = None;
     let (mut control, mut callback, input, mut target, _, mut editor) =
@@ -214,6 +243,65 @@ fn performance_with_hold(block: usize, record: bool, gain: f32, hold: u64) -> Tr
         }
         None
     };
+    if let Some(fault) = fault {
+        // A scene has just taken ownership. A loop finish and a new scene
+        // request are both outstanding when the endpoint fails.
+        let through = SCENE + 137;
+        trace.play_to(&mut callback, block, through);
+        let pending = control
+            .action_with_ticket(hex_engine::PlaybackAction::LaunchAndPlay(
+                Cmd::LaunchScene {
+                    scene,
+                    quantization: Grid::Immediate,
+                },
+            ))
+            .unwrap();
+        counted(|| {
+            match fault {
+                Fault::Device => control
+                    .status
+                    .device_fault
+                    .store(true, std::sync::atomic::Ordering::Release),
+                Fault::Render => callback.report_render_fault(
+                    Some(&hex_engine::Invalid("fixture output reset")),
+                    through,
+                ),
+            }
+            callback.begin_block();
+        });
+        assert!(control.sample_recording.console_boundary().is_none());
+        let result = receipts(&mut control);
+        let [
+            Receipt::Armed { .. },
+            Receipt::Note { .. },
+            Receipt::Note { .. },
+            Receipt::Aborted {
+                reason: AbortReason::OutputFailed,
+                last_delivered: Some(clock),
+                ..
+            },
+        ] = result.as_slice()
+        else {
+            panic!("unexpected recording receipts: {result:?}");
+        };
+        assert_eq!(clock.performance_frame, through);
+        assert_eq!(
+            control.status.rejected_action(),
+            Some((pending, hex_engine::PlaybackActionRejection::OutputFailed))
+        );
+        assert!(!control.status.playing.load(Acquire));
+        assert!(control.midi_recording.begin(target).is_err());
+        let mut silent = [[1.; 2]; 64];
+        counted(|| {
+            callback.begin_block();
+            callback.render(&mut silent).unwrap();
+        });
+        assert!(silent.iter().all(|f| *f == [0.; 2]));
+        assert!(receipts(&mut control).is_empty());
+        assert!(control.sample_recording.console_boundary().is_none());
+        assert!(!control.status.playing.load(Acquire));
+        return trace;
+    }
     let observed = if record {
         END
     } else {
@@ -439,6 +527,21 @@ fn console_mixed_set_detects_a_slip_a_duplicate_attack_a_leak_and_a_missing_rele
         leak.difference(&silent),
         Some(Difference::Sample(START + attack as u64))
     );
+}
+
+#[test]
+fn console_mixed_set_output_loss_ends_once_at_the_confirmed_prefix() {
+    let reference = performance(64, false, 0.25);
+    for block in [37, 64, 128] {
+        for fault in [Fault::Render, Fault::Device] {
+            let prefix = run_set(block, true, 0.25, HOLD, Some(fault));
+            assert_eq!(prefix.main.len(), (SCENE + 137 - START) as usize);
+            assert_eq!(
+                mismatch(&prefix.main, &reference.main[..prefix.main.len()]),
+                None
+            );
+        }
+    }
 }
 
 #[test]

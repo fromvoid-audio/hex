@@ -122,7 +122,6 @@ pub(super) fn oscillator_envelope_detail(
     identity: DeviceControlIdentity,
     parameters: &[NativeDeviceParameterView],
     operator: usize,
-    page: OperatorPage,
 ) -> Stateful<Div> {
     let envelope_fields = envelope_fields(view, cx, device, identity, parameters, operator)
         .when(SHOW_HARMONIC_TOOLS, |fields| {
@@ -140,20 +139,18 @@ pub(super) fn oscillator_envelope_detail(
         });
         envelope::graph(view, cx, device, operator, values, parameters)
     };
-    let prefix = if page == OperatorPage::Envelope {
-        "operator-envelope"
-    } else {
-        "operator-osc-detail"
-    };
     div()
-        .id((prefix, (device.value() << 3) | (operator as u64)))
-        .debug_selector(move || format!("{prefix}-{}-{operator}", device.value()))
+        .id((
+            "operator-envelope",
+            (device.value() << 3) | (operator as u64),
+        ))
+        .debug_selector(move || format!("operator-envelope-{}-{operator}", device.value()))
         .w_full()
         .h_full()
         .flex()
         .flex_col()
         .child(upper_display)
-        // Both detail pages keep the same graph and tab slots.
+        // Reserve the shared tab strip below the graph.
         .child(div().h(px(16.0)).flex_shrink_0())
         .child(
             div()

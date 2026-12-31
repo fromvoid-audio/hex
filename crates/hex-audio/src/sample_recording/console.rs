@@ -51,6 +51,7 @@ pub(crate) struct Take {
     samples: Box<[AtomicU64]>,
     published: AtomicU64,
     limit_reached: AtomicBool,
+    voice_pressure: Option<hex_engine::midi_capture::replay::VoicePressure>,
 }
 
 impl Take {
@@ -104,6 +105,7 @@ impl Take {
             samples: samples.into_boxed_slice(),
             published: AtomicU64::new(0),
             limit_reached: AtomicBool::new(false),
+            voice_pressure: None,
         })
     }
 
@@ -524,6 +526,7 @@ impl Control {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
         }
+        take.voice_pressure = replay.as_deref().map(Replay::voice_pressure);
         let take = Arc::new(take);
         self.console
             .incoming
@@ -584,6 +587,15 @@ impl Control {
         (take.limit_reached.load(Acquire) && !take.cancelled.load(Acquire)).then_some(take.cell)
     }
 
+    pub(crate) fn console_voice_pressure(&self, cell: RecordedCell) -> bool {
+        self.console
+            .active
+            .as_ref()
+            .filter(|t| t.cell == cell)
+            .and_then(|t| t.voice_pressure.as_ref())
+            .is_some_and(|p| p.exceeded())
+    }
+
     pub(crate) fn console_finish(&self, cell: RecordedCell) -> ConsoleFinish {
         let Some(take) = self
             .console
@@ -620,15 +632,20 @@ impl Callback {
         }
     }
 
-    pub(crate) fn begin_console(
-        &mut self,
-        generation: u64,
-        epoch: u64,
-        frame: u64,
-        playing: bool,
-        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
-        reserved: impl FnOnce(u64) -> bool,
-    ) {
+    /// The output can fail before the first block or after a finish has
+    /// been scheduled. In either case revoke both visible owners without
+    /// waiting for another render or dropping their storage in the callback.
+    pub(super) fn revoke_console_output(&mut self) {
+        self.poll_console_slot();
+        if let Some(take) = self.console_take() {
+            take.cancel();
+        }
+        if let Ok(queued) = self.console.incoming.peek() {
+            queued.take.cancel();
+        }
+    }
+
+    fn poll_console_slot(&mut self) {
         let state = &mut self.console;
         if (state
             .active
@@ -645,6 +662,19 @@ impl Callback {
             }
             state.active = state.incoming.pop().ok();
         }
+    }
+
+    pub(crate) fn begin_console(
+        &mut self,
+        generation: u64,
+        epoch: u64,
+        frame: u64,
+        playing: bool,
+        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
+        reserved: impl FnOnce(u64) -> bool,
+    ) {
+        self.poll_console_slot();
+        let state = &mut self.console;
         let Some(take) = state
             .active
             .as_ref()
@@ -793,6 +823,30 @@ mod tests {
         let mut out = [[0.; 2]; 1];
         take.mix_clocked(start * 2, &mut out, &time);
         assert_eq!(out[0], source[0]);
+    }
+
+    #[test]
+    fn output_loss_revokes_both_kinds_of_queued_take_before_render() {
+        let (mut control, mut callback) = super::super::channel(48_000);
+        for first in [Some(UNSET), None, Some(23)] {
+            control.arm_console(4, 5, 6, 7, first, None).unwrap();
+            let cell = control.queue_console(LaunchQuantization::Quarter).unwrap();
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Queued
+            ));
+            callback.end(End::OutputFailed);
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Stopped
+            ));
+            assert!(
+                control
+                    .queue_console(LaunchQuantization::Immediate)
+                    .is_err()
+            );
+            assert!(callback.console_take().is_none());
+        }
     }
 
     #[test]

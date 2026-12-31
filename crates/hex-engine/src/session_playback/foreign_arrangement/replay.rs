@@ -9,6 +9,7 @@ use crate::{
 use hex_lattice::foreign::ForeignNoteKind;
 
 pub(super) const RESERVED: usize = MAX_FOREIGN_NOTES * 5;
+const _: () = assert!(crate::midi_capture::replay::MAX_REPLAY_VOICES <= MAX_FOREIGN_NOTES);
 #[derive(Clone, Copy)]
 struct Key {
     id: NonZeroU32,

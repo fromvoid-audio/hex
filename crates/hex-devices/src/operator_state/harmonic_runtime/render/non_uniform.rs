@@ -40,6 +40,9 @@ impl Runtime {
         const SHAPER_DRY_WET_MASK: automation::TargetMask = 1 << automation::SHAPER_DRY_WET_IDX;
         const FILTER_DRIVE_MASK: automation::TargetMask = 1 << automation::FILTER_DRIVE_IDX;
 
+        // A live cutoff sweep must not acquire 16-sample steps or depend on
+        // where the host partitions a buffer.
+        let filter_edit = values.is_some_and(|v| v.edits.moving & FILTER_MASK != 0);
         let sub_len = sub_out.len();
         let law = self.factory.settings.lfo;
         let mut sub_samples = [SubBlockSample::default(); SUB_BLOCK];
@@ -75,7 +78,7 @@ impl Runtime {
                 )
             };
             if (mask & FILTER_MASK) != 0 && self.filter.armed {
-                if local.is_multiple_of(AUTOMATED_FILTER_STRIDE) {
+                if filter_edit || local.is_multiple_of(AUTOMATED_FILTER_STRIDE) {
                     let freq = Self::read_target(values, mask, automation::FILTER_FREQ_IDX, offset)
                         .unwrap_or(base.base_targets[automation::FILTER_FREQ_IDX])
                         .clamp(20.0, 20_000.0);
