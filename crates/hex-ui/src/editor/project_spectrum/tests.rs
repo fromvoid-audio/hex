@@ -1097,6 +1097,32 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         published.main_insight = Arc::new(insight);
         view.device_panel.project_spectrum.result = Some(published);
         view.sync_project_spectrum_canvas(now, cx);
+        let (wf, _) = view.project_insight_data(now);
+        assert_eq!(wf.columns[0].peak_l, 0.75);
+        assert_eq!(
+            wf.columns[0].selected_peak_l, 0.0,
+            "no selection highlight by default"
+        );
+    });
+    let toggle = |visual: &mut VisualTestContext| {
+        let at = visual
+            .debug_bounds("waveform-highlight-selected")
+            .expect("highlight switch")
+            .center();
+        visual.simulate_click(at, gpui::Modifiers::default());
+        visual.run_until_parked();
+    };
+    for expected in [0.42, 0.0, 0.42] {
+        toggle(&mut visual);
+        editor.update(&mut visual, |view, _| {
+            assert_eq!(view.selected_track, Some(source));
+            let (wf, _) = view.project_insight_data(now);
+            assert_eq!(wf.columns[0].peak_l, 0.75);
+            assert_eq!(wf.columns[0].selected_peak_l, expected);
+        });
+    }
+    editor.update(&mut visual, |view, cx| {
+        let project = Arc::clone(&view.state.as_ref().unwrap().project);
         let (wf, st) = view.project_insight_data(now);
         assert_eq!(wf.columns.len(), 1);
         assert_eq!(wf.columns[0].peak_l, 0.75);
@@ -1216,6 +1242,7 @@ fn selected_solo_waveform_uses_final_stereo_output_only_for_the_complete_solo_se
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
+        view.device_panel.project_spectrum.highlight_selected = true;
         let mut check = |project: &Project, selected: &[hex_project::TrackId], applied, full| {
             publish(view, project.clone());
             view.tracks.selection = Default::default();
@@ -1532,6 +1559,19 @@ fn waveform_threshold_badge_clears_the_reference_button(cx: &mut TestAppContext)
             .debug_bounds("reference-player-mode")
             .unwrap()
             .scale(scale);
+        let toggle = visual
+            .debug_bounds("waveform-highlight-selected")
+            .unwrap()
+            .scale(scale);
+        assert!(toggle.right() <= button.left());
+        assert!(
+            toggle.left()
+                >= visual
+                    .debug_bounds("project-insight-waveform")
+                    .unwrap()
+                    .scale(scale)
+                    .left()
+        );
         // The two waveform badges are canvas paint, with the dB readout on the right.
         let badge = visual
             .rendered_filled_quads("project-insight-waveform")

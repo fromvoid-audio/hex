@@ -845,6 +845,11 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
 
+    // Even when enabled on Main, the selection must never tint a reference.
+    let highlight = visual.debug_bounds("waveform-highlight-selected").unwrap();
+    visual.simulate_click(highlight.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+
     let dir = TestDir::new("hex-ref-insight-switch");
     let wav_path = dir.path().join("ref_insight.wav");
     std::fs::write(&wav_path, wav_mono(rate, 24_000)).unwrap();

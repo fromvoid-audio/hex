@@ -574,8 +574,47 @@ impl ProjectWaveformCanvas {
 
 impl Render for ProjectWaveformCanvas {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = self.editor.clone();
+        let enabled = editor.upgrade().is_some_and(|view| {
+            view.read(cx)
+                .device_panel
+                .project_spectrum
+                .highlight_selected
+        });
+        let theme = theme::ActiveTheme::get(cx);
+        let (bg, fg) = crate::editor::track_gain::activator_colors(theme, enabled);
+        let highlight = crate::editor::waveform::toggle_button_with_style(
+            "highlight",
+            "highlight selected track",
+            ("waveform-highlight-selected", 0),
+            theme::action_style(theme).with_state_colors(bg, fg),
+        )
+        .debug_selector(|| "waveform-highlight-selected".into())
+        .w(px(74.))
+        .flex_shrink_0()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = editor.update(cx, |view, cx| {
+                let spectrum = &mut view.device_panel.project_spectrum;
+                spectrum.highlight_selected = !spectrum.highlight_selected;
+                let canvas = spectrum.waveform_canvas.clone();
+                view.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+                if let Some(canvas) = canvas {
+                    canvas.update(cx, |_, cx| cx.notify());
+                }
+            });
+        });
         multiband_waveform(self.data.clone(), self.palette, self.style).child(
-            super::render::mode_button(self.editor.clone(), super::render::Mode::Waveform, cx)
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(highlight)
+                .child(super::render::mode_button(
+                    self.editor.clone(),
+                    super::render::Mode::Waveform,
+                    cx,
+                ))
                 .absolute()
                 .top_0()
                 .right(px(4.0))
