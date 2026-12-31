@@ -804,6 +804,15 @@ fn assert_delayed_output_rejected(target: Target) {
 
 #[test]
 fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_switch() {
+    exercise_midi_clip_recording(false);
+}
+
+#[test]
+fn console_pass_delivers_the_same_notes_and_stop_across_arrangement_wraps() {
+    exercise_midi_clip_recording(true);
+}
+
+fn exercise_midi_clip_recording(wrap: bool) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -839,6 +848,15 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
     else {
         panic!("session clip")
     };
+    if wrap {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48,
+                enabled: true,
+            }))
+            .unwrap();
+    }
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     control
         .configure_device_resource_publication_on_control(
