@@ -2163,3 +2163,161 @@ fn console_take_repeats_at_the_grid_inside_a_block_without_control_polling() {
         );
     }
 }
+
+#[test]
+fn cancel_pending_keeps_the_take_and_allows_another_finish() {
+    use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
+    for resolve_first in [false, true] {
+        let (mut control, mut callback, input, mut target) = fixture(96_000);
+        let track = target.capture.track;
+        control
+            .session_command_with_ticket(Cmd::StopTrack {
+                track,
+                quantization: Grid::Immediate,
+            })
+            .unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        let first = control.status.performance_frame.load(Acquire);
+        target.capture.first_frame = first;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        control
+            .sample_recording
+            .arm_console(
+                track.value(),
+                1,
+                target.project_generation,
+                target.transport_epoch,
+                Some(first),
+                None,
+            )
+            .unwrap();
+        control.midi_recording.begin(target).unwrap();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        input.set_key(0, None).unwrap();
+        control
+            .sample_recording
+            .queue_console(Grid::Quarter)
+            .unwrap();
+        if resolve_first {
+            assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+            assert!(control.sample_recording.console_boundary().is_some());
+        }
+        let ticket = control
+            .session_command_with_ticket(Cmd::CancelPending { track: Some(track) })
+            .unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        assert_eq!(control.status.consumed_command.load(Acquire), ticket);
+        assert!(control.sample_recording.console_boundary().is_none());
+        for _ in 0..376 {
+            assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        }
+        input.set_key(0, Some((62, 100, 1))).unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        input.set_key(0, None).unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        control
+            .sample_recording
+            .queue_console(Grid::Immediate)
+            .unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        let events = receipts(&mut control);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, Receipt::Note { .. }))
+                .count(),
+            4,
+            "{events:?}"
+        );
+        assert!(
+            matches!(events.last(),Some(Receipt::Finished{clock:Some(c),..}) if c.performance_frame>24_000)
+        );
+    }
+}
+
+#[test]
+fn console_route_stop_cuts_the_pending_take_before_the_next_attack() {
+    use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
+    for (block, all, queued) in [
+        (37_usize, false, false),
+        (64, true, false),
+        (37, true, true),
+        (64, false, true),
+    ] {
+        let (mut control, mut callback, input, mut target) = fixture(96_000);
+        let track = target.capture.track;
+        control
+            .session_command_with_ticket(Cmd::StopTrack {
+                track,
+                quantization: Grid::Immediate,
+            })
+            .unwrap();
+        assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
+        let first = control.status.performance_frame.load(Acquire);
+        target.capture.first_frame = first;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        control
+            .sample_recording
+            .arm_console(
+                track.value(),
+                1,
+                target.project_generation,
+                target.transport_epoch,
+                Some(first),
+                None,
+            )
+            .unwrap();
+        control.midi_recording.begin(target).unwrap();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        let mut reference = [[0.0; 2]; 64];
+        assert!(deliver(&mut callback, &mut reference, 2));
+        assert!(reference.iter().flatten().any(|s| *s != 0.0));
+        input.set_key(0, None).unwrap();
+        control
+            .sample_recording
+            .queue_console(Grid::Quarter)
+            .unwrap();
+        let until = |control: &prepared::Control, callback: &mut prepared::Callback, frame: u64| {
+            let mut at = control.status.performance_frame.load(Acquire);
+            while at < frame {
+                let count = block.min((frame - at) as usize);
+                assert!(deliver(callback, &mut [[0.0; 2]; 64][..count], 2));
+                at += count as u64;
+                assert_eq!(control.status.performance_frame.load(Acquire), at);
+            }
+        };
+        let due = 24_000;
+        if queued {
+            until(&control, &mut callback, due - 1);
+        } else {
+            until(&control, &mut callback, due);
+            let mut observed = [[0.0; 2]; 64];
+            assert!(deliver(&mut callback, &mut observed, 2));
+            assert_eq!(observed, reference);
+            until(&control, &mut callback, 2 * due - first - 1);
+        }
+        let quantization = Grid::Immediate;
+        let action = if all {
+            Cmd::StopAllClips { quantization }
+        } else {
+            Cmd::StopTrack {
+                track,
+                quantization,
+            }
+        };
+        let ticket = control.session_command_with_ticket(action).unwrap();
+        let mut out = [[0.0; 2]; 64];
+        assert!(deliver(&mut callback, &mut out, 2));
+        assert_eq!(control.status.consumed_command.load(Acquire), ticket);
+        assert!(control.status.playing.load(Acquire));
+        assert_eq!(control.status.rejected_action(), None);
+        assert_eq!(
+            out, [[0.0; 2]; 64],
+            "block {block} all {all} queued {queued}"
+        );
+        assert!(control.sample_recording.console_boundary().is_none());
+    }
+}

@@ -346,6 +346,9 @@ impl Callback {
                     };
                     match applied {
                         Ok(()) => {
+                            self.capture
+                                .sample_recording()
+                                .apply_console_action(queued.action);
                             fading =
                                 active.playback.pending_transport_fade() == Some(queued.action);
                             outcome = action_outcomes::Outcome::Applied;

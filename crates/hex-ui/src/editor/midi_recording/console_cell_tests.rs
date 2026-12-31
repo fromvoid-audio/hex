@@ -105,6 +105,22 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         Some(entry.owner)
     };
 
+    // A second press during pre-roll cancels before either the transport or take starts.
+    let pre_roll = visual.debug_bounds("pre-roll-toggle").unwrap().center();
+    visual.simulate_click(pre_roll, gpui::Modifiers::default());
+    visual.run_until_parked();
+    press(&mut visual, 0);
+    assert!(visual.debug_bounds("pre-roll-4").is_some());
+    assert!(visual.debug_bounds("midi-clip-view").is_some());
+    press(&mut visual, 0);
+    assert!(visual.debug_bounds("pre-roll-4").is_none());
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.desired_playing(false));
+        assert!(view.recording_cell().is_none());
+    });
+    visual.simulate_click(pre_roll, gpui::Modifiers::default());
+    visual.run_until_parked();
+
     // Pressing record starts the stopped transport first.
     press(&mut visual, 0);
     wait(&mut visual, cx, "recording", &recording);
@@ -330,6 +346,15 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     visual.simulate_click(toggle, gpui::Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("recording-editor-notes").is_none());
+    // A mapped Cancel withdraws the queued finish without ending the take.
+    press(&mut visual, 1);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.session_grid.cell_recording.is_some());
+        view.trigger_console_action(hex_project::ConsolePadAction::CancelQueued);
+    });
+    wait(&mut visual, cx, "the cancelled finish", &|view| {
+        recording(view) && view.session_grid.cell_recording.is_none()
+    });
     // Track Stop wins over the second press, even before the grid arrives.
     press(&mut visual, 1);
     assert!(visual.debug_bounds("recording-editor-notes").is_none());
@@ -447,7 +472,15 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     assert!(visual.debug_bounds(selector("stop", 0)).is_none());
 
     // Pressing record starts the stopped transport first.
+    let pre_roll = visual.debug_bounds("pre-roll-toggle").unwrap().center();
+    visual.simulate_click(pre_roll, gpui::Modifiers::default());
+    visual.run_until_parked();
     press(&mut visual, 0);
+    assert!(visual.debug_bounds("pre-roll-4").is_some());
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.desired_playing(false));
+        assert!(!view.recording.audio.blocks_edits());
+    });
     wait(&mut visual, cx, "recording", &|view| {
         let audio = &view.recording.audio;
         audio.cell() == Some((track, scenes[0])) && !audio.preparing()
