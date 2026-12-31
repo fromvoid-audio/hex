@@ -401,7 +401,9 @@ select a clip or scene name and press `return` to launch it. launches and stops 
 
 arm a track to turn **■** in its empty cells into **●**. click **●** to start a take. the clip editor opens and shows your notes or waveform as you record. held notes grow until you release them. click **●** again to finish and loop the new clip from its beginning. click **■** above the mixer to finish without launching it.
 
-midi clips round to whole beats. audio clips keep the exact recorded length and use the track's chosen input, from another track or your audio interface. the arrangement loop does not end a cell recording.
+the cell shows **setup** while the input opens, **in** for a count or queued start, and **rec** once recording begins. the notes or waveform show what has arrived. **queued** changes to **end** with the time left once the audio clock confirms the line. keep playing until then. **▶ saving** means the loop is playing while hex stores it. the line below shows its position. **saved** confirms the clip has taken over playback. if **check** appears, read the status message before trying again. a saved clip can be launched again after restoring the output.
+
+the start and finish follow the launch quantization in the toolbar. if an input is still getting ready at the line, recording waits for the next one. choose **none** for an immediate start or finish. a grid-aligned audio loop stays in time with the set and keeps the original recording. audio uses the track’s chosen input from another track or an audio interface. the arrangement loop does not end a cell recording.
 
 ## following clips and scenes
 

@@ -75,6 +75,9 @@ impl EditorView {
         };
         let Some(clip) = clip.filter(|_| event.error.is_none()) else {
             // The recorder keeps recovery ownership after an unsuccessful edit.
+            if event.error.is_some() {
+                self.cell_result(take, None, false);
+            }
             self.cancel_cell_launch();
             return;
         };
@@ -126,7 +129,8 @@ impl EditorView {
             != Some(hex_engine::SessionCapabilityStatus::Available)
         {
             self.cancel_cell_launch();
-            self.error = Some("clip saved · playback unavailable".into());
+            self.cell_result(take, Some(join.clip), false);
+            self.error = Some("clip saved · restore the output and launch the clip".into());
             return true;
         }
         let Some((launch_frame, beat)) = audio.control.console_boundary() else {
@@ -226,6 +230,7 @@ impl EditorView {
         match outcome {
             ActionOutcome::Applied => {
                 self.session_grid.cell_recording = None;
+                self.cell_result(take, Some(join.clip), true);
                 self.status = "recorded clip playing".into();
             }
             ActionOutcome::Superseded
@@ -235,11 +240,16 @@ impl EditorView {
             }
             ActionOutcome::Rejected(reason) => {
                 self.cancel_cell_launch();
-                self.error = Some(format!("clip saved · {}", reason.message()).into());
+                self.cell_result(take, Some(join.clip), false);
+                self.error = Some(
+                    format!("clip saved · {} · launch the clip again", reason.message()).into(),
+                );
             }
             ActionOutcome::Interrupted => {
                 self.cancel_cell_launch();
-                self.error = Some("clip saved · playback interrupted".into());
+                self.cell_result(take, Some(join.clip), false);
+                self.error =
+                    Some("clip saved · playback interrupted · launch the clip again".into());
             }
         }
         true

@@ -1,6 +1,8 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
+mod feedback;
 mod join;
 use super::*;
+pub(in crate::editor) use feedback::CellFeedback;
 use hex_engine::SessionPlaybackCommand;
 use hex_project::{SceneId, SessionCellContent, TrackId};
 
@@ -269,6 +271,11 @@ impl EditorView {
                     .audio_status()
                     .is_none_or(|status| status.shutdown_complete.load(Acquire))
             {
+                let clip = match take.step {
+                    Step::Join(join) => Some(join.clip),
+                    _ => None,
+                };
+                self.cell_result(take, clip, false);
                 self.cancel_cell_launch();
                 return true;
             }
@@ -337,7 +344,8 @@ impl EditorView {
                 }
                 if self.audio.is_none() {
                     self.cancel_cell_recording();
-                    self.error = Some("recording requires an audio output".into());
+                    self.cell_result(take, None, false);
+                    self.error = Some("select an audio output to record".into());
                     return true;
                 }
                 if self.count_remaining().is_some() {
