@@ -411,6 +411,17 @@ impl Hosting {
         self.begin_with_canonical_state_on_control(output, request, None)
     }
 
+    /// Reserve a private monitor effect and return before the helper responds.
+    /// Poll and retire the binding through the normal source lifecycle.
+    pub fn begin_paused_on_control(
+        &self,
+        output: &mut PublicationControl,
+        request: BeginEffectRequest<'_>,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        let request = self.source_request(output, request, false)?;
+        output.begin_paused_source(request)
+    }
+
     /// Begin an explicit user-selected effect whose newly spawned helper
     /// restores live captured runtime bytes (`request.restore`) while retaining
     /// the device's unchanged canonical project state (`canonical_state`) for

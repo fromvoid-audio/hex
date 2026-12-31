@@ -954,3 +954,42 @@ pub(crate) fn original_worker_transport_live(
         _ => None,
     }
 }
+
+#[test]
+#[ignore = "explicit source-bound native instance and original SDK fixtures required"]
+fn paused_source_construction_keeps_edit_custody_available() {
+    let outer = CandidateRoot::new(2).unwrap();
+    outer.configure_domains(domain_for_sources(2)).unwrap();
+    outer
+        .configure_native_source_preparation(2, source_reservation())
+        .unwrap();
+    let root = &outer.0.eligible;
+    let (build, source, preparation) = input();
+    let (entered, ready) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    let hold = move || {
+        entered.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+    };
+    let binding = outer
+        .begin_paused_source(request(&build, source, preparation), hold)
+        .unwrap();
+    ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(
+        root.native_source_progress(binding),
+        Some(NativeSourcePreparationProgress::Preparing)
+    );
+    assert!(root.work.try_lock().is_ok(), "startup blocked edit custody");
+    assert!(root.retire_native_source(binding));
+    root.advance_on_control(false);
+    assert!(root.recover_native_source(binding).is_none());
+    go.send(()).unwrap();
+    dispose(root, binding);
+    let returned = root.recover_native_source(binding).unwrap();
+    assert!(matches!(returned.disposal, PreparationDisposal::NoInstance));
+    assert!(matches!(
+        returned.error,
+        Some(hex_plugin_host::Error::Cancelled)
+    ));
+    assert!(root.complete());
+}
