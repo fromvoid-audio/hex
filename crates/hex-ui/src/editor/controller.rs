@@ -87,6 +87,21 @@ fn queued_action_is_current(
     }
     match pending.action {
         PlaybackAction::Transport(_) | PlaybackAction::SetMetronome(_) => true,
+        // A Stop or Cancel already addressed to a recording may have to
+        // wait for room while that take creates its clip. Its other routes
+        // still need the same command in this project generation.
+        PlaybackAction::Session(command) if pending.revision.is_none() => {
+            use hex_engine::SessionPlaybackCommand as Cmd;
+            project.is_some_and(|project| match command {
+                Cmd::StopTrack { track, .. }
+                | Cmd::ReturnTrackToArrangement { track, .. }
+                | Cmd::CancelPending { track: Some(track) } => project.track(track).is_some(),
+                Cmd::StopAllClips { .. }
+                | Cmd::BackToArrangement { .. }
+                | Cmd::CancelPending { track: None } => true,
+                _ => false,
+            })
+        }
         PlaybackAction::Session(command) | PlaybackAction::LaunchAndPlay(command) => {
             !project_edit_pending
                 && pending.revision.is_some_and(|revision| {

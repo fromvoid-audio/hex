@@ -104,6 +104,21 @@ impl EditorView {
             return false;
         }
         self.wake_poll();
+        if self
+            .session_grid
+            .cell_recording
+            .is_some_and(|take| matches!(take.step, Step::Launch(_)))
+            && self.audio.as_ref().is_some_and(|audio| {
+                audio
+                    .control
+                    .request_console_action(SessionPlaybackCommand::StopTrack {
+                        track,
+                        quantization: self.session_grid.quantization,
+                    })
+            })
+        {
+            return true;
+        }
         if !self.cell_take_runs() || self.cell_take_prepares() {
             self.cancel_cell_recording();
         } else {
@@ -167,6 +182,24 @@ impl EditorView {
         if take.generation != self.project_generation {
             self.cancel_cell_launch();
             return true;
+        }
+        if let Step::Launch(cell) = take.step
+            && let Some(audio) = self.audio.as_ref()
+        {
+            use hex_audio::sample_recording::ConsoleFinish;
+            match audio.control.console_finish(cell) {
+                ConsoleFinish::Recording => {
+                    self.session_grid.cell_recording = None;
+                    self.status = "recording".into();
+                    return true;
+                }
+                ConsoleFinish::Stopped => {
+                    self.session_grid.cell_recording = None;
+                    return true;
+                }
+                ConsoleFinish::Stopping => return false,
+                ConsoleFinish::Queued => {}
+            }
         }
         // The recorder, file writer and project edit can each outlive a tick.
         // An empty slot is only conclusive after all three have settled.

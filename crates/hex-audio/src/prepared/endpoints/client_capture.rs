@@ -87,6 +87,24 @@ impl Client {
             .console_boundary()
     }
 
+    /// Independent of editor publication and ordinary command capacity.
+    pub fn request_console_action(&self, command: hex_engine::SessionPlaybackCommand) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|control| control.sample_recording.console_action(command))
+    }
+
+    pub fn console_finish(
+        &self,
+        cell: hex_engine::session_playback::RecordedCell,
+    ) -> crate::sample_recording::ConsoleFinish {
+        self.endpoints
+            .owner_ref()
+            .map_or(crate::sample_recording::ConsoleFinish::Stopped, |control| {
+                control.sample_recording.console_finish(cell)
+            })
+    }
+
     pub fn cancel_console_loop(&self) {
         if let Some(control) = self.endpoints.owner_ref() {
             control.sample_recording.cancel_console();

@@ -136,6 +136,7 @@ impl EditorView {
             .as_ref()
             .map_or(&[][..], |state| state.project.tracks());
         for column in context.page.displayed_columns() {
+            let width = column.map_or(width, |column| self.console_track_width(column.id));
             let track = column.and_then(|column| {
                 tracks
                     .get(column.index)
@@ -155,6 +156,10 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .px(px(6.0))
+                .when(
+                    width == crate::editor::console_mixer_resize::BUTTON_WIDTH,
+                    |cell| cell.px_0().justify_center(),
+                )
                 .border_l_1()
                 .border_color(border);
             if track.is_group() {
@@ -177,14 +182,16 @@ impl EditorView {
             } else {
                 theme::PaletteRole::Muted
             };
-            let slot = playing.map(|scene| ConsoleLoopSlot {
-                track: id,
-                scene,
-                color: color(theme::PaletteRole::Text),
-                place: ConsoleLoopPlace::StopRow {
-                    fill: theme::element_colors(active_theme, track.color()).accent,
-                },
-            });
+            let slot = playing
+                .filter(|_| width >= hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH)
+                .map(|scene| ConsoleLoopSlot {
+                    track: id,
+                    scene,
+                    color: color(theme::PaletteRole::Text),
+                    place: ConsoleLoopPlace::StopRow {
+                        fill: theme::element_colors(active_theme, track.color()).accent,
+                    },
+                });
             row = row.child(
                 cell.child(self.console_stop_button(
                     id,

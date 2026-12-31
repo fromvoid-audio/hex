@@ -41,13 +41,12 @@ fn assert_marker(visual: &mut VisualTestContext, fraction: f32) {
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     let primary: gpui::Background =
         rgb(theme::color_in(&*visual, theme::PaletteRole::Primary)).into();
-    let highlighted: gpui::Background =
-        rgb(theme::color_in(&*visual, theme::PaletteRole::Text)).into();
+    let resting: gpui::Background = rgb(theme::color_in(&*visual, theme::PaletteRole::Text)).into();
     let quads: Vec<_> = visual
         .rendered_filled_quads("midi-source-ruler")
         .into_iter()
         .filter(|(b, c)| {
-            (c == &primary || c == &highlighted)
+            (c == &primary || c == &resting)
                 && (b.size.width / scale - 1.0).abs() < 0.01
                 && b.size.height / scale > 10.0
         })
@@ -671,13 +670,14 @@ fn saved_start_marker_lights_up_only_at_its_grab_target_without_editing(cx: &mut
     let marker = marker_at(&mut visual, 0.0);
     visual.simulate_mouse_move(marker, None, Modifiers::default());
     visual.run_until_parked();
-    let text: gpui::Background = rgb(theme::color_in(&visual, theme::PaletteRole::Text)).into();
+    let accent: gpui::Background =
+        rgb(theme::color_in(&visual, theme::PaletteRole::Primary)).into();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     assert!(
         visual
             .rendered_filled_quads("midi-source-ruler")
             .into_iter()
-            .any(|(bounds, color)| color == text
+            .any(|(bounds, color)| color == accent
                 && (bounds.size.width / scale - 1.0).abs() < 0.01
                 && bounds.size.height / scale > 10.0),
         "hover must visibly light up the saved start marker"
@@ -689,6 +689,15 @@ fn saved_start_marker_lights_up_only_at_its_grab_target_without_editing(cx: &mut
     let away = marker_at(&mut visual, 0.75);
     visual.simulate_mouse_move(away, None, Modifiers::default());
     visual.run_until_parked();
+    let resting: gpui::Background = rgb(theme::color_in(&visual, theme::PaletteRole::Text)).into();
+    assert!(
+        visual
+            .rendered_filled_quads("midi-source-ruler")
+            .into_iter()
+            .any(|(bounds, color)| color == resting
+                && (bounds.size.width / scale - 1.).abs() < 0.01
+                && bounds.size.height / scale > 10.)
+    );
     assert_marker(&mut visual, 0.0);
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)

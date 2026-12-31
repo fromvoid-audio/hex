@@ -121,13 +121,13 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
         assert_eq!(tag.top(), visual.debug_bounds(strip).unwrap().top());
         assert_eq!(tag.left(), header(&mut visual, track).left() + px(1.));
         if track != ids[0] {
-            let arrow = Box::leak(format!("console-group-fold-{}", track.value()).into_boxed_str());
-            let arrow = visual.debug_bounds(arrow).unwrap();
-            assert!(arrow.left() >= tag.right());
-            assert_eq!(
-                visual.debug_bounds(name(track)).unwrap().left(),
-                arrow.right()
-            );
+            let fold = Box::leak(format!("console-group-fold-{}", track.value()).into_boxed_str());
+            let button = visual.debug_bounds(fold).unwrap();
+            let title = visual.debug_bounds(name(track)).unwrap();
+            assert!(title.left() >= tag.right());
+            assert_eq!(title.right(), button.left());
+            assert_eq!(button.size.width, button.size.height);
+            assert!(button.right() <= header(&mut visual, track).right() - px(6.));
         }
         assert_eq!(header(&mut visual, track).size.height, px(27.0));
         assert_eq!(

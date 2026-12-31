@@ -7,7 +7,7 @@ impl EditorView {
     fn console_group_outlines(
         &self,
         page: &TrackPage,
-        column_width: f32,
+        edges: &[f32],
         scroll_sub_px: f32,
         active_theme: theme::ActiveTheme,
     ) -> impl Iterator<Item = Div> {
@@ -15,11 +15,12 @@ impl EditorView {
         // its header. Extend past the clip edge for ancestors already in
         // progress on the left and for groups continuing onto the next page.
         let mut spans = std::collections::BTreeMap::new();
-        let mut previous_left = -column_width;
+        let mut previous_left = -self.console_column_width();
         let columns = page.columns.iter().map(|column| column.id);
         let next = page.next.filter(|_| !page.columns.is_empty());
         for (index, id) in columns.chain(next).enumerate() {
-            let left = page.display_index(index) as f32 * column_width - scroll_sub_px;
+            let left = edges[page.display_index(index)] - scroll_sub_px;
+            let column_width = self.console_track_width(id);
             let ancestors = self.timeline_nav.track_hierarchy_indent.ancestors(id);
             for (depth, &(group, color)) in ancestors.iter().enumerate() {
                 let (_, _, span) =
@@ -120,17 +121,19 @@ impl EditorView {
         );
         let return_width = return_page.width();
         let viewport_width = (available_width - return_width - SCENE_HEADER_WIDTH - 12.0).max(0.0);
-        let visible_columns = (viewport_width / column_width).floor().max(1.0) as usize;
-        self.session_grid.visible_columns = visible_columns;
         let indices = &self
             .timeline_nav
             .arrangement_focus
             .projection
             .console_indices;
         let track_count = indices.len();
-        self.session_grid
-            .mixer_resize
-            .update_horizontal_bounds(viewport_width, track_count);
+        self.session_grid.mixer_resize.update_horizontal_bounds(
+            viewport_width,
+            generation,
+            revision,
+            tracks,
+            indices,
+        );
         let column_index = |track| {
             indices.iter().position(|&index| {
                 tracks
@@ -139,21 +142,13 @@ impl EditorView {
             })
         };
         let reveal = self.tracks.layout.pending_reveal_track.take();
-        if let Some(index) = pending_send.and_then(|(track, _)| column_index(track)) {
-            let range = crate::editor::console_track_page::visible_track_range(
-                indices.len(),
-                self.session_grid.track_start,
-                visible_columns,
-            );
-            if index < range.start || index >= range.end {
-                self.session_grid.track_start = index.saturating_sub(visible_columns - 1);
-                self.session_grid.scroll_sub_px = 0.0;
-            }
-        } else if let Some(index) = reveal.and_then(column_index) {
-            // Use this frame's width, including any pinned returns. A partly
-            // scrolled column can be clipped at either side of the viewport.
-            let left = index as f32 * column_width;
-            let min_scroll = left - (viewport_width - column_width).max(0.0);
+        let target = pending_send
+            .and_then(|(track, _)| column_index(track))
+            .or_else(|| reveal.and_then(column_index));
+        if let Some(index) = target {
+            let layout = &self.session_grid.mixer_resize;
+            let left = layout.left(index);
+            let min_scroll = (layout.left(index + 1) - viewport_width).min(left);
             let current = self.console_scroll_px();
             let scroll = current.clamp(min_scroll, left);
             if scroll != current {
@@ -162,15 +157,23 @@ impl EditorView {
         }
         self.clamp_console_horizontal_scroll();
         let scroll_sub_px = self.session_grid.scroll_sub_px;
-        let max_render = track_count
-            .saturating_sub(self.session_grid.track_start)
-            .max(visible_columns);
-        let render_columns = ((viewport_width + scroll_sub_px) / column_width)
-            .ceil()
-            .max(visible_columns as f32) as usize;
-        let page_columns = render_columns.min(max_render).max(1);
+        let (visible_columns, page_columns) = self
+            .session_grid
+            .mixer_resize
+            .page_counts(self.session_grid.track_start, scroll_sub_px);
+        self.session_grid.visible_columns = visible_columns;
         self.session_grid.rendered_columns = page_columns;
         let page = self.session_track_page(&state.project, page_columns);
+        // Include pending tracks in painted coordinates. Reordering, outlines
+        // and selection all use this exact snapshot, including the trailing gap.
+        let mut edges = Vec::with_capacity(page.columns.len() + 1);
+        let mut x = 0.;
+        edges.push(x);
+        for column in page.displayed_columns() {
+            x += column.map_or(column_width, |column| self.console_track_width(column.id));
+            edges.push(x);
+        }
+        let edges: Arc<[f32]> = edges.into();
         let column_start = page.range.start;
         let next_track = page.next;
         let frame = ColumnFrame::capture(self, window, revision);
@@ -228,11 +231,11 @@ impl EditorView {
                         Some(column) => tracks
                             .get(column.index)
                             .filter(|track| track.id() == column.id)
-                            .map(Ok),
+                            .map(|track| Ok((track, column.index))),
                         None => page.proposal_at(index).map(Err),
                     })
                     .map(|column| {
-                        let track = match column {
+                        let (track, track_index) = match column {
                             Ok(track) => track,
                             Err(TrackProposal::Device { .. }) => {
                                 return self.proposed_session_track(column_width, cx);
@@ -251,6 +254,11 @@ impl EditorView {
                             }
                         };
                         let track_id = track.id();
+                        let column_width = self.console_track_width(track_id);
+                        let small =
+                            column_width < hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH;
+                        let button_only =
+                            column_width == crate::editor::console_mixer_resize::BUTTON_WIDTH;
                         let colors = theme::element_colors(active_theme, track.color());
                         let selected = self.tracks.selection.contains(track_id);
                         let hierarchy_indent =
@@ -368,8 +376,8 @@ impl EditorView {
                                 0.0
                             }))
                             .flex_shrink_0()
-                            .pl(px(1.0 + CORNER_SIZE))
-                            .pr_2()
+                            .pl(px(if small { 3. } else { 1.0 + CORNER_SIZE }))
+                            .pr(px(if small { 5. } else { 8. }))
                             .flex()
                             .items_center()
                             .child(
@@ -408,7 +416,7 @@ impl EditorView {
                                     .debug_selector(move || {
                                         format!("session-track-label-{}", track_id.value())
                                     })
-                                    .children((hierarchy_indent > 0.0).then(|| {
+                                    .children((!small && hierarchy_indent > 0.0).then(|| {
                                         div()
                                             .w(px(hierarchy_indent))
                                             .flex_shrink_0()
@@ -419,6 +427,24 @@ impl EditorView {
                                                 )
                                             })
                                     }))
+                                    .child(
+                                        div()
+                                            .debug_selector(move || {
+                                                format!("session-track-name-{}", track_id.value())
+                                            })
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(if button_only && track.is_group() {
+                                                theme::text("")
+                                            } else if button_only {
+                                                theme::text((track_index + 1).to_string())
+                                            } else {
+                                                theme::text(hex_session::service::text::verbatim(
+                                                    track.name(),
+                                                ))
+                                            }),
+                                    )
                                     .children(track.is_group().then(|| {
                                         let folded = self
                                             .timeline_nav
@@ -430,7 +456,18 @@ impl EditorView {
                                             .debug_selector(move || {
                                                 format!("console-group-fold-{}", track_id.value())
                                             })
-                                            .w(px(14.0))
+                                            .size(px(if small { 14. } else { 16. }))
+                                            .flex()
+                                            .flex_col()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(1.5))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(rgb(colors.accent_text))
+                                            .when(folded, |button| {
+                                                button.bg(rgb(colors.accent_text))
+                                            })
                                             .flex_shrink_0()
                                             .cursor_pointer()
                                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
@@ -468,41 +505,45 @@ impl EditorView {
                                                 })
                                                 .into()
                                             })
-                                            .child(theme::text(if folded { "▸" } else { "▾" }))
+                                            .children([8., 6., 4.].map(|width| {
+                                                div().w(px(width)).h(px(1.)).bg(rgb(if folded {
+                                                    colors.accent
+                                                } else {
+                                                    colors.accent_text
+                                                }))
+                                            }))
                                     }))
+                                    .when(!small, |label| {
+                                        label
+                                            .children(self.track_performance_indicator(
+                                                active_theme,
+                                                hex_engine::OutputCaptureId::Track(track_id),
+                                            ))
+                                            .children(self.track_latency_indicator(
+                                                active_theme,
+                                                crate::editor::track_latency::Owner::Track(
+                                                    track_id,
+                                                ),
+                                            ))
+                                    }),
+                            )
+                            .when(!small, |header| {
+                                header
                                     .child(
-                                        div()
-                                            .debug_selector(move || {
-                                                format!("session-track-name-{}", track_id.value())
-                                            })
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(theme::text(
-                                                hex_session::service::text::verbatim(track.name()),
-                                            )),
+                                        self.track_tag_corner(track, cx)
+                                            .left(px(1.0))
+                                            .top(px(band_height)),
                                     )
-                                    .children(self.track_performance_indicator(
-                                        active_theme,
-                                        hex_engine::OutputCaptureId::Track(track_id),
+                                    .children(self.route_marker_for_track(
+                                        track.id().value(),
+                                        route_snapshot,
+                                        routes_ready,
+                                        transport_playing,
                                     ))
-                                    .children(self.track_latency_indicator(
-                                        active_theme,
-                                        crate::editor::track_latency::Owner::Track(track_id),
-                                    )),
-                            )
-                            .child(
-                                self.track_tag_corner(track, cx)
-                                    .left(px(1.0))
-                                    .top(px(band_height)),
-                            )
-                            .children(self.route_marker_for_track(
-                                track.id().value(),
-                                route_snapshot,
-                                routes_ready,
-                                transport_playing,
-                            ))
-                            .children([self.focal_header_slot_or_inline(track_id, active_theme)]);
+                                    .children([
+                                        self.focal_header_slot_or_inline(track_id, active_theme)
+                                    ])
+                            });
                         let header = self.device_drop_header(track_id, header, cx);
                         header
                             .child(self.console_column_edge(
@@ -514,6 +555,7 @@ impl EditorView {
                                 cx,
                             ))
                             .child(self.console_column_resize_handle(
+                                track_id,
                                 format!("console-column-resize-{}", track_id.value()),
                                 cx,
                             ))
@@ -549,7 +591,7 @@ impl EditorView {
         .child(self.console_reorder_layer(
             page.clone(),
             frame,
-            column_width,
+            edges.clone(),
             scroll_sub_px,
             SCENE_HEADER_WIDTH + return_width,
             cx,
@@ -633,8 +675,8 @@ impl EditorView {
                                 .absolute()
                                 .top(selection_top(self, track))
                                 .bottom_0()
-                                .left(px(index as f32 * column_width - scroll_sub_px))
-                                .w(px(column_width))
+                                .left(px(edges[index] - scroll_sub_px))
+                                .w(px(edges[index + 1] - edges[index]))
                                 .bg(selection.alpha(theme::TRACK_SELECTION_OPACITY))
                                 .border_l_1()
                                 .border_r_1()
@@ -646,12 +688,7 @@ impl EditorView {
                         })
                     }),
             )
-            .children(self.console_group_outlines(
-                &page,
-                column_width,
-                scroll_sub_px,
-                active_theme,
-            ));
+            .children(self.console_group_outlines(&page, &edges, scroll_sub_px, active_theme));
         let body = div()
             .relative()
             .flex_1()
