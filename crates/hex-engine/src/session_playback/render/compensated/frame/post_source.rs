@@ -22,6 +22,7 @@ pub(super) struct TrackPostSourceContext<'a, 'obs, 'obs_in> {
 }
 
 pub(super) struct TrackOutputRouting<'a, 'cap> {
+    pub(super) performance_frame: u64,
     pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
     pub(super) owner: crate::signal_graph::Owner,
     pub(super) index: usize,
@@ -353,6 +354,7 @@ impl SessionPlayback {
         routing: TrackOutputRouting<'_, '_>,
     ) -> Result<(), SessionPlaybackError> {
         let TrackOutputRouting {
+            performance_frame,
             daw,
             owner,
             index,
@@ -444,8 +446,19 @@ impl SessionPlayback {
             let sent = compensation
                 .edge(edge, [feed_signal[0] * gain, feed_signal[1] * gain])
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            compensation.inputs[target][0] += sent[0];
-            compensation.inputs[target][1] += sent[1];
+            if muted_input(
+                &tracks[target],
+                &self.scratch.routes[target],
+                capture.as_deref(),
+                performance_frame,
+                compensation.track_input_delay(target),
+                1,
+            )
+            .is_empty()
+            {
+                compensation.inputs[target][0] += sent[0];
+                compensation.inputs[target][1] += sent[1];
+            }
         }
         if !batched_sends {
             let send_frame = compensation.fader_content_frame(index);

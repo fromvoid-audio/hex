@@ -488,6 +488,11 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
     fn is_instrument(&self) -> bool {
         self.replay.is_some()
     }
+    fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
+        let (start, _) = self.take.boundary()?;
+        let end = self.take.stop_at.load(Acquire);
+        (self.replay.is_none() && start < end).then_some(start..end)
+    }
     fn render(&self, frame: u64, dry: &mut [Frame], timing: &dyn hex_engine::MidiTiming) {
         if self.replay.is_none() {
             self.take.mix_clocked(frame, dry, timing);

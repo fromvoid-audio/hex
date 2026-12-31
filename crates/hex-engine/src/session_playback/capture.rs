@@ -60,6 +60,11 @@ pub type ProjectTimingObserver<'observer> =
 pub trait RecordedTrackSource {
     fn track(&self) -> u64;
     fn is_instrument(&self) -> bool;
+    /// Exact half-open performance interval in which the recorded audio
+    /// replaces an Auto feed. The capture prefix and live input do not count.
+    fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
+        None
+    }
     /// Confirmed occurrences for an instrument take with an acknowledged end.
     fn midi_loop(&self) -> Option<crate::midi_capture::replay::Scheduled<'_>> {
         None

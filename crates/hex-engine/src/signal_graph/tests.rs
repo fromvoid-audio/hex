@@ -18,6 +18,7 @@ use std::any::Any;
 
 #[path = "tests/audio_rate.rs"]
 mod audio_rate;
+mod auto_feed;
 #[path = "tests/limiter_latency.rs"]
 mod limiter_latency;
 
