@@ -724,7 +724,11 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 
 ## listening to part of the range
 
-click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands, or drag the edges on the spectrum to change them. **full** returns to everything. recordings and exports are not affected.
+click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands.
+
+drag the short handle at the bottom of a band to sweep it left or right without changing its width. neighboring bands move together. for separate bands, use the outer edges to adjust the range.
+
+drag either edge to resize. the edited buttons change color. click one to restore the preset cutoffs. **full** returns to everything. recordings and exports are not affected.
 
 **mono** sums left and right. it is saved with the project and does affect the main export.
 
@@ -820,6 +824,8 @@ an instrument turns midi notes into sound. a track has one. drag it from the bro
 ![the vector device.](devices/hex.instrument.operator.png){.device}
 
 a four-operator fm synthesizer. each operator is an oscillator that can be heard, or bend the pitch of another one.
+
+click **a**, **b**, **c** or **d** on the right to edit that oscillator. the filled button and matching outline show which oscillator is selected. the strip on the left turns it on or off.
 
 - **op 1–4**: **coarse** and **fine** set the pitch of an operator against the note, **wave** its shape and **level** its strength. **osc options** has the rest.
 - **routing**: pick a layout, or set how much each operator modulates every other one.
