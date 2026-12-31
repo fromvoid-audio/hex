@@ -1,4 +1,4 @@
-//! Strict schema49 shared receivers/cycles and factual schema47/48 migration.
+//! Strict source cycles, musical periods and historical session migrations.
 #[allow(dead_code)]
 use crate::common;
 use hex_project::{Command, Editor, SessionAudioLoop, SessionCellContent};
@@ -306,4 +306,117 @@ fn schema49_receiver_is_mandatory_and_must_be_a_contributor_alongside_strict_cyc
     let raw = String::from_utf8(encode(&decode(OLD48).unwrap()).unwrap()).unwrap();
     let duplicate = raw.replacen("\"receiver\":", "\"receiver\":null,\"receiver\":", 1);
     assert!(decode(duplicate.as_bytes()).is_err());
+}
+
+#[test]
+fn an_explicit_console_cycle_period_survives_without_changing_the_source_window() {
+    use hex_project::{ClipFlavor, Project, SessionCellContentSnapshot};
+    let mut snapshot = decode(OLD).unwrap().snapshot();
+    let SessionCellContentSnapshot::Audio(clip) = &mut snapshot.session.cells[0].content else {
+        panic!("expected an audio cell")
+    };
+    clip.flavor = ClipFlavor::Rgb([7, 136, 255]);
+    clip.loop_range = Some(SessionAudioLoop::new(clip.source_start, clip.source_end).unwrap());
+    // Start from a legacy manifest with an ordinary fixed-frame cycle.
+    let old = Project::from_snapshot(snapshot).unwrap();
+    let bytes = encode(&old).unwrap();
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(wire["version"].as_u64().unwrap() < 200);
+    assert_eq!(decode(&bytes).unwrap(), old);
+    let at = "/project/session/cells/0/content/loop_range";
+    let range = wire.pointer_mut(at).unwrap();
+    assert_eq!(range, &json!({"start":5, "end":100}));
+    let duration = hex_project::BeatTime::from_ratio(4, 3).unwrap();
+    range["period_raw"] = duration.raw().into();
+    wire["version"] = json!(200);
+    let caps = wire["capabilities"].as_array_mut().unwrap();
+    caps.push(json!("console_audio_periods"));
+    caps.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    let saved = serde_json::to_vec(&wire).unwrap();
+    let restored = decode(&saved).expect("a declared positive musical cycle should open");
+    assert_ne!(restored, old);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&encode(&restored).unwrap()).unwrap(),
+        wire
+    );
+    for value in [json!(0), json!(-1), json!(null), json!("4/3"), json!([])] {
+        let mut bad = wire.clone();
+        bad.pointer_mut(at).unwrap()["period_raw"] = value;
+        assert!(decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+    let mut downgraded = wire.clone();
+    downgraded["version"] = json!(199);
+    assert!(decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+    downgraded["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "console_audio_periods");
+    assert!(decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+    downgraded["version"] = json!(200);
+    assert!(decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+    let mut no_period = wire.clone();
+    no_period
+        .pointer_mut(at)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("period_raw");
+    assert!(decode(&serde_json::to_vec(&no_period).unwrap()).is_err());
+}
+
+#[test]
+fn recorded_period_survives_history_rate_changes_and_save_as_with_absent_media() {
+    use hex_project::{BeatTime, ClipCommand};
+    let mut editor = fixture();
+    let original = editor.project().clone();
+    let SessionCellContent::Audio(audio) = original.session_cells()[0].content() else {
+        panic!("expected an audio cell")
+    };
+    let clip = audio.id();
+    let cycle = SessionAudioLoop::new(5, 100).unwrap();
+    assert!(cycle.with_period(BeatTime::ZERO).is_err());
+    let dir = crate::common::TempDir::new("hex-musical-cycle");
+    let path = dir.join("old.hex");
+    std::fs::write(&path, OLD).unwrap();
+    let (_, token) = load_with_token(&path).unwrap();
+    for (n, d) in [(7, 2), (4, 3)] {
+        let period = BeatTime::from_ratio(n, d).unwrap();
+        let range = cycle.with_period(period).unwrap();
+        editor
+            .execute(
+                ClipCommand::SetSessionAudioClipLoop {
+                    clip,
+                    loop_range: Some(range),
+                }
+                .into(),
+            )
+            .unwrap();
+        let state = editor.project().clone();
+        assert_eq!(
+            state.session_audio_clip(clip).unwrap().loop_range(),
+            Some(range)
+        );
+        assert_eq!(hex_storage::schema_version_for(&state), 200);
+        assert!(token.requires_save_confirmation(&state).unwrap());
+        assert!(hex_storage::encode_schema22(&state).is_err());
+        let target = dir.join(format!("take-{n}.hex"));
+        save_new(&target, &state).unwrap();
+        assert_eq!(load_with_token(&target).unwrap().0, state);
+        assert_eq!(std::fs::read(&path).unwrap(), OLD);
+        let converted = state.at_sample_rate(96_000).unwrap();
+        assert_eq!(
+            converted.session_audio_clip(clip).unwrap().loop_range(),
+            Some(
+                SessionAudioLoop::new(10, 200)
+                    .unwrap()
+                    .with_period(period)
+                    .unwrap()
+            )
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &original);
+        assert!(editor.redo());
+        assert_eq!(editor.project(), &state);
+        assert!(editor.undo());
+    }
 }

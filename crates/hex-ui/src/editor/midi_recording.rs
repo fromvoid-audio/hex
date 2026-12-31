@@ -176,7 +176,7 @@ mod overview;
 mod poll;
 mod preview;
 
-pub(super) use console_cell::CellRecording;
+pub(super) use console_cell::{CellFeedback, CellRecording, PendingJoin};
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod console_cell_tests;
