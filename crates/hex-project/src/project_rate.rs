@@ -3,7 +3,7 @@
 use crate::{
     Asset, AssetId, AudioClipContent, AudioClipTiming, AudioDomainClock, AudioEventFade,
     AudioViewPlacement, Clip, ClipFade, ContentWindow, GroupOutputMuteRange, Invalid, LoopRegion,
-    Project, SessionAudioLoop, SessionCellContent, TempoMap, clip_alias, converted_frame_count,
+    Project, SessionCellContent, TempoMap, clip_alias, converted_frame_count,
     import_conversion_version,
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -125,7 +125,7 @@ impl Project {
                             ..rate.media_frame(asset, clip.source_end())?,
                     )?;
                     if let Some(cycle) = clip.loop_range {
-                        clip.loop_range = Some(SessionAudioLoop::new(
+                        clip.loop_range = Some(cycle.remap_frames(
                             rate.media_frame(asset, cycle.start())?,
                             rate.media_frame(asset, cycle.end())?,
                         )?);

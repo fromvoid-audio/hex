@@ -124,6 +124,27 @@ pub struct SessionMidiClip {
     pub(crate) follow: Option<ClipFollowAction>,
 }
 
+/// Repeat intent captured before decoding the source and learning its extent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SessionAudioRepeat {
+    #[default]
+    Once,
+    Source,
+    Musical(BeatTime),
+}
+
+impl SessionAudioRepeat {
+    pub(crate) fn resolve(self, start: u64, end: u64) -> Result<Option<SessionAudioLoop>, Invalid> {
+        match self {
+            Self::Once => Ok(None),
+            Self::Source => SessionAudioLoop::new(start, end).map(Some),
+            Self::Musical(period) => SessionAudioLoop::new(start, end)?
+                .with_period(period)
+                .map(Some),
+        }
+    }
+}
+
 /// Positive half-open cycle in asset playback frames, independent of launch time.
 /// A launch plays source_start..end, then repeats start..end. The retained
 /// source_end may include a release tail outside the cycle; stopping a cell
@@ -132,14 +153,40 @@ pub struct SessionMidiClip {
 pub struct SessionAudioLoop {
     start: u64,
     end: u64,
+    period: Option<BeatTime>,
 }
 impl SessionAudioLoop {
     pub fn new(start: u64, end: u64) -> Result<Self, Invalid> {
         if start >= end {
             return Err(Invalid("console audio loop must have positive length"));
         }
-        Ok(Self { start, end })
+        Ok(Self {
+            start,
+            end,
+            period: None,
+        })
     }
+
+    /// Keep a recorded musical period independently of the rounded PCM extent.
+    /// A frame loop made by hand or restored from an older project has none.
+    pub fn with_period(mut self, period: BeatTime) -> Result<Self, Invalid> {
+        if period == BeatTime::ZERO {
+            return Err(Invalid("console audio period must be positive"));
+        }
+        self.period = Some(period);
+        Ok(self)
+    }
+
+    pub fn period(self) -> Option<BeatTime> {
+        self.period
+    }
+
+    pub(crate) fn remap_frames(self, start: u64, end: u64) -> Result<Self, Invalid> {
+        let mut cycle = Self::new(start, end)?;
+        cycle.period = self.period;
+        Ok(cycle)
+    }
+
     pub fn start(self) -> u64 {
         self.start
     }
@@ -1026,6 +1073,9 @@ pub(crate) fn apply(
                 .and_then(|cell| cell.placement())
             {
                 let command = if let Some(range) = loop_range {
+                    if range.period().is_some() {
+                        return Err(Invalid("a source period requires a console source window"));
+                    }
                     let relative = |frame: u64| {
                         frame
                             .checked_sub(body.source_offset())
@@ -1208,6 +1258,73 @@ pub use timeline::SceneTimeline;
 mod scene_command_tests {
     use super::*;
     use crate::{Command, Editor, Project};
+
+    #[test]
+    fn importing_a_grid_take_preserves_its_acknowledged_period_in_one_edit() {
+        let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(
+                crate::TrackCommand::AddTrack {
+                    name: "input".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Scene(scene) = editor
+            .execute(
+                crate::ClipCommand::AddScene {
+                    name: "pass".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let period = BeatTime::from_ratio(4, 3).unwrap();
+        let import = |repeat| {
+            Command::from(crate::ClipCommand::ImportPreparedSessionAudioClip {
+                track,
+                scene,
+                name: "take".into(),
+                path: "recording.wav".into(),
+                source_sample_rate: 44_100,
+                source_frames: 27_780,
+                playback_frames: 27_780,
+                conversion_version: crate::IDENTITY_CONVERSION,
+                source_start: 0,
+                source_end: 27_780,
+                repeat,
+            })
+        };
+        let prior = editor.project().snapshot();
+        assert!(
+            editor
+                .execute(import(SessionAudioRepeat::Musical(BeatTime::ZERO)))
+                .is_err()
+        );
+        assert_eq!(prior, editor.project().snapshot());
+        let Created::SessionClip(id) = editor
+            .execute(import(SessionAudioRepeat::Musical(period)))
+            .unwrap()
+        else {
+            panic!("take")
+        };
+        let check = |project: &Project| {
+            let audio = project.session_audio_clip(id).unwrap();
+            let range = audio.loop_range().unwrap();
+            assert_eq!(range.period(), Some(period));
+            assert_eq!((range.start(), range.end()), (0, 27_780));
+        };
+        check(editor.project());
+        assert!(editor.undo());
+        assert!(editor.project().session_cells().is_empty());
+        assert!(editor.redo());
+        check(editor.project());
+    }
 
     fn fixture(with_note: bool) -> (Project, TrackId, SceneId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");

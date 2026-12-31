@@ -286,7 +286,7 @@ pub(crate) fn import_to_session(
                 VerifiedImportDestination::Session {
                     track,
                     scene,
-                    looping: false,
+                    repeat: hex_project::SessionAudioRepeat::Once,
                 },
                 previous,
             )
