@@ -47,6 +47,21 @@ impl WorkerLoop {
                     Err("clip move canceled · project changed".to_owned())
                 } else if !match command {
                     Command::Clip(cmd) => match cmd.as_ref() {
+                        hex_project::ClipCommand::PlaceConsoleSelection {
+                            placements,
+                            target,
+                            ..
+                        } => {
+                            !placements.is_empty()
+                                && placements.len() <= hex_project::MAX_SESSION_CELLS
+                                && !matches!(
+                                    target,
+                                    hex_project::SessionColumnTarget::WithChain {
+                                        setups: Some(_),
+                                        ..
+                                    }
+                                )
+                        }
                         hex_project::ClipCommand::TransferSessionClips {
                             placements,
                             target,
@@ -149,6 +164,24 @@ impl WorkerLoop {
                                     before_track: *before_track,
                                     position: *position,
                                     setup: Some(Arc::new(setup)),
+                                })
+                            }
+                            Some(ClipCommand::PlaceConsoleSelection {
+                                placements,
+                                target: SessionColumnTarget::WithChain { before, .. },
+                                group,
+                            }) => {
+                                let ids: std::collections::BTreeSet<_> =
+                                    placements.iter().map(|p| p.source_track).collect();
+                                let setups =
+                                    capture(&ids.into_iter().collect::<Vec<_>>(), *before)?;
+                                Command::from(ClipCommand::PlaceConsoleSelection {
+                                    placements: placements.clone(),
+                                    target: SessionColumnTarget::WithChain {
+                                        before: *before,
+                                        setups: Some(Arc::new(setups)),
+                                    },
+                                    group: *group,
                                 })
                             }
                             Some(ClipCommand::TransferSessionClips {

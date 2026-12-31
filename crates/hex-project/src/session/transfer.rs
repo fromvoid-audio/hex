@@ -85,9 +85,7 @@ pub(super) fn apply(
             return Err(Invalid("session cell limit reached"));
         }
     }
-    let mut inserted = BTreeMap::new();
-    let mut created = Created::None;
-    if matches!(target, SessionColumnTarget::Existing) {
+    let (inserted, created) = if matches!(target, SessionColumnTarget::Existing) {
         for cell in &project.session.cells {
             if destinations.contains(&(cell.track, cell.scene))
                 && (copy
@@ -99,53 +97,10 @@ pub(super) fn apply(
                 return Err(Invalid("session target cell is occupied"));
             }
         }
+        (BTreeMap::new(), Created::None)
     } else {
-        // Preserve the visible left-to-right order regardless of which clip
-        // was grabbed or the order in which the user selected the tracks.
-        let ordered: Vec<_> = project
-            .tracks()
-            .iter()
-            .map(|t| t.id())
-            .filter(|id| columns.contains(id))
-            .collect();
-        for source in ordered {
-            let track = match &target {
-                SessionColumnTarget::Existing => unreachable!(),
-                SessionColumnTarget::Insert {
-                    before,
-                    initial_gain,
-                } => {
-                    let name = project
-                        .track(source)
-                        .ok_or(Invalid("missing console column"))?
-                        .name()
-                        .to_owned();
-                    crate::edit::insert_track_before_with_gain(
-                        project,
-                        name,
-                        *before,
-                        *initial_gain,
-                    )?
-                }
-                SessionColumnTarget::WithChain { before, setups } => {
-                    let captured;
-                    let setup = if let Some(setups) = setups {
-                        setups
-                            .get(&source)
-                            .ok_or(Invalid("missing source track setup"))?
-                    } else {
-                        captured = crate::ClipTrackSetup::capture(project, source, *before)?;
-                        &captured
-                    };
-                    setup.insert_clip_track(project, source, *before)?
-                }
-            };
-            if inserted.is_empty() {
-                created = Created::Track(track);
-            }
-            inserted.insert(source, track);
-        }
-    }
+        insert_columns(project, &columns, &target)?
+    };
     for p in placements {
         let track = inserted.get(&p.track).copied().unwrap_or(p.track);
         let index = indices[&p.clip];
@@ -171,4 +126,123 @@ pub(super) fn apply(
         }
     }
     Ok(created)
+}
+
+fn insert_columns(
+    project: &mut crate::Project,
+    columns: &BTreeSet<TrackId>,
+    target: &SessionColumnTarget,
+) -> Result<(BTreeMap<TrackId, TrackId>, Created), Invalid> {
+    let mut inserted = BTreeMap::new();
+    let mut created = Created::None;
+    // Preserve the visible left-to-right order regardless of which clip
+    // was grabbed or the order in which the user selected the tracks.
+    let ordered: Vec<_> = project
+        .tracks()
+        .iter()
+        .map(|t| t.id())
+        .filter(|id| columns.contains(id))
+        .collect();
+    for source in ordered {
+        let track = match target {
+            SessionColumnTarget::Existing => unreachable!(),
+            SessionColumnTarget::Insert {
+                before,
+                initial_gain,
+            } => {
+                let name = project
+                    .track(source)
+                    .ok_or(Invalid("missing console column"))?
+                    .name()
+                    .to_owned();
+                crate::edit::insert_track_before_with_gain(project, name, *before, *initial_gain)?
+            }
+            SessionColumnTarget::WithChain { before, setups } => {
+                let captured;
+                let setup = if let Some(setups) = setups {
+                    setups
+                        .get(&source)
+                        .ok_or(Invalid("missing source track setup"))?
+                } else {
+                    captured = crate::ClipTrackSetup::capture(project, source, *before)?;
+                    &captured
+                };
+                setup.insert_clip_track(project, source, *before)?
+            }
+        };
+        if inserted.is_empty() {
+            created = Created::Track(track);
+        }
+        inserted.insert(source, track);
+    }
+    Ok((inserted, created))
+}
+
+pub(crate) fn place_in_arrangement(
+    project: &mut crate::Project,
+    placements: Vec<crate::ConsolePlacement>,
+    target: SessionColumnTarget,
+    group: Option<TrackId>,
+) -> Result<Created, Invalid> {
+    if placements.is_empty() || placements.len() > MAX_SESSION_CELLS {
+        return Err(Invalid("invalid console selection"));
+    }
+    if let Some(id) = group
+        && (!matches!(target, SessionColumnTarget::Insert { before: None, .. })
+            || !project.track(id).is_some_and(crate::Track::is_group))
+    {
+        return Err(Invalid("invalid console group destination"));
+    }
+    let mut sources = BTreeSet::new();
+    let mut columns = BTreeSet::new();
+    let mut incoming = Vec::with_capacity(placements.len());
+    for p in placements {
+        editable(project, p.source_track, p.scene)?;
+        editable(project, p.track, p.scene)?;
+        if !sources.insert(p.clip)
+            || (!matches!(target, SessionColumnTarget::Existing) && p.track != p.source_track)
+        {
+            return Err(Invalid("invalid console selection source"));
+        }
+        columns.insert(p.source_track);
+        incoming.push(project.preview_console_clip_in_arrangement(
+            p.source_track,
+            p.scene,
+            p.clip,
+            p.track,
+            p.start,
+        )?);
+    }
+    let mut created = Created::None;
+    if !matches!(target, SessionColumnTarget::Existing) {
+        let (inserted, first) = insert_columns(project, &columns, &target)?;
+        if let Some(parent) = group {
+            let ids =
+                crate::TrackSelectionIds::new(&inserted.values().copied().collect::<Vec<_>>())?;
+            project.reparent_tracks(
+                &ids,
+                crate::TrackDestination {
+                    parent_group: Some(parent),
+                    before: None,
+                },
+            )?;
+        }
+        for item in &mut incoming {
+            item.track = inserted[&item.track];
+        }
+        created = first;
+    }
+    if matches!(target, SessionColumnTarget::WithChain { .. }) {
+        project
+            .session
+            .cells
+            .retain(|c| !c.content.clip_id().is_some_and(|id| sources.contains(&id)));
+    }
+    let clips = crate::clip_group::place_batch(project, incoming, &[])?;
+    crate::clip_group::validate_replacement(project)?;
+    Ok(if created == Created::None {
+        clips
+    } else {
+        created
+    })
 }

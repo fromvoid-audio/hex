@@ -603,6 +603,11 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("copy_arrangement_midi_to_new_session_track"; ["source" => source.value(), "before_track" => before_track.map(|id| id.value()), "initial_gain" => initial_gain]; omitted="scene")
         }
+        ClipCommand::PlaceConsoleSelection {
+            placements, group, ..
+        } => {
+            describe!("place_console_selection"; ["count" => placements.len(), "group" => group.map(|id|id.value())]; omitted="")
+        }
         ClipCommand::TransferSessionClips {
             placements, copy, ..
         } => {

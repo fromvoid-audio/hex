@@ -44,10 +44,15 @@ impl Action {
                 Clip::MoveClip { .. }
                 | Clip::MoveClipWithOverwrite { .. }
                 | Clip::MoveClipToNewTrack { .. }
+                | Clip::PlaceConsoleSelection {
+                    target: crate::SessionColumnTarget::WithChain { .. },
+                    ..
+                }
                 | Clip::TransferSessionClips { copy: false, .. }
                 | Clip::MoveClipWithChain { .. }
                 | Clip::NudgeClip { .. } => "move clip",
-                Clip::TransferSessionClips { copy: true, .. }
+                Clip::PlaceConsoleSelection { .. }
+                | Clip::TransferSessionClips { copy: true, .. }
                 | Clip::CopyClipTo { .. }
                 | Clip::CopyClipToNewTrack { .. } => "copy clip",
                 Clip::DuplicateClip(_) => "duplicate clip",
