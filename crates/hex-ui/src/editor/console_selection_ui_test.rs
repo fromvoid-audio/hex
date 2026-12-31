@@ -556,3 +556,119 @@ fn shift_click_selects_a_block_that_duplicates_and_deletes_as_one(cx: &mut TestA
     press(&mut visual, tracks[1], after[3], Modifiers::default());
     assert_eq!(block(&visual), None);
 }
+
+#[gpui::test]
+fn console_marquee_and_additive_clicks_only_edit_marked_cells(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) = live_tracks(cx, 3, false);
+    visual.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    let run = |visual: &mut VisualTestContext, cmd: hex_project::ClipCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(cmd))))
+        });
+        receive(visual, &editor);
+    };
+    for name in ["one", "two"] {
+        run(
+            &mut visual,
+            hex_project::ClipCommand::AddScene { name: name.into() },
+        );
+    }
+    let rows = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .scenes()
+            .iter()
+            .map(|s| s.id())
+            .collect::<Vec<_>>()
+    });
+    for (x, y) in [(0, 0), (1, 0), (1, 1)] {
+        run(
+            &mut visual,
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: tracks[x],
+                scene: rows[y],
+                name: "test".into(),
+                source_length: hex_project::BeatTime::ONE,
+            },
+        );
+    }
+    session(&mut visual, &editor);
+    let mut at = |x: usize, y: usize| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("console-cell-{}-{}", tracks[x].value(), rows[y].value()).into_boxed_str(),
+            ))
+            .unwrap()
+            .center()
+    };
+    let (a, b, c, d) = (at(0, 0), at(1, 0), at(1, 1), at(2, 1));
+    let selected = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            assert!(v.session_grid.active_clip_drag.is_none());
+            v.selected_cell_block()
+                .map(|block| block.clips(p).len())
+                .unwrap_or_default()
+        })
+    };
+    let plain = Modifiers::default();
+    let cmd = Modifiers {
+        platform: true,
+        ..plain
+    };
+    let mark = |x: usize, y: usize| -> &'static str {
+        Box::leak(
+            format!(
+                "console-selection-{}-{}",
+                tracks[x].value(),
+                rows[y].value()
+            )
+            .into_boxed_str(),
+        )
+    };
+    let drag = |visual: &mut VisualTestContext, from, to, mods| {
+        visual.simulate_mouse_down(from, MouseButton::Left, mods);
+        visual.simulate_mouse_move(to, MouseButton::Left, mods);
+        visual.run_until_parked();
+        assert_eq!(selected(visual), 3, "live rectangle");
+        assert!(visual.debug_bounds(mark(0, 0)).is_some());
+        assert!(visual.debug_bounds(mark(1, 1)).is_some());
+        visual.simulate_mouse_up(to, MouseButton::Left, mods);
+        visual.run_until_parked();
+        assert_eq!(selected(visual), 3, "released rectangle");
+    };
+    drag(&mut visual, d, a, plain);
+    visual.simulate_click(a, plain);
+    visual.run_until_parked();
+    assert_eq!(selected(&visual), 0);
+    drag(&mut visual, a, c, cmd);
+    visual.simulate_click(b, cmd);
+    visual.run_until_parked();
+    assert_eq!(selected(&visual), 2);
+    assert!(visual.debug_bounds(mark(1, 0)).is_none());
+    visual.simulate_click(b, cmd);
+    visual.run_until_parked();
+    assert_eq!(selected(&visual), 3);
+    visual.simulate_click(a, plain);
+    visual.simulate_click(c, cmd);
+    visual.run_until_parked();
+    assert_eq!(selected(&visual), 2);
+    visual.simulate_keystrokes("d");
+    receive(&mut visual, &editor);
+    assert_eq!(selected(&visual), 2);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.session_cells().len(), 5)
+    });
+    visual.simulate_click(a, plain);
+    visual.simulate_click(c, cmd);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("delete");
+    receive(&mut visual, &editor);
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.session_cells().len(), 3);
+        assert!(p.session_cell(tracks[1], rows[0]).is_some());
+    });
+}

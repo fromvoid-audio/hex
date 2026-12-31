@@ -225,6 +225,7 @@ impl WorkerLoop {
                 },
             ),
             Request::DuplicateSessionCells {
+                only,
                 project_generation: captured_generation,
                 revision: captured_revision,
                 tracks,
@@ -241,6 +242,7 @@ impl WorkerLoop {
                 } else {
                     Ok(Command::from(
                         hex_project::ClipCommand::DuplicateSessionCells {
+                            only: only.clone(),
                             tracks: tracks.clone(),
                             scenes: scenes.clone(),
                             alias: *alias,

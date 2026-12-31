@@ -237,6 +237,7 @@ impl EditorView {
                 alias: kind == DuplicateKind::Alias,
             },
             Target::ConsoleBlock { block, .. } => Request::DuplicateSessionCells {
+                only: block.only.clone(),
                 project_generation: self.project_generation,
                 revision,
                 tracks: block.tracks.clone(),
@@ -324,6 +325,7 @@ impl EditorView {
             }
             (
                 Request::DuplicateSessionCells {
+                    only,
                     project_generation,
                     revision,
                     tracks,
@@ -338,6 +340,7 @@ impl EditorView {
                         pending.revision,
                         pending.kind == DuplicateKind::Alias,
                     )
+                    && *only == block.only
                     && *tracks == block.tracks
                     && *scenes == block.scenes
             }

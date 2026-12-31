@@ -356,7 +356,8 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - click a track header to highlight the whole column, from the clip slots to the mixer. each selected track has its own highlight.
 - a line in the group's color surrounds its column and the tracks inside it. nested groups have their own lines. fold a group to hide its members.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
-- `shift`-click a second cell to select the whole block between them, across tracks and scenes. `d` copies the block to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears the block. the clips stay separate.
+- drag from an empty cell to select a rectangle across tracks and scenes. hold `command` to start the selection on a clip. `shift`-click extends a block. `command`-click adds or removes individual cells.
+- `d` copies the selection to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears only the selected cells. the clips stay separate.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.

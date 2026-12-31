@@ -87,12 +87,16 @@ pub enum ClipCommand {
     DuplicateSessionCells {
         tracks: Vec<TrackId>,
         scenes: Vec<crate::SceneId>,
+        /// An explicit subset for additive selections. None covers the rectangle.
+        only: Option<std::collections::BTreeSet<(TrackId, crate::SceneId)>>,
         alias: bool,
     },
     /// Clear every cell in a block of Console cells as one edit.
     ClearSessionCells {
         tracks: Vec<TrackId>,
         scenes: Vec<crate::SceneId>,
+        /// An explicit subset for additive selections. None covers the rectangle.
+        only: Option<std::collections::BTreeSet<(TrackId, crate::SceneId)>>,
     },
     /// Adopt all prepared track bounces as one reversible edit. No file I/O.
     /// `adoption` deactivates the bounced clip/range sources in that same

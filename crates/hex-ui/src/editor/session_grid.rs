@@ -7,7 +7,7 @@ mod jam_recording;
 pub(crate) use actions::PendingPlaybackAction;
 use actions::with_quantization;
 pub(super) use actions::{DeleteTarget, action_is_current, launch_action, resolve_delete_target};
-pub(super) use cell_block::CellBlock;
+pub(super) use cell_block::{CellBlock, CellMarquee};
 pub(super) use clip_repeat::console_clip_loops;
 pub(super) use jam_recording::JamRecorder;
 

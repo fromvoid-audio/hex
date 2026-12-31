@@ -748,19 +748,28 @@ impl EditorView {
                             },
                         );
                         let up_entity = pan_entity.clone();
-                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-                            if !phase.capture()
-                                || event.button != gpui::MouseButton::Middle
-                                || !up_entity.read(cx).session_grid.mixer_resize.pan_active()
-                            {
-                                return;
-                            }
-                            let finished = up_entity
-                                .update(cx, |view, cx| view.finish_console_horizontal_pan(cx));
-                            if finished {
-                                cx.stop_propagation();
-                            }
-                        });
+                        window.on_mouse_event(
+                            move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                                if phase.capture()
+                                    && event.button == gpui::MouseButton::Left
+                                    && up_entity.read(cx).session_grid.cell_marquee.is_some()
+                                {
+                                    up_entity.update(cx, |v, cx| v.finish_cell_marquee(window, cx));
+                                    return;
+                                }
+                                if !phase.capture()
+                                    || event.button != gpui::MouseButton::Middle
+                                    || !up_entity.read(cx).session_grid.mixer_resize.pan_active()
+                                {
+                                    return;
+                                }
+                                let finished = up_entity
+                                    .update(cx, |view, cx| view.finish_console_horizontal_pan(cx));
+                                if finished {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
                     },
                 )
                 .absolute()
