@@ -88,12 +88,27 @@ fn recorded_source<'a>(
     capture: Option<&'a dyn CaptureSink>,
     route: &TrackRoute,
 ) -> Option<&'a dyn RecordedTrackSource> {
-    if route.owner != RouteOwner::Silence {
-        return None;
-    }
-    capture?
+    let source = capture?
         .recorded_source()
-        .filter(|source| source.track() == route.id.value())
+        .filter(|source| source.track() == route.id.value())?;
+    match (route.owner, source.overdub_target()) {
+        (RouteOwner::Silence, None) => Some(source),
+        (RouteOwner::Session { clip, origin, .. }, Some(target)) if (clip, origin) == target => {
+            Some(source)
+        }
+        _ => None,
+    }
+}
+
+fn overdub(
+    source: Option<&dyn RecordedTrackSource>,
+) -> Option<(
+    hex_project::ClipId,
+    crate::midi_capture::replay::Scheduled<'_>,
+)> {
+    let source = source?;
+    let (clip, _) = source.overdub_target()?;
+    Some((clip, source.midi_loop()?))
 }
 
 /// Borrowed live PCM frames routed into a single track before its device chain.
