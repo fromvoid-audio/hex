@@ -2450,7 +2450,8 @@ fn solo_left_strip_toggles_only_the_lock_in_track_headers_and_console(cx: &mut T
         .debug_bounds(selector("console-column-resize"))
         .unwrap()
         .center();
-    let narrow = point(handle.x - px(200.0), handle.y);
+    // The narrowest step that still has a Solo button.
+    let narrow = point(handle.x - px(51.0), handle.y);
     visual.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(narrow, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(narrow, MouseButton::Left, Modifiers::default());
