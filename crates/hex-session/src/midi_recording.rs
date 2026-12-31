@@ -15,8 +15,13 @@ pub use take::MidiTake;
 mod binding;
 pub use binding::SessionClipCapture;
 mod finish;
+mod passes;
+pub use passes::MidiOverdub;
 mod quantization;
+mod segments;
+#[cfg(test)]
 pub(crate) use finish::finish_ordered_take;
+pub(crate) use finish::{MidiRecordingBatch, MidiTakeEdit, finish_worker_take};
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
@@ -84,7 +89,14 @@ pub struct RecordedMidiNote {
     pub velocity: u8,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
+struct ConsoleMidiCut {
+    scene: SceneId,
+    frame: u64,
+    beat: BeatTime,
+}
+
+#[derive(Clone, Debug)]
 enum MidiTakeTarget {
     ExistingClip {
         clip: ClipId,
@@ -128,6 +140,7 @@ enum MidiTakeTarget {
     /// cell. `start` is the whole performance beat at or before the punch-in.
     NewSession {
         scene: SceneId,
+        cuts: Vec<ConsoleMidiCut>,
         scheduled_end: Option<BeatTime>,
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         start: BeatTime,
@@ -180,7 +193,7 @@ fn anchored_frame_to_beat(
 /// The source token retains actual canonical backing; one active take owns one
 /// bounded token and tempo map. Arming is transient capture state, not a saved
 /// project field. No source, note, device or clip identity is allocated here.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MidiTakeBinding {
     track: TrackId,
     instrument: DeviceId,

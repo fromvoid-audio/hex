@@ -270,6 +270,11 @@ pub(crate) struct TestMonitorSource {
 
 #[cfg(test)]
 impl TestMonitorSource {
+    #[cfg(feature = "allocation-probe")]
+    pub(crate) fn disconnect(&self) {
+        self.writer.shared.fail(DEVICE_FAILED);
+    }
+
     pub(crate) fn submit(&mut self, samples: &[f32]) -> usize {
         self.writer.submit(samples, cpal::StreamInstant::new(10, 0));
         let mut packets = 0;

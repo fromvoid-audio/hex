@@ -49,11 +49,29 @@ impl EditorView {
             {
                 return None;
             }
-            let elapsed = status
-                .performance_frame
-                .load(Acquire)
-                .checked_sub(route.audio_launch_frame?)?;
-            let local = if cell.placement().is_none() {
+            let frame = status.performance_frame.load(Acquire);
+            let launch = route.audio_launch_frame?;
+            let elapsed = frame.checked_sub(launch)?;
+            let local = if cell
+                .loop_range()
+                .is_some_and(|range| range.period().is_some())
+            {
+                let source = match &audible.observation {
+                    Some(observation) => observation.activity().recorded_audio_frame(
+                        cell,
+                        launch,
+                        frame,
+                        snapshot.clock_anchor,
+                    ),
+                    None => audible.prepared_revision.as_ref()?.recorded_audio_frame(
+                        cell,
+                        launch,
+                        frame,
+                        snapshot.clock_anchor,
+                    ),
+                }?;
+                source.checked_sub(cell.source_start())?
+            } else if cell.placement().is_none() {
                 crate::editor::session_audio_panel::playhead::raw_position(cell, elapsed)?
             } else if let Some(cycle) = cell.placement_cycle(state.project.tempo_map()).ok()? {
                 cycle.frame_at(0, elapsed)?
