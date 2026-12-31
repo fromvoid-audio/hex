@@ -100,6 +100,21 @@ fn fixture_with_mode(
     u64,
     Editor,
 ) {
+    fixture_with_master_gain(end, latency, 1.0)
+}
+
+fn fixture_with_master_gain(
+    end: u64,
+    latency: TestLatency,
+    gain: f32,
+) -> (
+    prepared::Control,
+    prepared::Callback,
+    Arc<ComputerKeyboardInput>,
+    Target,
+    u64,
+    Editor,
+) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -119,6 +134,11 @@ fn fixture_with_mode(
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain,
         }))
         .unwrap();
     let mut media = BTreeMap::new();
@@ -2066,14 +2086,28 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
 
 #[test]
 fn console_take_repeats_at_the_grid_inside_a_block_without_control_polling() {
-    for block in [37, 64] {
-        let (mut control, mut callback, input, mut target) = fixture(48_000);
+    for (block, gain, latency) in [
+        (37, 1.0, TestLatency::None),
+        (64, 1.0, TestLatency::None),
+        (37, 0.25, TestLatency::None),
+        (64, 0.0, TestLatency::None),
+        (37, 0.25, TestLatency::SevenFrames),
+    ] {
+        let (mut control, mut callback, input, mut target, _, _) =
+            fixture_with_master_gain(48_000, latency, gain);
+        control
+            .session_command_with_ticket(hex_engine::SessionPlaybackCommand::StopTrack {
+                track: target.capture.track,
+                quantization: hex_engine::LaunchQuantization::Immediate,
+            })
+            .unwrap();
         let first = control.status.performance_frame.load(Acquire);
         target.capture.first_frame = first;
         control
             .sample_recording
             .arm_console(
                 target.capture.track.value(),
+                1,
                 target.project_generation,
                 target.transport_epoch,
                 Some(first),
@@ -2086,7 +2120,7 @@ fn console_take_repeats_at_the_grid_inside_a_block_without_control_polling() {
         input.set_key(0, Some((60, 100, 1))).unwrap();
         let mut start = [[0.0; 2]; 64];
         assert!(deliver(&mut callback, &mut start, 2));
-        assert!(start.iter().flatten().any(|s| *s != 0.0));
+        assert_eq!(start.iter().flatten().any(|s| *s != 0.0), gain != 0.0);
         input.set_key(0, None).unwrap();
         let mut actual = Vec::new();
         control
