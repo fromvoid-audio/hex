@@ -330,6 +330,15 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     visual.simulate_click(toggle, gpui::Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("recording-editor-notes").is_none());
+    // A mapped Cancel withdraws the queued finish without ending the take.
+    press(&mut visual, 1);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.session_grid.cell_recording.is_some());
+        view.trigger_console_action(hex_project::ConsolePadAction::CancelQueued);
+    });
+    wait(&mut visual, cx, "the cancelled finish", &|view| {
+        recording(view) && view.session_grid.cell_recording.is_none()
+    });
     // Track Stop wins over the second press, even before the grid arrives.
     press(&mut visual, 1);
     assert!(visual.debug_bounds("recording-editor-notes").is_none());
