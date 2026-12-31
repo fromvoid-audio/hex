@@ -7,8 +7,8 @@ use hex_engine::AppliedSessionRouteTarget;
 use hex_project::{BeatTime, Project, TrackId, grid_beat_at_frame};
 use hex_session::capture_automation::{CapturedAutomationPhrase, build_capture_automation};
 use hex_session::session_performance::{
-    DeliveredRouteTransition, SessionPerformanceCapture, SessionPerformanceClock,
-    SessionPerformanceStart,
+    DeliveredRouteTransition, MAX_SESSION_PERFORMANCE_EVENTS, SessionPerformanceCapture,
+    SessionPerformanceClock, SessionPerformanceError, SessionPerformanceStart,
 };
 use std::sync::atomic::Ordering::Acquire;
 
@@ -36,6 +36,8 @@ struct Jam {
     /// The project when the recording started.
     before: Arc<Project>,
     moves: Moves,
+    interruption: Option<&'static str>,
+    preview_revision: Option<u64>,
 }
 
 /// Control moves of a jam, in the times of the automation capture history.
@@ -294,7 +296,14 @@ impl EditorView {
 
     pub(super) fn replace_with_jam_recording(&mut self) {
         match std::mem::take(&mut self.session_grid.jam.phase) {
-            Phase::Confirming(jam) => self.write_jam_recording(jam, true),
+            Phase::Confirming(jam) => {
+                let current = jam.preview_revision.is_some_and(|revision| {
+                    self.state
+                        .as_ref()
+                        .is_some_and(|state| state.revision == revision)
+                });
+                self.write_jam_recording(jam, current);
+            }
             other => self.session_grid.jam.phase = other,
         }
     }
@@ -336,14 +345,37 @@ impl EditorView {
         let Some(project) = self.state.as_ref().map(|state| Arc::clone(&state.project)) else {
             return;
         };
-        let mut refused = self.collect_jam_moves(&mut jam, &project);
-        let take = match jam.capture.resolve(&project) {
+        let through = jam.capture.confirmed_end();
+        let take = match jam.capture.resolve_confirmed(&project) {
             Ok(take) => take,
             Err(error) => {
-                self.error = Some(format!("jam not recorded · {error}").into());
+                self.recording.capture_automation.set_performance(false);
+                let action = match error {
+                    SessionPerformanceError::TempoChanged => "restore the original tempo",
+                    SessionPerformanceError::ClipRemoved
+                    | SessionPerformanceError::TrackRemoved => {
+                        "restore the recorded tracks and clips"
+                    }
+                    _ => {
+                        self.error = Some(format!("jam not recorded · {error}").into());
+                        return;
+                    }
+                };
+                self.status = format!(
+                    "jam kept to frame {through} · {action} then click ✓ to preview or × to discard"
+                );
+                jam.preview_revision = None;
+                self.session_grid.jam.phase = Phase::Confirming(jam);
                 return;
             }
         };
+        jam.preview_revision = self.state.as_ref().map(|state| state.revision);
+        let mut refused = self.collect_jam_moves(&mut jam, &project);
+        let interrupted = jam
+            .capture
+            .first_unconfirmed_frame()
+            .map(|_| "launch history full")
+            .or(jam.interruption);
         let plan = match &jam.moves {
             Moves::Heard(Some(phrase)) => Some(plan_moves(&project, phrase)),
             _ => None,
@@ -362,7 +394,7 @@ impl EditorView {
             (clips, moves) => clips.or(moves),
         };
         let Some(bars) = range.and_then(|range| bar_range(&project, range)) else {
-            match refused {
+            match interrupted.or(refused) {
                 Some(reason) => self.error = Some(format!("jam not recorded · {reason}").into()),
                 None => {
                     self.status = "nothing recorded · no clip played and no control moved".into();
@@ -375,6 +407,18 @@ impl EditorView {
             count => format!("{count} clips"),
         };
         let replaces = take.replaced_clips > 0;
+        if let Some(reason) = interrupted.filter(|_| !confirmed || refused.is_some()) {
+            let moves = if refused.is_some() {
+                " without control moves"
+            } else {
+                ""
+            };
+            self.status = format!(
+                "{reason} · jam incomplete from frame {through} · {bars} replaces {clips} · click ✓ to write the confirmed part{moves} or × to discard"
+            );
+            self.session_grid.jam.phase = Phase::Confirming(jam);
+            return;
+        }
         if let Some(reason) = refused {
             let replacing = if replaces {
                 format!(" and replace {clips}")
@@ -479,8 +523,11 @@ impl EditorView {
         // the routes that the recording starts with.
         let now = self.recording.capture_automation.now_ns();
         let (events, overflowed) = self.drain_jam_transitions();
-        waiting.events.extend(events);
-        waiting.overflowed |= overflowed;
+        if overflowed || events.len() > MAX_SESSION_PERFORMANCE_EVENTS - waiting.events.len() {
+            waiting.overflowed = true;
+        } else if !waiting.overflowed {
+            waiting.events.extend(events);
+        }
         let Some((seen, clock)) = self.read_jam_transport() else {
             return Phase::Waiting(waiting);
         };
@@ -511,6 +558,8 @@ impl EditorView {
         Phase::Recording(Box::new(Jam {
             capture,
             before: Arc::clone(&state.project),
+            interruption: None,
+            preview_revision: None,
             moves: Moves::Recording {
                 from: waiting.stopped_ns.unwrap_or(now),
                 through: now,
@@ -541,6 +590,21 @@ impl EditorView {
                 !matches!(self.session_grid.jam.phase, Phase::Finishing(_))
             }
             Phase::Recording(mut jam) => {
+                if self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.project.tempo_map() != jam.before.tempo_map())
+                {
+                    jam.interruption = Some("tempo changed");
+                } else if self.audio_status().is_none()
+                    || self.has_output_fault_requiring_recovery()
+                {
+                    jam.interruption = Some("audio interrupted");
+                }
+                if jam.interruption.is_some() {
+                    self.finish_jam_recording(jam);
+                    return true;
+                }
                 let now = self.recording.capture_automation.now_ns();
                 let capture = &mut jam.capture;
                 // Read the clock first: every launch before it is then delivered.

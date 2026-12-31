@@ -7644,3 +7644,210 @@ fn duplicate_with_held_instrument(hosted: bool) {
     assert_eq!((off.kind, off.note_id), (Off, onset.note_id));
     assert_eq!(offset + usize::from(off.frame), remaining);
 }
+
+#[test]
+fn recorded_loop_drives_hosted_gates_with_its_own_expression_and_stop() {
+    exercise_recorded_loop(false);
+}
+
+#[test]
+fn crowded_recorded_loop_releases_the_hosted_gates_and_preserves_a_parallel_track() {
+    exercise_recorded_loop(true);
+}
+
+fn exercise_recorded_loop(crowded: bool) {
+    use crate::live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock};
+    use crate::midi_capture::{
+        AcceptedMidiNote, MidiCaptureEvent as Event, MidiCaptureSource,
+        replay::{Replay, Scheduled},
+    };
+    use crate::session_playback::RecordedTrackSource;
+    struct Take {
+        track: u64,
+        replay: Replay,
+        end: u64,
+    }
+    impl RecordedTrackSource for Take {
+        fn track(&self) -> u64 {
+            self.track
+        }
+        fn is_instrument(&self) -> bool {
+            true
+        }
+        fn render(&self, _: u64, _: &mut [Frame], _: &dyn crate::MidiTiming) {}
+        fn midi_loop(&self) -> Option<Scheduled<'_>> {
+            Some(Scheduled {
+                serial: 3,
+                replay: &self.replay,
+                start_beat: 0,
+                launch_frame: 64,
+                launch_beat: self.end,
+                stop_frame: 150,
+            })
+        }
+    }
+    let (mut editor, identity) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let id = identity.device_id();
+    let revision = if crowded {
+        let (_, second) = add_second_synth(&mut editor);
+        prepare_instruments(&editor, identity, Some(second), true, 1)
+    } else {
+        prepare(&editor, identity, true)
+    };
+    let revision = revision.unwrap();
+    let latency = revision.arrangement().main_latency_frames() as usize;
+    assert_eq!(latency, 19);
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    let clock = Arc::new(KeyboardActivationClock::default());
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(clock)
+            .unwrap()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    playback
+        .prepare_foreign_keyboard(track, Arc::clone(&input))
+        .unwrap();
+    let activation = input.begin_live_notes_activation_on_control().unwrap();
+    let tempo = editor.project().tempo_map();
+    let mut replay =
+        Replay::prepare(tempo.clone(), None, hex_project::ResolvedInputGrid::off()).unwrap();
+    for (frame, event) in [
+        (
+            0,
+            Event::On {
+                pitch: 64,
+                velocity: 111,
+            },
+        ),
+        (11, Event::Pressure { value: 91 }),
+    ] {
+        replay
+            .record(
+                AcceptedMidiNote {
+                    source: MidiCaptureSource::Hardware {
+                        activation,
+                        channel: 3,
+                    },
+                    occurrence_id: 7,
+                    performance_frame: frame,
+                    event,
+                },
+                frame,
+                false,
+            )
+            .unwrap();
+    }
+    if crowded {
+        for occurrence_id in 8..73 {
+            replay
+                .record(
+                    AcceptedMidiNote {
+                        source: MidiCaptureSource::Hardware {
+                            activation,
+                            channel: 3,
+                        },
+                        occurrence_id,
+                        performance_frame: 16,
+                        event: Event::On {
+                            pitch: 62,
+                            velocity: 111,
+                        },
+                    },
+                    16,
+                    false,
+                )
+                .unwrap();
+        }
+    }
+    let pressure = replay.voice_pressure();
+    let take = Take {
+        track: track.value(),
+        replay,
+        end: tempo.frame_to_beat(64).unwrap().raw(),
+    };
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback
+        .apply(SessionPlaybackCommand::StopTrack {
+            track,
+            quantization: crate::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    let mut endpoint = MultiEndpoint {
+        left: Some(id),
+        ..Default::default()
+    };
+    let mut events = Vec::new();
+    for at in (0..192).step_by(16) {
+        let mut observe = |_, _, _: &[Frame]| {};
+        let mut tap = crate::ProjectOutputTap::new(&[], &mut observe)
+            .unwrap()
+            .with_recorded_source(&take);
+        let mut block = [[0.; 2]; 16];
+        playback
+            .render_with_foreign_processors(&mut block, None, None, Some(&mut tap), &mut endpoint)
+            .unwrap();
+        if crowded {
+            for (offset, frame) in block.iter().enumerate() {
+                let sample = at + offset;
+                let expected = if sample < latency { 0.0 } else { 0.25 };
+                assert_eq!(frame[1], expected, "peer at {sample}");
+            }
+        }
+        for (device, offset, n) in endpoint.notes.drain(..) {
+            if device != id {
+                continue;
+            }
+            assert_eq!(n.channel, 3);
+            assert!(!n.is_live);
+            if matches!(n.kind, On | Off | PolyPressure) {
+                events.push((
+                    at + offset + usize::from(n.frame),
+                    n.kind,
+                    n.value,
+                    n.note_id.unwrap(),
+                ));
+            }
+        }
+    }
+    assert_eq!(pressure.exceeded(), crowded);
+    if crowded {
+        for (start, stop) in [(64, 128), (128, 150)] {
+            let onsets: Vec<_> = events
+                .iter()
+                .filter(|e| e.1 == On && (start..stop).contains(&e.0))
+                .collect();
+            assert_eq!(onsets.len(), 64);
+            let ends: Vec<_> = events
+                .iter()
+                .filter(|e| e.1 == Off && e.0 == stop)
+                .collect();
+            assert_eq!(ends.len(), 64);
+            for onset in onsets {
+                assert_eq!(ends.iter().filter(|e| e.3 == onset.3).count(), 1);
+            }
+        }
+        assert_eq!(events.iter().filter(|e| e.1 == Off).count(), 128);
+        return;
+    }
+    assert_eq!(
+        events
+            .iter()
+            .map(|&(at, kind, value, _)| (at, kind, value))
+            .collect::<Vec<_>>(),
+        [
+            (64, On, 111),
+            (75, PolyPressure, 91),
+            (128, Off, 0),
+            (128, On, 111),
+            (139, PolyPressure, 91),
+            (150, Off, 0)
+        ]
+    );
+    assert_eq!(events[0].3, events[2].3);
+    assert_eq!(events[3].3, events[5].3);
+    assert_ne!(events[0].3, events[3].3);
+}

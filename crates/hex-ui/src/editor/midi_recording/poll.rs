@@ -53,6 +53,10 @@ impl EditorView {
         } else {
             None
         };
+        let replay = punched
+            .as_ref()
+            .map(|binding| binding.prepare_console_replay())
+            .transpose()?;
         let binding = punched.as_ref().unwrap_or(binding);
         let Some(take_id) = self
             .midi_editor
@@ -89,10 +93,15 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
-        if let Some((_, scene)) = binding.new_session_cell()
+        if let (Some((_, scene)), Some(replay)) = (binding.new_session_cell(), replay)
             && audio
                 .control
-                .arm_console_midi(target, scene.value())
+                .arm_console_midi(
+                    target,
+                    scene.value(),
+                    self.session_grid.quantization,
+                    replay,
+                )
                 .is_err()
         {
             let _ = input.seal_ordered_keys_on_control(keys);
@@ -222,8 +231,33 @@ impl EditorView {
                     clock,
                     latency_frames,
                 } => {
+                    let mut first = target.capture.first_frame;
+                    if let Some(binding) = self
+                        .midi_editor
+                        .recorder
+                        .binding
+                        .as_mut()
+                        .filter(|b| b.new_session_cell().is_some())
+                    {
+                        let result = self
+                            .audio
+                            .as_ref()
+                            .and_then(|a| a.control.console_punch())
+                            .filter(|(at, _)| *at == clock.performance_frame)
+                            .ok_or("console recording start was not confirmed")
+                            .and_then(|(at, beat)| {
+                                Arc::get_mut(binding)
+                                    .ok_or("recorded clip binding is still in use")?
+                                    .set_session_start(at, hex_project::BeatTime::from_raw(beat))
+                            });
+                        if let Err(reason) = result {
+                            self.cancel_invalid_midi_delivery(reason);
+                            continue;
+                        }
+                        first = clock.performance_frame;
+                    }
                     match MidiTake::new_with_latency_and_loop(
-                        target.capture.first_frame,
+                        first,
                         target.capture.end_frame,
                         clock,
                         latency_frames,
