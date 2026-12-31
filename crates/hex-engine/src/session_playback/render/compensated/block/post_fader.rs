@@ -625,53 +625,40 @@ impl SessionPlayback {
             let preserve_key = !split_audible
                 || tracks[target].solo_muted_key_source()
                 || self.scratch.track_faders[target].mute_audible_only();
-            if !preserve_key {
+            let muted = muted_input(
+                &tracks[target],
+                &self.scratch.routes[target],
+                capture.as_deref(),
+                ctx.performance_frame,
+                compensation.track_input_delay(target),
+                count,
+            );
+            let (src_buf, dst_buf): (&[Frame], &mut [Frame]) = if !preserve_key {
                 let routed = &mut scratch.send[..count];
                 audible_mode.write_audible(&self.scratch.resident_sources[index][..count], routed);
                 if let Some(tails) = ctx.detached_sends {
                     add_main_track(routed, &tails[index * count..(index + 1) * count]);
                 }
-                compensation
-                    .edge_scaled_add_block(
-                        edge,
-                        routed,
-                        gain,
-                        &mut self.scratch.resident_sources[target][..count],
-                    )
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                (routed, &mut self.scratch.resident_sources[target][..count])
             } else if use_generator_for_key_sends {
-                compensation
-                    .edge_scaled_add_block(
-                        edge,
-                        generator,
-                        gain,
-                        &mut self.scratch.resident_sources[target][..count],
-                    )
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                (
+                    generator,
+                    &mut self.scratch.resident_sources[target][..count],
+                )
             } else if split_audible && let Some(tails) = ctx.detached_sends {
                 let routed = &mut scratch.send[..count];
                 routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
                 add_main_track(routed, &tails[index * count..(index + 1) * count]);
-                compensation
-                    .edge_scaled_add_block(
-                        edge,
-                        routed,
-                        gain,
-                        &mut self.scratch.resident_sources[target][..count],
-                    )
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                (routed, &mut self.scratch.resident_sources[target][..count])
+            } else if target < index {
+                let (lo, hi) = self.scratch.resident_sources.split_at_mut(index);
+                (&hi[0][..count], &mut lo[target][..count])
             } else {
-                let (src_buf, dst_buf): (&[Frame], &mut [Frame]) = if target < index {
-                    let (lo, hi) = self.scratch.resident_sources.split_at_mut(index);
-                    (&hi[0][..count], &mut lo[target][..count])
-                } else {
-                    let (lo, hi) = self.scratch.resident_sources.split_at_mut(target);
-                    (&lo[index][..count], &mut hi[0][..count])
-                };
-                compensation
-                    .edge_scaled_add_block(edge, src_buf, gain, dst_buf)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            }
+                let (lo, hi) = self.scratch.resident_sources.split_at_mut(target);
+                (&lo[index][..count], &mut hi[0][..count])
+            };
+            mix_feed(compensation, edge, src_buf, gain, dst_buf, muted)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
         }
         if let Some(tails) = ctx.detached_pre {
             add_main_track(pre, &tails[index * count..(index + 1) * count]);
@@ -761,14 +748,23 @@ impl SessionPlayback {
         for feed_index in 0..compensation.graph.returns[index].audio_feeds.len() {
             let feed = &compensation.graph.returns[index].audio_feeds[feed_index];
             let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
-            compensation
-                .edge_scaled_add_block(
-                    edge,
-                    buf,
-                    gain,
-                    &mut self.scratch.resident_sources[target][..count],
-                )
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            let muted = muted_input(
+                &self.revision.arrangement().tracks()[target],
+                &self.scratch.routes[target],
+                capture.as_deref(),
+                ctx.performance_frame,
+                compensation.track_input_delay(target),
+                count,
+            );
+            mix_feed(
+                compensation,
+                edge,
+                buf,
+                gain,
+                &mut self.scratch.resident_sources[target][..count],
+                muted,
+            )
+            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
         }
         for feed_index in 0..compensation.graph.returns[index].feeds.len() {
             let feed = &compensation.graph.returns[index].feeds[feed_index];

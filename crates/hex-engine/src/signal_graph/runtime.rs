@@ -629,6 +629,12 @@ impl SignalRuntime {
         }
         Ok(routed)
     }
+    /// Delay from the target's local audio clip to its aligned input sum.
+    pub(crate) fn track_input_delay(&self, target: usize) -> u32 {
+        let edge = self.graph.tracks[target].source_input;
+        self.graph.plan.edges()[self.graph.pre_main_edges[edge]].delay_frames
+    }
+
     pub(crate) fn edge(&mut self, index: usize, frame: Frame) -> Result<Frame, Invalid> {
         let mut frames = [frame];
         self.edge_block(index, &mut frames)?;
