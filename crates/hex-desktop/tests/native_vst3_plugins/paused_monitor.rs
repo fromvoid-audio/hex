@@ -62,7 +62,7 @@ fn session_automatically_auditions_notes_after_pause_without_physical_input() {
         input: Arc::clone(&keys),
     });
     assert!(keyboard.error.is_none(), "{:?}", keyboard.error);
-    h.applied(applied);
+    let (applied, _) = h.applied(applied);
     fn status(h: &ResidentHarness) -> &hex_audio::prepared::Status {
         h.audio.as_ref().unwrap().status().unwrap()
     }
@@ -146,6 +146,27 @@ fn session_automatically_auditions_notes_after_pause_without_physical_input() {
     command(&mut h, PlaybackCommand::Play);
     assert!((0..5).any(|_| render(&mut h).iter().any(|frame| *frame != [0.0; 2])));
     assert!(status(&h).position.load(Acquire) > position);
+
+    // Delete on the first stopped callback with private monitoring eligible
+    // again. The edit and its undo must each publish exactly once.
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    command(&mut h, PlaybackCommand::Pause);
+    render(&mut h);
+    assert!(status(&h).paused_note_source().is_some());
+    let deleted = resident_sections::run_callback(
+        &mut h,
+        Request::Edit(hex_project::ClipCommand::RemoveClip(clip).into()),
+    );
+    assert!(deleted.error.is_none(), "{:?}", deleted.error);
+    assert!(deleted.state.project.clip(clip).is_none());
+    let (applied, _) = h.applied(applied);
+    let restored = resident_sections::run_callback(&mut h, Request::Undo);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert_eq!(
+        restored.state.project.clip(clip),
+        imported.state.project.clip(clip)
+    );
+    h.applied(applied);
 }
 
 #[test]
