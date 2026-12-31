@@ -683,7 +683,8 @@ pub(in crate::schema) fn session_snapshot_to_v12(
                     track: cell.track,
                     scene: cell.scene,
                     content: match cell.content {
-                        SessionCellContentSnapshot::AudioPlacement(_) => {
+                        SessionCellContentSnapshot::AudioPlacement(_)
+                        | SessionCellContentSnapshot::CyclingAudioPlacement(_) => {
                             return Err(StorageError::Invalid(
                                 "console audio placement requires the current manifest",
                             ));

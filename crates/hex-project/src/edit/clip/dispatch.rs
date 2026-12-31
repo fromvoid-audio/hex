@@ -63,6 +63,15 @@ impl Project {
         &mut self,
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
+        let cell = self.prepare_console_audio_edit(&command)?;
+        let result = self.apply_clip_body(command)?;
+        if let Some(id) = cell {
+            self.fit_console_cycle(id)?;
+        }
+        Ok(result)
+    }
+
+    fn apply_clip_body(&mut self, command: ClipCommand) -> Result<Created, Invalid> {
         match command {
             ClipCommand::CommitNormalizedAudio(samples) => self.commit_normalized_audio(samples),
             ClipCommand::PaintClipDynamics { audio, velocities } => {

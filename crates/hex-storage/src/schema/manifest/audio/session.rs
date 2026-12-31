@@ -160,6 +160,7 @@ enum SessionCellContentSer<'a> {
     Midi(SessionMidiSer<'a>),
     Audio(SessionAudioSer<'a>),
     AudioPlacement(Box<AudioClipDtoSer<'a>>),
+    CyclingAudioPlacement(Box<AudioClipDtoSer<'a>>),
     Stop,
 }
 
@@ -169,6 +170,7 @@ enum SessionCellContentDe {
     Midi(SessionMidiDe),
     Audio(SessionAudioDe),
     AudioPlacement(Box<AudioClipDtoDe>),
+    CyclingAudioPlacement(Box<AudioClipDtoDe>),
     Stop,
 }
 
@@ -250,9 +252,12 @@ impl<'a> SessionSer<'a> {
                             }
                             SessionCellContent::Audio(clip) => {
                                 if let Some(body) = clip.placement() {
-                                    SessionCellContentSer::AudioPlacement(Box::new(
-                                        AudioClipDtoSer::from_model(body)?,
-                                    ))
+                                    let clip_body = Box::new(AudioClipDtoSer::from_model(body)?);
+                                    if clip.launch_repeats() {
+                                        SessionCellContentSer::CyclingAudioPlacement(clip_body)
+                                    } else {
+                                        SessionCellContentSer::AudioPlacement(clip_body)
+                                    }
                                 } else {
                                     SessionCellContentSer::Audio(SessionAudioSer {
                                         active: clip.active(),
@@ -335,6 +340,11 @@ impl SessionDe {
                                     .collect(),
                             },
                         })
+                    }
+                    SessionCellContentDe::CyclingAudioPlacement(clip) => {
+                        SessionCellContentSnapshot::CyclingAudioPlacement(Box::new(
+                            clip.into_snapshot()?,
+                        ))
                     }
                     SessionCellContentDe::AudioPlacement(clip) => {
                         SessionCellContentSnapshot::AudioPlacement(Box::new(clip.into_snapshot()?))

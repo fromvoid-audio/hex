@@ -302,7 +302,7 @@ pub(crate) fn audio_placement(
     })
 }
 
-fn arrangement_audio(
+pub(crate) fn arrangement_audio(
     audio: &SessionAudioClip,
     start: u64,
     project: &Project,

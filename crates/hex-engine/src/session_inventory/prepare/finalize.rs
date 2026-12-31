@@ -198,7 +198,7 @@ impl PreparedSessionInventory {
                                 AudioTransformPreparation::new_uncached_on_control,
                             )
                         });
-                        let program = crate::compile::compile_console_placement(
+                        let mut program = crate::compile::compile_console_placement(
                             project,
                             body,
                             transforms,
@@ -206,6 +206,7 @@ impl PreparedSessionInventory {
                             &mut musical_peak_limit,
                             &mut neutral_peak_budget,
                         )?;
+                        program.cycle = clip.placement_cycle(project.tempo_map())?;
                         let prior = cached
                             .and_then(|clip| clip.placement.as_ref())
                             .filter(|old| old.same_reads(&program));
