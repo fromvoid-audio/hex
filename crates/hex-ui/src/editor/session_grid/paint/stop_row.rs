@@ -59,6 +59,7 @@ impl EditorView {
         track: TrackId,
         scene: SceneId,
         generation: u64,
+        live_notes: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -99,7 +100,9 @@ impl EditorView {
             .items_center()
             .gap_1()
             .child(button)
-            .when(recording, |row| row.child(theme::text("recording")))
+            .when(recording && !live_notes, |row| {
+                row.child(theme::text("recording"))
+            })
     }
 
     /// Stays in place while the scenes scroll. Groups have no clip of their own.

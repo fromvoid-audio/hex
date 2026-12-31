@@ -69,7 +69,8 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
                 Instant::now() < deadline,
                 "{what} never happened: {state:?}"
             );
-            for _ in 0..4 {
+            // Keep the device quantum small while allowing several blocks per paint.
+            for _ in 0..48 {
                 // Only the direct path confirms delivery, which a take requires.
                 fixture
                     .backend
@@ -106,6 +107,19 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     // Pressing record starts the stopped transport first.
     press(&mut visual, 0);
     wait(&mut visual, cx, "recording", &recording);
+    let surface = visual
+        .debug_bounds("console-recording-clip")
+        .expect("clip before the first note");
+    let slot = visual
+        .debug_bounds(Box::leak(
+            format!("console-cell-{}-{}", track.value(), scenes[0].value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(slot.contains(&surface.center()));
+    let recorded_notes = |visual: &mut VisualTestContext| {
+        crate::editor::midi_thumbnail::rendered_note_layer(visual, "console-recording-notes")
+    };
+    assert!(recorded_notes(&mut visual).is_empty());
     let started = editor.read_with(&visual, |view, _| {
         assert_eq!(view.recording_cell(), Some((track, scenes[0])));
         performance(view)
@@ -120,15 +134,71 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     wait(&mut visual, cx, "a held note", &|view| {
         performance(view) > started + 6_000
     });
+    let layer = visual.debug_bounds("console-recording-notes").unwrap();
+    assert!(surface.contains(&layer.center()));
+    assert!(layer.left() > visual.debug_bounds(selector("record", 0)).unwrap().right());
+    let early = recorded_notes(&mut visual);
+    assert_eq!(early.len(), 1);
+    wait(&mut visual, cx, "a longer gate", &|view| {
+        performance(view) > started + 12_000
+    });
+    let held = recorded_notes(&mut visual);
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].0.left(), early[0].0.left());
+    assert!(held[0].0.right() > early[0].0.right());
     editor.update(&mut visual, |view, _| {
         let input = view.recording.computer_keyboard.input.as_ref().unwrap();
         input.set_key(0, None).unwrap();
+    });
+    wait(&mut visual, cx, "release", &|view| {
+        performance(view) > started + 16_000
+    });
+    let released = recorded_notes(&mut visual);
+    assert_eq!(released.len(), 1);
+    wait(&mut visual, cx, "silence", &|view| {
+        performance(view) > started + 20_000
+    });
+    assert_eq!(released[0].0, recorded_notes(&mut visual)[0].0);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .session_cell(track, scenes[0])
+                .is_none()
+        );
+        assert!(view.live_midi_recording_preview_for_track(track).is_none());
     });
     // Well past one bar, so no fixed length ends the take.
     wait(&mut visual, cx, "a long take", &|view| {
         performance(view) > started + 110_000
     });
+    assert_eq!(recorded_notes(&mut visual).len(), 1);
     press(&mut visual, 0);
+    wait(
+        &mut visual,
+        cx,
+        "capture after the finish request",
+        &|view| performance(view) > started + 115_000,
+    );
+    editor.update(&mut visual, |view, _| {
+        assert!(recording(view));
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+        input.set_key(0, Some((64, 100, 1))).unwrap();
+    });
+    wait(&mut visual, cx, "the final note", &|view| {
+        performance(view) > started + 120_000
+    });
+    editor.update(&mut visual, |view, _| {
+        view.recording
+            .computer_keyboard
+            .input
+            .as_ref()
+            .unwrap()
+            .set_key(0, None)
+            .unwrap();
+    });
     let clip = |view: &EditorView| {
         let project = &view.state.as_ref().unwrap().project;
         match project.session_cell(track, scenes[0]) {
@@ -147,12 +217,80 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     editor.read_with(&visual, |view, _| {
         let clip = clip(view).unwrap();
         let notes = clip.source().notes();
-        assert_eq!((notes.len(), notes[0].pitch()), (1, 60));
+        assert_eq!(
+            (notes.len(), notes[0].pitch(), notes[1].pitch()),
+            (2, 60, 64)
+        );
+        assert_eq!(
+            clip.source().loop_end(),
+            hex_project::BeatTime::from_ratio(8, 1).unwrap()
+        );
         assert!(clip.source().looping());
         assert_eq!(clip.source().source_start(), hex_project::BeatTime::ZERO);
         assert!(!view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none());
     });
 
+    assert!(visual.debug_bounds("console-recording-clip").is_none());
+    assert!(visual.debug_bounds("console-recording-notes").is_none());
+    // Overdub a chord on the launched clip. Its existing surface stays in place.
+    let id = editor.update(&mut visual, |view, cx| {
+        let id = clip(view).unwrap().id();
+        view.select_session_midi(track, scenes[0], id);
+        view.recording.mode.set_midi_record(true);
+        view.recording.mode.set_midi_overdub(true);
+        view.toggle_midi_recording();
+        assert!(view.error.is_none(), "{:?}", view.error);
+        cx.notify();
+        id
+    });
+    wait(&mut visual, cx, "overdub", &recording);
+    let overdub = editor.update(&mut visual, |view, _| {
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+        input.set_key(0, Some((64, 100, 2))).unwrap();
+        input.set_key(1, Some((67, 100, 3))).unwrap();
+        performance(view)
+    });
+    wait(&mut visual, cx, "a held chord", &|view| {
+        performance(view) > overdub + 6_000
+    });
+    let existing = visual
+        .debug_bounds(Box::leak(
+            format!("console-clip-{}", id.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(
+        existing.contains(
+            &visual
+                .debug_bounds("console-recording-notes")
+                .unwrap()
+                .center()
+        )
+    );
+    let chord = recorded_notes(&mut visual);
+    assert_eq!(chord.len(), 2);
+    assert_ne!(chord[0].0.top(), chord[1].0.top());
+    editor.update(&mut visual, |view, _| {
+        assert!(view.live_midi_recording_preview_for_clip(id).is_none());
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+        input.set_key(0, None).unwrap();
+        input.set_key(1, None).unwrap();
+        view.finish_midi_recording();
+    });
+    wait(&mut visual, cx, "overdub commit", &|view| {
+        !view.midi_editor.recorder.blocks_edits()
+            && !view.edit_pending()
+            && !view.audio_publication_pending()
+    });
+    assert!(visual.debug_bounds("console-recording-notes").is_none());
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(clip(view).unwrap().source().notes().len(), 4);
+        assert!(view.enqueue(Request::Undo));
+    });
+    wait(&mut visual, cx, "undo overdub", &|view| {
+        clip(view).is_some_and(|clip| clip.source().notes().len() == 2)
+            && !view.edit_pending()
+            && !view.audio_publication_pending()
+    });
     // One undo removes it, and a cancelled or empty take adds nothing.
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
     wait(&mut visual, cx, "the undo", &|view| {
@@ -161,6 +299,11 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     visual.run_until_parked();
     press(&mut visual, 1);
     wait(&mut visual, cx, "a second take", &recording);
+    // Track Stop wins over the second press, even before the grid arrives.
+    press(&mut visual, 1);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.session_grid.cell_recording.is_some())
+    });
     let stop: &'static str =
         Box::leak(format!("console-stop-track-{}", track.value()).into_boxed_str());
     let at = visual.debug_bounds(stop).unwrap().center();
@@ -168,6 +311,7 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     wait(&mut visual, cx, "the empty take's end", &|view| {
         !view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none()
     });
+    assert!(visual.debug_bounds("console-recording-clip").is_none());
     editor.update(&mut visual, |view, _| {
         assert!(
             view.state
@@ -223,7 +367,7 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
                 Instant::now() < deadline,
                 "{what} never happened: {state:?}"
             );
-            for _ in 0..4 {
+            for _ in 0..24 {
                 fixture
                     .backend
                     .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
@@ -277,6 +421,9 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     wait(&mut visual, cx, "a long take", &|view| {
         performance(view) > started + 30_000
     });
+    editor.update(&mut visual, |view, _| {
+        view.session_grid.quantization = hex_engine::LaunchQuantization::Quarter;
+    });
     press(&mut visual, 0);
     wait(&mut visual, cx, "the launched clip", &|view| {
         let Some((clip, snapshot)) = clip(view).zip(view.current_route_snapshot()) else {
@@ -295,7 +442,13 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     editor.read_with(&visual, |view, _| {
         let clip = clip(view).unwrap();
         let cycle = clip.loop_range().unwrap();
-        assert!(clip.source_end() >= 30_000);
+        let route = view
+            .session_grid
+            .routes
+            .entry_for_track(view.current_route_snapshot().unwrap(), true, track.value())
+            .unwrap();
+        assert_eq!(route.audio_launch_frame, Some(48_000));
+        assert!(clip.source_end() >= 48_000 - started);
         assert_eq!((cycle.start(), cycle.end()), (0, clip.source_end()));
         let project = &view.state.as_ref().unwrap().project;
         assert!(project.track(track).unwrap().clips().is_empty());

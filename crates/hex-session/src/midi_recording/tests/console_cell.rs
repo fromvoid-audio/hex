@@ -129,3 +129,14 @@ fn a_cell_take_refuses_an_occupied_cell_and_a_missing_instrument() {
     };
     assert!(capture(&editor, audio).is_err());
 }
+
+#[test]
+fn scheduled_cell_end_keeps_the_subdivision_and_cuts_a_held_note() {
+    let (mut editor, track, scene) = empty_cell();
+    let mut take = punch(&editor, track, scene, 8_000);
+    let half = BeatTime::from_ratio(1, 2).unwrap();
+    take.set_session_end(BeatTime::from_ratio(5, 2).unwrap())
+        .unwrap();
+    let (length, notes) = commit(&mut editor, &take, &[note(8_000, 10_000, 60)], 10_000);
+    assert_eq!((length, notes), (half, vec![(BeatTime::ZERO, half, 60)]));
+}

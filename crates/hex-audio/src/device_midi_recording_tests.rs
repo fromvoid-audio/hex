@@ -2063,3 +2063,46 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
         "expected MIDI finish receipt: {midi_receipts:?}"
     );
 }
+
+#[test]
+fn console_take_repeats_at_the_grid_inside_a_block_without_control_polling() {
+    for block in [37, 64] {
+        let (mut control, mut callback, input, mut target) = fixture(48_000);
+        let first = control.status.performance_frame.load(Acquire);
+        target.capture.first_frame = first;
+        control
+            .sample_recording
+            .arm_console(
+                target.capture.track.value(),
+                target.project_generation,
+                target.transport_epoch,
+                Some(first),
+                None,
+            )
+            .unwrap();
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        control.midi_recording.begin(target).unwrap();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        let mut start = [[0.0; 2]; 64];
+        assert!(deliver(&mut callback, &mut start, 2));
+        assert!(start.iter().flatten().any(|s| *s != 0.0));
+        input.set_key(0, None).unwrap();
+        let mut actual = Vec::new();
+        control
+            .sample_recording
+            .queue_console(hex_engine::LaunchQuantization::Quarter)
+            .unwrap();
+        let due = 24_000;
+        while control.status.performance_frame.load(Acquire) < due + 64 {
+            let at = control.status.performance_frame.load(Acquire);
+            let mut out = [[0.0; 2]; 64];
+            assert!(deliver(&mut callback, &mut out[..block], 2));
+            actual.extend_from_slice(&out[(due.saturating_sub(at) as usize).min(block)..block]);
+        }
+        assert_eq!(&actual[..64], &start);
+        assert!(
+            matches!(receipts(&mut control).last(), Some(Receipt::Finished { clock: Some(c), .. }) if c.performance_frame == due)
+        );
+    }
+}

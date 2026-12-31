@@ -21,6 +21,7 @@ use std::sync::{
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 
+pub(crate) mod console;
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
@@ -111,6 +112,7 @@ mod native_clock;
 pub(crate) use native_clock::OutputClockOrigin;
 
 pub struct Control {
+    console: console::Sender,
     incoming: Producer<Capture>,
     retired: Consumer<Capture>,
     active: Option<Arc<AtomicU8>>,
@@ -131,6 +133,7 @@ impl BoundSource {
 }
 
 pub struct Reader {
+    pub(crate) console: Option<Arc<console::Take>>,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
     state: Arc<AtomicU8>,
@@ -148,12 +151,14 @@ pub struct Reader {
 }
 
 pub(crate) struct Callback {
+    console: console::Receiver,
     incoming: Consumer<Capture>,
     retired: Producer<Capture>,
     active: Option<Capture>,
 }
 
 struct Capture {
+    captured: u64,
     layout: Layout,
     binding: Option<Arc<AppliedSourceStatus>>,
     state: Arc<AtomicU8>,
@@ -169,14 +174,18 @@ pub(crate) struct Stage {
 }
 
 pub(crate) fn storage_quote() -> Option<usize> {
-    crate::native_callback_owner::ChannelStorage::ring_bytes::<Capture>(1)?.checked_mul(2)
+    crate::native_callback_owner::ChannelStorage::ring_bytes::<Capture>(1)?
+        .checked_mul(2)?
+        .checked_add(console::quote()?)
 }
 
 pub(crate) fn channel(rate: u32) -> (Control, Callback) {
+    let (console, receiver) = console::channel();
     let (incoming, commands) = RingBuffer::new(1);
     let (returns, retired) = RingBuffer::new(1);
     (
         Control {
+            console,
             incoming,
             retired,
             active: None,
@@ -184,6 +193,7 @@ pub(crate) fn channel(rate: u32) -> (Control, Callback) {
             rate,
         },
         Callback {
+            console: receiver,
             incoming: commands,
             retired: returns,
             active: None,
@@ -348,6 +358,7 @@ impl Control {
         });
         self.incoming
             .push(Capture {
+                captured: 0,
                 layout,
                 binding: binding.clone(),
                 state: state.clone(),
@@ -363,6 +374,7 @@ impl Control {
         self.active = Some(state.clone());
         self.active_wake = Some(Arc::clone(&wake));
         Ok(Reader {
+            console: None,
             full: captured,
             recycle,
             state,
@@ -407,7 +419,8 @@ impl Control {
     ) -> Option<crate::native_callback_owner::ChannelStorage> {
         use crate::native_callback_owner::ChannelStorage;
         ChannelStorage::ring(callback.incoming.buffer())?
-            .plus(ChannelStorage::ring(callback.retired.buffer())?)
+            .plus(ChannelStorage::ring(callback.retired.buffer())?)?
+            .plus(callback.console_storage()?)
     }
 }
 
@@ -698,6 +711,30 @@ impl Callback {
     }
 
     pub(crate) fn finish(&mut self, valid_output: bool) {
+        // The last routed packet can straddle the launch. Keep the timing
+        // evidence and PCM at exactly the same half-open boundary.
+        if valid_output
+            && let Some(take) = self.console.active.as_deref()
+            && let Some(length) = take.length()
+            && let Some(active) = self.active.as_mut()
+            && take.records(active)
+            && !active.layout.timing_only
+            && let Some(packet) = active.stage.packet.as_mut()
+        {
+            let remaining = length.saturating_sub(active.captured);
+            if remaining == 0 {
+                self.end(End::Stopped);
+                return;
+            }
+            if remaining <= packet.frames as u64 {
+                packet.frames = remaining as usize;
+                packet.timing.retain(|span| span.take_start < remaining);
+                if let Some(span) = packet.timing.last_mut() {
+                    span.take_end = span.take_end.min(remaining);
+                }
+                request_stop(&active.state);
+            }
+        }
         let Some(active) = &mut self.active else {
             return;
         };
@@ -720,6 +757,15 @@ impl Callback {
             return;
         }
         if let Some(packet) = active.stage.packet.take() {
+            if let Some(take) = self
+                .console
+                .active
+                .as_deref()
+                .filter(|t| !active.layout.timing_only && t.records(active))
+            {
+                take.write_routed(active.captured, &packet);
+            }
+            active.captured = active.captured.saturating_add(packet.frames as u64);
             if let Err(PushError::Full(packet)) = active.full.push(packet) {
                 active.stage.packet = Some(packet);
                 self.end(End::Backpressure);

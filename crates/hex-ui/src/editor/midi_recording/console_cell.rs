@@ -57,16 +57,29 @@ impl EditorView {
         let cell = (track, scene);
         let taking = self.cell_take_runs();
         if self.recording_cell() == Some(cell) {
+            if self
+                .session_grid
+                .cell_recording
+                .is_some_and(|take| take.step == Step::Launch)
+            {
+                return;
+            }
             if !taking || self.cell_take_prepares() {
                 self.cancel_cell_recording();
                 return;
             }
-            self.session_grid.cell_recording = Some(self.cell_step(cell, Step::Launch));
-            if self.midi_editor.recorder.blocks_edits() {
-                self.toggle_midi_take(Some(track), Some(scene));
-            } else {
-                self.end_cell_take();
+            let Some(audio) = self.audio.as_ref() else {
+                return;
+            };
+            if let Err(error) = audio
+                .control
+                .queue_console_finish(self.session_grid.quantization)
+            {
+                self.error = Some(error.to_string().into());
+                return;
             }
+            self.session_grid.cell_recording = Some(self.cell_step(cell, Step::Launch));
+            self.status = "recording · loop queued".into();
             return;
         }
         if taking || self.recording_cell().is_some() {
@@ -88,7 +101,7 @@ impl EditorView {
         if !self.cell_take_runs() || self.cell_take_prepares() {
             self.cancel_cell_recording();
         } else {
-            self.session_grid.cell_recording = None;
+            self.cancel_cell_launch();
             self.end_cell_take();
         }
         true
@@ -120,8 +133,15 @@ impl EditorView {
         }
     }
 
-    fn cancel_cell_recording(&mut self) {
+    pub(in crate::editor) fn cancel_cell_launch(&mut self) {
         self.session_grid.cell_recording = None;
+        if let Some(audio) = &self.audio {
+            audio.control.cancel_console_loop();
+        }
+    }
+
+    fn cancel_cell_recording(&mut self) {
+        self.cancel_cell_launch();
         if self.midi_editor.recorder.preparing() {
             self.midi_editor.recorder.clear();
         }
@@ -136,8 +156,15 @@ impl EditorView {
             return false;
         };
         if take.generation != self.project_generation {
-            self.session_grid.cell_recording = None;
+            self.cancel_cell_launch();
             return true;
+        }
+        // The recorder, file writer and project edit can each outlive a tick.
+        // An empty slot is only conclusive after all three have settled.
+        if take.step == Step::Launch
+            && (self.cell_take_runs() || self.recording.audio.pending_commit_path.is_some())
+        {
+            return false;
         }
         if self.edit_pending() || self.audio_publication_pending() {
             return false;
@@ -157,8 +184,14 @@ impl EditorView {
         match take.step {
             Step::Launch => {
                 // An empty take leaves the cell empty, and Stop also cancels.
-                let Some(clip) = clip.filter(|_| self.desired_playing(playing)) else {
-                    self.session_grid.cell_recording = None;
+                let boundary = self
+                    .audio
+                    .as_ref()
+                    .and_then(|audio| audio.control.console_boundary());
+                let Some((clip, (launch_frame, beat))) =
+                    clip.zip(boundary).filter(|_| self.desired_playing(playing))
+                else {
+                    self.cancel_cell_launch();
                     return true;
                 };
                 if self.normal_start_source().is_none()
@@ -167,10 +200,11 @@ impl EditorView {
                     return false;
                 }
                 self.session_grid.cell_recording = None;
-                self.queue_session_launch_batch(
-                    SessionPlaybackCommand::LaunchClip {
+                self.queue_session_command(
+                    SessionPlaybackCommand::JoinRecordedClip {
                         clip,
-                        quantization: LaunchQuantization::Immediate,
+                        launch_frame,
+                        launch_beat: hex_project::BeatTime::from_raw(beat),
                     },
                     revision,
                 );
