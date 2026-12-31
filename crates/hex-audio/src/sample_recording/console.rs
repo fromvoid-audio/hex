@@ -339,7 +339,9 @@ impl Take {
     }
 
     pub(super) fn write_routed(&self, offset: u64, packet: &Packet) {
-        if offset >= self.samples.len() as u64 {
+        // A timing observation without routed feeds has no authority to
+        // publish samples. The input drain owns that range.
+        if self.gains.is_empty() || offset >= self.samples.len() as u64 {
             return;
         }
         let mut mix = [[0.0; 2]; FRAMES];
