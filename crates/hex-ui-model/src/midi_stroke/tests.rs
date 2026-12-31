@@ -1030,3 +1030,51 @@ fn every_editing_context_change_cancels_the_stroke() {
         assert!(stroke.finish(base, false).unwrap().is_none());
     }
 }
+
+#[test]
+fn step_strokes_protect_tails_fill_only_gaps_and_erase_only_starts() {
+    let length = beat(4);
+    let step = beat(1) / 4;
+    let (mut editor, clip) = fixture(length);
+    let ctx = context(clip, length, MidiGrid::Sixteenth, true);
+    for (start, duration) in [(step + step / 3, step / 5), (3 * step, 3 * step)] {
+        editor
+            .execute(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_raw(start),
+                    duration: BeatTime::from_raw(duration),
+                    pitch: 60,
+                    channel: 3,
+                    velocity: 77,
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let before = baseline(&editor, clip);
+    let cell = |i: u64| StrokePoint {
+        beat_raw: i * step + step / 8,
+        pitch: 60,
+    };
+    let paint = |first, last| {
+        let mut stroke = MidiStroke::begin_steps(ctx, Arc::clone(&before), cell(first)).unwrap();
+        stroke.update(ctx, false, cell(last)).unwrap();
+        stroke.finish(ctx, false).unwrap()
+    };
+    let fill = paint(0, 6).unwrap();
+    let (_, removed, inserted) = command_parts(fill.clone());
+    assert!(removed.is_empty());
+    assert_eq!(
+        inserted.iter().map(|n| n.start.raw()).collect::<Vec<_>>(),
+        [0, 2 * step, 6 * step]
+    );
+    editor.execute(fill).unwrap();
+    assert_eq!(baseline(&editor, clip).len(), 5);
+    assert!(editor.undo());
+    assert_eq!(baseline(&editor, clip), before);
+    let (_, removed, inserted) = command_parts(paint(1, 6).unwrap());
+    assert_eq!(removed, [before[0].id, before[1].id]);
+    assert!(inserted.is_empty());
+    assert!(paint(5, 5).is_none());
+}
