@@ -7,8 +7,15 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+type Cells = BTreeSet<(TrackId, SceneId)>;
+
 /// Scene index of the block's first row.
-fn first_row(project: &Project, tracks: &[TrackId], scenes: &[SceneId]) -> Result<usize, Invalid> {
+fn first_row(
+    project: &Project,
+    tracks: &[TrackId],
+    scenes: &[SceneId],
+    only: Option<&Cells>,
+) -> Result<usize, Invalid> {
     if tracks.iter().collect::<BTreeSet<_>>().len() != tracks.len()
         || tracks.iter().any(|id| project.track(*id).is_none())
     {
@@ -22,6 +29,14 @@ fn first_row(project: &Project, tracks: &[TrackId], scenes: &[SceneId]) -> Resul
     if tracks.is_empty() || !rows.take(scenes.len()).eq(scenes.iter().copied()) {
         return Err(Invalid("console selection must be one connected block"));
     }
+    if let Some(selected) = only
+        && (selected.is_empty()
+            || selected
+                .iter()
+                .any(|(t, s)| !tracks.contains(t) || !scenes.contains(s)))
+    {
+        return Err(Invalid("console selection lies outside the cell block"));
+    }
     Ok(first)
 }
 
@@ -29,14 +44,16 @@ pub(crate) fn clear(
     project: &mut Project,
     tracks: &[TrackId],
     scenes: &[SceneId],
+    only: Option<&Cells>,
 ) -> Result<Created, Invalid> {
-    first_row(project, tracks, scenes)?;
+    first_row(project, tracks, scenes, only)?;
     let tracks: BTreeSet<_> = tracks.iter().collect();
     let scenes: BTreeSet<_> = scenes.iter().collect();
-    project
-        .session
-        .cells
-        .retain(|cell| !(tracks.contains(&cell.track) && scenes.contains(&cell.scene)));
+    project.session.cells.retain(|cell| {
+        !(tracks.contains(&cell.track)
+            && scenes.contains(&cell.scene)
+            && only.is_none_or(|set| set.contains(&(cell.track, cell.scene))))
+    });
     Ok(Created::None)
 }
 
@@ -44,15 +61,18 @@ pub(crate) fn duplicate(
     project: &mut Project,
     tracks: &[TrackId],
     scenes: &[SceneId],
+    only: Option<&Cells>,
     alias: bool,
 ) -> Result<Created, Invalid> {
-    let first = first_row(project, tracks, scenes)?;
+    let first = first_row(project, tracks, scenes, only)?;
+    let includes = |track, scene| only.is_none_or(|set| set.contains(&(track, scene)));
     if !scenes.iter().any(|scene| {
         tracks.iter().any(|track| {
-            matches!(
-                project.session_cell(*track, *scene),
-                Some(SessionCellContent::Midi(_) | SessionCellContent::Audio(_))
-            )
+            includes(*track, *scene)
+                && matches!(
+                    project.session_cell(*track, *scene),
+                    Some(SessionCellContent::Midi(_) | SessionCellContent::Audio(_))
+                )
         })
     }) {
         return Err(Invalid("selected console cells contain no clips"));
@@ -86,6 +106,9 @@ pub(crate) fn duplicate(
         .collect();
     for (&scene, &target) in scenes.iter().zip(&targets) {
         for &track in tracks {
+            if !includes(track, scene) {
+                continue;
+            }
             match project.session_cell(track, scene) {
                 None => {}
                 Some(SessionCellContent::Stop) => {
@@ -161,6 +184,7 @@ mod tests {
             let before = editor.project().clone();
             let created = editor
                 .execute(Command::from(ClipCommand::DuplicateSessionCells {
+                    only: None,
                     tracks: tracks.clone(),
                     scenes: scenes[..2].to_vec(),
                     alias,
@@ -198,6 +222,7 @@ mod tests {
         let (mut editor, tracks, scenes) = fixture();
         let created = editor
             .execute(Command::from(ClipCommand::DuplicateSessionCells {
+                only: None,
                 tracks: tracks.clone(),
                 scenes: scenes[..1].to_vec(),
                 alias: false,
@@ -212,6 +237,7 @@ mod tests {
         let (mut editor, tracks, scenes) = fixture();
         let clear = |scenes: Vec<SceneId>| {
             Command::from(ClipCommand::ClearSessionCells {
+                only: None,
                 tracks: tracks.clone(),
                 scenes,
             })
@@ -221,5 +247,47 @@ mod tests {
         assert_eq!(editor.project().session_cells().len(), 1);
         assert!(editor.undo());
         assert_eq!(editor.project().session_cells().len(), 3);
+    }
+
+    #[test]
+    fn additive_edits_skip_unselected_stops_and_refuse_stale_cells_atomically() {
+        let (mut editor, tracks, scenes) = fixture();
+        let before = editor.project().clone();
+        let selection = BTreeSet::from([(tracks[0], scenes[0]), (tracks[1], scenes[1])]);
+        let clear = |only| {
+            Command::from(ClipCommand::ClearSessionCells {
+                tracks: tracks.clone(),
+                scenes: scenes[..2].to_vec(),
+                only: Some(only),
+            })
+        };
+        assert!(
+            editor
+                .execute(clear(BTreeSet::from([(tracks[1], scenes[2])])))
+                .is_err()
+        );
+        assert_eq!(editor.project(), &before);
+        editor.execute(clear(selection.clone())).unwrap();
+        assert_eq!(editor.project().session_cells().len(), 1);
+        assert!(matches!(
+            editor.project().session_cell(tracks[1], scenes[0]),
+            Some(SessionCellContent::Stop)
+        ));
+        assert!(editor.undo());
+        editor
+            .execute(Command::from(ClipCommand::DuplicateSessionCells {
+                tracks: tracks.clone(),
+                scenes: scenes[..2].to_vec(),
+                only: Some(selection),
+                alias: true,
+            }))
+            .unwrap();
+        assert_eq!(editor.project().session_cells().len(), 5);
+        assert!(
+            editor
+                .project()
+                .session_cell(tracks[1], scenes[2])
+                .is_none()
+        );
     }
 }

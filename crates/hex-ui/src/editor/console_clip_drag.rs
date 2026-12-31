@@ -182,7 +182,7 @@ impl EditorView {
     pub(super) fn cancel_held_console_clip_drag(&mut self) -> bool {
         let had_drag = self.session_grid.active_clip_drag.take().is_some();
         self.session_grid.clip_drag_preview = None;
-        had_drag
+        self.session_grid.cell_marquee.take().is_some() || had_drag
     }
 
     pub(super) fn displayed_console_clip_drop(&self) -> Option<DropPreview> {

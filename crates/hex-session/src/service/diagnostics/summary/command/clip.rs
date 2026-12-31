@@ -52,10 +52,11 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             tracks,
             scenes,
             alias,
+            ..
         } => {
             describe!("duplicate_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len(), "alias" => alias]; omitted="")
         }
-        ClipCommand::ClearSessionCells { tracks, scenes } => {
+        ClipCommand::ClearSessionCells { tracks, scenes, .. } => {
             describe!("clear_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len()]; omitted="")
         }
         ClipCommand::CommitNormalizedAudio(samples) => {

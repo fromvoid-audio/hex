@@ -189,6 +189,7 @@ pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) selected_scene: Option<SceneId>,
     pub(in crate::editor) selected_cell: Option<(TrackId, SceneId)>,
     /// Read through `selected_cell_block`, which checks it is current.
+    pub(in crate::editor) cell_marquee: Option<super::session_grid::CellMarquee>,
     pub(in crate::editor) cell_block: Option<super::session_grid::CellBlock>,
     pub(in crate::editor) copy_source: Option<ClipId>,
     pub(in crate::editor) track_start: usize,
@@ -220,6 +221,7 @@ impl Default for SessionGridState {
             selected_scene: None,
             selected_cell: None,
             cell_block: None,
+            cell_marquee: None,
             copy_source: None,
             track_start: 0,
             visible_columns: 1,

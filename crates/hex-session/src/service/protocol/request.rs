@@ -143,6 +143,7 @@ pub enum Request {
     },
     /// Captured Console block to copy as one edit.
     DuplicateSessionCells {
+        only: Option<std::collections::BTreeSet<(hex_project::TrackId, hex_project::SceneId)>>,
         project_generation: u64,
         revision: u64,
         tracks: Vec<hex_project::TrackId>,
