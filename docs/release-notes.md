@@ -2,6 +2,49 @@
 
 notes for earlier releases. the latest release is described in the [manual](manual/manual.md).
 
+## what's new in 0.1.13
+
+### highlights
+
+- put an instrument on a group and play it from the midi tracks inside. keep a bass line and its fills on separate tracks while you shape their sound together.
+- click **terrain** beside the spectrum to compare a reference passage with your live mix. hover over a peak to read its time, frequency and level.
+- click **+▶** in the console to save the playing clips as a new, independent scene.
+- select track headers and press `shift+b` to replace the tracks with one audio track. find the originals in **bounced tracks** in the project folder.
+
+### changes to older projects
+
+- projects open without multisample, subtractive, fm4, sine and channel eq. hex lists affected tracks and asks before overwriting. choose **save as** to keep the original file.
+- eq8 opens as eq. check moving shelves and modulated filter types, which can sound different.
+- tracks that shared an instrument now open together in a group with that instrument.
+
+### console and arrangement
+
+- right-click a clip to toggle **loop**. see its position, repeats and launch countdown.
+- choose **follow with…** to play another clip on the same track after a set number of passes.
+- right-click a console scene to launch the next row after a set number of bars.
+- select time below scene headers on **main** to cut, copy, paste, duplicate, delete, split or move scenes while leaving the music in place.
+- `command`-drag a piano roll note off the grid to see how early or late it starts.
+
+### devices and mixing
+
+- draw automation for a group device on individual tracks inside the group. the group lane shows how the offsets add up.
+- open terrain beside the spectrum with **pop out**. switch between **crest** and **shaded**.
+- see the frequencies selected for listening in insight highlighted on the eq graph.
+- switch **three band eq** between gentle tone adjustments and split bands with kill switches.
+- set multiband dynamics thresholds against recent levels and read the gain change for each band. solo, mute or bypass bands independently.
+- drag a track header onto **sidechain** in compressor to make it respond to that track.
+- hold the headphones in mix to hear the bass while you adjust the cutoff. full mono suspends bass mono and its preview.
+- preview the bass tuning in drum bus and follow recent peaks on its display.
+- find the bitcrusher under **crush** and the modulated delay under **fray**.
+
+### fixes and stability
+
+- change the pitch of long warped clips more reliably.
+- keep recorded automation while the audio engine applies the previous edit.
+- recover playback when a render worker stalls or a group effect tail holds up an edit.
+- keep bounced originals recoverable if **save as** cannot finish transferring them.
+- prevent a merged bounce from silently losing return sends on tracks inside a group.
+
 ## what's new in 0.1.12
 
 ### highlights
