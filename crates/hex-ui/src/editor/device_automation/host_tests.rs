@@ -641,7 +641,10 @@ fn shift_a_reveals_authored_and_remembered_lanes_across_tracks(cx: &mut TestAppC
     visual.simulate_keystrokes("a");
     let before = editor.read_with(&visual, |view, _| {
         assert!(!view.tracks.automation_view.enabled);
-        assert!(view.tracks.automation_view.devices.extra.is_empty());
+        let rows = &view.tracks.automation_view.devices.extra;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].target.device, second);
+        assert_eq!(rows[0].target.kind, authored);
         view.state.as_ref().unwrap().revision
     });
     for _ in 0..2 {
@@ -698,7 +701,6 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
             receipt: Receipt::new(view.project_generation),
             select_range: None,
             cut_clipboard: None,
-            displaced: None,
         });
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::DeviceCommand::MoveDevice {
@@ -3941,6 +3943,71 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
             range.end < beat(5),
             "RightCenter dragged inward should shrink selection end, got {range:?}"
         );
+    });
+}
+
+#[gpui::test]
+fn first_preview_point_opens_a_dedicated_lane_before_switching(cx: &mut TestAppContext) {
+    use hex_lattice_contract::ParameterId;
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
+    let first = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
+    let second = DeviceAutomationTarget::Parameter(ParameterId::from_static(2));
+    editor.update(&mut visual, |view, cx| {
+        view.tracks.automation_view.enabled = true;
+        view.device_panel.owner = Some(owner);
+        assert!(view.remember_automation_parameter(device, first));
+        assert!(view.tracks.automation_view.devices.extra.is_empty());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let dotted = visual
+        .debug_bounds(Box::leak(
+            format!("automation-dotted-{}-1-true", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let at = point(dotted.center().x, dotted.top());
+    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, first).len(), 1);
+    editor.read_with(&visual, |view, _| {
+        let lanes = &view.tracks.automation_view.devices;
+        assert_eq!(lanes.extra.len(), 1, "the first point needs its own row");
+        assert_eq!(lanes.main_target_for_test(), Some(lanes.extra[0].target));
+    });
+    let overlay = visual
+        .debug_bounds(Box::leak(
+            format!("automation-plot-{}-1-true", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(plot(&mut visual, device, first).top() >= overlay.bottom());
+    let value = lane_points(&visual, &editor, device, first)[0].value.get();
+    let add = lane_value_point(&mut visual, &editor, device, first, 0.75, value);
+    visual.simulate_mouse_down(add, MouseButton::Left, CMD);
+    visual.simulate_mouse_up(add, MouseButton::Left, CMD);
+    pump(&mut visual, &editor);
+    editor.update(&mut visual, |view, _| {
+        let lanes = &view.tracks.automation_view.devices;
+        let preview = lanes.main_target_for_test().unwrap();
+        assert_eq!(lanes.points(view.state.as_ref().unwrap(), preview).len(), 2);
+        assert_eq!(lanes.extra.len(), 1);
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, first).len(), 1);
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&mut visual, &editor);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.tracks.automation_view.devices.extra.is_empty());
+        assert!(view.enqueue(Request::Redo));
+    });
+    pump(&mut visual, &editor);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.remember_automation_parameter(device, second));
+        let lanes = &view.tracks.automation_view.devices;
+        assert_eq!(lanes.main_target_for_test().unwrap().kind, second);
+        assert_eq!(lanes.extra.len(), 1);
+        assert_eq!(lanes.extra[0].target.kind, first);
     });
 }
 
