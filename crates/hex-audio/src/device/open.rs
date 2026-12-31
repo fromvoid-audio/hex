@@ -164,6 +164,11 @@ pub(crate) fn open_prepared_with_selection(
             return Err(error.to_string().into());
         }
     };
+    if config.sample_rate == device_rate && bridge.is_none() {
+        control
+            .input_monitor
+            .bind_output_on_control(device.id().ok(), buffer_plan.hardware_buffer);
+    }
     if let Some(pool) = crate::worker_pool::AudioWorkerPool::for_output(
         config.sample_rate,
         device_rate,

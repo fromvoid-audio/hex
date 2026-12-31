@@ -235,6 +235,48 @@ impl Client {
             expected,
         )
     }
+    /// Reserve a stopped start for a new Console cell. The callback publishes
+    /// the applied source and cursor, then waits for input before frame zero.
+    /// No running transport may be held by this command.
+    pub fn start_console_from_source(
+        &mut self,
+        frame: u64,
+        note_chase: hex_engine::NoteChase,
+        fade: hex_engine::PlaybackStartFade,
+        expected: AppliedAudioSource,
+    ) -> Result<u64, PlaybackCommand> {
+        let command = PlaybackCommand::PlayFromWithNoteChase {
+            frame,
+            note_chase,
+            fade,
+        };
+        let endpoints = self.owner_ref().ok_or(command)?;
+        let ticket = endpoints.command_ticket.checked_add(1).ok_or(command)?;
+        if endpoints.status.playing.load(Acquire)
+            || endpoints.status.consumed_command.load(Acquire) != endpoints.command_ticket
+            || endpoints
+                .status
+                .console_start
+                .compare_exchange(0, ticket, AcqRel, Acquire)
+                .is_err()
+        {
+            return Err(command);
+        }
+        // The ticket reservation must be visible before publishing the command.
+        let result = self.command_from_source_with_ticket(command, expected);
+        if result.is_err() {
+            self.release_console_start(ticket);
+        }
+        result
+    }
+
+    /// Cancel only the named unstarted reservation. Stop has its own queue.
+    pub fn release_console_start(&self, ticket: u64) {
+        if let Some(status) = self.status() {
+            status.release_console_start(ticket);
+        }
+    }
+
     /// Enqueue a strict seek only for the exact callback-applied source.
     /// A later replacement is reported through the ordinary action receipt.
     pub fn seek_from_source_with_ticket(

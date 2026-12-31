@@ -205,49 +205,68 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
 
 #[test]
 fn a_console_take_fills_its_cell_and_repeats_through_undo_and_reopen() {
-    let files = Files::new();
-    let take = files.recorded_wav("take.wav", &[[0.5, 0.25]; 4_800]);
-    let (s, _) = service();
-    s.submit(Request::Edit(Command::from(
-        hex_project::TrackCommand::InsertTrack {
-            name: "record".into(),
-            before_track: None,
-        },
-    )))
-    .unwrap();
-    assert!(event(&s).error.is_none());
-    s.submit(Request::Edit(Command::from(
-        hex_project::ClipCommand::AddScene {
-            name: "scene".into(),
-        },
-    )))
-    .unwrap();
-    let before = event(&s);
-    let track = before.state.project.tracks()[0].id();
-    let scene = before.state.project.scenes()[0].id();
-    let (request, _) =
-        Request::recorded_console_take(take, track, scene, context(&before.state)).unwrap();
-    s.submit(request).unwrap();
-    let placed = event(&s);
-    assert!(placed.error.is_none(), "{:?}", placed.error);
-    let check = |project: &hex_project::Project| {
-        assert!(project.track(track).unwrap().clips().is_empty());
-        assert_eq!(project.session_cells().len(), 1);
-        let Some(hex_project::SessionCellContent::Audio(clip)) = project.session_cell(track, scene)
-        else {
-            panic!("the take is not in its cell")
+    for period in [None, Some(hex_project::BeatTime::from_ratio(1, 5).unwrap())] {
+        let files = Files::new();
+        let take = files.recorded_wav("take.wav", &[[0.5, 0.25]; 4_800]);
+        let (s, _) = service();
+        s.submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrack {
+                name: "record".into(),
+                before_track: None,
+            },
+        )))
+        .unwrap();
+        assert!(event(&s).error.is_none());
+        s.submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            },
+        )))
+        .unwrap();
+        let before = event(&s);
+        let track = before.state.project.tracks()[0].id();
+        let scene = before.state.project.scenes()[0].id();
+        let ctx = context(&before.state);
+        assert!(
+            Request::recorded_console_take_with_period(
+                take.clone(),
+                track,
+                scene,
+                ctx,
+                Some(hex_project::BeatTime::ZERO)
+            )
+            .is_err()
+        );
+        let (request, _) = if period.is_some() {
+            Request::recorded_console_take_with_period(take, track, scene, ctx, period)
+        } else {
+            Request::recorded_console_take(take, track, scene, ctx)
+        }
+        .unwrap();
+        s.submit(request).unwrap();
+        let placed = event(&s);
+        assert!(placed.error.is_none(), "{:?}", placed.error);
+        let check = |project: &hex_project::Project| {
+            assert!(project.track(track).unwrap().clips().is_empty());
+            assert_eq!(project.session_cells().len(), 1);
+            let Some(hex_project::SessionCellContent::Audio(clip)) =
+                project.session_cell(track, scene)
+            else {
+                panic!("the take is not in its cell")
+            };
+            assert_eq!((clip.source_start(), clip.source_end()), (0, 4_800));
+            let cycle = clip.loop_range().expect("a recorded clip repeats");
+            assert_eq!((cycle.start(), cycle.end()), (0, 4_800));
+            assert_eq!(cycle.period(), period);
         };
-        assert_eq!((clip.source_start(), clip.source_end()), (0, 4_800));
-        let cycle = clip.loop_range().expect("a recorded clip repeats");
-        assert_eq!((cycle.start(), cycle.end()), (0, 4_800));
-    };
-    check(&placed.state.project);
-    let encoded = hex_storage::encode(&placed.state.project).unwrap();
-    check(&hex_storage::decode(&encoded).unwrap());
-    s.submit(Request::Undo).unwrap();
-    assert!(event(&s).state.project.session_cells().is_empty());
-    s.submit(Request::Redo).unwrap();
-    check(&event(&s).state.project);
+        check(&placed.state.project);
+        let encoded = hex_storage::encode(&placed.state.project).unwrap();
+        check(&hex_storage::decode(&encoded).unwrap());
+        s.submit(Request::Undo).unwrap();
+        assert!(event(&s).state.project.session_cells().is_empty());
+        s.submit(Request::Redo).unwrap();
+        check(&event(&s).state.project);
+    }
 }
 
 #[test]
