@@ -14,6 +14,13 @@ fn two_tracks() -> (Playback, [OutputCaptureId; 2]) {
 }
 
 fn tracks_with_timing(timing: bool) -> (Playback, [OutputCaptureId; 2]) {
+    tracks_with_mix(timing, |_, _| {})
+}
+
+fn tracks_with_mix(
+    timing: bool,
+    configure: impl FnOnce(&mut Editor, &[OutputCaptureId]),
+) -> (Playback, [OutputCaptureId; 2]) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let mut tracks = Vec::new();
     let mut media = BTreeMap::new();
@@ -38,6 +45,7 @@ fn tracks_with_timing(timing: bool) -> (Playback, [OutputCaptureId; 2]) {
         tracks.push(Track(track));
         media.insert(asset, Audio::new(48_000, vec![value; 512]).unwrap());
     }
+    configure(&mut editor, &tracks);
     if timing {
         editor
             .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
@@ -76,17 +84,25 @@ fn deliver_with_output_clock(
     channels: usize,
     clock: Option<OutputClock>,
 ) -> bool {
-    let mut pcm = [[0.0; 2]; 64];
+    deliver_output(callback, channels, clock, &mut [[0.0; 2]; 64])
+}
+
+fn deliver_output(
+    callback: &mut prepared::Callback,
+    channels: usize,
+    clock: Option<OutputClock>,
+    pcm: &mut [Frame; 64],
+) -> bool {
     let mut device = [0.0; 128];
     let mut render = || {
         callback.begin_block();
-        let rendered = callback.render(&mut pcm);
+        let rendered = callback.render(pcm);
         assert!(rendered.is_ok(), "{rendered:?}");
         callback.set_sample_recording_output_clock(clock);
         finish_host_chunk(
             callback,
             &mut device,
-            &mut pcm,
+            pcm,
             channels,
             &rendered,
             0,
@@ -988,4 +1004,135 @@ fn planar_packet_bounds_and_stereo_wav_bits_are_exact() {
         &[0, 0, 0, 128, 1, 0, 0, 0]
     );
     assert_eq!(&scratch[8..], &[0xff; 8]);
+}
+
+#[test]
+fn console_audio_repeats_through_the_same_track_group_and_send_as_a_clip() {
+    use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
+    use hex_project::TrackCommand as Mix;
+    for (main, muted, solo_other) in [
+        (0.25, false, false),
+        (0.0, false, false),
+        (1.0, true, false),
+        (1.0, false, true),
+    ] {
+        let (graph, [_, Track(track)]) = tracks_with_mix(false, |editor, ids| {
+            let [Track(other), Track(track)] = *ids else {
+                panic!("tracks")
+            };
+            let Created::Track(group) = editor
+                .execute(
+                    Mix::GroupTracks {
+                        tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                        name: "bus".into(),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("group")
+            };
+            let Created::ReturnTrack(return_track) = editor
+                .execute(
+                    Mix::AddReturnTrackWithGain {
+                        name: "parallel".into(),
+                        gain: 0.25,
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("return")
+            };
+            for command in [
+                Mix::Gain { track, gain: 0.5 },
+                Mix::Balance {
+                    track,
+                    balance: -0.5,
+                },
+                Mix::Gain {
+                    track: group,
+                    gain: 0.75,
+                },
+                Mix::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 0.5,
+                },
+                Mix::MasterGain { gain: main },
+                Mix::Mute { track, muted },
+            ] {
+                editor.execute(command.into()).unwrap();
+            }
+            if solo_other {
+                editor
+                    .execute(
+                        Mix::ToggleSolo {
+                            track: other,
+                            exclusive: true,
+                        }
+                        .into(),
+                    )
+                    .unwrap();
+            }
+        }) else {
+            panic!("destination")
+        };
+        let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+        control
+            .publish_with_policy_and_context_generation(
+                graph,
+                prepared::PublicationPolicy::InstallFreshRuntime,
+                7,
+            )
+            .map_err(|_| "publish")
+            .unwrap();
+        control.command(PlaybackCommand::Play).unwrap();
+        let mut reference = [[0.0; 2]; 64];
+        assert!(deliver(&mut callback, 2));
+        assert!(deliver_output(&mut callback, 2, None, &mut reference));
+        if main == 0.0 {
+            assert_eq!(reference, [[0.0; 2]; 64]);
+        }
+        if main > 0.0 && !muted && !solo_other {
+            assert_ne!(reference[32][1], 0.0);
+        }
+        control
+            .session_command_with_ticket(Cmd::StopTrack {
+                track,
+                quantization: Grid::Immediate,
+            })
+            .unwrap();
+        assert!(deliver(&mut callback, 2));
+        assert!(deliver(&mut callback, 2));
+        let mut reader = control.sample_recording.start(7, &[], true).unwrap();
+        control
+            .sample_recording
+            .arm_console(
+                track.value(),
+                1,
+                7,
+                control.status.transport_epoch.load(Acquire),
+                None,
+                Some(&mut reader),
+            )
+            .unwrap();
+        assert!(reader.ready());
+        assert!(deliver(&mut callback, 2));
+        reader
+            .console
+            .as_ref()
+            .unwrap()
+            .write(0, &[[0.0, -0.5]; 64]);
+        control
+            .sample_recording
+            .queue_console(Grid::Immediate)
+            .unwrap();
+        let mut replay = [[0.0; 2]; 64];
+        assert!(deliver_output(&mut callback, 2, None, &mut replay));
+        assert_eq!(
+            replay, reference,
+            "main {main} muted {muted} solo {solo_other}"
+        );
+    }
 }

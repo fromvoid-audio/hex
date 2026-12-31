@@ -89,7 +89,12 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
-        if punched.is_some() && audio.control.arm_console_midi(target).is_err() {
+        if let Some((_, scene)) = binding.new_session_cell()
+            && audio
+                .control
+                .arm_console_midi(target, scene.value())
+                .is_err()
+        {
             let _ = input.seal_ordered_keys_on_control(keys);
             return Err("could not prepare recorded clip playback");
         }

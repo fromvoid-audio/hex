@@ -14,6 +14,7 @@ pub(super) struct TrackPostSourceContext<'a, 'obs, 'obs_in> {
     pub(super) loop_pass: u64,
     pub(super) frame_offset: usize,
     pub(super) timing: &'a crate::prepared_tempo::SessionTimingView<'a>,
+    pub(super) take: Option<&'a dyn RecordedTrackSource>,
     pub(super) live_audio: Option<LiveTrackAudio<'a>>,
     pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
     pub(super) foreign: &'a mut dyn hex_lattice::foreign::ForeignProcessors,
@@ -54,6 +55,7 @@ impl SessionPlayback {
             loop_pass,
             frame_offset,
             timing,
+            take,
             live_audio,
             external,
             foreign,
@@ -165,6 +167,16 @@ impl SessionPlayback {
             frame_res?;
             generator[0][0] += wet[0][0];
             generator[0][1] += wet[0][1];
+        }
+        if let Some(source) = take {
+            source.render(
+                performance_frame,
+                if source.is_instrument() {
+                    &mut generator
+                } else {
+                    &mut audio
+                },
+            );
         }
         if self.source_effects.has_chain(index) {
             let stamp0 = compensation.delays.stamp_at_delay(0);

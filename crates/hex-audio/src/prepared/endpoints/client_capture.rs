@@ -29,6 +29,7 @@ impl Client {
     pub fn arm_console_midi(
         &mut self,
         target: crate::midi_recording::Target,
+        scene: u64,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
@@ -36,6 +37,7 @@ impl Client {
             .ok_or(Invalid("audio client is closed"))?;
         control.sample_recording.arm_console(
             target.capture.track.value(),
+            scene,
             target.project_generation,
             target.transport_epoch,
             Some(target.capture.first_frame),
@@ -46,6 +48,7 @@ impl Client {
     pub fn arm_console_audio(
         &mut self,
         track: u64,
+        scene: u64,
         reader: &mut crate::sample_recording::Reader,
     ) -> Result<(), Invalid> {
         let control = self
@@ -57,6 +60,7 @@ impl Client {
             .ok_or(Invalid("missing recording source"))?;
         control.sample_recording.arm_console(
             track,
+            scene,
             source.context.project_generation,
             control.status.transport_epoch.load(Acquire),
             None,
@@ -67,7 +71,7 @@ impl Client {
     pub fn queue_console_finish(
         &self,
         grid: hex_engine::LaunchQuantization,
-    ) -> Result<(), Invalid> {
+    ) -> Result<hex_engine::session_playback::RecordedCell, Invalid> {
         self.endpoints
             .owner_ref()
             .ok_or(Invalid("audio client is closed"))?
@@ -81,6 +85,24 @@ impl Client {
             .owner_ref()?
             .sample_recording
             .console_boundary()
+    }
+
+    /// Independent of editor publication and ordinary command capacity.
+    pub fn request_console_action(&self, command: hex_engine::SessionPlaybackCommand) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|control| control.sample_recording.console_action(command))
+    }
+
+    pub fn console_finish(
+        &self,
+        cell: hex_engine::session_playback::RecordedCell,
+    ) -> crate::sample_recording::ConsoleFinish {
+        self.endpoints
+            .owner_ref()
+            .map_or(crate::sample_recording::ConsoleFinish::Stopped, |control| {
+                control.sample_recording.console_finish(cell)
+            })
     }
 
     pub fn cancel_console_loop(&self) {

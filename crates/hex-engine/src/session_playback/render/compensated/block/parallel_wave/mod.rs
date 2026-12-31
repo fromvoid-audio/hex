@@ -66,6 +66,11 @@ impl SessionPlayback {
             daw,
         } = stage;
         let observer = &*io.observer;
+        let recorded_track = io
+            .capture
+            .as_deref()
+            .and_then(|sink| sink.recorded_source())
+            .map(|source| source.track());
         let min_tasks = io
             .wave
             .as_deref()
@@ -154,7 +159,8 @@ impl SessionPlayback {
                         if !history_ready && !cold_start && !is_pure {
                             continue;
                         }
-                        if (!is_pure && !is_hybrid)
+                        if recorded_track == Some(self.scratch.routes[index].id.value())
+                            || (!is_pure && !is_hybrid)
                             || ctx.source_input_receiver == Some(index)
                             || self.source_effects.has_chain(index)
                             || (!ctx.playing

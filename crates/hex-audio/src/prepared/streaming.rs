@@ -339,7 +339,11 @@ impl Callback {
             self.reject_stream_action(ticket, PlaybackActionRejection::SessionNotPrepared);
             return;
         };
-        match active.stage_stream_action(action, ticket) {
+        let stage = active.stage_stream_action(action, ticket);
+        if !matches!(stage, crate::candidate_custody::StageAction::Refused(_)) {
+            self.capture.sample_recording().apply_console_action(action);
+        }
+        match stage {
             crate::candidate_custody::StageAction::Refused(reason) => {
                 self.reject_stream_action(ticket, reason);
             }

@@ -61,6 +61,15 @@ pub use mutable_checkpoint::{
 
 pub use crate::launch_quantization::LaunchQuantization;
 
+/// The control-side reservation that owns the first pass of a recording.
+/// A new recording of the same cell always has its own serial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordedCell {
+    pub serial: u64,
+    pub track: u64,
+    pub scene: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionPlaybackCommand {
     Play,
@@ -77,6 +86,8 @@ pub enum SessionPlaybackCommand {
     /// Join the loop already sounding since a confirmed recording boundary.
     /// This command never starts transport or waits for another grid line.
     JoinRecordedClip {
+        cell: RecordedCell,
+        revision: u64,
         clip: ClipId,
         launch_frame: u64,
         launch_beat: BeatTime,
@@ -698,6 +709,7 @@ mod stream_demand;
 pub use capture::{
     MAX_OUTPUT_CAPTURE_FRAMES, MAX_OUTPUT_CAPTURES, OutputCapture, OutputCaptureError,
     OutputCaptureId, OutputCapturePlan, ProjectOutputTap, ProjectSignal, ProjectSignalObserver,
+    RecordedTrackSource,
 };
 pub use stream_actions::PreparedStreamAction;
 pub(crate) use stream_demand::HandoffPreviewSpec;

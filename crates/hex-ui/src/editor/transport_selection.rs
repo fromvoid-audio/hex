@@ -108,6 +108,19 @@ impl EditorView {
             }
             return;
         }
+        if self.count_remaining().is_some() && !device_playing {
+            self.cancel_pre_roll();
+            self.cancel_cell_launch();
+            self.status = "pre-roll cancelled".into();
+            return;
+        }
+        if !self.desired_playing(device_playing) && self.count_before_play(clip_cursor) {
+            return;
+        }
+        self.continue_play_toggle(clip_cursor, device_playing);
+    }
+
+    pub(super) fn continue_play_toggle(&mut self, clip_cursor: Option<u64>, device_playing: bool) {
         if self.audio_pub.recovery.generation().is_some() {
             self.queue_normal_play(self.playback_start_frame_with_cursor(None, clip_cursor));
             return;
@@ -274,6 +287,7 @@ impl EditorView {
     }
 
     pub(super) fn pause_from_play_toggle(&mut self) {
+        self.cancel_pre_roll();
         self.cancel_cell_launch();
         if self.midi_editor.recorder.blocks_edits() || self.recording.audio.blocks_edits() {
             self.stop();

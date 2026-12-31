@@ -140,3 +140,49 @@ fn close_prompt_allows_only_owned_duplicate_continuations() {
     assert!(allows_non_open_request(false, false, false));
     assert!(!allows_non_open_request(true, true, true));
 }
+
+#[test]
+fn queued_recording_stop_survives_an_edit_but_never_a_replaced_project() {
+    let project = Project::new(48_000).unwrap();
+    let pending = PendingPlaybackAction {
+        action: PlaybackAction::Session(SessionPlaybackCommand::StopAllClips {
+            quantization: hex_engine::LaunchQuantization::Immediate,
+        }),
+        generation: 8,
+        revision: None,
+        intent_token: None,
+    };
+    assert!(queued_action_is_current(
+        pending,
+        true,
+        8,
+        Some(&project),
+        Some(13)
+    ));
+    assert!(queued_action_is_current(
+        pending,
+        false,
+        8,
+        Some(&project),
+        Some(14)
+    ));
+    assert!(!queued_action_is_current(
+        pending,
+        false,
+        9,
+        Some(&project),
+        Some(14)
+    ));
+    assert!(!queued_action_is_current(pending, false, 8, None, None));
+    let play = PendingPlaybackAction {
+        action: PlaybackAction::Session(SessionPlaybackCommand::Play),
+        ..pending
+    };
+    assert!(!queued_action_is_current(
+        play,
+        false,
+        8,
+        Some(&project),
+        Some(14)
+    ));
+}
