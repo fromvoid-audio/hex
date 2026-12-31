@@ -11,6 +11,7 @@ use gpui::{Context, Div, MouseButton, Pixels, Point, Window, div, prelude::*, px
 use hex_project::{Track, TrackId, TrackTag};
 use std::collections::BTreeSet;
 mod picker;
+pub(super) const CORNER_SIZE: f32 = 16.0;
 const PAGE: usize = 24;
 // Older projects may lack a palette entry.
 // A fixed byte hash keeps this display cue stable across sessions/platforms.

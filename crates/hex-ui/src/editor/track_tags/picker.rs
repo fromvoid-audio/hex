@@ -15,23 +15,32 @@ pub(super) struct Picker {
     error: Option<&'static str>,
 }
 
-fn triangle(ink: u32, length: f32) -> Div {
-    div().absolute().top_0().right_0().size(px(length)).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let mut path = PathBuilder::fill();
-                path.move_to(bounds.origin);
-                path.line_to(bounds.top_right());
-                path.line_to(bounds.bottom_right());
-                path.close();
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(ink));
-                }
-            },
+fn triangle(ink: u32, length: f32, left: bool) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .when_else(left, |el| el.left_0(), |el| el.right_0())
+        .size(px(length))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let mut path = PathBuilder::fill();
+                    path.move_to(bounds.origin);
+                    path.line_to(bounds.top_right());
+                    path.line_to(if left {
+                        bounds.bottom_left()
+                    } else {
+                        bounds.bottom_right()
+                    });
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(ink));
+                    }
+                },
+            )
+            .size_full(),
         )
-        .size_full(),
-    )
 }
 
 impl EditorView {
@@ -49,6 +58,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let id = track.id();
+        let left = self.mode == crate::editor::EditorMode::Session;
         let theme = theme::ActiveTheme::get(cx);
         let tag = track.tags().first();
         let edge = theme.color(theme::PaletteRole::Background);
@@ -74,8 +84,8 @@ impl EditorView {
             .debug_selector(move || format!("track-tag-corner-{}", id.value()))
             .absolute()
             .top_0()
-            .right_0()
-            .size(px(16.))
+            .when_else(left, |el| el.left_0(), |el| el.right_0())
+            .size(px(CORNER_SIZE))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(tag.is_some(), |corner| {
@@ -107,9 +117,9 @@ impl EditorView {
                 })
                 .into()
             })
-            .child(triangle(edge, 13.))
+            .child(triangle(edge, 13., left))
             .child(
-                triangle(color, 11.)
+                triangle(color, 11., left)
                     .debug_selector(move || format!("track-tag-fill-{}", id.value())),
             )
     }
