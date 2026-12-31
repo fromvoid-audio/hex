@@ -19,10 +19,29 @@ struct Set {
     keys: TrackId,
     print: TrackId,
     monitor: TrackId,
-    graph: Playback,
+    sources: BTreeMap<hex_project::AssetId, PreparedAudioSource>,
+    resources: PreparedDeviceResources,
 }
 
-fn mix(rate: u32) -> Set {
+fn native_keys(editor: &mut Editor) -> TrackId {
+    let Created::Track(keys) = editor
+        .execute(
+            TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::test_instrument_state().unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("keys")
+    };
+    keys
+}
+
+fn mix(rate: u32, instrument: impl FnOnce(&mut Editor) -> TrackId) -> Set {
     let mut editor = Editor::new(Project::new(rate).unwrap(), 1).unwrap();
     let scenes = ["low", "high"].map(|name| {
         let Created::Scene(scene) = editor
@@ -103,20 +122,7 @@ fn mix(rate: u32) -> Set {
             .execute(TrackCommand::Gain { track, gain }.into())
             .unwrap();
     }
-    let Created::Track(keys) = editor
-        .execute(
-            TrackCommand::InsertTrackWithDevice {
-                name: "keys".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::test_instrument_state().unwrap(),
-            }
-            .into(),
-        )
-        .unwrap()
-    else {
-        panic!("keys")
-    };
+    let keys = instrument(&mut editor);
     let [print, monitor] = ["print", "input"].map(|name| {
         let Created::Track(track) = editor
             .execute(TrackCommand::AddTrack { name: name.into() }.into())
@@ -185,23 +191,6 @@ fn mix(rate: u32) -> Set {
         &cancel,
     )
     .unwrap();
-    let ready =
-        hex_engine::PreparedRevision::prepare_with_prepared_audio_sources_and_device_resources(
-            &project,
-            &sources,
-            11,
-            hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(hex_devices::SineTable::new()),
-                previous_session: None,
-                transforms: &Default::default(),
-                resources: &resources,
-                max_scan_frames: 100_000,
-                cancel: &cancel,
-            },
-        )
-        .unwrap();
-    let graph =
-        Playback::try_from_prepared_with_device_resources(Arc::new(ready), &resources).unwrap();
     Set {
         wav,
         source: stream.unwrap(),
@@ -211,7 +200,8 @@ fn mix(rate: u32) -> Set {
         keys,
         print,
         monitor,
-        graph,
+        sources,
+        resources,
     }
 }
 // At 120 beats per minute there are exactly 16 grid lines per second.
@@ -334,7 +324,7 @@ fn arm(
     interface.start(reader)
 }
 
-fn verify_take(control: &mut Control, rate: u32, on: u64, off: u64, printed: &[Frame]) {
+fn verify_take(control: &mut Control, rate: u32, on: u64, off: u64, pitch: u8, printed: &[Frame]) {
     let receipts: Vec<_> = std::iter::from_fn(|| control.midi_recording.try_receipt()).collect();
     let [
         Receipt::Armed { clock: start, .. },
@@ -358,13 +348,13 @@ fn verify_take(control: &mut Control, rate: u32, on: u64, off: u64, printed: &[F
     assert_eq!(start.performance_frame, line(rate, 1));
     assert_eq!(end.performance_frame, line(rate, 5));
     assert_eq!((*a, *b), (on, off));
-    assert!(matches!(
+    assert_eq!(
         first.event,
         MidiCaptureEvent::On {
-            pitch: 67,
+            pitch,
             velocity: 120
         }
-    ));
+    );
     assert!(matches!(last.event, MidiCaptureEvent::Off));
     assert_eq!(printed.len() as u64, line(rate, 5) - line(rate, 1));
     let offset = (on - line(rate, 1)) as usize;
@@ -394,8 +384,27 @@ fn play(rate: u32, quantum: usize, changes: u64) {
         keys,
         print,
         monitor,
-        mut graph,
-    } = mix(rate);
+        sources,
+        resources,
+    } = mix(rate, native_keys);
+    let ready =
+        hex_engine::PreparedRevision::prepare_with_prepared_audio_sources_and_device_resources(
+            &project,
+            &sources,
+            11,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: Arc::new(hex_devices::SineTable::new()),
+                previous_session: None,
+                transforms: &Default::default(),
+                resources: &resources,
+                max_scan_frames: 100_000,
+                cancel: &AtomicBool::new(false),
+            },
+        )
+        .unwrap();
+    let mut graph =
+        Playback::try_from_prepared_with_device_resources(Arc::new(ready), &resources).unwrap();
+
     let (mut control, callback) = channel(rate).unwrap();
     let (mut data, errors, terminals) = reserve_native(callback, Arc::clone(&control.status));
     let mut retirement = NativeRetirement::new(terminals, control.native_candidate_root());
@@ -612,7 +621,7 @@ fn play(rate: u32, quantum: usize, changes: u64) {
     assert!(take.output.scene_inputs[0].copy_confirmed(0, &mut physical));
     assert!(physical.iter().all(|&pair| pair == [1. / 32., 1. / 64.]));
     assert_eq!(punch, BTreeSet::from([keys, print, monitor]));
-    verify_take(&mut control, rate, on, off, &printed);
+    verify_take(&mut control, rate, on, off, 67, &printed);
     assert_eq!(peak_routes, backing.len() + 3);
     report(rate, quantum, changes, samples);
     control.stop();
@@ -658,4 +667,8 @@ fn live_set_thousand_scenes() {
     for (rate, quantum) in [(44_100, 128), (48_000, 64)] {
         play(rate, quantum, 1_000);
     }
+}
+
+crate::include_vst3_sdk_tests! {
+    mod hosted;
 }
