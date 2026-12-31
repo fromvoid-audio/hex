@@ -30,7 +30,7 @@ pub fn monitored_input() -> Result<(InputCapture, InputMonitor, InputObserver), 
         sample_rate: 48_000,
         channels: 1,
     };
-    let (output, input) = RingBuffer::new(PACKETS);
+    let (output, input) = recording_queue(config.sample_rate);
     let shared = Shared::opening();
     let (monitor_writer, monitor) = InputMonitor::channel(id.clone(), config, &shared, false);
     let (worker, observer) = fixture_worker(

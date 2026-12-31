@@ -1721,3 +1721,176 @@ fn spectrogram_moves_between_insight_and_one_resizable_window(cx: &mut TestAppCo
         assert!(v.pending_requests.is_empty());
     });
 }
+
+#[gpui::test]
+fn spectrum_listening_handle_sweeps_without_resizing_and_resets(cx: &mut TestAppContext) {
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1280.), px(800.)));
+    visual.run_until_parked();
+    let button = "project-spectrum-listen-low";
+    let click = |visual: &mut VisualTestContext| {
+        let at = visual.debug_bounds(button).unwrap().center();
+        visual.simulate_click(at, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click(&mut visual);
+    let preset = visual.rendered_background(button).unwrap();
+    let plot = spectrum_plot_bounds(visual.debug_bounds("project-spectrum-plot").unwrap(), true);
+    let x = |hz: f32| plot.left() + plot.size.width * ((hz / 20.).log10() / 3.);
+    let start = point(x((60_f32 * 250.).sqrt()) + px(2.), plot.bottom() - px(7.));
+    let octave = plot.size.width * (2_f32.log10() / 3.);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    for (shift, low, high) in [
+        (1., 120, 500),
+        (2., 240, 1000),
+        (-8., 20, 83),
+        (1., 120, 500),
+    ] {
+        let at = point(start.x + octave * shift, start.y);
+        visual.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        fixture.editor.read_with(&visual, |view, _| {
+            let actual = view.spectrum_monitor_band().unwrap();
+            assert_eq!(actual.cutoffs_hz(), ((low > 20).then_some(low), Some(high)));
+            assert!(actual.modified() && actual.contains(MonitorBand::Low));
+            assert!(!view.device_panel.project_spectrum.options.frozen);
+        });
+    }
+    visual.simulate_mouse_up(
+        point(start.x + octave, start.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert_ne!(visual.rendered_background(button).unwrap(), preset);
+    click(&mut visual);
+    assert_eq!(visual.rendered_background(button), Some(preset));
+    fixture.editor.read_with(&visual, |view, _| {
+        assert_eq!(view.spectrum_monitor_band(), Some(MonitorBand::Low.into()))
+    });
+    click(&mut visual);
+    fixture.editor.read_with(&visual, |view, _| {
+        assert_eq!(view.spectrum_monitor_band(), Some(MonitorBand::Full.into()))
+    });
+    drop(visual);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn spectrum_listening_compact_handle_moves_open_ends_and_restores_them(cx: &mut TestAppContext) {
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    fixture.editor.update(&mut visual, |view, cx| {
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = true;
+        cx.notify();
+    });
+    visual.simulate_resize(size(px(1280.), px(420.)));
+    visual.run_until_parked();
+    assert_eq!(
+        visual.debug_bounds("project-spectrum").unwrap().size.height,
+        px(30.)
+    );
+    for (selector, band, center, shift, expected) in [
+        (
+            "project-spectrum-listen-sub",
+            MonitorBand::Sub,
+            (20_f32 * 60.).sqrt(),
+            1.,
+            (Some(40), Some(120)),
+        ),
+        (
+            "project-spectrum-listen-high",
+            MonitorBand::High,
+            (6000_f32 * 20000.).sqrt(),
+            -1.,
+            (Some(3000), Some(10000)),
+        ),
+    ] {
+        let button = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(button, Modifiers::default());
+        visual.run_until_parked();
+        let plot =
+            spectrum_plot_bounds(visual.debug_bounds("project-spectrum-plot").unwrap(), false);
+        let start = point(
+            plot.left() + plot.size.width * ((center / 20.).log10() / 3.),
+            plot.bottom() - px(2.),
+        );
+        let end = point(
+            start.x + plot.size.width * (shift * 2_f32.log10() / 3.),
+            start.y,
+        );
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        fixture.editor.read_with(&visual, |view, _| {
+            assert_eq!(view.spectrum_monitor_band().unwrap().cutoffs_hz(), expected)
+        });
+        visual.simulate_mouse_move(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        fixture.editor.read_with(&visual, |view, _| {
+            assert_eq!(view.spectrum_monitor_band(), Some(band.into()))
+        });
+    }
+    drop(visual);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn spectrum_listening_sweeps_and_resets_joined_presets_but_leaves_gaps_alone(
+    cx: &mut TestAppContext,
+) {
+    let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1280.), px(800.)));
+    visual.run_until_parked();
+    let click = |visual: &mut VisualTestContext, selector, combine| {
+        let at = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(
+            at,
+            Modifiers {
+                platform: combine,
+                ..Default::default()
+            },
+        );
+        visual.run_until_parked();
+    };
+    let low = "project-spectrum-listen-low";
+    click(&mut visual, low, false);
+    click(&mut visual, "project-spectrum-listen-mid", true);
+    let joined = MonitorSelection::from(MonitorBand::Low).toggle(MonitorBand::Mid);
+    let plot = spectrum_plot_bounds(visual.debug_bounds("project-spectrum-plot").unwrap(), true);
+    let grip = |upper: f32| {
+        point(
+            plot.left() + plot.size.width * (((60. * upper).sqrt() / 20.).log10() / 3.),
+            plot.bottom() - px(7.),
+        )
+    };
+    let start = grip(2000.);
+    let end = point(start.x + plot.size.width * (2_f32.log10() / 3.), start.y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    fixture.editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.spectrum_monitor_band().unwrap(),
+            joined.with_cutoffs(Some(120), Some(4000)).unwrap()
+        );
+    });
+    click(&mut visual, low, false);
+    fixture.editor.read_with(&visual, |view, _| {
+        assert_eq!(view.spectrum_monitor_band(), Some(joined))
+    });
+    click(&mut visual, "project-spectrum-listen-high", true);
+    visual.simulate_mouse_move(grip(20000.), None, Modifiers::default());
+    visual.run_until_parked();
+    assert_ne!(
+        visual.rendered_cursor_style(),
+        Some(gpui::CursorStyle::OpenHand)
+    );
+    drop(visual);
+    fixture.finish(cx);
+}

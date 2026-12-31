@@ -40,7 +40,7 @@ pub(in crate::editor::device_panel) fn render_body(
             identity,
             device_view,
             operator,
-            state.armed_fm_source,
+            state,
         ));
     }
 
