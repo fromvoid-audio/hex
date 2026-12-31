@@ -132,14 +132,40 @@ pub struct SessionMidiClip {
 pub struct SessionAudioLoop {
     start: u64,
     end: u64,
+    period: Option<BeatTime>,
 }
 impl SessionAudioLoop {
     pub fn new(start: u64, end: u64) -> Result<Self, Invalid> {
         if start >= end {
             return Err(Invalid("console audio loop must have positive length"));
         }
-        Ok(Self { start, end })
+        Ok(Self {
+            start,
+            end,
+            period: None,
+        })
     }
+
+    /// Keep a recorded musical period independently of the rounded PCM extent.
+    /// A frame loop made by hand or restored from an older project has none.
+    pub fn with_period(mut self, period: BeatTime) -> Result<Self, Invalid> {
+        if period == BeatTime::ZERO {
+            return Err(Invalid("console audio period must be positive"));
+        }
+        self.period = Some(period);
+        Ok(self)
+    }
+
+    pub fn period(self) -> Option<BeatTime> {
+        self.period
+    }
+
+    pub(crate) fn remap_frames(self, start: u64, end: u64) -> Result<Self, Invalid> {
+        let mut cycle = Self::new(start, end)?;
+        cycle.period = self.period;
+        Ok(cycle)
+    }
+
     pub fn start(self) -> u64 {
         self.start
     }
@@ -1026,6 +1052,9 @@ pub(crate) fn apply(
                 .and_then(|cell| cell.placement())
             {
                 let command = if let Some(range) = loop_range {
+                    if range.period().is_some() {
+                        return Err(Invalid("a source period requires a console source window"));
+                    }
                     let relative = |frame: u64| {
                         frame
                             .checked_sub(body.source_offset())
