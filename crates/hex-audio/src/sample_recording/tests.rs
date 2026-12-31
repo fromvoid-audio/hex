@@ -143,7 +143,8 @@ fn confirmed_output_clock_follows_timing_and_is_cleared_when_packets_recycle() {
     assert!(reader.ready());
     control.command(PlaybackCommand::Play).unwrap();
     let playback = cpal::StreamInstant::new(10, 123);
-    for offset in 0..PACKETS {
+    let packets = reader.writer_packet_capacity();
+    for offset in 0..packets {
         assert!(deliver_with_output_clock(
             &mut callback,
             2,
@@ -170,7 +171,7 @@ fn confirmed_output_clock_follows_timing_and_is_cleared_when_packets_recycle() {
         assert!(!timing.is_empty());
         seen += 1;
     });
-    assert_eq!(seen, PACKETS);
+    assert_eq!(seen, packets);
 
     // The next capture reuses a packet that previously held a timestamp.
     assert!(deliver(&mut callback, 2));
@@ -221,7 +222,8 @@ fn output_clock_index_keeps_confirmed_packets_gaps_and_terminal() {
         }),
     )); // stopped: the packet is an explicit timeline gap
     control.command(PlaybackCommand::Play).unwrap();
-    for number in 1..=PACKETS {
+    let packets = reader.writer_packet_capacity();
+    for number in 1..=packets {
         assert!(deliver_with_output_clock(
             &mut callback,
             2,
@@ -235,7 +237,7 @@ fn output_clock_index_keeps_confirmed_packets_gaps_and_terminal() {
         assert_eq!(index.poll(&mut reader).unwrap(), None);
     }
     assert_eq!(index.sample_rate(), 48_000);
-    assert_eq!(index.len(), PACKETS + 1);
+    assert_eq!(index.len(), packets + 1);
     assert!(index.packet(0).unwrap().timing.is_empty());
     assert!(!index.packet(1).unwrap().timing.is_empty());
     let confirmed = index.packet(1).unwrap();
@@ -264,10 +266,10 @@ fn output_clock_index_keeps_confirmed_packets_gaps_and_terminal() {
     assert_eq!(mapped.timeline_start, span.timeline_start);
     assert_eq!(u64::from(mapped.frames), span.take_end - span.take_start);
     assert_eq!(
-        index.packet(PACKETS).unwrap().clock.offset_frames,
-        (PACKETS * 64) as u32
+        index.packet(packets).unwrap().clock.offset_frames,
+        (packets * 64) as u32
     );
-    assert!(index.packet(PACKETS + 1).is_none());
+    assert!(index.packet(packets + 1).is_none());
     control.sample_recording.stop();
     assert!(deliver(&mut callback, 2));
     assert_eq!(index.poll(&mut reader).unwrap(), Some(End::Stopped));
@@ -532,7 +534,8 @@ fn overflow_preserves_a_full_prefix_and_stop_stays_available_before_first_chunk(
     let mut reader = control.start(1, &[], true).unwrap();
     assert!(reader.ready());
     assert_eq!(control.phase(), Some(Phase::Preparing));
-    for _ in 0..PACKETS {
+    let packets = reader.writer_packet_capacity();
+    for _ in 0..packets {
         callback.begin(1);
         let (layout, stage) = callback.observation().unwrap();
         stage.observe(layout, ProjectSignal::Master, 0, &[[0.5; 2]]);
@@ -549,7 +552,7 @@ fn overflow_preserves_a_full_prefix_and_stop_stays_available_before_first_chunk(
         }),
         Some(End::Backpressure)
     );
-    assert_eq!(confirmed, PACKETS);
+    assert_eq!(confirmed, packets);
     let mut next = control.start(1, &[], true).unwrap();
     control.stop();
     assert!(!next.ready());
@@ -767,6 +770,19 @@ fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_re
             Some(rustix::io::Errno::NOSPC.raw_os_error())
         );
         // Earlier project, media, and prior takes are completely untouched; new directory stays for recovery.
+        let OutputCaptureId::Track(first) = outputs[0] else {
+            panic!("expected track")
+        };
+        let first_path = destination.join(format!("track-{}.wav", first.value()));
+        let original = std::fs::read(&first_path).unwrap();
+        let (recovered, report) =
+            hex_media::recover_wav_file(&first_path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(
+            report.is_some(),
+            mode == takes::write_fault::Mode::PacketThenHeaderEnospc
+        );
+        assert_eq!(recovered.audio().frames(), &[[0.25, 0.0]; 64]);
+        assert_eq!(std::fs::read(&first_path).unwrap(), original);
         let OutputCaptureId::Track(second) = outputs[1] else {
             panic!("expected track")
         };
@@ -1004,6 +1020,59 @@ fn planar_packet_bounds_and_stereo_wav_bits_are_exact() {
         &[0, 0, 0, 128, 1, 0, 0, 0]
     );
     assert_eq!(&scratch[8..], &[0xff; 8]);
+}
+
+#[test]
+fn quarter_second_without_a_writer_keeps_the_exact_routed_prefix() {
+    for rate in [44_100, 48_000, 96_000] {
+        for quantum in [32, 64, 128, 256] {
+            let (mut control, mut callback) = channel(rate);
+            let mut reader = control.start(1, &[], true).unwrap();
+            assert!(reader.ready());
+            assert!(reader.writer_reserve_frames() >= (rate as usize).div_ceil(4));
+            let blocks = rate.div_ceil(4 * quantum) as usize;
+            let block = quantum as usize;
+            for i in 0..blocks {
+                callback.begin(block);
+                let (layout, stage) = callback.observation().expect("within the writer reserve");
+                stage.observe(
+                    layout,
+                    ProjectSignal::Master,
+                    0,
+                    &[[i as f32; 2]; FRAMES][..block],
+                );
+                callback.finish(true);
+            }
+            let mut count = 0;
+            assert_eq!(
+                reader.drain(|n, _, pcm| {
+                    assert_eq!(n, block);
+                    let samples = Reader::source_frames(pcm, n, 0).unwrap();
+                    assert!(samples.iter().all(|v| *v == [count as f32; 2]));
+                    count += 1;
+                }),
+                None
+            );
+            assert_eq!(count, blocks);
+            control.stop();
+            callback.begin(block);
+            assert_eq!(
+                reader.drain(|_, _, _| panic!("extra packet")),
+                Some(End::Stopped)
+            );
+        }
+    }
+}
+
+#[test]
+fn very_wide_capture_reports_its_shorter_reserve_without_exceeding_the_byte_budget() {
+    let rate = hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE;
+    let layers = hex_engine::MAX_OUTPUT_CAPTURES + 1;
+    let packets = writer_packets(rate, layers);
+    assert!(packets >= 32);
+    assert!(packets * packet_bytes(layers) <= WRITER_BYTES);
+    assert!(packets < writer_packets(rate, 1));
+    assert!((packets + 1) * packet_bytes(layers) > WRITER_BYTES);
 }
 
 #[test]

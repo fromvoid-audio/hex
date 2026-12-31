@@ -53,6 +53,7 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     assert!(shows(&mut visual, "stop"));
     toggle_arm(&mut visual);
 
+    let join_pressure = std::cell::Cell::new(false);
     let mut wait = |visual: &mut VisualTestContext,
                     cx: &mut TestAppContext,
                     what: &str,
@@ -79,8 +80,46 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
                     .unwrap();
             }
             editor.update(cx, |view, cx| {
+                // Refuse the first join at the real audio endpoint. A committed
+                // edit alone must never release the audible take.
+                let waiting = view.recording_cell() == Some((track, scenes[0]))
+                    && view.session_grid.cell_recording.is_some()
+                    && view.state.as_ref().is_some_and(|state| {
+                        state.project.session_cell(track, scenes[0]).is_some()
+                            && view.applied_project_revision() == Some(state.revision)
+                    })
+                    && !view.edit_pending()
+                    && !view.audio_publication_pending();
+                if waiting && !join_pressure.get() {
+                    let control = &mut view.audio.as_mut().unwrap().control;
+                    let full = (0..=hex_audio::prepared::ACTION_OUTCOME_CAPACITY).any(|_| {
+                        control
+                            .action_with_ticket(hex_engine::PlaybackAction::SetMetronome(false))
+                            .is_err()
+                    });
+                    assert!(full);
+                    join_pressure.set(true);
+                }
                 if view.tick(cx) {
                     cx.notify();
+                }
+                if waiting {
+                    let routes = view.current_route_snapshot().unwrap();
+                    let entry = view
+                        .session_grid
+                        .routes
+                        .entry_for_track(routes, true, track.value())
+                        .unwrap();
+                    if !matches!(
+                        entry.owner,
+                        hex_audio::prepared::SessionRouteOwner::Session { .. }
+                    ) {
+                        assert_eq!(
+                            view.recording_cell(),
+                            Some((track, scenes[0])),
+                            "join withdrawn before audio confirmation"
+                        );
+                    }
                 }
             });
             visual.run_until_parked();
@@ -255,6 +294,10 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         })
     });
     editor.read_with(&visual, |view, _| {
+        assert!(
+            join_pressure.get(),
+            "the test must exercise admission pressure"
+        );
         let clip = clip(view).unwrap();
         let notes = clip.source().notes();
         assert_eq!(
@@ -268,6 +311,9 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         assert!(clip.source().looping());
         assert_eq!(clip.source().source_start(), hex_project::BeatTime::ZERO);
         assert!(!view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none());
+        // The direct endpoint has no action ledger. A consumed join must
+        // reconcile against the newly published route, not a stale silence.
+        assert_eq!(view.status.as_str(), "recorded clip playing");
     });
 
     assert!(visual.debug_bounds("console-recording-clip").is_none());
