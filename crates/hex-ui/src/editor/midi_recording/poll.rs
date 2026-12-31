@@ -345,8 +345,7 @@ impl EditorView {
                 && remaining <= 512
             {
                 self.status =
-                    format!("midi recording · {remaining} notes remaining · finish the clip")
-                        .into();
+                    format!("midi recording · {remaining} notes remaining · finish the clip");
             }
         }
         if self.midi_editor.recorder.mode == Mode::Capturing
