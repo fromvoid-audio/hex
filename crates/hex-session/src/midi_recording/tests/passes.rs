@@ -198,3 +198,46 @@ fn overdub_uses_absolute_beats_and_preserves_replace_and_one_shot_bounds() {
             .is_none()
     );
 }
+
+#[test]
+fn the_armed_loop_can_replay_on_the_first_wrap_and_replace_stays_finite() {
+    for (looping, overdub) in [(true, true), (false, true), (true, false)] {
+        let (e, track, clip) = session(looping);
+        let binding = bind(&e, track, clip, overdub);
+        let replay = binding.prepare_console_replay();
+        if looping && overdub {
+            let tape = replay.expect("looping overdub needs the same live events as the editor");
+            let scheduled = tape.overdub_schedule(17, u64::MAX).unwrap();
+            assert_eq!(scheduled.launch_frame, binding.end_frame());
+            assert_eq!(scheduled.launch_frame, 12_000);
+            assert_eq!(scheduled.launch_beat, beat(3).raw());
+        } else {
+            assert!(replay.is_err());
+        }
+    }
+}
+
+#[test]
+fn live_overdub_display_folds_at_the_source_edge_even_with_a_pickup() {
+    let (e, track, clip) = session(true);
+    let b = bind(&e, track, clip, true);
+    assert_eq!(
+        b.overdub_preview(4_000, 4_200),
+        Some((8_000..8_200, 16_000))
+    );
+    assert_eq!(
+        b.overdub_preview(11_999, 12_300),
+        Some((15_999..16_000, 16_000))
+    );
+    for frame in [12_000, 20_000, 28_000, 36_000] {
+        assert_eq!(
+            b.overdub_preview(frame, frame + 200),
+            Some((8_000..8_200, 16_000))
+        );
+    }
+    assert!(
+        bind(&e, track, clip, false)
+            .overdub_preview(12_000, 12_100)
+            .is_none()
+    );
+}

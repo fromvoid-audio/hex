@@ -270,7 +270,11 @@ impl SessionPlayback {
                                         midi: crate::session_inventory::EffectiveSessionMidi::new(
                                             self.revision.session(),
                                             self.midi_admission.as_ref(),
-                                        ),
+                                        )
+                                        .with_overdub(overdub(recorded_source(
+                                            capture.as_deref(),
+                                            &route,
+                                        ))),
                                         route,
                                         historical_floor: self.historical_floor_for(index),
                                         interactive_onset_floor: (loop_pass == 0)
@@ -326,7 +330,11 @@ impl SessionPlayback {
                                         midi: crate::session_inventory::EffectiveSessionMidi::new(
                                             self.revision.session(),
                                             self.midi_admission.as_ref(),
-                                        ),
+                                        )
+                                        .with_overdub(overdub(recorded_source(
+                                            capture.as_deref(),
+                                            &route,
+                                        ))),
                                         route: effective_midi_route(
                                             &self.revision,
                                             &self.scratch.routes,
@@ -391,7 +399,11 @@ impl SessionPlayback {
                                         midi: crate::session_inventory::EffectiveSessionMidi::new(
                                             self.revision.session(),
                                             self.midi_admission.as_ref(),
-                                        ),
+                                        )
+                                        .with_overdub(overdub(recorded_source(
+                                            capture.as_deref(),
+                                            &route,
+                                        ))),
                                         sources,
                                         routes: &self.scratch.routes,
                                         runtimes: &mut self.mutable_instruments,

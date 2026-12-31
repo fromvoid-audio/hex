@@ -27,6 +27,7 @@ pub(crate) struct PreparedSessionMidiAdmission {
 pub(crate) struct EffectiveSessionMidi<'a> {
     base: &'a PreparedSessionInventory,
     admission: Option<&'a PreparedSessionMidiAdmission>,
+    overdub: Option<(ClipId, crate::midi_capture::replay::Scheduled<'a>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,7 +62,25 @@ impl<'a> EffectiveSessionMidi<'a> {
         base: &'a PreparedSessionInventory,
         admission: Option<&'a PreparedSessionMidiAdmission>,
     ) -> Self {
-        Self { base, admission }
+        Self {
+            base,
+            admission,
+            overdub: None,
+        }
+    }
+    pub(crate) fn with_overdub(
+        self,
+        overdub: Option<(ClipId, crate::midi_capture::replay::Scheduled<'a>)>,
+    ) -> Self {
+        Self { overdub, ..self }
+    }
+    pub(crate) fn overdub(
+        self,
+        clip: ClipId,
+    ) -> Option<crate::midi_capture::replay::Scheduled<'a>> {
+        self.overdub
+            .filter(|(target, _)| *target == clip)
+            .map(|(_, schedule)| schedule)
     }
     fn wrap(self, base: &'a PreparedSessionMidiClip) -> EffectiveSessionMidiClip<'a> {
         let admitted = self.admission.and_then(|admission| {

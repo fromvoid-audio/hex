@@ -71,17 +71,24 @@ impl Callback {
     fn cleanup_midi_capture(&mut self, target: Option<Target>) {
         if self.capture.midi_recording().target().is_none()
             && let Some(target) = target
-            && matches!(
-                target.capture.route,
-                hex_engine::midi_capture::MidiCaptureRoute::SessionCell { .. }
-            )
         {
-            let delivered = self.capture.midi_recording().scene_end;
-            self.capture
-                .sample_recording_mut()
-                .complete_scene_midi(target.capture.take_id, delivered);
+            use hex_engine::midi_capture::MidiCaptureRoute;
+            match target.capture.route {
+                MidiCaptureRoute::SessionCell { .. } => {
+                    let delivered = self.capture.midi_recording().scene_end;
+                    self.capture
+                        .sample_recording_mut()
+                        .complete_scene_midi(target.capture.take_id, delivered);
+                }
+                MidiCaptureRoute::SessionMidi { .. } => {
+                    let end = self.capture.midi_recording().overdub_end();
+                    self.capture
+                        .sample_recording_mut()
+                        .complete_overdub(target.capture.take_id, end);
+                }
+                _ => {}
+            }
         }
-
         if self.capture.midi_recording().target().is_none()
             && let Some(target) = target
             && let Some(mut active) = self
