@@ -499,6 +499,11 @@ impl Reader {
         self.full.buffer().capacity()
     }
 
+    #[cfg(all(test, feature = "allocation-probe"))]
+    pub(crate) fn queued_packets(&mut self) -> usize {
+        self.full.slots()
+    }
+
     /// Minimum writer stall covered by this layout for 32–256 frame packets.
     pub fn writer_reserve_frames(&self) -> usize {
         self.writer_packet_capacity() * MIN_QUANTUM
