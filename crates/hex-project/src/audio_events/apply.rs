@@ -94,7 +94,7 @@ pub(crate) fn apply(
         return Ok(());
     }
     if let AudioEventEdit::GroupRange { start, end } = operation {
-        let candidate = crate::audio_event_group::prepare(project, clip, start, end)?;
+        let candidate = crate::audio_event_group::prepare(project, original, start, end)?;
         *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
@@ -106,7 +106,7 @@ pub(crate) fn apply(
             | AudioEventEdit::Duplicate { .. }
             | AudioEventEdit::DuplicateRange { .. }
     ) {
-        let candidate = crate::audio_event_timeline::prepare(project, clip, &operation)?;
+        let candidate = crate::audio_event_timeline::prepare(project, original, &operation)?;
         *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
