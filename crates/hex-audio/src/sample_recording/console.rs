@@ -255,6 +255,10 @@ impl Take {
         self.end.store(frame, Release);
     }
 
+    pub(super) fn reserved_audio_frames(&self) -> u64 {
+        self.samples.len() as u64
+    }
+
     pub(crate) fn available(&self) -> u64 {
         self.published.load(Acquire)
     }
@@ -580,6 +584,14 @@ impl Control {
         take.grid.store(code, Release);
         Ok(take.current_cell())
     }
+    pub(crate) fn cancel_console_capture(&self) {
+        if let Some(take) = &self.console.active
+            && !take.sealed.load(Acquire)
+        {
+            take.cancel();
+        }
+    }
+
     pub(crate) fn cancel_console(&self) {
         if let Some(take) = &self.console.active {
             take.cancel();

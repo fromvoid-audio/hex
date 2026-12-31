@@ -177,6 +177,14 @@ impl Client {
         }
     }
 
+    /// Abort a foreground recorder. During setup the last sealed clip
+    /// might still occupy the active slot, and belongs to a different edit.
+    pub fn cancel_console_capture(&self) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_capture();
+        }
+    }
+
     pub fn cancel_console_loop(&self) {
         if let Some(control) = self.endpoints.owner_ref() {
             control.sample_recording.cancel_console();

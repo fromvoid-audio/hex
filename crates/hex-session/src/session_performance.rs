@@ -11,7 +11,8 @@
 //!   the Arrangement leave it alone.
 //! - Control moves are written as they were heard: a moved control holds its
 //!   value until its next move or the end of the take, also over loop passes.
-//! - A lost observation refuses the take, since a launch could be missing.
+//! - A lost observation refuses normal placement. Explicit recovery can
+//!   place the confirmed prefix up to the last complete drain.
 
 mod capture;
 mod moves;
