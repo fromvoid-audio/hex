@@ -7,6 +7,28 @@ use crate::{
 use hex_project::TrackId;
 
 impl PreparedRevision {
+    /// Map the playback cursor of a grid-bound recording through the audible clock.
+    pub fn recorded_audio_frame(
+        &self,
+        clip: &hex_project::SessionAudioClip,
+        launch: u64,
+        frame: u64,
+        clock_anchor: Option<SessionClockAnchor>,
+    ) -> Option<u64> {
+        let inventory = self.session();
+        if inventory.periodic_tempo_error().is_some() {
+            return None;
+        }
+        let timing = crate::session_playback::timing_view_for(
+            inventory,
+            inventory.periodic_tempo(),
+            clock_anchor,
+        );
+        crate::session_playback::recording_clock::AudioCycle::recorded_frame(
+            &timing, clip, launch, frame,
+        )
+    }
+
     /// Convert an accepted performance cursor through the existing applied
     /// Session clock, including its prepared-revision translation.
     pub fn midi_performance_beat_at(

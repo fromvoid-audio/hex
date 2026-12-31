@@ -93,6 +93,7 @@ impl ComputerKeyboardRuntime {
     }
     pub(crate) fn begin_block(&mut self) {
         if let Some(capture) = &mut self.capture {
+            capture.replay.clear();
             capture.key_batch = self
                 .input
                 .lease()
@@ -477,6 +478,7 @@ impl ComputerKeyboardRuntime {
                 len += 1;
             }
         }
+        self.apply_recorded_midi(&mut events, &mut len)?;
         self.scratch_audition_gate.advance(output.len() as u64);
         self.boundary = false;
         if let Some(before) = before_voices {

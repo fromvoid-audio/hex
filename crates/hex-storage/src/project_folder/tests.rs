@@ -491,3 +491,22 @@ fn version_in_marked_folder_never_replaces_a_competing_save() {
     assert!(crate::save_new_with_outcome(path, &Project::new(48_000).unwrap()).is_err());
     assert_eq!(fs::read(version).unwrap(), b"concurrent save");
 }
+
+#[test]
+fn recording_space_accepts_missing_subfolders_but_rejects_files_and_broken_links() {
+    let files = Files::new();
+    let root = files.0.join("unsaved").join("sample-takes");
+    recording_space(&root).unwrap();
+    assert!(!files.0.join("unsaved").exists());
+    let occupied = files.0.join("take");
+    fs::write(&occupied, b"preserve").unwrap();
+    assert!(recording_space(&occupied).is_err());
+    assert!(recording_space(&occupied.join("child")).is_err());
+    assert_eq!(fs::read(&occupied).unwrap(), b"preserve");
+    #[cfg(unix)]
+    {
+        let link = files.0.join("missing");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(recording_space(&link.join("child")).is_err());
+    }
+}
