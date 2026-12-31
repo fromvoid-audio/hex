@@ -5,24 +5,23 @@ use super::*;
 pub(in crate::editor) use feedback::CellFeedback;
 use hex_engine::SessionPlaybackCommand;
 use hex_project::{SceneId, SessionCellContent, TrackId};
+pub(in crate::editor) use join::PendingJoin;
 
 /// A cell recording step that waits for the transport, an edit or the audio.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::editor) struct CellRecording {
+pub(in crate::editor) struct CellRecording<S = Step> {
     track: TrackId,
     scene: SceneId,
     generation: u64,
-    step: Step,
+    step: S,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Step {
+pub(in crate::editor) enum Step {
     /// Begin the take. `playing` records that this already started playback.
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
     Launch(hex_engine::session_playback::RecordedCell),
-    /// The exact commit was observed. Keep it until audio acknowledges it.
-    Join(join::Join),
 }
 
 impl Step {
@@ -30,13 +29,11 @@ impl Step {
         match self {
             Self::Begin { .. } => None,
             Self::Launch(cell) => Some(cell),
-            Self::Join(join) => Some(join.cell),
         }
     }
 }
 
 impl EditorView {
-    /// Whether an empty cell of this track shows a record button.
     pub(in crate::editor) fn cell_audio_period(
         &self,
         track: TrackId,
@@ -74,8 +71,17 @@ impl EditorView {
             && audio.is_audio_armed(self.project_generation, track)
     }
 
-    /// The cell that is recording or about to.
+    /// Include the last pending handoff for the selected clip preview.
     pub(in crate::editor) fn recording_cell(&self) -> Option<(TrackId, SceneId)> {
+        self.active_recording_cell().or_else(|| {
+            self.session_grid
+                .cell_joins
+                .last()
+                .map(|j| (j.track, j.scene))
+        })
+    }
+
+    pub(in crate::editor) fn active_recording_cell(&self) -> Option<(TrackId, SceneId)> {
         let waiting = self.session_grid.cell_recording;
         let waiting = waiting.map(|take| (take.track, take.scene));
         let binding = self.midi_editor.recorder.binding.as_ref();
@@ -91,7 +97,7 @@ impl EditorView {
         self.wake_poll();
         let cell = (track, scene);
         let taking = self.cell_take_runs();
-        if self.recording_cell() == Some(cell) {
+        if self.active_recording_cell() == Some(cell) {
             if self
                 .session_grid
                 .cell_recording
@@ -136,8 +142,13 @@ impl EditorView {
             self.error = Some("arm the track to record".into());
             return;
         }
-        if taking || self.recording_cell().is_some() || self.count_remaining().is_some() {
+        if taking || self.active_recording_cell().is_some() || self.count_remaining().is_some() {
             self.error = Some("finish the current recording first".into());
+            return;
+        }
+        if self.session_grid.cell_joins.len() >= hex_engine::session_playback::MAX_RECORDED_TRACKS {
+            self.error =
+                Some("all clip recording slots are in use · wait for a save or stop a clip".into());
             return;
         }
         self.error = None;
@@ -151,11 +162,13 @@ impl EditorView {
     /// Cancel a count or pending punch. Once capture starts, only an
     /// outstanding grid action may be withdrawn, never the take itself.
     pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
-        if self.recording_cell().is_some_and(|(id, _)| id == track)
-            && !self
+        if self
+            .active_recording_cell()
+            .is_some_and(|(id, _)| id == track)
+            && self
                 .session_grid
                 .cell_recording
-                .is_some_and(|take| take.step.reservation().is_some())
+                .is_none_or(|take| take.step.reservation().is_none())
             && (!self.cell_take_runs() || self.cell_take_prepares())
         {
             self.cancel_cell_recording();
@@ -166,7 +179,10 @@ impl EditorView {
 
     /// End a cell recording on this track without launching it.
     pub(in crate::editor) fn finish_cell_recording_on(&mut self, track: TrackId) -> bool {
-        if self.recording_cell().is_none_or(|(id, _)| id != track) {
+        if self
+            .active_recording_cell()
+            .is_none_or(|(id, _)| id != track)
+        {
             return false;
         }
         self.wake_poll();
@@ -246,12 +262,19 @@ impl EditorView {
 
     pub(in crate::editor) fn cancel_cell_launch(&mut self) {
         self.release_cell_start();
-        if self.session_grid.cell_recording.is_some() {
+        let pending = self.session_grid.cell_recording.take();
+        if pending.is_some() {
             self.cancel_pre_roll();
         }
-        self.session_grid.cell_recording = None;
         if let Some(audio) = &self.audio {
-            audio.control.cancel_console_loop();
+            match pending.map(|take| take.step) {
+                Some(Step::Launch(cell)) => audio.control.cancel_console_cell(cell),
+                Some(Step::Begin { .. }) => {}
+                None if self.active_recording_cell().is_some() => {
+                    audio.control.cancel_console_capture()
+                }
+                None => {}
+            }
         }
     }
 
@@ -302,18 +325,9 @@ impl EditorView {
                     .audio_status()
                     .is_none_or(|status| status.shutdown_complete.load(Acquire))
             {
-                let clip = match take.step {
-                    Step::Join(join) => Some(join.clip),
-                    _ => None,
-                };
-                self.cell_result(take, clip, false);
+                self.cell_result(take, None, false);
                 self.cancel_cell_launch();
                 return true;
-            }
-            // The render can retire the temporary source on the same callback
-            // that applies the join. Preserve its pending receipt until polled.
-            if matches!(take.step, Step::Join(join) if join.ticket.is_some()) {
-                return false;
             }
             let Some(audio) = self.audio.as_ref() else {
                 return false;
@@ -343,15 +357,9 @@ impl EditorView {
         if self.edit_pending() || self.audio_publication_pending() {
             return false;
         }
-        let Some(state) = self.state.as_ref() else {
+        if self.state.is_none() {
             return false;
-        };
-        let revision = state.revision;
-        let clip = match state.project.session_cell(take.track, take.scene) {
-            Some(SessionCellContent::Midi(clip)) => Some(clip.id()),
-            Some(SessionCellContent::Audio(clip)) => Some(clip.id()),
-            _ => None,
-        };
+        }
         let playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
@@ -360,13 +368,6 @@ impl EditorView {
                 // Capture settled without a matching commit (e.g. no notes).
                 self.cancel_cell_launch();
                 true
-            }
-            Step::Join(join) => {
-                if clip != Some(join.clip) || !self.desired_playing(playing) {
-                    self.cancel_cell_launch();
-                    return true;
-                }
-                self.try_join_cell(take, join, revision)
             }
             Step::Begin { playing: requested } => {
                 if !self.is_track_armed(take.track) {

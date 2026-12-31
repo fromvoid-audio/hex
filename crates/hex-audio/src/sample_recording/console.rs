@@ -560,6 +560,14 @@ impl Control {
         take.grid.store(code, Release);
         Ok(take.cell)
     }
+    pub(crate) fn cancel_console_capture(&self) {
+        if let Some(take) = &self.console.active
+            && !take.sealed.load(Acquire)
+        {
+            take.cancel();
+        }
+    }
+
     pub(crate) fn cancel_console(&self) {
         if let Some(take) = &self.console.active {
             take.cancel();
