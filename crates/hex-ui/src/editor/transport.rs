@@ -100,7 +100,7 @@ impl EditorView {
             button.child(
                 div()
                     .debug_selector(move || format!("pre-roll-{beats}"))
-                    .child(beats.to_string()),
+                    .child(theme::text(beats.to_string())),
             )
         })
     }
