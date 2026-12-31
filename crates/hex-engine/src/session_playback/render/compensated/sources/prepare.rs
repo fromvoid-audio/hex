@@ -539,6 +539,7 @@ impl SessionPlayback {
                     render_resident_session_audio(
                         prepared,
                         audio,
+                        prep.timing,
                         launch_frame,
                         prep.window.performance_frame,
                         output,
@@ -552,6 +553,7 @@ impl SessionPlayback {
                     if prepared.active {
                         render_session_audio_clip(
                             route_chunk::SessionAudioClipRender {
+                                timing: prep.timing,
                                 revision: &self.revision,
                                 track: route.id,
                                 clip,

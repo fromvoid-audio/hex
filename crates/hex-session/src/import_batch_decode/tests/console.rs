@@ -94,6 +94,7 @@ fn console_actual_resident_and_verified_empty_replace_history_and_typed_assets()
             .session()
             .audio_clip(old_clip)
             .expect("actual prepared Session audio");
+        assert_eq!(audio.loop_range, None);
         assert_eq!(
             (audio.track, audio.scene, audio.asset),
             (track, scene, old_asset)
@@ -628,5 +629,46 @@ fn captured_gain_is_atomic_for_new_console_tracks_in_both_audio_modes() {
         assert_eq!(s.project().session_cells(), before.session_cells());
         assert!(s.redo_prepared_revision(None).unwrap().is_some());
         assert_eq!(s.project(), &after);
+    }
+}
+
+#[test]
+fn recorded_period_is_identical_in_resident_and_verified_imports() {
+    for mode in [
+        DocumentAudioMode::Resident,
+        DocumentAudioMode::VerifiedStreaming,
+    ] {
+        let files = Files::new();
+        let path = files.wav("pickup.wav", 48_000, 8_000, 8192);
+        let (mut session, track, scene) = fixture(mode);
+        let period = hex_project::BeatTime::from_ratio(1, 3).unwrap();
+        let options = crate::import_batch::AudioImportOptions {
+            console_repeat: hex_project::SessionAudioRepeat::Musical(period),
+            ..Default::default()
+        };
+        let request = AudioBatchImport::capture_with_control(
+            vec![path],
+            AudioBatchDestination::Console(ConsoleDestination::Cell { track, scene }),
+            &session,
+            context(),
+            Arc::new(AudioBatchControl::new(1).unwrap()),
+            options,
+        )
+        .unwrap();
+        let (results, revision) = request.run(&mut session, None, context).unwrap();
+        let Created::Imported { clip, asset, .. } = results[0] else {
+            panic!("import")
+        };
+        let audio = revision.session().audio_clip(clip).unwrap();
+        assert_eq!(
+            (audio.asset, audio.source_start, audio.source_end),
+            (asset, 0, 8000)
+        );
+        assert_eq!(audio.loop_range.unwrap().period(), Some(period));
+        let committed = session.project().clone();
+        assert!(session.undo_prepared_revision(None).unwrap().is_some());
+        assert!(session.project().session_cell(track, scene).is_none());
+        assert!(session.redo_prepared_revision(None).unwrap().is_some());
+        assert_eq!(session.project(), &committed);
     }
 }
