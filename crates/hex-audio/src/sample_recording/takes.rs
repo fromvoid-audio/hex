@@ -566,7 +566,7 @@ mod tests {
     #[test]
     fn discontinuous_clock_at_the_limit_ends_on_the_last_common_packet() {
         let (mut control, mut callback) = crate::sample_recording::channel(48_000);
-        let mut reader = control.start(1, &[], true).unwrap();
+        let reader = control.start(1, &[], true).unwrap();
         assert!(reader.ready());
         let project = hex_project::Project::new(48_000).unwrap();
         let map =
