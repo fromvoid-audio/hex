@@ -167,8 +167,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 active_gesture: ctx.worker.devices.device_gesture.snapshot().is_some(),
             };
             let mut imported_resident = None;
+            use crate::import_batch_decode::AudioBatchWork;
+            let sequence =
+                matches!(&work, AudioBatchWork::Recording(run) if !run.earlier.is_empty());
             let stale = match &work {
-                crate::import_batch_decode::AudioBatchWork::Inline => context != actual,
+                AudioBatchWork::Inline | AudioBatchWork::Recording(_) => context != actual,
                 _ => {
                     context.project_generation != actual.project_generation || actual.active_gesture
                 }
@@ -186,9 +189,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 )
                 .and_then(|job| {
                     let stage = |mut job: AudioBatchImport, session: &mut Session| -> Result<Option<AudioBatchImport>, crate::import_batch_decode::AudioBatchError> {
-                        use crate::import_batch_decode::{AudioBatchWork, BackgroundAudioRead};
+                        use crate::import_batch_decode::BackgroundAudioRead;
                         match work {
                             AudioBatchWork::Inline => Ok(Some(job)),
+                            AudioBatchWork::Recording(recording) => job.for_recording(recording).map(Some),
                             AudioBatchWork::Plan(reply) => {
                                 let read = BackgroundAudioRead::new(job, session)?;
                                 reply.try_send(read).map_err(|_| SessionError::Invalid("import preparation receiver closed"))?;
@@ -249,7 +253,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     }
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
-                    ctx.outcome.status = Some("audio batch imported · one undo".into());
+                    ctx.outcome.status = Some(
+                        if sequence {
+                            "clips recorded · undo one cell at a time"
+                        } else {
+                            "audio batch imported · one undo"
+                        }
+                        .into(),
+                    );
                 }
                 Err(reason) => {
                     control.refuse();
