@@ -71,6 +71,13 @@ impl ClaimedAudioCandidateRuntime {
     pub fn scene_morph(&self) -> Option<(hex_project::SceneId, f32)> {
         self.current_playback()?.scene_morph()
     }
+    pub fn recording_start(
+        &self,
+        grid: crate::LaunchQuantization,
+        epoch: u64,
+    ) -> Option<crate::session_playback::recording_clock::Boundary> {
+        self.current_playback()?.recording_start(grid, epoch)
+    }
     pub fn launch_boundary(
         &self,
         grid: crate::LaunchQuantization,

@@ -4,6 +4,7 @@ use super::*;
 
 // Text drafts and TextInput fields own printable keys; modified commands retain their finalization paths.
 const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input";
+const CONSOLE_CELL_KEY_CONTEXT: &str = "hex_editor && !hex_mark_menu && !hex_text_editing && !hex_text_input && !hex_numeric_control && !hex_operator_routing";
 const TOGGLE_LOOP_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
 const TRANSPORT_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
@@ -66,6 +67,9 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             LaunchSessionSelection,
             Some("hex_editor && !hex_mark_menu && !hex_text_input"),
         ),
+        KeyBinding::new("shift-enter", SelectedConsoleAction(hex_project::ConsolePadAction::RecordSelected), Some(CONSOLE_CELL_KEY_CONTEXT)),
+        KeyBinding::new("alt-enter", SelectedConsoleAction(hex_project::ConsolePadAction::StopSelected), Some(CONSOLE_CELL_KEY_CONTEXT)),
+        KeyBinding::new("alt-shift-enter", SelectedConsoleAction(hex_project::ConsolePadAction::CancelSelected), Some(CONSOLE_CELL_KEY_CONTEXT)),
         escape_binding(),
         KeyBinding::new("escape", CancelDragOrStop, Some("hex_track_io_menu")),
         KeyBinding::new("escape", CancelDragOrStop, Some("hex_send_menu")),

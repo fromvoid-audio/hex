@@ -312,6 +312,9 @@ fn refused_values_roll_back_prior_segments_and_oversized_segments_refuse_before_
 fn shifted_block_classifies_only_lanes_constant_through_the_segment_end() {
     struct Mixed;
     impl NativeParameterAutomation for Mixed {
+        fn is_live_transient_override(&self, id: ParameterId) -> bool {
+            id == IDS[0]
+        }
         fn parameter_ids(&self) -> &[ParameterId] {
             &IDS[..2]
         }
@@ -333,6 +336,8 @@ fn shifted_block_classifies_only_lanes_constant_through_the_segment_end() {
         values: &Mixed,
         offset: 48,
     };
+    assert!(shifted.is_live_transient_override(IDS[0]));
+    assert!(!shifted.is_live_transient_override(IDS[1]));
     let mut output = [None; 2];
     let mut flags = [false; 2];
     shifted

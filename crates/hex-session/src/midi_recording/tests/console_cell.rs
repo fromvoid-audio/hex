@@ -141,6 +141,27 @@ fn scheduled_cell_end_keeps_the_subdivision_and_cuts_a_held_note() {
     assert_eq!((length, notes), (half, vec![(BeatTime::ZERO, half, 60)]));
 }
 
+#[test]
+fn the_acknowledged_punch_defines_the_saved_loop_not_the_request() {
+    let (mut editor, track, scene) = empty_cell();
+    let mut take = punch(&editor, track, scene, 9000);
+    assert!(take.set_session_start(15990, beat(4)).is_err());
+    take.set_session_start(16000, beat(4)).unwrap();
+    take.set_session_end(beat(8)).unwrap();
+    assert_eq!(take.first_frame(), 16000);
+    let (length, events) = commit(
+        &mut editor,
+        &take,
+        &[note(16000, 20000, 60), note(28000, 32000, 61)],
+        32000,
+    );
+    assert_eq!(length, beat(4));
+    assert_eq!(
+        events,
+        [(BeatTime::ZERO, beat(1), 60), (beat(3), beat(1), 61)]
+    );
+}
+
 const BAR: u64 = 16_000;
 
 fn performance() -> CompletedMidiTake {

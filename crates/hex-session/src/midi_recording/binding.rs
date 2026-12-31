@@ -500,6 +500,46 @@ impl MidiTakeBinding {
         })
     }
 
+    /// Allocate the callback-owned index from the same clock and grid as
+    /// the editor. The actual start beat is confirmed later by the device.
+    pub fn prepare_console_replay(
+        &self,
+    ) -> Result<hex_engine::midi_capture::replay::Replay, &'static str> {
+        let MidiTakeTarget::NewSession { clock_anchor, .. } = &self.target else {
+            return Err("midi take does not target an empty console cell");
+        };
+        hex_engine::midi_capture::replay::Replay::prepare(
+            self.tempo.clone(),
+            *clock_anchor,
+            self.input_grid.clone(),
+        )
+        .map_err(|_| "could not reserve console midi events")
+    }
+
+    /// Replace the provisional input binding with the exact half-open
+    /// start acknowledged after graph and input preparation.
+    pub fn set_session_start(&mut self, frame: u64, beat: BeatTime) -> Result<(), &'static str> {
+        let MidiTakeTarget::NewSession {
+            start,
+            scheduled_end,
+            clock_anchor,
+            ..
+        } = &mut self.target
+        else {
+            return Err("midi take does not target an empty console cell");
+        };
+        if scheduled_end.is_some()
+            || frame < self.first_frame
+            || frame >= self.end_frame
+            || anchored_beat_to_frame(&self.tempo, *clock_anchor, beat)?.abs_diff(frame) > 1
+        {
+            return Err("console punch does not match the capture clock");
+        }
+        *start = beat;
+        self.first_frame = frame;
+        Ok(())
+    }
+
     /// Preserve the callback's exact global launch position, including triplets.
     /// The capture binding itself stays open until the delivery is confirmed.
     pub fn set_session_end(&mut self, end: BeatTime) -> Result<(), &'static str> {
