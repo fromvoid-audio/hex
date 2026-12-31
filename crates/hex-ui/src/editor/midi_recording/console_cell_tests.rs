@@ -311,6 +311,9 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         assert!(clip.source().looping());
         assert_eq!(clip.source().source_start(), hex_project::BeatTime::ZERO);
         assert!(!view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none());
+        // The direct endpoint has no action ledger. A consumed join must
+        // reconcile against the newly published route, not a stale silence.
+        assert_eq!(view.status.as_str(), "recorded clip playing");
     });
 
     assert!(visual.debug_bounds("console-recording-clip").is_none());
