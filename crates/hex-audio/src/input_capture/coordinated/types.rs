@@ -76,6 +76,9 @@ pub enum CoordinatedFailure {
     InputPrepareTimeout,
     InvalidPreroll,
     ConsoleClockUnavailable,
+    ConsoleDrift,
+    ConsoleWindow,
+    ConsoleInput(TakeAlignmentError),
     PrerollClock(ClockOverlapError),
     InputWorkerStart(io::Error),
     InputWorkerExited,
@@ -89,6 +92,13 @@ impl fmt::Display for CoordinatedFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CancelledBeforeInput => f.write_str("recording was stopped before input began"),
+            Self::ConsoleDrift => f.write_str(
+                "input and output differ by more than one frame · use a shared device clock",
+            ),
+            Self::ConsoleWindow => {
+                f.write_str("input does not cover the confirmed recording window")
+            }
+            Self::ConsoleInput(reason) => write!(f, "recorded input timing failed · {reason}"),
             Self::ConsoleClockUnavailable => {
                 f.write_str("grid recording requires a shared input and output clock")
             }
@@ -243,9 +253,9 @@ impl CoordinatedOutcome {
         })
     }
 
-    /// The file of a complete take for a console cell. The clip starts and ends
-    /// with the take, so only its own frames must be continuous: Arrangement
-    /// loops and clock alignment do not apply.
+    /// The coordinator validates grid-bound takes against the confirmed
+    /// performance window before completion. Free recordings keep their
+    /// own continuous frames. Neither path adds a second Arrangement trim.
     pub fn console_take(
         &self,
         expected_source: crate::prepared::AppliedAudioSource,

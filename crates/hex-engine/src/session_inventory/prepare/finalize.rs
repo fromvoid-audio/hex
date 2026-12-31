@@ -190,6 +190,17 @@ impl PreparedSessionInventory {
                                 &source,
                             )
                         });
+                    if let Some(range) = clip.loop_range()
+                        && let Some(period) = range.period()
+                    {
+                        crate::session_playback::recording_clock::AudioCycle::at(
+                            &source_timing,
+                            hex_project::BeatTime::ZERO,
+                            period,
+                            range.start()..range.end(),
+                            0,
+                        )?;
+                    }
                     let retained_source =
                         cached.map_or_else(|| source.clone(), |old| old.source.clone());
                     let placement = if let Some(body) = clip.placement() {
