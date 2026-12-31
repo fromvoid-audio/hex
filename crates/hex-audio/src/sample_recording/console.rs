@@ -363,6 +363,7 @@ pub(super) fn quote() -> Option<usize> {
 }
 
 impl Control {
+    #[cfg(test)]
     pub(crate) fn arm_console(
         &mut self,
         track: u64,
