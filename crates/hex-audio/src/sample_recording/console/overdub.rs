@@ -61,15 +61,16 @@ impl Take {
 impl Callback {
     pub(crate) fn complete_overdub(&mut self, id: u64, end: Option<OverdubEnd>) {
         if let Ok(queued) = self.console.incoming.peek()
-            && queued.take.is_overdub(id)
+            && queued.source.take.is_overdub(id)
         {
             // A cancellation or refused arm can precede the first render.
-            queued.take.cancel();
+            queued.source.take.cancel();
         }
         let Some(source) = self
             .console
             .active
             .as_mut()
+            .map(|b| &mut b.source)
             .filter(|s| s.take.is_overdub(id))
         else {
             return;
