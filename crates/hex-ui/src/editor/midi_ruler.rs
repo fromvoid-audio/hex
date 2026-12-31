@@ -3,6 +3,7 @@
 //! existing source edit command and Session ACK owner.
 //! Source start is neither the insertion cursor nor the playback cursor. Blank
 //! clicks delegate to the cue owner; drags retain source-time selection.
+use super::timeline_strip::ClipMarker;
 use super::{
     EditorView, midi_drag,
     midi_source_controls::{self, SourceValues},
@@ -11,7 +12,7 @@ use super::{
 use crate::theme;
 use gpui::{
     Bounds, Context as ViewContext, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, ScrollWheelEvent, canvas, div, fill, point, prelude::*, px, rgb, size,
+    ScrollWheelEvent, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use hex_project::ClipId;
 use hex_session::service::Request;
@@ -96,14 +97,24 @@ impl EditorView {
         {
             return false;
         }
-        let start_hit = context
-            .x(context.values.source_start)
-            .filter(|marker| (marker - x).abs() <= 7.0);
+        let start_hit = context.x(context.values.source_start).filter(|marker| {
+            ClipMarker::Start.contains_x(
+                *marker - context.bounds.x,
+                context.bounds.width,
+                x - context.bounds.x,
+            )
+        });
         let end_hit = context
             .play_start_region
             .then(|| context.x(context.values.clip_end))
             .flatten()
-            .filter(|marker| (marker - x).abs() <= 7.0);
+            .filter(|marker| {
+                ClipMarker::End.contains_x(
+                    *marker - context.bounds.x,
+                    context.bounds.width,
+                    x - context.bounds.x,
+                )
+            });
         let handle = match (start_hit, end_hit) {
             (Some(a), Some(b)) => {
                 if x <= a / 2.0 + b / 2.0 {
@@ -520,73 +531,40 @@ impl EditorView {
                         }
                     }
                     let mut resize_cursor = false;
-                    if let Some((end_at, editable)) = clip_end_marker
-                        && let Some(offset) = i128::from(end_at)
-                            .checked_sub(start)
+                    for (kind, position, editable, active) in [
+                        (
+                            ClipMarker::End,
+                            clip_end_marker.map(|(at, _)| at),
+                            clip_end_marker.is_some_and(|(_, editable)| editable),
+                            active_end,
+                        ),
+                        (ClipMarker::Start, marker, true, active_start),
+                    ] {
+                        let Some(offset) = position
+                            .and_then(|at| i128::from(at).checked_sub(start))
                             .filter(|offset| *offset >= 0 && *offset <= i128::from(span))
-                    {
-                        let x =
-                            bounds.origin.x + px((offset as f64 / span as f64) as f32 * b.width);
+                        else {
+                            continue;
+                        };
+                        let local = (offset as f64 / span as f64) as f32 * b.width;
+                        let origin = point(bounds.left() + px(local), bounds.top());
+                        let grip_left = kind.grip_left(local, b.width);
                         let hovered = editable
                             && start_marker_enabled
                             && hitbox.is_hovered(window)
                             && !window.is_pointer_dragging()
-                            && (f32::from(window.mouse_position().x - x)).abs() <= 7.0;
-                        let marker_color = rgb(paint_theme.color(if !editable {
-                            theme::PaletteRole::Muted
-                        } else if active_end || hovered {
-                            theme::PaletteRole::Text
-                        } else {
-                            theme::PaletteRole::Primary
-                        }));
-                        let y = bounds.origin.y + px(10.0);
-                        let mut path = PathBuilder::fill();
-                        path.move_to(point(x, y));
-                        path.line_to(point(x - px(6.0), y + px(3.0)));
-                        path.line_to(point(x, y + px(6.0)));
-                        path.close();
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, marker_color);
-                        }
+                            && kind.contains_x(
+                                local,
+                                b.width,
+                                f32::from(window.mouse_position().x - bounds.left()),
+                            );
+                        let color = ClipMarker::color(paint_theme, editable, active || hovered);
                         window.paint_quad(fill(
-                            Bounds::new(point(x, bounds.origin.y), size(px(1.0), px(b.height))),
-                            marker_color,
+                            Bounds::new(origin, size(px(ClipMarker::STEM), px(b.height))),
+                            rgb(color),
                         ));
-                        if active_end || hovered {
-                            resize_cursor = true;
-                        }
-                    }
-                    if let Some(marker) = marker
-                        .and_then(|marker| i128::from(marker).checked_sub(start))
-                        .filter(|offset| *offset >= 0 && *offset <= i128::from(span))
-                    {
-                        let x =
-                            bounds.origin.x + px((marker as f64 / span as f64) as f32 * b.width);
-                        let hovered = start_marker_enabled
-                            && hitbox.is_hovered(window)
-                            && !window.is_pointer_dragging()
-                            && (f32::from(window.mouse_position().x - x)).abs() <= 7.0;
-                        let marker_color = rgb(paint_theme.color(if active_start || hovered {
-                            theme::PaletteRole::Text
-                        } else {
-                            theme::PaletteRole::Primary
-                        }));
-                        let y = bounds.origin.y + px(10.0);
-                        let mut path = PathBuilder::fill();
-                        path.move_to(point(x - px(5.0), y));
-                        path.line_to(point(x + px(5.0), y));
-                        path.line_to(point(x, y + px(6.0)));
-                        path.close();
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, marker_color);
-                        }
-                        window.paint_quad(fill(
-                            Bounds::new(point(x, bounds.origin.y), size(px(1.0), px(b.height))),
-                            marker_color,
-                        ));
-                        if active_start || hovered {
-                            resize_cursor = true;
-                        }
+                        kind.paint_arrow(origin, grip_left, color, window);
+                        resize_cursor |= active || hovered;
                     }
                     if resize_cursor {
                         window.set_cursor_style(gpui::CursorStyle::ResizeLeftRight, &hitbox);
@@ -598,19 +576,23 @@ impl EditorView {
                         if !phase.bubble() {
                             return;
                         }
-                        let over_tick = |at: Option<u64>| {
+                        let over_tick = |kind: ClipMarker, at: Option<u64>| {
                             at.and_then(|at| i128::from(at).checked_sub(start))
                                 .filter(|at| *at >= 0 && *at <= i128::from(span))
                                 .is_some_and(|at| {
-                                    let x = bounds.left()
-                                        + bounds.size.width * (at as f64 / span as f64) as f32;
-                                    (f32::from(event.position.x - x)).abs() <= 7.0
+                                    let local = b.width * (at as f64 / span as f64) as f32;
+                                    kind.contains_x(
+                                        local,
+                                        b.width,
+                                        f32::from(event.position.x - bounds.left()),
+                                    )
                                 })
                         };
                         let hovered = !window.is_pointer_dragging()
                             && bounds.contains(&event.position)
-                            && (over_tick(marker)
+                            && (over_tick(ClipMarker::Start, marker)
                                 || over_tick(
+                                    ClipMarker::End,
                                     clip_end_marker
                                         .filter(|(_, editable)| *editable)
                                         .map(|(at, _)| at),

@@ -2,10 +2,99 @@
 //! authored labels and semantic states; this module owns no time conversion,
 //! input, project commands or pending-edit custody.
 use crate::theme;
-use gpui::{Div, div, prelude::*, px, relative, rgb};
+use gpui::{Div, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, relative, rgb};
 
 pub(super) const RULER_HEIGHT: f32 = 24.0;
 pub(super) const LOOP_HEIGHT: f32 = 18.0;
+
+/// The stem stays at the authored position. When there is no room on
+/// the usual side, move the flag and its grip together inside the ruler.
+#[derive(Clone, Copy)]
+pub(super) enum ClipMarker {
+    Start,
+    End,
+}
+
+impl ClipMarker {
+    pub(super) const STEM: f32 = 1.;
+    pub(super) const GRIP_WIDTH: f32 = 13.;
+    pub(super) const GRIP_HEIGHT: f32 = 12.;
+
+    pub(super) fn grip_left(self, x: f32, width: f32) -> f32 {
+        match self {
+            Self::Start if width - x < 10. => -10.,
+            Self::End if x >= 10. => -10.,
+            _ => -3.,
+        }
+    }
+
+    pub(super) fn contains_x(self, stem: f32, width: f32, pointer: f32) -> bool {
+        let left = stem + self.grip_left(stem, width);
+        (left..=left + Self::GRIP_WIDTH).contains(&pointer)
+    }
+
+    pub(super) fn color(theme: impl theme::ThemeSource, editable: bool, highlighted: bool) -> u32 {
+        theme.active_theme().color(if !editable {
+            theme::PaletteRole::Muted
+        } else if highlighted {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Text
+        })
+    }
+
+    pub(super) fn paint_arrow(
+        self,
+        stem: gpui::Point<Pixels>,
+        grip_left: f32,
+        color: u32,
+        window: &mut Window,
+    ) {
+        let left = stem.x + px(grip_left + 3.);
+        let right = left + px(7.);
+        let top = stem.y + px(2.);
+        let (base, tip) = match self {
+            Self::Start => (left, right),
+            Self::End => (right, left),
+        };
+        let mut path = PathBuilder::fill();
+        path.move_to(point(base, top));
+        path.line_to(point(tip, top + px(4.)));
+        path.line_to(point(base, top + px(8.)));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(color));
+            #[cfg(feature = "ui-test-support")]
+            window.record_debug_bounds(
+                match self {
+                    Self::Start => "clip-start-arrow",
+                    Self::End => "clip-end-arrow",
+                },
+                gpui::Bounds::new(point(left, top), gpui::size(px(7.), px(8.))),
+            );
+        }
+    }
+
+    pub(super) fn stem(self, fraction: f32, grip_left: f32, color: u32) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(fraction))
+            .w(px(Self::STEM))
+            .bg(rgb(color))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        self.paint_arrow(bounds.origin, grip_left, color, window);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+}
 
 pub(super) fn ruler_surface(theme: impl theme::ThemeSource) -> Div {
     let active_theme = theme.active_theme();
