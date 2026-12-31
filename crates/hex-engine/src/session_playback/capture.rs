@@ -60,7 +60,11 @@ pub type ProjectTimingObserver<'observer> =
 pub trait RecordedTrackSource {
     fn track(&self) -> u64;
     fn is_instrument(&self) -> bool;
-    fn render(&self, performance_frame: u64, dry: &mut [Frame]);
+    /// Confirmed occurrences for an instrument take with an acknowledged end.
+    fn midi_loop(&self) -> Option<crate::midi_capture::replay::Scheduled<'_>> {
+        None
+    }
+    fn render(&self, performance_frame: u64, dry: &mut [Frame], timing: &dyn crate::MidiTiming);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
