@@ -316,3 +316,59 @@ fn quantized_attacks_reserve_held_voices_and_preserve_every_edit_note() {
         assert!(matches!(replay.drain().1, [Change::Release(1)]));
     }
 }
+
+#[test]
+fn consecutive_cells_filter_before_snapping_and_keep_original_gate_indices() {
+    let source = source();
+    for tempo in [
+        clock(),
+        TempoMap::constant(44_100, Tempo::new(127_000_000).unwrap()).unwrap(),
+    ] {
+        let line = |bar| BeatTime::from_quarters(4 * bar).unwrap();
+        let at = |bar| tempo.beat_to_frame(line(bar)).unwrap();
+        let mut tape = Replay::prepare(tempo.clone(), None, triplet()).unwrap();
+        for bar in 0..16 {
+            if bar == 6 {
+                continue;
+            }
+            let start = at(bar);
+            let edge = at(bar + 1);
+            let id = bar * 2 + 1;
+            for (key, frame, transition) in [
+                (id, start, on()),
+                (
+                    id,
+                    start + 12,
+                    MidiCaptureEvent::Pressure {
+                        value: bar as u8 + 1,
+                    },
+                ),
+                (id, start + 100, MidiCaptureEvent::Off),
+                (id + 1, edge - 1, on()),
+            ] {
+                tape.record(event(source, key, frame + 32, transition), frame, false)
+                    .unwrap();
+            }
+        }
+        let mut index = 0;
+        for bar in 0..16 {
+            let period = tape.window(line(bar), line(bar + 1), at(bar + 1)).unwrap();
+            let gates = period.attacks(0..line(1).raw()).collect::<Vec<_>>();
+            if bar == 6 {
+                assert!(gates.is_empty());
+                continue;
+            }
+            assert_eq!(gates.len(), 2, "cell {bar}");
+            assert_eq!(gates[0].index, index);
+            assert_eq!(gates[0].start, 0);
+            assert_eq!(gates[0].points[0].pressure, bar as u8 + 1);
+            assert_eq!(gates[1].index, index + 1);
+            assert_eq!(gates[1].end, line(1).raw());
+            assert!(period.gate(index + 2).is_none());
+            if bar > 0 {
+                assert!(period.gate(index - 1).is_none());
+            }
+            index += 2;
+        }
+    }
+}
