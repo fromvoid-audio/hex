@@ -85,6 +85,7 @@ pub(crate) struct StreamOutcome {
 }
 #[derive(Default)]
 pub(crate) struct StreamRenderLanes<'a, 'b, 'c, 'w> {
+    pub(crate) live: Option<hex_engine::LiveTrackAudioInput<'a>>,
     pub(crate) observer: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
     pub(crate) project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
     pub(crate) foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,
@@ -185,6 +186,7 @@ impl ActiveView<'_> {
         lanes: StreamRenderLanes<'_, '_, '_, '_>,
     ) -> StreamOutcome {
         let StreamRenderLanes {
+            live,
             mut observer,
             mut project,
             mut foreign,
@@ -433,6 +435,34 @@ impl ActiveView<'_> {
                     .as_mut()
                     .ok_or(hex_engine::Invalid("stream current owner missing"))
                     .and_then(|runtime| {
+                        if let Some(live) = &live {
+                            // A pending scene may divide this quantum. Input, processor
+                            // offsets and page reads must share the exact same span.
+                            let range = committed..committed + rendered_frames;
+                            let input = live
+                                .input
+                                .get(range.clone())
+                                .ok_or(hex_engine::Invalid("incomplete monitored input block"))?;
+                            let mut refuse = hex_lattice::foreign::RefuseForeign;
+                            let bank: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                                match &mut foreign {
+                                    Some(f) => &mut **f,
+                                    None => &mut refuse,
+                                };
+                            let mut window =
+                                crate::prepared::NativeEffectWindow::new(bank, committed);
+                            return runtime.render_with_live_track_audio(
+                                &mut output[range],
+                                hex_engine::LiveTrackAudioInput {
+                                    track: live.track,
+                                    input,
+                                },
+                                Some(&mut pages),
+                                observer,
+                                project_tap.as_mut(),
+                                &mut window,
+                            );
+                        }
                         let wave = wave
                             .as_mut()
                             .map(|exec| &mut **exec as &mut dyn hex_engine::WaveExecutor);

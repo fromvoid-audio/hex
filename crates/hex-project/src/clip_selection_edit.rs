@@ -11,7 +11,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-/// A clip-wide value applied to one frozen Arrangement selection. Audio-only
+/// A clip-wide value for an Arrangement selection or, for color only, a
+/// Launcher selection. Targets cannot mix these two surfaces. Audio-only
 /// values explicitly leave selected MIDI clips unchanged; zero eligible clips refuse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipEdit {
@@ -535,6 +536,34 @@ pub(crate) fn apply(
             .iter()
             .filter(|clip| selected.contains(&clip.id()))
             .count();
+    }
+    if found == 0
+        && let ClipEdit::Flavor { flavor } = edit
+    {
+        use crate::SessionCellContent;
+        // A group may include both audio and MIDI. Validate the entire frozen
+        // selection before writing placement colors, including after a move.
+        let selected_cell =
+            |cell: &crate::SessionCell| cell.clip_id().is_some_and(|id| selected.contains(&id));
+        if project
+            .session_cells()
+            .iter()
+            .filter(|cell| selected_cell(cell))
+            .count()
+            != selected.len()
+        {
+            return Err(Invalid("selected Launcher clip no longer exists"));
+        }
+        for cell in &mut project.session.cells {
+            if selected_cell(cell) {
+                match &mut cell.content {
+                    SessionCellContent::Audio(clip) => clip.body_mut().flavor = flavor,
+                    SessionCellContent::Midi(clip) => clip.flavor = flavor,
+                    SessionCellContent::Stop => {}
+                }
+            }
+        }
+        return Ok(Created::None);
     }
     if found != clips.len() {
         return Err(Invalid("selected arrangement clip no longer exists"));
@@ -1061,5 +1090,107 @@ mod tests {
                 }))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn launcher_group_color_is_one_atomic_audio_and_midi_edit() {
+        use crate::{ClipCommand, TrackCommand};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported {
+            track,
+            asset,
+            clip: arrangement,
+        } = editor
+            .execute(
+                ClipCommand::ImportAudioTrack {
+                    name: "voice".into(),
+                    path: "voice.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 48_000,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let Created::Track(instrument) = editor
+            .execute(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: crate::TrackDeviceSlot::Instrument,
+                    state: crate::test_instrument_state().unwrap(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("instrument")
+        };
+        let Created::Scene(scene) = editor
+            .execute(
+                ClipCommand::AddScene {
+                    name: "first".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let Created::SessionClip(audio) = editor
+            .execute(
+                ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "voice".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 48000,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("audio")
+        };
+        let Created::SessionClip(midi) = editor
+            .execute(
+                ClipCommand::CreateSessionMidiClip {
+                    track: instrument,
+                    scene,
+                    name: "keys".into(),
+                    source_length: BeatTime::ONE,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("midi")
+        };
+        let original = editor.project().clone();
+        let flavor = ClipFlavor::Rgb([17, 120, 204]);
+        let change = |clips| {
+            Command::from(ClipCommand::EditClips {
+                clips,
+                edit: ClipEdit::Flavor { flavor },
+            })
+        };
+        assert!(editor.execute(change(vec![audio, arrangement])).is_err());
+        assert_eq!(editor.project(), &original);
+        editor.execute(change(vec![audio, midi])).unwrap();
+        for id in [audio, midi] {
+            assert_eq!(editor.project().clip_flavor(id), Some(flavor));
+        }
+        assert_eq!(
+            editor.project().clip_flavor(arrangement),
+            original.clip_flavor(arrangement)
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &original);
+        assert!(editor.redo());
+        assert_eq!(editor.project().clip_flavor(audio), Some(flavor));
+        assert_eq!(editor.project().clip_flavor(midi), Some(flavor));
     }
 }

@@ -223,22 +223,16 @@ impl EditorView {
             return false;
         }
         let size = self.session_grid.visible_columns.max(1);
-        let maximum = self
-            .timeline_nav
-            .arrangement_focus
-            .projection
-            .console_indices
-            .len()
-            .saturating_sub(size);
         let current = layout.page.range.start;
-        let next = if x <= left + 24.0 {
-            current.saturating_sub(size)
+        let widths = &self.session_grid.mixer_resize;
+        let (next, offset) = if x <= left + 24.0 {
+            (widths.previous_page(current), 0.)
         } else if x >= end - 24.0 {
-            current.saturating_add(size).min(maximum)
+            widths.next_page(current, size)
         } else {
             return false;
         };
-        if next == current {
+        if next == current && offset == self.session_grid.scroll_sub_px {
             return false;
         }
         if let Some(g) = self.tracks.reorder.gesture.as_mut() {
@@ -248,7 +242,7 @@ impl EditorView {
         }
         self.tracks.reorder.painted_gap = None;
         self.session_grid.track_start = next;
-        self.session_grid.scroll_sub_px = 0.0;
+        self.session_grid.scroll_sub_px = offset;
         true
     }
 
@@ -503,4 +497,64 @@ impl EditorView {
             self.cancel_track_reorder();
         }
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn launcher_track_widths_reorder_uses_painted_gaps_and_pages(cx: &mut gpui::TestAppContext) {
+    use crate::editor::track_reorder_ui_test::live_tracks;
+    use gpui::{Modifiers, point};
+    let (mut visual, editor, ids) = live_tracks(cx, 16, false);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.set_mode(EditorMode::Session);
+            view.focus.focus(window);
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    let bounds = |v: &mut gpui::VisualTestContext, prefix: &str, index: usize| {
+        v.debug_bounds(Box::leak(
+            format!("{prefix}-{}", ids[index].value()).into_boxed_str(),
+        ))
+        .unwrap()
+    };
+    let from = bounds(&mut visual, "console-column-resize", 0).center();
+    let to = point(from.x - px(180.), from.y);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let from = bounds(&mut visual, "session-track", 2).center();
+    let second = bounds(&mut visual, "session-track", 1);
+    let gap = point(second.left() + px(10.), from.y);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(gap, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        visual
+            .debug_bounds("console-track-insertion-line")
+            .unwrap()
+            .left(),
+        second.left()
+    );
+    let edge = point(
+        visual.debug_bounds("session-scenes-header").unwrap().left() - px(2.),
+        from.y,
+    );
+    visual.simulate_mouse_move(edge, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let page = editor.update(&mut visual, |view, cx| {
+        let page = view.session_grid.visible_columns;
+        assert!(view.tick_track_reorder(Instant::now() + Duration::from_secs(1)));
+        cx.notify();
+        page
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        bounds(&mut visual, "session-track", page).left(),
+        second.left() - px(24.)
+    );
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(edge, MouseButton::Left, Modifiers::default());
 }

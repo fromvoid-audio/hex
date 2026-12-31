@@ -51,7 +51,7 @@ impl EditorView {
                     cx.listener(move |view, _, _, cx| {
                         if !view.track_reorder_active() && view.track_view_change_available(cx) {
                             view.session_grid.track_start =
-                                page_start.saturating_sub(page_size.max(1));
+                                view.session_grid.mixer_resize.previous_page(page_start);
                             view.session_grid.scroll_sub_px = 0.0;
                         }
                         cx.notify();
@@ -283,10 +283,13 @@ impl EditorView {
                 "session-page-next",
                 cx.listener(move |view, _, _, cx| {
                     if !view.track_reorder_active() && view.track_view_change_available(cx) {
-                        view.session_grid.track_start = page_start
-                            .saturating_add(page_size.max(1))
-                            .min(track_count.saturating_sub(page_size));
-                        view.session_grid.scroll_sub_px = 0.0;
+                        (
+                            view.session_grid.track_start,
+                            view.session_grid.scroll_sub_px,
+                        ) = view
+                            .session_grid
+                            .mixer_resize
+                            .next_page(page_start, page_size);
                     }
                     cx.notify();
                 }),
