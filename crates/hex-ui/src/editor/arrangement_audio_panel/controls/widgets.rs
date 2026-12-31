@@ -345,17 +345,17 @@ pub(in crate::editor::arrangement_audio_panel) fn toggle(
     if let std::collections::btree_map::Entry::Vacant(entry) =
         view.audio_detail.clip_controls.toggles.entry(warp)
     {
-        let label = if warp { "warp" } else { "loop" };
-        let Ok(config) = ToggleConfig::new(
-            format!("audio-clip-{label}-toggle"),
-            theme::text(label),
-            checked,
-            theme::control_style(active_theme),
-        ) else {
+        let (selector, label) = if warp {
+            ("audio-clip-warp-toggle", "warp")
+        } else {
+            ("audio-clip-loop-toggle", "loop")
+        };
+        let Ok(config) =
+            crate::editor::clip_chrome::switch_config(selector, label, checked, active_theme)
+        else {
             return div();
         };
-        let appearance = ToggleAppearance::CompactButton;
-        let entity = cx.new(|cx| Toggle::from_config(cx, config.with_appearance(appearance)));
+        let entity = cx.new(|cx| Toggle::from_config(cx, config));
         entity.update(cx, |t, cx| t.set_tab_navigation(true, cx));
         let sub = cx.subscribe(&entity, move |view, _, _: &ToggleChanged, cx| {
             if view.edit_pending() || !clip_window_is_current(view, window) {
@@ -414,7 +414,7 @@ pub(in crate::editor::arrangement_audio_panel) fn toggle(
                 "audio-loop-owner"
             })
             .h(px(20.0))
-            .w(px(44.0))
+            .w(px(crate::editor::clip_chrome::SWITCH_WIDTH))
             .flex_shrink_0()
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {

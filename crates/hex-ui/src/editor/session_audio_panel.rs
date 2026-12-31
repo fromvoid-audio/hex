@@ -160,7 +160,6 @@ fn session_audio_loop_button(
     edge: Option<(SourceEdge, &'static str)>,
     pending: bool,
 ) -> Stateful<Div> {
-    let label = edge.map_or("↻", |(_, glyph)| glyph);
     let selector = match edge.map(|(edge, _)| edge) {
         None => "session-audio-loop-toggle",
         Some(SourceEdge::StartEarlier) => "session-audio-loop-start-earlier",
@@ -168,81 +167,89 @@ fn session_audio_loop_button(
         Some(SourceEdge::EndEarlier) => "session-audio-loop-end-earlier",
         Some(SourceEdge::EndLater) => "session-audio-loop-end-later",
     };
-    let active_theme = theme::ActiveTheme::get(cx);
-    hex_widgets::action(theme::text(label), theme::action_style(active_theme))
-        .id((selector, window.clip.value()))
-        .size(px(18.0))
-        .debug_selector(move || selector.into())
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            if range.is_some() {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Muted
-            },
-        )))
-        .tooltip(move |_, cx| {
-            let description = match edge.map(|(edge, _)| edge) {
-                None => "toggle audio loop; enabling repeats the source window",
-                Some(SourceEdge::StartEarlier) => "move loop start earlier · alt: 1 frame",
-                Some(SourceEdge::StartLater) => "move loop start later · alt: 1 frame",
-                Some(SourceEdge::EndEarlier) => "move loop end earlier · alt: 1 frame",
-                Some(SourceEdge::EndLater) => "move loop end later · alt: 1 frame",
+    let edit = move |view: &mut EditorView, alt: bool, cx: &mut Context<EditorView>| {
+        let Some(state) = view.state.as_ref() else {
+            return;
+        };
+        if pending
+            || view.edit_pending()
+            || view.mode != super::EditorMode::Session
+            || !source_window_is_current(
+                window,
+                view.project_generation,
+                view.session_grid.selected_cell,
+                state.revision,
+                &state.project,
+            )
+        {
+            return;
+        }
+        let next = if let Some((edge, _)) = edge {
+            let Some(range) = range else {
+                return;
             };
-            cx.new(|_| super::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::control("audio loop"),
-                description: description.into(),
-            })
-            .into()
+            let (start, mut end) = adjusted_source_range(
+                range.start(),
+                range.end(),
+                window.end,
+                edge,
+                source_step(state.project.sample_rate(), alt),
+            );
+            end = end.max(window.start.saturating_add(1));
+            let Ok(next) = hex_project::SessionAudioLoop::new(start, end) else {
+                return;
+            };
+            Some(next)
+        } else if range.is_some() {
+            None
+        } else {
+            hex_project::SessionAudioLoop::new(window.start, window.end).ok()
+        };
+        if next != range {
+            view.enqueue(hex_session::service::Request::Edit(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip: window.clip,
+                    loop_range: next,
+                },
+            )));
+        }
+        cx.notify();
+    };
+    let button = if let Some((_, label)) = edge {
+        let active_theme = theme::ActiveTheme::get(cx);
+        hex_widgets::action(theme::text(label), theme::action_style(active_theme))
+            .id((selector, window.clip.value()))
+            .size(px(18.0))
+            .debug_selector(move || selector.into())
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
+            .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
+                edit(view, event.modifiers().alt, cx);
+            }))
+    } else {
+        clip_chrome::loop_toggle(
+            selector,
+            range.is_some(),
+            pending,
+            cx.listener(move |view, _, window, cx| {
+                edit(view, false, cx);
+                view.audio_detail.focus.focus(window);
+            }),
+        )
+    };
+    button.tooltip(move |_, cx| {
+        let description = match edge.map(|(edge, _)| edge) {
+            None => "toggle audio loop; enabling repeats the source window",
+            Some(SourceEdge::StartEarlier) => "move loop start earlier · alt: 1 frame",
+            Some(SourceEdge::StartLater) => "move loop start later · alt: 1 frame",
+            Some(SourceEdge::EndEarlier) => "move loop end earlier · alt: 1 frame",
+            Some(SourceEdge::EndLater) => "move loop end later · alt: 1 frame",
+        };
+        cx.new(|_| super::transport::MiniTooltip {
+            kind: crate::tooltips::Kind::control("audio loop"),
+            description: description.into(),
         })
-        .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
-            let Some(state) = view.state.as_ref() else {
-                return;
-            };
-            if pending
-                || view.edit_pending()
-                || view.mode != super::EditorMode::Session
-                || !source_window_is_current(
-                    window,
-                    view.project_generation,
-                    view.session_grid.selected_cell,
-                    state.revision,
-                    &state.project,
-                )
-            {
-                return;
-            }
-            let next = if let Some((edge, _)) = edge {
-                let Some(range) = range else {
-                    return;
-                };
-                let (start, mut end) = adjusted_source_range(
-                    range.start(),
-                    range.end(),
-                    window.end,
-                    edge,
-                    source_step(state.project.sample_rate(), event.modifiers().alt),
-                );
-                end = end.max(window.start.saturating_add(1));
-                let Ok(next) = hex_project::SessionAudioLoop::new(start, end) else {
-                    return;
-                };
-                Some(next)
-            } else if range.is_some() {
-                None
-            } else {
-                hex_project::SessionAudioLoop::new(window.start, window.end).ok()
-            };
-            if next != range {
-                view.enqueue(hex_session::service::Request::Edit(Command::from(
-                    hex_project::ClipCommand::SetSessionAudioClipLoop {
-                        clip: window.clip,
-                        loop_range: next,
-                    },
-                )));
-            }
-            cx.notify();
-        }))
+        .into()
+    })
 }
 
 #[derive(Clone, Copy)]
