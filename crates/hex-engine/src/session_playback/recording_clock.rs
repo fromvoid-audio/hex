@@ -3,6 +3,10 @@
 use super::{LaunchQuantization as Grid, SessionPlayback, SessionPlaybackError as Error};
 use hex_project::BeatTime;
 
+mod audio;
+mod window;
+pub use audio::AudioCycle;
+
 /// One exact projection of a grid line. A new transport epoch invalidates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
