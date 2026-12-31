@@ -221,6 +221,8 @@ UI_DEFAULT_LIB_UNIT_MODULES: dict[str, tuple[str, ...]] = {
     "src/editor/device_panel/vst3_parameters/scrollbar.rs": ("editor::device_panel::vst3_parameters::scrollbar::tests::thumb_clamps_extents_and_rejects_invalid_geometry",),
     "src/editor/device_panel/rattle_panel.rs": ("editor::device_panel::rattle_panel::tests::",),
     "src/editor/device_panel/modulators.rs": ("editor::device_panel::modulators::tests::",),
+    "src/editor/device_panel/modulators/live/art/history.rs": ("editor::device_panel::modulators::live::art::history::tests::",),
+    "src/editor/device_panel/modulators/live/art/plot.rs": ("editor::device_panel::modulators::live::art::plot::tests::",),
     "src/editor/device_panel/eq_panel/gestures.rs": ("editor::device_panel::eq_panel::gestures::tests::",),
     "src/editor/device_panel/parameter_rows.rs": ("editor::device_panel::parameter_rows::tests::",),
     "src/editor/arrangement_seek.rs": ("editor::arrangement_seek::unit_tests::",),
