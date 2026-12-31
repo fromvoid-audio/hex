@@ -7,6 +7,17 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// One source cell and its beat position on an existing or newly inserted lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsolePlacement {
+    pub source_track: TrackId,
+    pub scene: SceneId,
+    pub clip: ClipId,
+    /// For insertions use the source column. The edit assigns fresh track IDs.
+    pub track: TrackId,
+    pub start: BeatTime,
+}
+
 impl Project {
     /// A Console edit replaces just its projected lane. Untouched lanes retain
     /// individual source placements, and undo retains the previous timeline.
@@ -302,7 +313,7 @@ pub(crate) fn audio_placement(
     })
 }
 
-fn arrangement_audio(
+pub(crate) fn arrangement_audio(
     audio: &SessionAudioClip,
     start: u64,
     project: &Project,
@@ -344,21 +355,72 @@ fn arrangement_midi(
     project
         .tempo_map()
         .beat_to_frame(checked_beat_end(start, length)?)?;
-    Ok(MidiClip {
-        content_view: None,
+    Ok(midi_placement(midi, start, BeatTime::from_raw(length)))
+}
+
+fn midi_placement(midi: &SessionMidiClip, start: BeatTime, length: BeatTime) -> MidiClip {
+    MidiClip {
+        content_view: midi.content_view(),
         active: midi.active(),
         playback_offset: midi.playback_offset(),
         name: Arc::clone(&midi.name),
         flavor: midi.flavor(),
         id: midi.id(),
         start,
-        length: BeatTime::from_raw(length),
+        length,
         volume: midi.volume().clone(),
         source: Arc::clone(&midi.source),
-    })
+    }
+}
+
+impl SessionMidiClip {
+    /// Number of gates the launch template needs, before expansion or routing.
+    pub fn launch_note_count(&self) -> Result<usize, Invalid> {
+        let Some(window) = self.content_view() else {
+            return Ok(self.source().notes().len());
+        };
+        let placement = midi_placement(self, BeatTime::ZERO, BeatTime::from_raw(window.length()?));
+        let count = crate::midi::overwrite_occurrence_count(&placement)?;
+        if count > crate::midi_note_capacity() {
+            return Err(Invalid("directed midi launch exceeds note capacity"));
+        }
+        Ok(count)
+    }
+
+    /// Control-side scheduling input. An ongoing launch has no right edge to
+    /// reflect around, so repeat the finite directed read when looping. Keep
+    /// the authored notes, hidden material and window intact on the cell.
+    pub fn launch_projection(&self) -> Result<std::borrow::Cow<'_, Self>, Invalid> {
+        use std::borrow::Cow;
+        let Some(window) = self.content_view() else {
+            return Ok(Cow::Borrowed(self));
+        };
+        let length = BeatTime::from_raw(window.length()?);
+        let placement = midi_placement(self, BeatTime::ZERO, length);
+        let count = self.launch_note_count()?;
+        let mut rendered = crate::clip_consolidate::midi_span(vec![&placement], 0, length, count)?;
+        let source = Arc::make_mut(&mut rendered.source);
+        source.looping = self.source().looping();
+        // These are template-local occurrence keys. A note in the original
+        // source can sound more than once in one reflected window.
+        for (index, note) in source.notes.iter_mut().enumerate() {
+            note.id = crate::NoteId(index as u64 + 1);
+        }
+        Ok(Cow::Owned(Self {
+            content_view: None,
+            return_length: None,
+            playback_offset: BeatTime::ZERO,
+            volume: rendered.volume,
+            source: rendered.source,
+            ..self.clone()
+        }))
+    }
 }
 
 pub(crate) fn arrangement_midi_duration(midi: &SessionMidiClip) -> Result<u64, Invalid> {
+    if let Some(length) = midi.return_length() {
+        return Ok(length.raw());
+    }
     let source = midi.source();
     let pass = source.effective_end().raw() - source.source_start().raw();
     let offset = midi.playback_offset().raw();

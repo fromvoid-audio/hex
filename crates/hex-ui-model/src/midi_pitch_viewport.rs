@@ -12,14 +12,56 @@ const ZOOM_DOUBLING_PIXELS: f64 = 120.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PitchViewport {
+    // Low and span are coordinates in the ordered set of enabled pitches.
+    pitches: u128,
     low: u32,
     span: u32,
 }
 impl PitchViewport {
     pub const DEFAULT: Self = Self {
+        pitches: u128::MAX,
         low: 48 * UNITS_PER_PITCH,
         span: 24 * UNITS_PER_PITCH,
     };
+
+    /// Fit the active lanes, retaining empty space above very small kits.
+    pub fn folded(pitches: u128, height: f32) -> Self {
+        let rows = pitches.count_ones().max(1);
+        let all = Self {
+            pitches,
+            low: 0,
+            span: rows * UNITS_PER_PITCH,
+        };
+        all.resize_around(height, all.span(), 1.).unwrap_or(all)
+    }
+    pub fn pitches(self) -> u128 {
+        self.pitches
+    }
+
+    fn max_low(self, span: u32) -> u32 {
+        (self.pitches.count_ones() * UNITS_PER_PITCH).saturating_sub(span)
+    }
+
+    fn pitch_for_row(self, index: u32) -> Option<u8> {
+        if index >= self.pitches.count_ones() {
+            return None;
+        }
+        if self.pitches == u128::MAX {
+            return Some(index as u8);
+        }
+        let mut bits = self.pitches;
+        for _ in 0..index {
+            bits &= bits - 1;
+        }
+        Some(bits.trailing_zeros() as u8)
+    }
+    fn row_for_pitch(self, pitch: u8) -> Option<u32> {
+        let bit = 1u128.checked_shl(u32::from(pitch))?;
+        (self.pitches & bit != 0).then(|| (self.pitches & (bit - 1)).count_ones())
+    }
+    fn rows(self) -> Range<u32> {
+        self.low / UNITS_PER_PITCH..(self.low + self.span).div_ceil(UNITS_PER_PITCH)
+    }
 
     /// First usable view of a clip, centered on the default pitch range.
     pub fn default_for_height(height: f32) -> Self {
@@ -53,14 +95,16 @@ impl PitchViewport {
         }
         let height = f64::from(height);
         let min_span = (height / MAX_ROW_HEIGHT).clamp(MIN_VISIBLE_ROWS, 128.0);
-        let max_span = (height / MIN_ROW_HEIGHT).clamp(min_span, 128.0);
+        let max_span = (height / MIN_ROW_HEIGHT)
+            .min(f64::from(self.pitches.count_ones()))
+            .max(min_span);
         let units = f64::from(UNITS_PER_PITCH);
         let span = (requested.clamp(min_span, max_span) * units).round() as u32;
         let anchor = f64::from(self.low) + (1.0 - fraction) * f64::from(self.span);
         let low = (anchor - (1.0 - fraction) * f64::from(span))
             .round()
-            .clamp(0.0, f64::from(MIDI_UNITS - span)) as u32;
-        Some(Self { low, span })
+            .clamp(0.0, f64::from(self.max_low(span))) as u32;
+        Some(Self { low, span, ..self })
     }
 
     pub fn from_rows(low: u8, rows: u8) -> Option<Self> {
@@ -74,7 +118,11 @@ impl PitchViewport {
         let high = ((low + span) * f64::from(UNITS_PER_PITCH)).round() as u32;
         let low = (low * f64::from(UNITS_PER_PITCH)).round() as u32;
         let span = high.checked_sub(low)?;
-        (span > 0 && high <= MIDI_UNITS).then_some(Self { low, span })
+        (span > 0 && high <= MIDI_UNITS).then_some(Self {
+            low,
+            span,
+            ..Self::DEFAULT
+        })
     }
     pub fn low(self) -> f64 {
         f64::from(self.low) / f64::from(UNITS_PER_PITCH)
@@ -89,7 +137,7 @@ impl PitchViewport {
     /// Return whether the MIDI extent clamped the requested move.
     pub fn scroll_rows(self, rows: i16) -> (Self, bool) {
         let target = i64::from(self.low) + i64::from(rows) * i64::from(UNITS_PER_PITCH);
-        let low = target.clamp(0, i64::from(MIDI_UNITS - self.span));
+        let low = target.clamp(0, i64::from(self.max_low(self.span)));
         (
             Self {
                 low: low as u32,
@@ -98,28 +146,34 @@ impl PitchViewport {
             low != target,
         )
     }
-    /// Integer note cells intersecting the viewport; only for bounded iteration.
+    /// Bounding pitch range for iteration. Folded gaps have no visible row.
     pub fn coverage(self) -> Range<u8> {
-        (self.low / UNITS_PER_PITCH) as u8..(self.low + self.span).div_ceil(UNITS_PER_PITCH) as u8
+        let rows = self.rows();
+        let Some(first) = self.pitch_for_row(rows.start) else {
+            return 0..0;
+        };
+        let last = rows.end.min(self.pitches.count_ones()) - 1;
+        first..self.pitch_for_row(last).unwrap_or(first) + 1
     }
-    /// Lowest covered integer pitch, used by piano-roll UI tests.
     pub fn first_test_pitch(self) -> u8 {
         self.coverage().start
     }
-    /// Number of covered integer pitch rows, used by piano-roll UI tests.
     pub fn test_row_count(self) -> u8 {
-        self.coverage().len() as u8
+        let rows = self.rows();
+        (rows.end.min(self.pitches.count_ones()) - rows.start) as u8
     }
     pub fn contains(self, pitch: u8) -> bool {
-        self.coverage().contains(&pitch)
+        self.row_for_pitch(pitch)
+            .is_some_and(|r| self.rows().contains(&r))
     }
     /// Unclipped normalized note top. Edge notes may be partially visible.
     pub fn note_top(self, pitch: u8) -> Option<f32> {
-        self.contains(pitch).then(|| {
-            let top = i64::from(self.low) + i64::from(self.span)
-                - (i64::from(pitch) + 1) * i64::from(UNITS_PER_PITCH);
-            top as f32 / self.span as f32
-        })
+        let row = self.row_for_pitch(pitch)?;
+        if !self.rows().contains(&row) {
+            return None;
+        }
+        let top = i64::from(self.low + self.span) - i64::from((row + 1) * UNITS_PER_PITCH);
+        Some(top as f32 / self.span as f32)
     }
     pub fn row_height_pixels(self, height: f32) -> Option<f32> {
         let pixels = height / self.span() as f32;
@@ -134,11 +188,11 @@ impl PitchViewport {
         if !(0.0..1.0).contains(&fraction) {
             return None;
         }
-        let coverage = self.coverage();
-        Some(
-            self.floor_pitch(fraction)
-                .clamp(f64::from(coverage.start), f64::from(coverage.end - 1)) as u8,
-        )
+        let rows = self.rows();
+        let index = self
+            .floor_pitch(fraction)
+            .clamp(f64::from(rows.start), f64::from(rows.end - 1)) as u32;
+        self.pitch_for_row(index)
     }
     /// Hit only the half-open visible canvas.
     pub fn pitch_at_y(self, y: f32, height: f32) -> Option<u8> {
@@ -149,8 +203,11 @@ impl PitchViewport {
     }
     /// A held drag may continue outside the canvas up to the MIDI edges.
     pub fn drag_pitch_at(self, fraction: f64) -> u8 {
-        self.pitch_at(fraction)
-            .unwrap_or_else(|| self.floor_pitch(fraction).clamp(0.0, 127.0) as u8)
+        self.pitch_at(fraction).unwrap_or_else(|| {
+            let last = self.pitches.count_ones().saturating_sub(1);
+            let row = self.floor_pitch(fraction).clamp(0., f64::from(last)) as u32;
+            self.pitch_for_row(row).unwrap_or(0)
+        })
     }
     fn floor_pitch(self, fraction: f64) -> f64 {
         (self.high() - fraction * self.span()).ceil() - 1.0
@@ -160,6 +217,43 @@ impl PitchViewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folded_rows_are_invertible_across_wide_gaps_and_midi_edges() {
+        let mask = 1 | (1 << 36) | (1 << 71) | (1 << 127);
+        let view = PitchViewport::folded(mask, 128.);
+        assert_eq!(view.span(), 4.);
+        assert_eq!(view.coverage(), 0..128);
+        assert!(!view.contains(35));
+        for (i, p) in [127, 71, 36, 0].into_iter().enumerate() {
+            let y = (i as f64 + 0.5) / 4.;
+            assert_eq!(view.pitch_at(y), Some(p));
+            assert_eq!(view.note_top(p), Some(i as f32 / 4.));
+        }
+        assert_eq!(view.drag_pitch_at(-1.), 127);
+        assert_eq!(view.drag_pitch_at(2.), 0);
+        assert_ne!(
+            view,
+            PitchViewport::folded(mask ^ (1 << 36) ^ (1 << 37), 128.)
+        );
+        let small = PitchViewport::folded(1 << 106, 360.);
+        assert_eq!(small.pitch_at(0.9), Some(106));
+        assert_eq!(small.pitch_at(0.), None);
+        assert_eq!(small.scroll_rows(1), (small, true));
+        let empty = PitchViewport::folded(0, 320.);
+        assert!(empty.coverage().is_empty());
+        assert_eq!(empty.pitch_at(0.9), None);
+        assert!(empty.note_top(0).is_none());
+        let lanes = PitchViewport::folded(u128::MAX / 3, 120.);
+        let zoom = lanes.zoom_at(120., 0.4, 101.).unwrap();
+        assert_eq!(lanes.pitch_at(0.4), zoom.pitch_at(0.4));
+        let shifted = zoom.scroll_rows(2).0;
+        assert_eq!(shifted.pitch_at(0.4), zoom.pitch_at(0.4).map(|p| p + 4));
+        for pitch in shifted.coverage().filter(|&p| shifted.contains(p)) {
+            let (top, bottom) = shifted.visible_row(pitch).unwrap();
+            assert_eq!(shifted.pitch_at(f64::from(top + bottom) * 0.5), Some(pitch));
+        }
+    }
+
     #[test]
     fn viewport_rejects_invalid_ranges_and_retains_exact_identity() {
         for (low, span) in [

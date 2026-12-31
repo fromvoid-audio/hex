@@ -52,10 +52,11 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             tracks,
             scenes,
             alias,
+            ..
         } => {
             describe!("duplicate_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len(), "alias" => alias]; omitted="")
         }
-        ClipCommand::ClearSessionCells { tracks, scenes } => {
+        ClipCommand::ClearSessionCells { tracks, scenes, .. } => {
             describe!("clear_session_cells"; ["tracks_count" => tracks.len(), "scenes_count" => scenes.len()]; omitted="")
         }
         ClipCommand::CommitNormalizedAudio(samples) => {
@@ -601,6 +602,16 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             ..
         } => {
             describe!("copy_arrangement_midi_to_new_session_track"; ["source" => source.value(), "before_track" => before_track.map(|id| id.value()), "initial_gain" => initial_gain]; omitted="scene")
+        }
+        ClipCommand::PlaceConsoleSelection {
+            placements, group, ..
+        } => {
+            describe!("place_console_selection"; ["count" => placements.len(), "group" => group.map(|id|id.value())]; omitted="")
+        }
+        ClipCommand::TransferSessionClips {
+            placements, copy, ..
+        } => {
+            describe!("transfer_session_clips"; ["count" => placements.len(), "copy" => copy]; omitted="")
         }
         ClipCommand::MoveSessionCell {
             from_track,

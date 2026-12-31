@@ -1614,3 +1614,56 @@ fn library_clip_takes_its_shared_instrument_out_of_the_group() {
     assert!(saved.tracks()[0].instrument().is_some());
     assert!(saved.tracks()[0].receives_source_audio());
 }
+
+#[test]
+fn console_chain_move_keeps_instrument_and_notes_without_copying_other_clips_or_inputs() {
+    let (project, [_, source, _]) = fixture();
+    let scene = project.scenes()[0].id();
+    let clip = project
+        .session_cell(source, scene)
+        .unwrap()
+        .clip_id()
+        .unwrap();
+    let mut editor = Editor::new(project.clone(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            crate::ClipCommand::TransferSessionClips {
+                placements: vec![crate::SessionClipPlacement {
+                    clip,
+                    track: source,
+                    scene,
+                }],
+                target: crate::SessionColumnTarget::WithChain {
+                    before: None,
+                    setups: None,
+                },
+                copy: false,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("new track")
+    };
+    let p = editor.project();
+    let original = project.track(source).unwrap();
+    let fresh = p.track(track).unwrap();
+    assert!(fresh.midi_clips().is_empty());
+    assert_eq!(
+        fresh.instrument().unwrap().state(),
+        original.instrument().unwrap().state()
+    );
+    assert_ne!(
+        fresh.instrument().unwrap().id(),
+        original.instrument().unwrap().id()
+    );
+    assert_eq!(fresh.gain_envelope(), original.gain_envelope());
+    assert_eq!(p.audio_feeds(), project.audio_feeds());
+    assert_eq!(p.midi_routes(), project.midi_routes());
+    assert_eq!(
+        p.session_cell(track, scene),
+        project.session_cell(source, scene)
+    );
+    assert!(p.session_cell(source, scene).is_none());
+    assert_eq!(p.session_cells().len(), project.session_cells().len());
+}

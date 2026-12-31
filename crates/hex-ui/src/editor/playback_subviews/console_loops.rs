@@ -303,12 +303,23 @@ impl EditorView {
             SessionCellContent::Midi(clip) => {
                 let source = clip.source();
                 let end = source.effective_end();
-                let launched = LaunchedSource {
-                    first_pass: end.raw().saturating_sub(source.source_start().raw()),
-                    cycle: source
-                        .looping()
-                        .then(|| end.raw().saturating_sub(source.loop_start().raw())),
-                    offset: clip.playback_offset().raw(),
+                let launched = if let Some(window) = clip.content_view() {
+                    let Ok(length) = window.length() else {
+                        return ConsoleLoopState::default();
+                    };
+                    LaunchedSource {
+                        first_pass: length,
+                        cycle: source.looping().then_some(length),
+                        offset: 0,
+                    }
+                } else {
+                    LaunchedSource {
+                        first_pass: end.raw().saturating_sub(source.source_start().raw()),
+                        cycle: source
+                            .looping()
+                            .then(|| end.raw().saturating_sub(source.loop_start().raw())),
+                        offset: clip.playback_offset().raw(),
+                    }
                 };
                 let elapsed = route
                     .active_origin
@@ -318,25 +329,39 @@ impl EditorView {
                 (clip.id().value(), launched, elapsed, length)
             }
             SessionCellContent::Audio(clip) => {
-                let end = clip
-                    .loop_range()
-                    .map_or(clip.source_end(), |range| range.end());
-                let launched = LaunchedSource {
-                    first_pass: end.saturating_sub(clip.source_start()),
-                    cycle: clip.loop_range().map(|range| range.end() - range.start()),
-                    offset: 0,
+                let Some(state) = self.state.as_ref() else {
+                    return ConsoleLoopState::default();
+                };
+                let tempo = state.project.tempo_map();
+                let launched = if clip.placement().is_some() {
+                    let (Ok(first_pass), Ok(cycle)) =
+                        (clip.first_pass_frames(tempo), clip.placement_cycle(tempo))
+                    else {
+                        return ConsoleLoopState::default();
+                    };
+                    LaunchedSource {
+                        first_pass,
+                        cycle: cycle.map(|range| range.end() - range.start()),
+                        offset: 0,
+                    }
+                } else {
+                    let end = clip
+                        .loop_range()
+                        .map_or(clip.source_end(), |range| range.end());
+                    LaunchedSource {
+                        first_pass: end.saturating_sub(clip.source_start()),
+                        cycle: clip.loop_range().map(|range| range.end() - range.start()),
+                        offset: 0,
+                    }
                 };
                 let elapsed = route
                     .audio_launch_frame
                     .and_then(|launch| position.frame.checked_sub(launch));
-                let length = self.state.as_ref().and_then(|state| {
-                    let tempo = state.project.tempo_map().tempo_at(position.beat);
-                    frame_tenths(
-                        launched.pass_length(),
-                        state.project.sample_rate(),
-                        u64::from(tempo.micro_bpm()),
-                    )
-                });
+                let length = frame_tenths(
+                    launched.pass_length(),
+                    state.project.sample_rate(),
+                    u64::from(tempo.tempo_at(position.beat).micro_bpm()),
+                );
                 (clip.id().value(), launched, elapsed, length)
             }
         };

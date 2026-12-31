@@ -115,7 +115,7 @@ enum Action {
 
 fn begin(view: &mut EditorView, target: Target, cx: &mut Context<EditorView>) {
     let Some(source) = view.state.as_ref().and_then(|state| {
-        let asset = state.project.clip(target.clip)?.asset();
+        let asset = state.project.editable_audio_clip(target.clip)?.asset();
         state
             .canonical_audio_source
             .as_ref()?
@@ -227,7 +227,7 @@ pub(in crate::editor) fn panel(
     cx: &mut Context<EditorView>,
 ) -> Option<Div> {
     let state = view.state.as_ref()?;
-    let item = state.project.clip(clip)?;
+    let item = state.project.editable_audio_clip(clip)?;
     let rate = state.project.sample_rate();
     let target = Target {
         clip,

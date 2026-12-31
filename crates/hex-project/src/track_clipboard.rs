@@ -85,7 +85,7 @@ impl ClipTrackSetup {
         before: Option<TrackId>,
         position: crate::ClipGroupPosition,
     ) -> Result<Created, Invalid> {
-        use crate::{ClipCommand, ClipGroupPosition, Command, MidiCommand, TrackOutputDestination};
+        use crate::{ClipCommand, ClipGroupPosition, Command, MidiCommand};
         let row = project
             .track(source)
             .ok_or(Invalid("clip source track no longer exists"))?;
@@ -93,9 +93,33 @@ impl ClipTrackSetup {
             ClipGroupPosition::Audio(_) => row.clips().iter().any(|c| c.id() == clip),
             ClipGroupPosition::Midi(_) => row.midi_clips().iter().any(|c| c.id() == clip),
         };
-        if !on_source || row.is_frozen() || self.0.tracks.first().map(Track::id) != Some(source) {
+        if !on_source {
             return Err(Invalid("clip source changed"));
         }
+        let track = self.insert_clip_track(project, source, before)?;
+        let command = match position {
+            ClipGroupPosition::Audio(start) => {
+                Command::from(ClipCommand::MoveClip { clip, track, start })
+            }
+            ClipGroupPosition::Midi(start) => {
+                Command::from(MidiCommand::MoveMidiClip { clip, track, start })
+            }
+        };
+        project.apply(command)?;
+        Ok(Created::Track(track))
+    }
+
+    pub(crate) fn insert_clip_track(
+        &self,
+        project: &mut Project,
+        source: TrackId,
+        before: Option<TrackId>,
+    ) -> Result<TrackId, Invalid> {
+        use crate::TrackOutputDestination;
+        let row = project
+            .track(source)
+            .filter(|row| !row.is_frozen() && self.0.tracks.first().map(Track::id) == Some(source))
+            .ok_or(Invalid("clip source changed"))?;
         let destination = project.track_destination_before(before)?;
         let output = match row.output_destination() {
             TrackOutputDestination::Default if row.parent_group() != destination.parent_group => {
@@ -108,16 +132,7 @@ impl ClipTrackSetup {
             return Err(Invalid("missing new clip track"));
         };
         project.set_track_output(track, output)?;
-        let command = match position {
-            ClipGroupPosition::Audio(start) => {
-                Command::from(ClipCommand::MoveClip { clip, track, start })
-            }
-            ClipGroupPosition::Midi(start) => {
-                Command::from(MidiCommand::MoveMidiClip { clip, track, start })
-            }
-        };
-        project.apply(command)?;
-        Ok(Created::Track(track))
+        Ok(track)
     }
 }
 

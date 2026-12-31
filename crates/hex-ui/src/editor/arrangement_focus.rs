@@ -64,6 +64,28 @@ mod visibility;
 pub(super) use visibility::FocusedSectionTint;
 
 impl State {
+    /// Retain the requested lane through scene filtering and open its ancestors.
+    fn reveal_lane(&mut self, project: &Project, id: TrackId) {
+        let Some(track) = project.track(id) else {
+            return;
+        };
+        if self
+            .projection
+            .tag_filter()
+            .is_some_and(|tag| !track.has_tag(tag))
+        {
+            self.projection.set_tag_filter(None);
+        }
+        let mut parent = track.parent_group();
+        while let Some(group) = parent {
+            if self.projection.folded(group) {
+                self.projection.toggle_fold(group);
+            }
+            parent = project.track(group).and_then(|t| t.parent_group());
+        }
+        self.reveal_created_track(id);
+    }
+
     pub(super) fn reset(&mut self) {
         self.projection = visibility::Projection::default();
         self.peek = None;
@@ -107,6 +129,35 @@ impl State {
     }
 }
 impl EditorView {
+    pub(super) fn reveal_filtered_track(&mut self, id: TrackId) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        self.timeline_nav
+            .arrangement_focus
+            .reveal_lane(&state.project, id);
+        self.reconcile_arrangement_focus();
+    }
+
+    /// The receipt identifies the first new lane. Capture the others before
+    /// installing the new state, using the previous identity frontier.
+    pub(super) fn reveal_inserted_lanes(&mut self, project: &Project, first: TrackId) {
+        let Some(previous) = &self.state else {
+            return;
+        };
+        let frontier = previous.project.next_identity();
+        for row in project
+            .tracks()
+            .iter()
+            .filter(|t| !t.is_drum_pad() && t.id().value() >= frontier)
+        {
+            self.timeline_nav
+                .arrangement_focus
+                .reveal_lane(project, row.id());
+        }
+        self.tracks.layout.pending_reveal_track = Some(first);
+    }
+
     pub(super) fn decorate_focused_track_row(
         &self,
         index: usize,

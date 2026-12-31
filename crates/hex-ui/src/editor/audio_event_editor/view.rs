@@ -91,7 +91,7 @@ pub(in crate::editor) fn view(
     let (clip_id, root, _) = view.event_context()?;
     view.sync_audio_navigation();
     let analysis_source = view.state.as_ref().and_then(|state| {
-        let clip = state.project.clip(clip_id)?;
+        let clip = state.project.editable_audio_clip(clip_id)?;
         transients::supports_root(&root)
             .then(|| state.waveforms.get(&clip.asset()).cloned())
             .flatten()
@@ -100,7 +100,7 @@ pub(in crate::editor) fn view(
     let owner = (clip_id, view.project_generation);
     let state = view.state.as_ref()?;
     let revision = state.revision;
-    let clip = state.project.clip(clip_id)?.clone();
+    let clip = state.project.editable_audio_clip(clip_id)?.clone();
     let gain_preview = view.waveform_clip_gain(&clip);
     let clip_gain = gain_preview.unwrap_or(clip.gain()).linear();
     let events = match clip.editable_audio_events_view() {

@@ -356,13 +356,16 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - click a track header to highlight the whole column, from the clip slots to the mixer. each selected track has its own highlight.
 - a line in the group's color surrounds its column and the tracks inside it. nested groups have their own lines. fold a group to hide its members.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
-- `shift`-click a second cell to select the whole block between them, across tracks and scenes. `d` copies the block to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears the block. the clips stay separate.
+- drag from an empty cell to select a rectangle across tracks and scenes. hold `command` to start the selection on a clip. `shift`-click extends a block. `command`-click adds or removes individual cells.
+- `d` copies the selection to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears only the selected cells. the clips stay separate.
+- drag a clip onto another cell to move it. hold `option` over an empty cell to copy it. drag any selected clip to move the selection together. an occupied destination keeps the whole selection in place.
+- drop on the vertical line between columns to create a track. hold `option` at the line to move the clip with a copy of its track’s device chain. hold near an edge to scroll.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.
 - arm a track to turn the **■** in its empty cells into **●**. click **●** to record a new clip there for as long as you like. click it again to finish; the clip starts looping from its beginning right away. midi clip lengths round to whole beats, and audio clips keep the exact length you recorded. an audio track records the input chosen for it, from another track or from your audio interface. the **■** above the mixer finishes the recording without playing the clip.
 - while a clip plays, the row above the mixer shows how many times it has repeated and its length in beats. a line moves from left to right to show where you are in the clip.
-- open an audio cell in the clip editor. set source in and out, gain and loop points on the left. the waveform shows the selected source and its playhead when the cell is playing. hold `option` while adjusting a boundary to move by one frame.
+- open an audio cell to edit its waveform in the same clip editor as the arrangement. select part of an event and press `delete` to leave a gap. for a sample, you can also set source in and out, gain and loop points on the left. hold `option` while adjusting a source boundary to move by one frame.
 - a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
 - right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
 - to vary a part, choose **follow with…** and **random clip from the pool** on several clips of one track. these clips form the pool, and only they are picked. choose **another random clip from the pool** to never hear the same clip twice in a row. clips in the pool show ? after the number of passes. muted clips are left out.
@@ -381,7 +384,11 @@ press `tab` to open the console. each column is a track and each row is a scene.
 
 press `tab` or click the view switch to find the selected track in the other view. if you've selected several tracks, the last one you focused comes into view.
 
-start dragging a clip or a console scene, press `tab` while you hold it and drop it in the other view. for a scene in the arrangement, hold `shift+option` as you start. you can also right-click a scene in the arrangement and choose **add to console**. hold `command` while you choose it for a linked copy.
+drag a clip, press `tab` while holding it and drop it into an empty cell or onto an arrangement track. the copy keeps your edits. for example, you can change the events in a warped sample in the console and drag it back with its fades and gain intact. the original stays where it was.
+
+a reversed midi clip keeps its editable notes. with **loop** on, the console repeats the whole reversed section.
+
+you can also drag a console scene and press `tab` to drop it in the arrangement. for a scene in the arrangement, hold `shift+option` as you start. you can also right-click a scene in the arrangement and choose **add to console**. hold `command` while you choose it for a linked copy.
 
 ## the mixer strip
 

@@ -1,7 +1,7 @@
 //! Stroke coordinate mapping, locked/melodic cell traversal, and bounded
 //! integer interpolation helpers.
 
-use super::{Action, Cell, MAX_STROKE_CELLS, MidiStroke, StrokeError, StrokePoint};
+use super::{Action, Brush, Cell, MAX_STROKE_CELLS, MidiStroke, StrokeError, StrokePoint};
 use crate::midi_drag::creation_gate;
 use hex_project::MidiNoteInsert;
 
@@ -115,7 +115,22 @@ impl MidiStroke {
         let Some(onset) = self.cell_onset(cell.time) else {
             return Ok(());
         };
-        let Some(existing) = self.baseline_hit(cell, onset)? else {
+        let hit = match self.brush {
+            Brush::Draw => self.baseline_hit(cell, onset)?,
+            Brush::EraseSteps => {
+                let Some(id) = self.step_start(cell, onset) else {
+                    return Ok(());
+                };
+                Some(id)
+            }
+            Brush::FillSteps => {
+                if self.baseline_hit(cell, onset)?.is_some() {
+                    return Ok(());
+                }
+                None
+            }
+        };
+        let Some(existing) = hit else {
             let remaining = self.authoring_length - onset;
             let Some(duration) = creation_gate(
                 remaining,

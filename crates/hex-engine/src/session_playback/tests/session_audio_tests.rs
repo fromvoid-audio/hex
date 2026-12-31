@@ -890,3 +890,79 @@ fn launched_placement_matches_its_arrangement_warped_events_and_grouped_media() 
     };
     check(editor.project(), group);
 }
+
+#[test]
+fn edited_console_cycles_keep_intro_and_offset_over_block_and_loop_boundaries() {
+    use hex_project::{AudioEventEdit, ClipCommand, Editor, SessionAudioLoop};
+    let frames: Vec<Frame> = (0..32).map(|i| [i as f32 / 64.; 2]).collect();
+    let audio = crate::Audio::new(48000, frames.clone()).unwrap();
+    for start in [2, 5, 8] {
+        let project = audio_project(start, 22, 4);
+        let id = project.session_cells()[0].clip_id().unwrap();
+        let mut editor = Editor::new(project, 8).unwrap();
+        let cycle = SessionAudioLoop::new(5, 12).unwrap();
+        editor
+            .execute(
+                ClipCommand::SetSessionAudioClipLoop {
+                    clip: id,
+                    loop_range: Some(cycle),
+                }
+                .into(),
+            )
+            .unwrap();
+        let before = editor.project().clone();
+        editor
+            .execute(
+                ClipCommand::EditAudioEvents {
+                    clip: id,
+                    operation: AudioEventEdit::Split { at: 4 },
+                }
+                .into(),
+            )
+            .unwrap();
+        let project = Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert_eq!(&project, editor.project());
+        assert_eq!(
+            project
+                .session_audio_clip(id)
+                .unwrap()
+                .first_pass_frames(project.tempo_map())
+                .unwrap(),
+            12 - start
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
+        assert!(editor.redo());
+        let media = audio_media(&project, &audio, &audio);
+        let revision = Arc::new(
+            PreparedRevision::prepare(
+                &project,
+                &media,
+                Arc::new(hex_devices::SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(revision).unwrap();
+        playback
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip: id,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut elapsed = 0;
+        for width in [3, 11, 1, 25] {
+            let mut out = vec![[0.; 2]; width];
+            playback.render(&mut out).unwrap();
+            for frame in out {
+                assert_eq!(
+                    frame,
+                    frames[cycle.frame_at(start, elapsed).unwrap() as usize],
+                    "start {start} elapsed {elapsed}"
+                );
+                elapsed += 1;
+            }
+        }
+    }
+}

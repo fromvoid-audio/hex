@@ -179,8 +179,7 @@ impl Controls {
             return false;
         }
         if self.has_pending() {
-            view.mode == super::super::EditorMode::Arrangement
-                && view.project_generation == window.generation
+            view.project_generation == window.generation
                 && view
                     .detail_audio_clip_data()
                     .is_some_and(|(track, id, ..)| track == window.track && id == window.clip)

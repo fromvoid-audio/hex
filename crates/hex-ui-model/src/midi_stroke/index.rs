@@ -85,6 +85,16 @@ impl MidiStroke {
         self.intervals[start..stop].iter().any(|note| note.id == id)
     }
 
+    pub(super) fn step_start(&self, cell: Cell, onset: u64) -> Option<NoteId> {
+        let (start, stop) = self.pitch_ranges[usize::from(cell.pitch)];
+        let range = &self.intervals[start..stop];
+        let first = range.partition_point(|note| note.start < onset);
+        range
+            .get(first)
+            .filter(|note| note.start - onset < self.step)
+            .map(|note| note.id)
+    }
+
     pub(super) fn baseline_hit(
         &mut self,
         cell: Cell,

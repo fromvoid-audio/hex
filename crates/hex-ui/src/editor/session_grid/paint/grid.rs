@@ -748,19 +748,28 @@ impl EditorView {
                             },
                         );
                         let up_entity = pan_entity.clone();
-                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
-                            if !phase.capture()
-                                || event.button != gpui::MouseButton::Middle
-                                || !up_entity.read(cx).session_grid.mixer_resize.pan_active()
-                            {
-                                return;
-                            }
-                            let finished = up_entity
-                                .update(cx, |view, cx| view.finish_console_horizontal_pan(cx));
-                            if finished {
-                                cx.stop_propagation();
-                            }
-                        });
+                        window.on_mouse_event(
+                            move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                                if phase.capture()
+                                    && event.button == gpui::MouseButton::Left
+                                    && up_entity.read(cx).session_grid.cell_marquee.is_some()
+                                {
+                                    up_entity.update(cx, |v, cx| v.finish_cell_marquee(window, cx));
+                                    return;
+                                }
+                                if !phase.capture()
+                                    || event.button != gpui::MouseButton::Middle
+                                    || !up_entity.read(cx).session_grid.mixer_resize.pan_active()
+                                {
+                                    return;
+                                }
+                                let finished = up_entity
+                                    .update(cx, |view, cx| view.finish_console_horizontal_pan(cx));
+                                if finished {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        );
                     },
                 )
                 .absolute()
@@ -781,6 +790,18 @@ impl EditorView {
                     .min_h_0()
                     .overflow_hidden()
                     .flex()
+                    .on_drag_move::<crate::editor::console_clip_drag::ConsoleClipDrag>(cx.listener(
+                        move |view,
+                              event: &gpui::DragMoveEvent<
+                            crate::editor::console_clip_drag::ConsoleClipDrag,
+                        >,
+                              window,
+                              cx| {
+                            if event.bounds.contains(&event.event.position) {
+                                view.scroll_console_drag(event.event.position, window, cx);
+                            }
+                        },
+                    ))
                     .child(scene_rows),
             )
             .children(stop_row)

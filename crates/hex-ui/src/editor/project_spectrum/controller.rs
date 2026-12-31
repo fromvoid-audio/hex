@@ -524,8 +524,10 @@ impl EditorView {
         };
         let tracks_match = !self.device_panel.project_spectrum.awaiting_selection
             && result.selection.tracks() == ids.as_ref();
+        let highlight_selected = self.device_panel.project_spectrum.highlight_selected;
         let source_ptr = Arc::as_ptr(insight);
         if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
+            && cache.highlight_selected == highlight_selected
             && cache.tracks_match == tracks_match
             && cache.source_ptr == source_ptr
             && cache.monitor_reference == monitor_reference
@@ -570,7 +572,7 @@ impl EditorView {
             .iter()
             .map(|c| {
                 let (selected_peak_l, selected_peak_r, selected_rms) =
-                    if monitor_reference || !tracks_match {
+                    if !highlight_selected || monitor_reference || !tracks_match {
                         (0.0, 0.0, 0.0)
                     } else if full_mix {
                         (c.peak_l, c.peak_r, c.rms)
@@ -609,6 +611,7 @@ impl EditorView {
             target: None,
         };
         self.device_panel.project_spectrum.insight_cache = Some(InsightCache {
+            highlight_selected,
             tracks_match,
             source_ptr,
             monitor_reference,

@@ -44,9 +44,17 @@ impl Action {
                 Clip::MoveClip { .. }
                 | Clip::MoveClipWithOverwrite { .. }
                 | Clip::MoveClipToNewTrack { .. }
+                | Clip::PlaceConsoleSelection {
+                    target: crate::SessionColumnTarget::WithChain { .. },
+                    ..
+                }
+                | Clip::TransferSessionClips { copy: false, .. }
                 | Clip::MoveClipWithChain { .. }
                 | Clip::NudgeClip { .. } => "move clip",
-                Clip::CopyClipTo { .. } | Clip::CopyClipToNewTrack { .. } => "copy clip",
+                Clip::PlaceConsoleSelection { .. }
+                | Clip::TransferSessionClips { copy: true, .. }
+                | Clip::CopyClipTo { .. }
+                | Clip::CopyClipToNewTrack { .. } => "copy clip",
                 Clip::DuplicateClip(_) => "duplicate clip",
                 Clip::DuplicateClips(ids) => return Self::Clips("duplicate", ids.len()),
                 Clip::DuplicateAliasClips(ids)

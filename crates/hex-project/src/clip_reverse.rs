@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(view.read_resampler, WarpResampler::V1);
     }
     #[test]
-    fn reverse_midi_trim_split_and_transfer_refusal_preserve_editable_source() {
+    fn reverse_midi_trim_split_and_console_transfer_preserve_editable_source() {
         let b = |n| BeatTime::from_quarters(n).unwrap();
         let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         let Created::Track(track) = e
@@ -564,38 +564,68 @@ mod tests {
             panic!("scene")
         };
         let before = e.project().snapshot();
+        let c = e.project().midi_clip(clip).unwrap();
         for target in [
-            crate::SessionSceneTarget::Existing(scene),
-            crate::SessionSceneTarget::Insert { before: None },
+            Some(crate::SessionSceneTarget::Existing(scene)),
+            Some(crate::SessionSceneTarget::Insert { before: None }),
+            None,
         ] {
-            assert!(
-                e.execute(Command::from(
-                    crate::ClipCommand::CopyArrangementMidiToNewSessionTrack {
-                        initial_gain: None,
-                        source: clip,
-                        before_track: None,
-                        scene: target,
-                    }
-                ))
-                .is_err(),
-                "a new console track must not discard directed content"
-            );
-            assert_eq!(
-                e.project().snapshot(),
-                before,
-                "refusal preserves tracks, scenes and next identity"
-            );
-        }
-        assert!(
-            e.execute(Command::from(
-                crate::ClipCommand::CopyArrangementMidiToSession {
+            let mut copy = Editor::new(e.project().clone(), 8).unwrap();
+            let command = match target {
+                Some(scene) => crate::ClipCommand::CopyArrangementMidiToNewSessionTrack {
+                    initial_gain: None,
                     source: clip,
-                    scene
-                }
-            ))
-            .is_err()
-        );
-        assert_eq!(e.project().snapshot(), before);
+                    before_track: None,
+                    scene,
+                },
+                None => crate::ClipCommand::CopyArrangementMidiToSession {
+                    source: clip,
+                    scene,
+                },
+            };
+            copy.execute(command.into())
+                .expect("copy the directed window");
+            let restored = Project::from_snapshot(copy.project().snapshot()).unwrap();
+            let cell = &restored.session_cells()[0];
+            let crate::SessionCellContent::Midi(midi) = cell.content() else {
+                panic!("midi")
+            };
+            let preview = restored
+                .preview_console_clip_in_arrangement(
+                    cell.track(),
+                    cell.scene(),
+                    midi.id(),
+                    track,
+                    b(8),
+                )
+                .unwrap();
+            let crate::ClipGroupContent::Midi(returned) = preview.content else {
+                panic!("clip")
+            };
+            assert_eq!(returned.content_view(), c.content_view());
+            assert_eq!(
+                returned.source_playback().unwrap(),
+                c.source_playback().unwrap()
+            );
+            assert_eq!(returned.notes()[0].start(), b(1));
+            assert_ne!(returned.notes()[0].id(), c.notes()[0].id());
+            let occupied = copy.project().snapshot();
+            assert!(
+                copy.execute(
+                    crate::ClipCommand::CopyArrangementClipToConsoleCell {
+                        clip,
+                        track: cell.track(),
+                        scene: cell.scene()
+                    }
+                    .into()
+                )
+                .is_err()
+            );
+            assert_eq!(copy.project().snapshot(), occupied);
+            assert!(copy.undo());
+            assert_eq!(copy.project().snapshot().session, before.session);
+            assert_eq!(copy.project().tracks(), e.project().tracks());
+        }
         let mut exhausted = e.project().clone();
         exhausted.next_id = u64::MAX - 1;
         let before = exhausted.snapshot();

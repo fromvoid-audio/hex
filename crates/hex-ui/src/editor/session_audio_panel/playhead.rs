@@ -1,30 +1,21 @@
 //! Session audio playhead position within the displayed source window.
 use hex_project::SessionAudioClip;
 
-/// Fraction of the displayed `source_start..source_end` window heard at
-/// `performance_frame` for a cell launched at `launch_frame`, both on the
-/// performance clock in project frames. None before the launch, after a
-/// one-shot ends, or where a loop cycle starts before the displayed window.
-pub(super) fn playhead_fraction(
-    clip: &SessionAudioClip,
-    launch_frame: u64,
-    performance_frame: u64,
-) -> Option<f32> {
-    let elapsed = performance_frame.checked_sub(launch_frame)?;
+/// A raw source window can loop back before the visible source interval.
+pub(in crate::editor) fn raw_position(clip: &SessionAudioClip, elapsed: u64) -> Option<u64> {
     let frame = clip.source_frame_at(elapsed)?;
-    let span = clip
-        .source_end()
+    (frame < clip.source_end())
+        .then_some(frame)?
         .checked_sub(clip.source_start())
-        .filter(|span| *span > 0)?;
-    let offset = frame
-        .checked_sub(clip.source_start())
-        .filter(|offset| *offset < span)?;
-    Some((offset as f64 / span as f64) as f32)
 }
 
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod tests {
     use super::*;
+    fn playhead_fraction(clip: &SessionAudioClip, launch: u64, performance: u64) -> Option<f32> {
+        let offset = raw_position(clip, performance.checked_sub(launch)?)?;
+        Some((offset as f64 / (clip.source_end() - clip.source_start()) as f64) as f32)
+    }
     use hex_project::{Command, Created, Editor, Project};
 
     fn session_audio_cell(source_start: u64, source_end: u64) -> (Editor, hex_project::ClipId) {

@@ -94,6 +94,7 @@ pub(super) struct ProjectSpectrumState {
     spectrogram: Option<Entity<spectrogram::Spectrogram>>,
     pub(super) detail_height: Option<f32>,
     waveform_width: Option<f32>,
+    highlight_selected: bool,
     resize: Option<Resize>,
     result: Option<PublishedProjectSpectrum>,
     awaiting_selection: bool,
@@ -175,6 +176,7 @@ impl Default for ProjectSpectrumState {
             spectrogram: None,
             detail_height: None,
             waveform_width: None,
+            highlight_selected: false,
             resize: None,
             result: None,
             awaiting_selection: false,
@@ -226,6 +228,7 @@ struct MainOverlaySource {
 }
 
 struct InsightCache {
+    highlight_selected: bool,
     tracks_match: bool,
     source_ptr: *const MainInsight,
     monitor_reference: bool,

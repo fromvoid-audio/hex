@@ -148,6 +148,7 @@ impl Session {
                     | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
                     | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
             ),
+            Command::Clip(clip) if self.project().edits_console_audio_body(clip) => true,
             Command::Clip(clip) => match clip.as_ref() {
                 ClipCommand::CopyArrangementClipToConsoleCell { clip: source, .. }
                 | ClipCommand::CopyArrangementAudioClipToSession { source, .. }

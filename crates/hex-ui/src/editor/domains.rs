@@ -28,8 +28,17 @@ use gpui::{FocusHandle, Subscription};
 use hex_project::{ClipId, SceneId, TrackId};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
+/// Tool choices restored when leaving the step grid.
+pub(super) struct PianoTools {
+    pub draw: bool,
+    pub locked: bool,
+    pub pan: bool,
+    pub grid: midi_drag::MidiGrid,
+}
+
 /// Piano roll and MIDI clip editing state owned by [`super::EditorView`].
 pub(in crate::editor) struct MidiEditorState {
+    pub(super) before_steps: Option<PianoTools>,
     pub(in crate::editor) selection: midi_selection::MidiSelection,
     pub(in crate::editor) copied_notes: Vec<hex_project::MidiNote>,
     pub(in crate::editor) note_gesture: Option<midi_drag::NoteGesture>,
@@ -65,6 +74,7 @@ pub(in crate::editor) struct MidiEditorState {
     pub(in crate::editor) piano_beat_span: hex_project::BeatTime,
     pub(in crate::editor) pattern: super::midi_canvas::pattern::State,
     pub(in crate::editor) drum_keys: Option<super::midi_canvas::DrumKeys>,
+    pub(in crate::editor) fold: Option<super::midi_canvas::Fold>,
     pub(in crate::editor) piano_pitch: PitchViewport,
     pub(in crate::editor) piano_pitch_zoom: Option<midi_pitch_zoom::Zoom>,
     pub(in crate::editor) piano_pitch_grid_height: f32,
@@ -90,6 +100,7 @@ impl MidiEditorState {
             origin_history: midi_origin_view::State::default(),
             creation: None,
             stroke: None,
+            before_steps: None,
             draw_mode: false,
             draw_pitch_locked: true,
             marker: None,
@@ -115,6 +126,7 @@ impl MidiEditorState {
                 .unwrap_or(hex_project::BeatTime::ONE),
             pattern: Default::default(),
             drum_keys: None,
+            fold: None,
             piano_pitch: PitchViewport::DEFAULT,
             piano_pitch_zoom: None,
             piano_pitch_grid_height: 0.0,
@@ -184,11 +196,15 @@ pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) jam: super::session_grid::JamRecorder,
     pub(in crate::editor) cell_recording: Option<super::midi_recording::CellRecording>,
     pub(super) active_clip_drag: Option<super::console_clip_drag::ConsoleClipDrag>,
-    pub(super) clip_drag_preview: Option<super::drag::DropPreview>,
+    pub(super) console_scroll_scheduled: bool,
+    pub(super) drag_members: std::collections::BTreeSet<hex_project::ClipId>,
+    pub(super) clip_drag_preview: Option<super::console_clip_drag::ConsolePreview>,
     pub(super) pending_clip_drop: Option<super::console_clip_drag::PendingConsoleClipDrop>,
+    pub(super) pending_cell_transfer: Option<super::console_clip_drag::CellTransfer>,
     pub(in crate::editor) selected_scene: Option<SceneId>,
     pub(in crate::editor) selected_cell: Option<(TrackId, SceneId)>,
     /// Read through `selected_cell_block`, which checks it is current.
+    pub(in crate::editor) cell_marquee: Option<super::session_grid::CellMarquee>,
     pub(in crate::editor) cell_block: Option<super::session_grid::CellBlock>,
     pub(in crate::editor) copy_source: Option<ClipId>,
     pub(in crate::editor) track_start: usize,
@@ -215,11 +231,15 @@ impl Default for SessionGridState {
             jam: Default::default(),
             cell_recording: None,
             active_clip_drag: None,
+            console_scroll_scheduled: false,
+            drag_members: Default::default(),
             clip_drag_preview: None,
             pending_clip_drop: None,
+            pending_cell_transfer: None,
             selected_scene: None,
             selected_cell: None,
             cell_block: None,
+            cell_marquee: None,
             copy_source: None,
             track_start: 0,
             visible_columns: 1,

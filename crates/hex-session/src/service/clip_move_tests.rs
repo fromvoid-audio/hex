@@ -628,3 +628,132 @@ fn moving_clips_and_importing_samples_to_new_track_in_group_respects_auto_color_
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn console_gap_transfer_rechecks_revision_and_builds_one_empty_chain_per_source() {
+    use hex_project::{ClipCommand as C, SessionClipPlacement as P, SessionColumnTarget as T};
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next_event(&service);
+    let add = |name: &str| {
+        run(
+            &service,
+            Request::Edit(hex_project::TrackCommand::AddTrack { name: name.into() }.into()),
+        )
+    };
+    let left = add("lead").state.project.tracks()[0].id();
+    let right = add("bass").state.project.tracks()[1].id();
+    let row = run(
+        &service,
+        Request::Edit(
+            C::AddScene {
+                name: "drop".into(),
+            }
+            .into(),
+        ),
+    )
+    .state
+    .project
+    .scenes()[0]
+        .id();
+    let place = |track| {
+        run(
+            &service,
+            Request::Edit(
+                C::CreateSessionMidiClip {
+                    track,
+                    scene: row,
+                    name: "clip".into(),
+                    source_length: BeatTime::ONE,
+                }
+                .into(),
+            ),
+        )
+    };
+    place(left);
+    let before = place(right).state;
+    let items = [right, left].map(|track| P {
+        track,
+        scene: row,
+        clip: before
+            .project
+            .session_cell(track, row)
+            .unwrap()
+            .clip_id()
+            .unwrap(),
+    });
+    let arrange = |revision| Request::MoveExistingClips {
+        project_generation: 0,
+        revision,
+        command: C::PlaceConsoleSelection {
+            placements: items
+                .iter()
+                .map(|p| hex_project::ConsolePlacement {
+                    source_track: p.track,
+                    track: p.track,
+                    scene: p.scene,
+                    clip: p.clip,
+                    start: BeatTime::ONE,
+                })
+                .collect(),
+            target: T::WithChain {
+                before: Some(right),
+                setups: None,
+            },
+            group: None,
+        }
+        .into(),
+    };
+    service.submit(arrange(before.revision - 1)).unwrap();
+    let refused = next_event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, before.project);
+    let arranged = run(&service, arrange(before.revision)).state;
+    assert!(arranged.project.session_cells().is_empty());
+    assert_eq!(arranged.project.tracks().len(), 4);
+    for track in &arranged.project.tracks()[1..3] {
+        assert_eq!(track.midi_clips()[0].start(), BeatTime::ONE);
+    }
+    let restored = run(&service, Request::Undo).state;
+    assert_eq!(restored.project.tracks(), before.project.tracks());
+    assert_eq!(
+        restored.project.session_cells(),
+        before.project.session_cells()
+    );
+    let before = restored;
+    let request = |revision| Request::MoveExistingClips {
+        project_generation: 0,
+        revision,
+        command: C::TransferSessionClips {
+            placements: items.to_vec(),
+            target: T::WithChain {
+                before: Some(right),
+                setups: None,
+            },
+            copy: false,
+        }
+        .into(),
+    };
+    service.submit(request(before.revision - 1)).unwrap();
+    let refused = next_event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, before.project);
+    let after = run(&service, request(before.revision)).state;
+    let p = &after.project;
+    assert_eq!(p.tracks().len(), 4);
+    assert_eq!(p.session_cells().len(), 2);
+    assert_eq!(
+        p.session_cell(p.tracks()[1].id(), row).unwrap().clip_id(),
+        Some(items[1].clip)
+    );
+    assert_eq!(
+        p.session_cell(p.tracks()[2].id(), row).unwrap().clip_id(),
+        Some(items[0].clip)
+    );
+    let restored = run(&service, Request::Undo).state;
+    assert_eq!(restored.project.tracks(), before.project.tracks());
+    assert_eq!(
+        restored.project.session_cells(),
+        before.project.session_cells()
+    );
+    assert_eq!(run(&service, Request::Redo).state.project, after.project);
+}

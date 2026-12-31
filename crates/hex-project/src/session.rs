@@ -112,6 +112,8 @@ impl Scene {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionMidiClip {
+    pub(crate) content_view: Option<crate::ContentWindow>,
+    pub(crate) return_length: Option<BeatTime>,
     pub(crate) active: bool,
     pub(crate) playback_offset: BeatTime,
     pub(crate) flavor: crate::ClipFlavor,
@@ -187,6 +189,7 @@ pub fn session_audio_source_frame(
 pub struct SessionAudioClip {
     pub(crate) body: Arc<crate::Clip>,
     pub(crate) complete: bool,
+    pub(crate) launch_repeat: bool,
     pub(crate) loop_range: Option<SessionAudioLoop>,
     pub(crate) follow: Option<ClipFollowAction>,
 }
@@ -195,6 +198,7 @@ impl SessionAudioClip {
         Self {
             body: Arc::new(clip),
             complete: true,
+            launch_repeat: false,
             loop_range: None,
             follow: None,
         }
@@ -229,6 +233,7 @@ impl SessionAudioClip {
         Ok(Self {
             body: Arc::new(body),
             complete: false,
+            launch_repeat: false,
             loop_range: None,
             follow: None,
         })
@@ -276,6 +281,61 @@ impl SessionAudioClip {
     pub(crate) fn body_mut(&mut self) -> &mut crate::Clip {
         Arc::make_mut(&mut self.body)
     }
+    /// A finite clip can contain repeats without being a cycling launcher cell.
+    pub fn launch_repeats(&self) -> bool {
+        self.launch_repeat
+    }
+
+    /// The render clock includes the intro exactly once. A phase-shifted
+    /// start plays one rotated cycle, so wrapping returns to the same phase.
+    pub fn placement_cycle(
+        &self,
+        tempo: &crate::TempoMap,
+    ) -> Result<Option<SessionAudioLoop>, Invalid> {
+        if !self.launch_repeat {
+            return Ok(None);
+        }
+        let body = &self.body;
+        if !body.repeats() {
+            return Err(Invalid("cycling console placement has no repeat"));
+        }
+        let lead = body
+            .audio_edit()
+            .and_then(|edit| edit.repeat_lead_in)
+            .unwrap_or(0);
+        let start = if lead == 0 {
+            0
+        } else {
+            crate::AudioViewProjection::new(body, tempo)?
+                .frame_at_elapsed(lead)?
+                .checked_sub(body.start())
+                .ok_or(Invalid("console repeat precedes clip"))?
+        };
+        SessionAudioLoop::new(start, body.duration()).map(Some)
+    }
+
+    /// The follow clock counts the first seam even when playback begins
+    /// partway through a rotated cycle.
+    pub fn first_pass_frames(&self, tempo: &crate::TempoMap) -> Result<u64, Invalid> {
+        if let Some(edit) = self.body.audio_edit()
+            && let Some(view) = edit.placement
+            && self.launch_repeat
+            && view.cycle_phase != 0
+            && edit.content_view.is_none()
+        {
+            let ticks = view
+                .outer_length
+                .length()
+                .checked_sub(view.cycle_phase)
+                .ok_or(Invalid("console repeat phase exceeds gate"))?;
+            return crate::AudioViewProjection::new(&self.body, tempo)?
+                .frame_at_elapsed(ticks)?
+                .checked_sub(self.body.start())
+                .ok_or(Invalid("console repeat precedes clip"));
+        }
+        Ok(self.body.duration())
+    }
+
     pub fn placement(&self) -> Option<&crate::Clip> {
         self.complete.then_some(&self.body)
     }
@@ -330,6 +390,180 @@ impl crate::Clip {
 }
 
 impl crate::Project {
+    /// Clip-local edits share one body. Arrangement geometry and operations
+    /// that create or remove lanes must continue using Project::clip.
+    pub fn editable_audio_clip(&self, id: ClipId) -> Option<&crate::Clip> {
+        self.clip(id)
+            .or_else(|| self.session_audio_clip(id).map(|audio| audio.body.as_ref()))
+    }
+
+    fn session_audio_mut(&mut self, id: ClipId) -> Result<&mut SessionAudioClip, Invalid> {
+        self.session
+            .cells
+            .iter_mut()
+            .find_map(|cell| match &mut cell.content {
+                SessionCellContent::Audio(audio) if audio.id() == id => Some(audio),
+                _ => None,
+            })
+            .ok_or(Invalid("audio clip no longer exists"))
+    }
+
+    pub(crate) fn editable_audio_clip_mut(
+        &mut self,
+        id: ClipId,
+    ) -> Result<&mut crate::Clip, Invalid> {
+        if self.clip(id).is_some() {
+            return self.clip_mut(id);
+        }
+        let audio = self.session_audio_mut(id)?;
+        if audio.loop_range.is_some() {
+            return Err(Invalid(
+                "disable the console source loop before editing its placement",
+            ));
+        }
+        audio.complete = true;
+        Ok(audio.body_mut())
+    }
+
+    /// The first inner edit promotes a source window to a full placement.
+    /// Both validation and worker selection must know this before staging.
+    pub fn edits_console_audio_body(&self, command: &crate::ClipCommand) -> bool {
+        self.console_audio_target(command).is_some()
+    }
+
+    fn console_audio_target(&self, command: &crate::ClipCommand) -> Option<ClipId> {
+        use crate::ClipCommand::*;
+        let id = match command {
+            SetAudioClipPitch { clip, .. }
+            | SetAudioClipMusical { clip, .. }
+            | SetAudioClipWarp { clip, .. }
+            | SetAudioClipSampleBpm { clip, .. }
+            | StretchAudioClipEdge { clip, .. }
+            | SetAudioClipSourceGain { clip, .. }
+            | EditAudioEvents { clip, .. }
+            | CreateAudioEventFades { clip, .. }
+            | SetClipFadeEnvelope { clip, .. }
+            | SetClipFades { clip, .. }
+            | ResizeAudioClipView { clip, .. }
+            | SetClipLooping { clip, .. }
+            | SetClipSourcePhase { clip, .. } => *clip,
+            _ => return None,
+        };
+        self.session_audio_clip(id).map(|_| id)
+    }
+
+    /// Match the first committed edit of a historical source cycle without
+    /// cloning the grid or changing the cell during pointer motion.
+    pub(crate) fn audio_event_preview_body(
+        &self,
+        id: ClipId,
+    ) -> Result<std::borrow::Cow<'_, crate::Clip>, Invalid> {
+        use std::borrow::Cow;
+        if let Some(clip) = self.clip(id) {
+            return Ok(Cow::Borrowed(clip));
+        }
+        let cell = self
+            .session_audio_clip(id)
+            .ok_or(Invalid("clip no longer exists"))?;
+        if cell.loop_range.is_none() {
+            return Ok(Cow::Borrowed(&cell.body));
+        }
+        let body = crate::console_to_arrangement::arrangement_audio(cell, 0, self)?;
+        Ok(Cow::Owned(
+            self.resized_console_cycle(&body)?.unwrap_or(body),
+        ))
+    }
+
+    pub(crate) fn prepare_console_audio_edit(
+        &mut self,
+        command: &crate::ClipCommand,
+    ) -> Result<Option<ClipId>, Invalid> {
+        use crate::{AudioViewResizeOperation as Resize, ClipCommand};
+        let Some(id) = self.console_audio_target(command) else {
+            return Ok(None);
+        };
+        if let Some(audio) = self
+            .session_audio_clip(id)
+            .filter(|audio| audio.loop_range.is_some())
+        {
+            let body = crate::console_to_arrangement::arrangement_audio(audio, 0, self)?;
+            let item = self.session_audio_mut(id)?;
+            item.body = Arc::new(body);
+            item.complete = true;
+            item.loop_range = None;
+            item.launch_repeat = true;
+            self.fit_console_cycle(id)?;
+        }
+        let looping = match command {
+            ClipCommand::SetClipLooping { looping, .. }
+            | ClipCommand::ResizeAudioClipView {
+                operation: Resize::CycleRange { looping, .. } | Resize::ScopeRange { looping, .. },
+                ..
+            } => Some(*looping),
+            ClipCommand::ResizeAudioClipView {
+                operation:
+                    Resize::FollowScope { .. }
+                    | Resize::RepeatOuterStart { .. }
+                    | Resize::RepeatOuterEnd { .. },
+                ..
+            } => Some(true),
+            _ => None,
+        };
+        if let Some(enabled) = looping {
+            self.session_audio_mut(id)?.launch_repeat = enabled;
+        }
+        Ok(Some(id))
+    }
+
+    /// The Arrangement gate stays fixed on a scope edit. A cycling cell
+    /// instead needs the intro and exactly one complete period for rendering.
+    pub(crate) fn fit_console_cycle(&mut self, id: ClipId) -> Result<(), Invalid> {
+        let Some(audio) = self.session_audio_clip(id).filter(|a| a.launch_repeats()) else {
+            return Ok(());
+        };
+        if let Some(body) = self.resized_console_cycle(&audio.body)? {
+            self.session_audio_mut(id)?.body = Arc::new(body);
+        }
+        Ok(())
+    }
+
+    fn resized_console_cycle(&self, clip: &crate::Clip) -> Result<Option<crate::Clip>, Invalid> {
+        let Some(edit) = clip.audio_edit().filter(|e| e.content_view.is_none()) else {
+            return Ok(None);
+        };
+        let Some(view) = edit
+            .placement
+            .filter(|v| v.mode == crate::AudioViewMode::Repeat)
+        else {
+            return Ok(None);
+        };
+        let ticks = edit
+            .repeat_lead_in
+            .unwrap_or(0)
+            .checked_add(
+                edit.repeat_period
+                    .unwrap_or(edit.view_end - edit.view_start),
+            )
+            .ok_or(Invalid("console repeat length overflow"))?;
+        if view.outer_length.length() != ticks {
+            let mut body = clip.clone();
+            let placement = body
+                .audio_edit_mut()
+                .and_then(|e| e.placement.as_mut())
+                .ok_or(Invalid("missing console cycle"))?;
+            placement.outer_length = match view.outer_length {
+                crate::AudioDomainClock::Frames(_) => crate::AudioDomainClock::Frames(ticks),
+                crate::AudioDomainClock::Beats(_) => {
+                    crate::AudioDomainClock::Beats(crate::BeatTime::from_raw(ticks))
+                }
+            };
+            crate::audio_edit::project_clip(&mut body, self.tempo_map())?;
+            crate::audio_edit::validate_clip(self, &body)?;
+            return Ok(Some(body));
+        }
+        Ok(None)
+    }
+
     /// Complete audio placements, excluding simple source windows and cycles.
     pub fn session_audio_placements(&self) -> impl Iterator<Item = &crate::Clip> {
         self.session_cells()
@@ -342,6 +576,49 @@ impl crate::Project {
 }
 
 impl SessionMidiClip {
+    pub fn content_view(&self) -> Option<crate::ContentWindow> {
+        self.content_view
+    }
+
+    /// A directed launch schedules the occurrences inside this finite pass.
+    /// Plain cells use the ongoing source clock instead.
+    pub fn directed_playback(&self) -> Result<Option<crate::MidiSourcePlayback>, crate::Invalid> {
+        let Some(window) = self.content_view else {
+            return Ok(None);
+        };
+        self.source
+            .playback_for_duration(BeatTime::from_raw(window.length()?))?
+            .with_content_window(window)
+            .map(Some)
+    }
+
+    /// The editor reads the original source clock, even when the scheduler
+    /// uses a reflected set of occurrences.
+    pub fn launch_source_phase(&self, elapsed: BeatTime) -> Option<BeatTime> {
+        if let Some(playback) = self.directed_playback().ok()? {
+            let length = playback.arrangement_duration().raw();
+            let local = if self.source.looping() {
+                BeatTime::from_raw(elapsed.raw() % length)
+            } else if elapsed.raw() < length {
+                elapsed
+            } else {
+                return None;
+            };
+            return playback.source_phase_at_elapsed(local);
+        }
+        self.source
+            .playback_for_duration(BeatTime::from_raw(1))
+            .ok()?
+            .with_playback_offset(self.playback_offset)
+            .ok()?
+            .source_phase_at_elapsed(elapsed)
+    }
+
+    /// A finite Arrangement gate that cannot be inferred from the source pass.
+    /// This does not limit an ongoing Console launch.
+    pub fn return_length(&self) -> Option<BeatTime> {
+        self.return_length
+    }
     /// Authored clip activation, independent of track mute or selection.
     pub fn active(&self) -> bool {
         self.active
@@ -542,6 +819,8 @@ pub(crate) fn apply(
                 track,
                 scene,
                 content: SessionCellContent::Midi(SessionMidiClip {
+                    content_view: None,
+                    return_length: None,
                     active: true,
                     playback_offset: crate::BeatTime::ZERO,
                     flavor: crate::ClipFlavor::default(),
@@ -625,6 +904,11 @@ pub(crate) fn apply(
             scene,
             initial_gain,
         } => copy_to_new_session_track(project, source, before_track, scene, true, initial_gain),
+        ClipCommand::TransferSessionClips {
+            placements,
+            target,
+            copy,
+        } => transfer::apply(project, placements, target, copy),
         ClipCommand::MoveSessionCell {
             from_track,
             from_scene,
@@ -737,6 +1021,37 @@ pub(crate) fn apply(
             Ok(Created::SessionClip(id))
         }
         ClipCommand::SetSessionAudioClipLoop { clip, loop_range } => {
+            if let Some(body) = project
+                .session_audio_clip(clip)
+                .and_then(|cell| cell.placement())
+            {
+                let command = if let Some(range) = loop_range {
+                    let relative = |frame: u64| {
+                        frame
+                            .checked_sub(body.source_offset())
+                            .ok_or(Invalid("loop precedes edited audio"))
+                    };
+                    if body.audio_edit().is_some_and(|e| {
+                        matches!(e.domain.clock, crate::AudioDomainClock::Beats(_))
+                    }) {
+                        return Err(Invalid("edit the loop in the musical audio view"));
+                    }
+                    ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: crate::AudioViewResizeOperation::ScopeRange {
+                            start: relative(range.start())?,
+                            end: relative(range.end())?,
+                            looping: true,
+                        },
+                    }
+                } else {
+                    ClipCommand::SetClipLooping {
+                        clip,
+                        looping: false,
+                    }
+                };
+                return project.apply(command.into());
+            }
             let item = project
                 .session
                 .cells
@@ -748,9 +1063,6 @@ pub(crate) fn apply(
                 .ok_or(Invalid("session audio clip no longer exists"))?;
             if let Some(range) = loop_range {
                 range.validate_source(item.source_start(), item.source_end())?;
-            }
-            if item.complete && loop_range.is_some() {
-                return Err(Invalid("edit the loop in the audio placement"));
             }
             item.loop_range = loop_range;
             Ok(Created::None)
@@ -882,6 +1194,9 @@ pub(crate) fn apply(
 
 pub(crate) mod clip_follow;
 mod commands;
+mod transfer;
+pub(crate) use transfer::place_in_arrangement;
+pub use transfer::{SessionClipPlacement, SessionColumnTarget};
 pub(crate) mod console_pads;
 pub(crate) mod scene_capture;
 pub(crate) mod scene_lead_in;

@@ -389,6 +389,28 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "console_midi_spans",
+        crate::CONSOLE_MIDI_SPAN_SCHEMA_VERSION,
+        "older schema cannot save console midi spans",
+        |project| {
+            project.session_cells().iter().any(|cell| matches!(cell.content(),hex_project::SessionCellContent::Midi(clip) if clip.return_length().is_some()))
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 198 cannot carry console midi spans",
+        },
+    ),
+    SchemaFeature::manifest(
+        "console_midi_windows",
+        crate::CONSOLE_MIDI_WINDOW_SCHEMA_VERSION,
+        "older schema cannot save console midi windows",
+        |project| {
+            project.session_cells().iter().any(|cell| matches!(cell.content(),hex_project::SessionCellContent::Midi(clip) if clip.content_view().is_some()))
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 199 cannot carry console midi windows",
+        },
+    ),
+    SchemaFeature::manifest(
         "console_pads",
         crate::CONSOLE_PADS_SCHEMA_VERSION,
         "older schema cannot save console midi pads",

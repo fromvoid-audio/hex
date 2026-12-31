@@ -83,7 +83,7 @@ impl EditorView {
             || self.audio_detail.event.frame_clip.is_none();
         if self.audio_detail.event.revision != revision
             && let Some(state) = self.state.as_ref()
-            && let Some(current) = state.project.clip(clip_id)
+            && let Some(current) = state.project.editable_audio_clip(clip_id)
             && let Some(previous) = self.audio_detail.event.frame_clip.as_ref()
             && let Some(shift) = current.audio_event_coordinate_shift_from(previous)
             && shift != 0
@@ -145,7 +145,7 @@ impl EditorView {
                     .event
                     .install_frame_space(&root, (first, end));
                 let current = self.state.as_ref().and_then(|s| {
-                    let clip = s.project.clip(clip_id)?;
+                    let clip = s.project.editable_audio_clip(clip_id)?;
                     let position = hex_project::AudioViewProjection::new(clip, tempo)
                         .ok()?
                         .play_start_position()
@@ -206,7 +206,7 @@ impl EditorView {
             self.audio_detail.event.frame_clip = self
                 .state
                 .as_ref()
-                .and_then(|state| state.project.clip(clip_id))
+                .and_then(|state| state.project.editable_audio_clip(clip_id))
                 .cloned();
         }
     }
@@ -221,7 +221,7 @@ impl EditorView {
         };
         let placement = self
             .detail_clip_id()
-            .and_then(|id| state.project.clip(id))
+            .and_then(|id| state.project.editable_audio_clip(id))
             .map_or(0, |c| c.start());
         (u64::MAX - first).min(u64::MAX - placement)
     }
@@ -231,7 +231,7 @@ impl EditorView {
             .as_ref()
             .and_then(|s| {
                 s.project
-                    .clip(self.detail_clip_id()?)
+                    .editable_audio_clip(self.detail_clip_id()?)
                     .and_then(|c| s.project.asset(c.asset()))
             })
             .map_or(0, |a| a.playback_frames())
@@ -247,7 +247,11 @@ impl EditorView {
             return None;
         }
         if self.audio_detail.event.source_view {
-            let clip = self.state.as_ref()?.project.clip(self.detail_clip_id()?)?;
+            let clip = self
+                .state
+                .as_ref()?
+                .project
+                .editable_audio_clip(self.detail_clip_id()?)?;
             Some((
                 self.audio_source_viewport(),
                 -i128::from(u64::MAX),
@@ -480,7 +484,7 @@ impl EditorView {
         let Some(clip) = self
             .state
             .as_ref()
-            .and_then(|s| s.project.clip(self.detail_clip_id()?))
+            .and_then(|s| s.project.editable_audio_clip(self.detail_clip_id()?))
         else {
             return false;
         };

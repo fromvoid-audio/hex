@@ -59,7 +59,7 @@ pub(super) fn command(
 ) -> Result<Command, hex_project::Invalid> {
     use hex_project::Invalid;
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     let domain = clip.audio_edit().map(|e| e.domain.as_ref());
     match action {
@@ -189,7 +189,7 @@ pub(super) fn selection_command(
         Action::Pitch(cents) => ClipEdit::PitchBy { cents },
         Action::Warp => ClipEdit::WarpEnabled {
             enabled: project
-                .clip(id)
+                .editable_audio_clip(id)
                 .ok_or(hex_project::Invalid("audio clip no longer exists"))?
                 .audio_edit()
                 .is_none_or(|edit| !edit.domain.warp_enabled),
@@ -247,7 +247,7 @@ pub(super) fn set_marker_frame(
 ) -> Result<Command, hex_project::Invalid> {
     use hex_project::Invalid;
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     let mut settings = clip
         .audio_edit()
@@ -279,7 +279,7 @@ pub(super) fn set_marker_beat(
 ) -> Result<Command, hex_project::Invalid> {
     use hex_project::Invalid;
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     let mut settings = clip
         .audio_edit()
@@ -316,7 +316,7 @@ pub(super) fn set_envelope_frame(
 ) -> Result<Command, hex_project::Invalid> {
     use hex_project::Invalid;
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     let frames = super::super::clip_automation::gain_frames(project, clip)
         .ok_or(Invalid("audio asset missing"))?;
@@ -353,7 +353,7 @@ pub(super) fn set_envelope_gain(
 ) -> Result<Command, hex_project::Invalid> {
     use hex_project::Invalid;
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     let mut points = clip
         .audio_edit()

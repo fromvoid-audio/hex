@@ -38,6 +38,7 @@ pub(super) fn paint_roll_content(
         draw_time,
         draw_pitch_locked,
         draw_mode,
+        steps,
         draw_hit_cycle,
         drag_cursor,
         hover_allowed,
@@ -190,7 +191,12 @@ pub(super) fn paint_roll_content(
             window.paint_quad(fill(bounds, rgb(color)));
         }
     };
-    let note_quad = |x, y, w, h, (leading, trailing), color: gpui::Hsla| {
+    let note_quad = |x: f32, y: f32, w: f32, h: f32, (leading, trailing), color: gpui::Hsla| {
+        if steps {
+            let inset = (w * 0.2_f32).min(1.5);
+            let bounds = quad_bounds(x + inset, y + 0.5, w - 2. * inset, h - 1.)?;
+            return Some(fill(bounds, color).corner_radii(px(2.)));
+        }
         let bounds = quad_bounds(x, y, w, h)?;
         // Clipping a note at the view edge reveals its body.
         let left = px(if leading { NOTE_CORNER_RADIUS } else { 0.0 });
@@ -204,7 +210,12 @@ pub(super) fn paint_roll_content(
         .clamp_radii_for_quad_size(bounds.size);
         Some(fill(bounds, color).corner_radii(corners))
     };
-    for (row, note) in pitch.coverage().rev().enumerate() {
+    for (row, note) in pitch
+        .coverage()
+        .rev()
+        .filter(|&p| pitch.contains(p))
+        .enumerate()
+    {
         let Some(top) = pitch.note_top(note) else {
             continue;
         };
@@ -227,13 +238,42 @@ pub(super) fn paint_roll_content(
     let step = grid.step_raw().unwrap_or(BeatTime::ONE.raw()).max(1);
     if let Some(ticks) = crate::editor::midi_viewport_grid::ticks(beat_start, raw_span, step, 256) {
         let grid_step = i128::from(step);
-        for index in 0..256_i128 {
+        // Include the partial step at the left edge when scrolled between ticks.
+        let first = if steps && ticks.stride == 1 && beat_start.rem_euclid(grid_step) != 0 {
+            -1
+        } else {
+            0
+        };
+        for index in first..256_i128 {
             let beat = ticks.first + index * i128::from(ticks.stride);
             if beat > ticks.last {
                 break;
             }
             let raw = beat.saturating_mul(grid_step);
             let x = (raw.saturating_sub(beat_start) as f64 / raw_span as f64) as f32 * width;
+            // Draw only resolvable cells. The normal timeline grid remains
+            // legible when the view is too wide for individual steps.
+            let cell_width = (step as f64 / raw_span as f64) as f32 * width;
+            if steps && ticks.stride == 1 && cell_width >= 5. {
+                let strong = raw.rem_euclid(i128::from(BeatTime::ONE.raw())) == 0;
+                let ink = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Text)))
+                    .opacity(if strong { 0.145 } else { 0.072 });
+                for lane in pitch.coverage() {
+                    let Some(top) = pitch.note_top(lane) else {
+                        continue;
+                    };
+                    if let Some(cell) = quad_bounds(
+                        x + 1.5,
+                        top * height + 1.5,
+                        cell_width - 3.,
+                        row_height - 3.,
+                    ) {
+                        #[cfg(all(test, feature = "ui-test-support"))]
+                        window.record_debug_bounds("midi-step-cell", cell);
+                        window.paint_quad(fill(cell, ink).corner_radii(px(2.)));
+                    }
+                }
+            }
             let style = theme::grid_line_style(
                 active_theme,
                 crate::editor::midi_viewport_grid::emphasis(raw, raw_span, width),
@@ -284,6 +324,24 @@ pub(super) fn paint_roll_content(
         .map(|s| s.source_prefix)
         .or_else(|| draw_creation.map(|(_, prefix)| prefix))
         .unwrap_or(0);
+    let velocity_meter = |window: &mut Window,
+                          note: crate::editor::midi_scene::NoteGeometry,
+                          x: f32,
+                          y: f32,
+                          w: f32,
+                          h: f32| {
+        if steps && note.leading_edge_visible && w >= 8. && h >= 7. {
+            let level = (h - 4.) * f32::from(note.velocity) / 127.;
+            quad(
+                window,
+                x + 3.,
+                y + h - 2. - level,
+                2.,
+                level,
+                active_theme.color(theme::PaletteRole::Background),
+            );
+        }
+    };
     for note in canvas_scene.notes() {
         if draw_selected.binary_search(&note.id).is_ok()
             || draw_stroke
@@ -329,6 +387,7 @@ pub(super) fn paint_roll_content(
                 })
                 .border_color(rgb(active_theme.color(theme::PaletteRole::Background))),
             );
+            velocity_meter(window, note, x, y, w, note_height);
         }
     }
     for id in draw_selected.iter().copied() {
@@ -381,6 +440,7 @@ pub(super) fn paint_roll_content(
                 })
                 .border_color(rgb(active_theme.color(theme::PaletteRole::Text))),
             );
+            velocity_meter(window, note, x, y, w, note_height);
         }
     }
 

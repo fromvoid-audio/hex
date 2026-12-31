@@ -516,8 +516,8 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
     assert!(elapsed < 60_000, "one-shot cell still audible");
     marker(
         &mut visual,
-        "session-audio-playback-position",
-        "session-audio-waveform",
+        "audio-playback-position",
+        "audio-events-waveform",
         Some(elapsed as f32 / 60_000.0),
     );
     editor.update(cx, |v, _| {

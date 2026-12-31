@@ -2277,3 +2277,39 @@ fn musical_peak_tier_stays_stable_across_warped_time_range_duplicates() {
         );
     }
 }
+
+#[test]
+fn processed_console_waveform_survives_removing_the_arrangement_copy() {
+    use hex_project::ClipCommand as C;
+    let (mut session, clip, mut previous) = fixture();
+    let mut run = |session: &mut Session, command: C| {
+        let (created, revision) = session
+            .command_prepared_revision(command.into(), Some(&previous))
+            .unwrap();
+        previous = revision;
+        created
+    };
+    run(&mut session, C::SetAudioClipPitch { clip, cents: 137 });
+    let reference = session.audio_clip_waveforms().unwrap()[&clip].clone();
+    let Created::Scene(scene) = run(&mut session, C::AddScene { name: "row".into() }) else {
+        panic!("scene")
+    };
+    let Created::SessionClip(cell) = run(
+        &mut session,
+        C::CopyArrangementAudioClipToSession {
+            source: clip,
+            scene,
+        },
+    ) else {
+        panic!("cell")
+    };
+    run(&mut session, C::RemoveClip(clip));
+    let peaks = session.audio_clip_waveforms().unwrap();
+    assert!(!peaks.contains_key(&clip));
+    let cell_peaks = peaks
+        .get(&cell)
+        .expect("processed waveform for the surviving cell");
+    assert_eq!(cell_peaks.length, reference.length);
+    assert_eq!(cell_peaks.offset, reference.offset);
+    assert_eq!(cell_peaks.waveform.bins(), reference.waveform.bins());
+}

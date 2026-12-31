@@ -114,11 +114,16 @@ impl SavedTrack {
             .check_unchanged(&self.source.path)
             .map_err(|_| "saved project changed or moved · expand it again".to_owned())?;
         let base = self.source.path.parent().ok_or("missing project folder")?;
+        let group = self.existing.filter(|&id| {
+            destination
+                .track(id)
+                .is_some_and(hex_project::Track::is_group)
+        });
         let clipboard = if let Some(kind) = LibraryItemKind::from_path(&self.source.path) {
             destination.prepare_library_transfer(
                 &self.source.project,
                 base,
-                self.existing,
+                self.existing.filter(|_| group.is_none()),
                 (kind == LibraryItemKind::Clip).then_some(self.beat),
             )
         } else {
@@ -127,9 +132,16 @@ impl SavedTrack {
         .map_err(project_save::display)?;
         Ok(Command::from(TrackCommand::PasteTracks {
             clipboard: Arc::new(clipboard),
-            destination: destination
-                .track_destination_before(before)
-                .map_err(project_save::display)?,
+            destination: if let Some(parent) = group {
+                hex_project::TrackDestination {
+                    parent_group: Some(parent),
+                    before: None,
+                }
+            } else {
+                destination
+                    .track_destination_before(before)
+                    .map_err(project_save::display)?
+            },
         }))
     }
 }

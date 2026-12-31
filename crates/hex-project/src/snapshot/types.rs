@@ -117,6 +117,7 @@ pub enum SessionCellContentSnapshot {
     Midi(SessionMidiClipSnapshot),
     Audio(SessionAudioClipSnapshot),
     AudioPlacement(Box<ClipSnapshot>),
+    CyclingAudioPlacement(Box<ClipSnapshot>),
     Stop,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +134,8 @@ pub struct SessionAudioClipSnapshot {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionMidiClipSnapshot {
+    pub content_view: Option<crate::ContentWindow>,
+    pub return_length_raw: Option<u64>,
     pub active: bool,
     pub playback_offset_raw: u64,
     pub volume: crate::MidiClipVolume,
@@ -407,7 +410,8 @@ impl Snapshot {
                 .iter()
                 .filter_map(|cell| match &cell.content {
                     SessionCellContentSnapshot::Audio(clip) => Some(clip.id),
-                    SessionCellContentSnapshot::AudioPlacement(clip) => Some(clip.id),
+                    SessionCellContentSnapshot::AudioPlacement(clip)
+                    | SessionCellContentSnapshot::CyclingAudioPlacement(clip) => Some(clip.id),
                     SessionCellContentSnapshot::Midi(clip) => Some(clip.id),
                     SessionCellContentSnapshot::Stop => None,
                 }),

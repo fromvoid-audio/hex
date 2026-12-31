@@ -87,12 +87,16 @@ pub enum ClipCommand {
     DuplicateSessionCells {
         tracks: Vec<TrackId>,
         scenes: Vec<crate::SceneId>,
+        /// An explicit subset for additive selections. None covers the rectangle.
+        only: Option<std::collections::BTreeSet<(TrackId, crate::SceneId)>>,
         alias: bool,
     },
     /// Clear every cell in a block of Console cells as one edit.
     ClearSessionCells {
         tracks: Vec<TrackId>,
         scenes: Vec<crate::SceneId>,
+        /// An explicit subset for additive selections. None covers the rectangle.
+        only: Option<std::collections::BTreeSet<(TrackId, crate::SceneId)>>,
     },
     /// Adopt all prepared track bounces as one reversible edit. No file I/O.
     /// `adoption` deactivates the bounced clip/range sources in that same
@@ -682,6 +686,12 @@ pub enum ClipCommand {
         track: TrackId,
         start: crate::BeatTime,
     },
+    /// Copy a Console selection, or move it with its devices at a gap.
+    PlaceConsoleSelection {
+        placements: Vec<crate::ConsolePlacement>,
+        target: crate::SessionColumnTarget,
+        group: Option<TrackId>,
+    },
     /// Write a recorded Console performance over the ranges it played.
     PlaceConsolePerformance(std::sync::Arc<[crate::ConsoleTake]>),
     /// Create one normal track and optional scene, then copy through the same
@@ -699,6 +709,12 @@ pub enum ClipCommand {
         scene: crate::SessionSceneTarget,
         /// Optional finite linear gain in `0..=2`; `None` retains the normal track default.
         initial_gain: Option<f32>,
+    },
+    /// One drag, including moves that overlap other selected cells.
+    TransferSessionClips {
+        placements: Vec<crate::SessionClipPlacement>,
+        target: crate::SessionColumnTarget,
+        copy: bool,
     },
     MoveSessionCell {
         from_track: TrackId,

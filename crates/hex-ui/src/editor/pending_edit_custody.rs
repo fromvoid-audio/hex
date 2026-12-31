@@ -193,6 +193,7 @@ impl PendingEditCustody {
 
 /// Ordered outcomes produced while reconciling pending-edit receipts in [`EditorView::receive`].
 pub(in crate::editor) struct PendingEditOutcomes {
+    pub(in crate::editor) cell_transfer: Option<super::console_clip_drag::CellTransfer>,
     pub(in crate::editor) audio_placement_selection: Option<audio_event_editor::PlacementSelection>,
     pub(in crate::editor) retry_clip_resize: Option<hex_session::service::Request>,
     pub(in crate::editor) clip_drop: Option<(edit_cursor::DropCursor, Option<ClipId>)>,
@@ -228,7 +229,20 @@ impl EditorView {
                 );
             },
         );
+        let cell_transfer =
+            if console_drop_complete && !event.project_replaced && event.error.is_none() {
+                self.session_grid.pending_cell_transfer.take()
+            } else {
+                None
+            };
         if console_drop_complete {
+            if self.session_grid.pending_clip_drop.is_some()
+                && !event.project_replaced
+                && event.error.is_none()
+                && let Some(hex_project::Created::Track(first)) = event.created
+            {
+                self.reveal_inserted_lanes(&event.state.project, first);
+            }
             self.retire_console_clip_drop();
         }
         if event.project_replaced {
@@ -322,6 +336,7 @@ impl EditorView {
         let track_clipboard_completion = self.take_track_clipboard_completion(event);
         self.observe_empty_track(event);
         PendingEditOutcomes {
+            cell_transfer,
             audio_placement_selection,
             retry_clip_resize,
             clip_drop,

@@ -218,6 +218,8 @@ impl Command {
                 | ClipCommand::RemoveScene(..)
                 | ClipCommand::CreateSessionMidiClip { .. }
                 | ClipCommand::CreateSessionAudioClip { .. }
+                | ClipCommand::PlaceConsoleSelection { .. }
+                | ClipCommand::TransferSessionClips { .. }
                 | ClipCommand::MoveSessionCell { .. }
                 | ClipCommand::DuplicateSessionMidiCell { .. }
                 | ClipCommand::DuplicateSessionAudioCell { .. }

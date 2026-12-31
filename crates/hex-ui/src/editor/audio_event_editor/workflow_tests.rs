@@ -6125,3 +6125,181 @@ fn normalize_separated_events_creates_independent_files_and_reopens_as_one_edit(
     run(&mut visual, Request::Open(path));
     verify(&visual);
 }
+
+#[gpui::test]
+fn console_sample_uses_shared_event_selection_deletion_and_history(cx: &mut TestAppContext) {
+    console_events(cx, false, false);
+}
+
+#[gpui::test]
+fn cycling_console_sample_keeps_its_loop_through_event_edit_and_history(cx: &mut TestAppContext) {
+    console_events(cx, true, false);
+}
+
+#[gpui::test]
+fn warped_console_clip_keeps_its_events_gain_and_fades_when_dragged_back(cx: &mut TestAppContext) {
+    console_events(cx, false, true);
+}
+
+fn console_events(cx: &mut TestAppContext, cycling: bool, warped: bool) {
+    use hex_project::ClipCommand;
+    let (_files, mut visual, editor, source) = open(cx);
+    if warped {
+        let warp = editor.read_with(&visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            hex_project::default_audio_warp(
+                p.clip(source).unwrap(),
+                p.tempo_map(),
+                hex_project::WarpMode::RePitch,
+            )
+            .unwrap()
+        });
+        for command in [
+            ClipCommand::SetAudioClipWarp {
+                clip: source,
+                settings: Some(warp),
+            },
+            ClipCommand::SetAudioClipGain {
+                clip: source,
+                millidb: -6000,
+            },
+            ClipCommand::SetClipFades {
+                clip: source,
+                fade_in: 960,
+                fade_out: 1920,
+            },
+        ] {
+            editor.update(&mut visual, |v, _| {
+                assert!(v.enqueue(Request::Edit(command.into())))
+            });
+            pump(&editor, &mut visual);
+        }
+    }
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(
+            ClipCommand::AddScene { name: "row".into() }.into()
+        )))
+    });
+    pump(&editor, &mut visual);
+    let (track, scene) = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        (p.tracks()[0].id(), p.scenes()[0].id())
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(
+            ClipCommand::CopyArrangementAudioClipToSession { source, scene }.into()
+        )))
+    });
+    pump(&editor, &mut visual);
+    let (id, original) = editor.update(&mut visual, |v, cx| {
+        let p = v.state.as_ref().unwrap().project.clone();
+        let id = p.session_cell(track, scene).unwrap().clip_id().unwrap();
+        v.mode = crate::editor::EditorMode::Session;
+        v.session_grid.selected_cell = Some((track, scene));
+        v.selected_clip = Some(id);
+        cx.notify();
+        (id, p)
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("audio-event-editor").is_some());
+    assert!(visual.debug_bounds("audio-event-1-active").is_some());
+    let original = if cycling {
+        let center = visual
+            .debug_bounds("session-audio-loop-toggle")
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        pump(&editor, &mut visual);
+        let p = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+        assert!(p.session_audio_clip(id).unwrap().loop_range().is_some());
+        p
+    } else {
+        original
+    };
+    select(&mut visual, 0.25, 0.75);
+    visual.simulate_keystrokes("backspace");
+    pump(&editor, &mut visual);
+    let edited = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+    assert_eq!(edited.clip(source), original.clip(source));
+    assert_eq!(
+        edited.session_audio_clip(id).unwrap().launch_repeats(),
+        cycling
+    );
+    assert!(visual.debug_bounds("audio-event-2-active").is_some());
+    assert_eq!(
+        edited
+            .session_audio_clip(id)
+            .unwrap()
+            .placement()
+            .unwrap()
+            .audio_events()
+            .events
+            .len(),
+        2
+    );
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, original)
+    });
+    visual.simulate_keystrokes("cmd-shift-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, edited)
+    });
+
+    let selector: &'static str =
+        Box::leak(format!("console-cell-{}-{}", track.value(), scene.value()).into_boxed_str());
+    let from = visual
+        .debug_bounds(selector)
+        .expect("edited clip cell")
+        .center();
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(from, MouseButton::Left, mods);
+    visual.simulate_mouse_move(
+        gpui::point(from.x + px(10.), from.y),
+        MouseButton::Left,
+        mods,
+    );
+    visual.run_until_parked();
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
+    let to = editor.read_with(&visual, |view, _| {
+        let lane = view.painted_track_drop_lane(track).unwrap();
+        gpui::point(
+            px(lane.left + lane.width * 0.8),
+            px(lane.top + lane.height * 0.5),
+        )
+    });
+    visual.simulate_mouse_move(to, MouseButton::Left, mods);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("clip-drop-preview").is_some());
+    visual.simulate_mouse_up(to, MouseButton::Left, mods);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let copy = p
+            .track(track)
+            .unwrap()
+            .clips()
+            .iter()
+            .find(|c| c.id() != source)
+            .expect("returned audio clip");
+        let body = edited.session_audio_clip(id).unwrap().placement().unwrap();
+        assert_eq!(copy.audio_events(), body.audio_events());
+        assert_eq!(copy.gain(), body.gain());
+        assert_eq!(copy.fade(), body.fade());
+        assert_eq!(
+            copy.audio_event_root().domain.warp,
+            body.audio_event_root().domain.warp
+        );
+        if warped {
+            assert!(copy.audio_event_root().domain.warp.is_some());
+            assert_eq!(copy.gain().millidb(), -6000);
+        }
+        assert_eq!(copy.duration(), body.duration());
+        assert_eq!(copy.repeats(), body.repeats());
+        assert_eq!(p.session_audio_clip(id), edited.session_audio_clip(id));
+    });
+}

@@ -26,8 +26,38 @@ impl EditorView {
         };
     }
 
+    pub(super) fn toggle_step_grid(&mut self) {
+        self.cancel_midi_note_gesture();
+        let editor = &mut self.midi_editor;
+        editor.hover = None;
+        if let Some(tools) = editor.before_steps.take() {
+            editor.draw_mode = tools.draw;
+            editor.draw_pitch_locked = tools.locked;
+            editor.pan.enabled = tools.pan;
+            editor.snap_grid = tools.grid;
+        } else {
+            editor.before_steps = Some(crate::editor::domains::PianoTools {
+                draw: editor.draw_mode,
+                locked: editor.draw_pitch_locked,
+                pan: editor.pan.enabled,
+                grid: editor.snap_grid,
+            });
+            editor.draw_mode = true;
+            editor.draw_pitch_locked = true;
+            editor.pan.enabled = false;
+            if editor.snap_grid == midi_drag::MidiGrid::Off {
+                editor.snap_grid = midi_drag::MidiGrid::Sixteenth;
+            }
+        }
+    }
+
     pub(in crate::editor) fn cycle_midi_grid(&mut self) {
         self.midi_editor.snap_grid = self.midi_editor.snap_grid.next();
+        if self.midi_editor.before_steps.is_some()
+            && self.midi_editor.snap_grid == midi_drag::MidiGrid::Off
+        {
+            self.midi_editor.snap_grid = midi_drag::MidiGrid::Quarter;
+        }
         self.cancel_midi_note_gesture();
     }
 

@@ -461,6 +461,20 @@ fn first_processed_console_copy_requests_ordinary_publication_before_the_edit() 
     };
     let copy = Command::from(ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene });
     assert!(!session.uses_ordinary_worker_publication_for_command(&copy));
+    let Created::SessionClip(cell) = session.editor.execute(copy.clone()).unwrap() else {
+        panic!("source window")
+    };
+    assert!(!session.uses_ordinary_worker_publication());
+    let inner = Command::from(ClipCommand::EditAudioEvents {
+        clip: cell,
+        operation: hex_project::AudioEventEdit::Split { at: 64 },
+    });
+    assert!(session.uses_ordinary_worker_publication_for_command(&inner));
+    session.editor.execute(inner).unwrap();
+    assert!(session.uses_ordinary_worker_publication());
+    assert!(session.editor.undo());
+    assert!(!session.uses_ordinary_worker_publication());
+    assert!(session.editor.undo());
     session
         .editor
         .execute(

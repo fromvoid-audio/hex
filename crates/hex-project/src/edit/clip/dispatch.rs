@@ -63,6 +63,15 @@ impl Project {
         &mut self,
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
+        let cell = self.prepare_console_audio_edit(&command)?;
+        let result = self.apply_clip_body(command)?;
+        if let Some(id) = cell {
+            self.fit_console_cycle(id)?;
+        }
+        Ok(result)
+    }
+
+    fn apply_clip_body(&mut self, command: ClipCommand) -> Result<Created, Invalid> {
         match command {
             ClipCommand::CommitNormalizedAudio(samples) => self.commit_normalized_audio(samples),
             ClipCommand::PaintClipDynamics { audio, velocities } => {
@@ -92,6 +101,11 @@ impl Project {
                 crate::clip_group::validate_replacement(self)?;
                 Ok(created)
             }
+            ClipCommand::PlaceConsoleSelection {
+                placements,
+                target,
+                group,
+            } => crate::session::place_in_arrangement(self, placements, target, group),
             ClipCommand::PlaceConsolePerformance(takes) => self.place_console_performance(&takes),
             session_cmd @ (ClipCommand::AddScene { .. }
             | ClipCommand::InsertScene { .. }
@@ -117,6 +131,7 @@ impl Project {
             | ClipCommand::CopyArrangementMidiToSession { .. }
             | ClipCommand::CopyArrangementAudioClipToNewSessionTrack { .. }
             | ClipCommand::CopyArrangementMidiToNewSessionTrack { .. }
+            | ClipCommand::TransferSessionClips { .. }
             | ClipCommand::MoveSessionCell { .. }
             | ClipCommand::DuplicateSessionMidiCell { .. }
             | ClipCommand::DuplicateSessionAudioCell { .. }
@@ -189,11 +204,14 @@ impl Project {
             ClipCommand::DuplicateSessionCells {
                 tracks,
                 scenes,
+                only,
                 alias,
-            } => crate::session_cell_block::duplicate(self, &tracks, &scenes, alias),
-            ClipCommand::ClearSessionCells { tracks, scenes } => {
-                crate::session_cell_block::clear(self, &tracks, &scenes)
-            }
+            } => crate::session_cell_block::duplicate(self, &tracks, &scenes, only.as_ref(), alias),
+            ClipCommand::ClearSessionCells {
+                tracks,
+                scenes,
+                only,
+            } => crate::session_cell_block::clear(self, &tracks, &scenes, only.as_ref()),
             ClipCommand::CommitArrangementBounce {
                 target,
                 in_place,

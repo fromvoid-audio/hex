@@ -33,6 +33,7 @@ mod bypass;
 mod chorus_panel;
 mod delay_panel;
 mod drum_panel;
+pub(super) use drum_panel::channel::project_pads;
 mod dyadra_panel;
 mod wave_bank_panel;
 mod wavetable_panel;

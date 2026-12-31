@@ -126,7 +126,7 @@ mod clip_length;
 mod clip_split_length;
 pub use clip_length::MIN_CLIP_LENGTH;
 mod clip_name;
-pub use clip_name::{audio_file_stem, imported_clip_name};
+pub use clip_name::{audio_file_stem, imported_clip_name, sample_track_name};
 mod clip_selection_edit;
 mod content_window;
 mod selection_fades;
@@ -293,6 +293,7 @@ pub use routing::{
 mod console_performance;
 mod console_to_arrangement;
 pub use console_performance::{ConsoleElapsed, ConsoleTake, ConsoleTakeClip, grid_beat_at_frame};
+pub use console_to_arrangement::ConsolePlacement;
 mod groove;
 pub use groove::{Groove, GrooveEdit, GroovePool, GrooveSettings, MAX_GROOVE_HITS, MAX_GROOVES};
 mod metronome;
@@ -310,8 +311,8 @@ pub use session::{
     MAX_SCENE_RECALL_VALUES, Scene, SceneFollowAction, SceneFollowActionSnapshot,
     SceneLeadInSnapshot, SceneRecallSnapshot, SceneRecallTarget, SceneRecallValue,
     SceneRecallValueSnapshot, SceneTimeline, SessionAudioClip, SessionAudioLoop, SessionCell,
-    SessionCellContent, SessionGrid, SessionMidiClip, SessionSceneTarget, TrackFollowOrder,
-    session_audio_source_frame,
+    SessionCellContent, SessionClipPlacement, SessionColumnTarget, SessionGrid, SessionMidiClip,
+    SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
 };
 pub mod timebase;
 pub use edit::{

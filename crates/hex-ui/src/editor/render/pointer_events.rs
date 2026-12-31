@@ -360,12 +360,21 @@ impl EditorView {
                 ) else {
                     return;
                 };
-                editor.update(cx, |view, cx| {
+                let moving = editor.update(cx, |view, cx| {
                     if view.hover_console_clip(*drag, event.event.position, event.event.modifiers) {
                         cx.notify();
                     }
+                    view.displayed_console_clip_drop()
+                        .is_some_and(|p| p.with_chain)
                 });
-                cx.set_active_drag_cursor_style(gpui::CursorStyle::DragCopy, window);
+                cx.set_active_drag_cursor_style(
+                    if moving {
+                        gpui::CursorStyle::ClosedHand
+                    } else {
+                        gpui::CursorStyle::DragCopy
+                    },
+                    window,
+                );
             }
         })
         .on_drop(cx.listener(

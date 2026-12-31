@@ -115,5 +115,8 @@ pub fn pitch_at_point(
     {
         return None;
     }
+    if pitch.pitches() == 0 {
+        return None;
+    }
     Some(pitch.drag_pitch_at((f64::from(y) - f64::from(top)) / f64::from(height)))
 }

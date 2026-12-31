@@ -346,3 +346,105 @@ fn routed_session_fanout_admits_exact_weighted_note_limit_before_reserving_templ
 }
 
 mod volume;
+
+#[test]
+fn reversed_launch_keeps_the_source_note_and_plays_the_reflected_gate() {
+    use hex_project::{ClipCommand as C, MidiCommand as M};
+    for looping in [false, true] {
+        let length = beat(if looping { 8 } else { 4 });
+        let (mut editor, [_, _, track], _, _) = fixture();
+        let scene = editor.project().scenes()[0].id();
+        let Created::Clip(clip) = editor
+            .execute(
+                M::PlaceMidiClip {
+                    track,
+                    start: beat(0),
+                    length,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        editor
+            .execute(
+                M::SetMidiClipSource {
+                    clip,
+                    source_length: beat(4),
+                    source_start: beat(0),
+                    loop_start: beat(0),
+                    loop_end: beat(4),
+                    looping,
+                    length,
+                }
+                .into(),
+            )
+            .unwrap();
+        editor
+            .execute(
+                M::AddMidiNote {
+                    clip,
+                    start: beat(3),
+                    duration: beat(1),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }
+                .into(),
+            )
+            .unwrap();
+        editor.execute(C::ReverseClips(vec![clip]).into()).unwrap();
+        let Created::SessionClip(id) = editor
+            .execute(
+                C::CopyArrangementMidiToSession {
+                    source: clip,
+                    scene,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("cell")
+        };
+        let canonical = editor.project().session_midi_clip(id).unwrap();
+        assert_eq!(canonical.source().notes()[0].start(), beat(3));
+        assert_eq!(
+            canonical.launch_note_count().unwrap(),
+            if looping { 2 } else { 1 }
+        );
+        let phase = |n| canonical.launch_source_phase(beat(n));
+        assert_eq!(phase(0), Some(BeatTime::from_raw(beat(4).raw() - 1)));
+        assert_eq!(phase(3), Some(BeatTime::from_raw(beat(1).raw() - 1)));
+        assert_eq!(phase(4), if looping { phase(0) } else { None });
+        let inventory =
+            PreparedSessionInventory::prepare(editor.project(), Arc::new(SineTable::new()), None)
+                .unwrap();
+        let cell = inventory.midi_clip(id).unwrap();
+        assert_eq!(
+            cell.source_template()
+                .earliest_elapsed_for_source(phase(0).unwrap())
+                .unwrap(),
+            Some(beat(0)),
+            "cue the original source through its reflected window"
+        );
+        let audible = |n| {
+            let mut out = [[0.; 2]; 64];
+            cell.instrument_template()
+                .render(
+                    BeatTime::ZERO,
+                    inventory.timing(),
+                    inventory.sine_table(),
+                    editor.project().tempo_map().beat_to_frame(beat(n)).unwrap(),
+                    &mut out,
+                    &mut MidiSpanBuffer::default(),
+                )
+                .unwrap();
+            out.iter().any(|f| f[0] != 0.)
+        };
+        assert!(audible(0));
+        assert!(!audible(3));
+        assert_eq!(audible(4), looping);
+        assert_eq!(audible(8), looping);
+    }
+}

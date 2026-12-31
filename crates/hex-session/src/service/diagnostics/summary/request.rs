@@ -148,6 +148,7 @@ pub(in super::super) fn request(value: &Request) -> Description {
             tracks,
             scenes,
             alias,
+            ..
         } => {
             describe!("duplicate_session_cells"; ["project_generation" => project_generation, "revision" => revision, "tracks_count" => tracks.len(), "scenes_count" => scenes.len(), "alias" => alias]; omitted="")
         }

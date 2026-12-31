@@ -235,6 +235,8 @@ impl Plan {
                                 | ClipCommand::ClearSessionCell { .. }
                                 | ClipCommand::ClearSessionCells { .. }
                                 | ClipCommand::SetSessionStopCell { .. }
+                                | ClipCommand::PlaceConsoleSelection { .. }
+                                | ClipCommand::TransferSessionClips { .. }
                                 | ClipCommand::MoveSessionCell { .. }
                         )
                     ) || matches!(

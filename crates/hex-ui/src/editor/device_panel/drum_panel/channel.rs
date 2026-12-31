@@ -4,7 +4,7 @@ use super::*;
 use hex_project::TrackCommand;
 use hex_session::service::PluginEffectDestination;
 
-pub(super) fn project_pads(
+pub(in crate::editor) fn project_pads(
     pads: &mut std::rc::Rc<Vec<rack::DrumRackPadSummary>>,
     project: &hex_project::Project,
     rack: TrackId,
@@ -22,7 +22,10 @@ pub(super) fn project_pads(
         else {
             continue;
         };
-        let Some(pad) = std::rc::Rc::make_mut(pads).get_mut(usize::from(receive_note)) else {
+        let Some(pad) = std::rc::Rc::make_mut(pads)
+            .iter_mut()
+            .find(|pad| pad.receive_note == receive_note)
+        else {
             continue;
         };
         keys |= 1u128 << receive_note;

@@ -39,7 +39,7 @@ const NOTE_CORNER_RADIUS: f32 = 5.0;
 
 mod gestures;
 mod keys_bar;
-pub(super) use keys_bar::DrumKeys;
+pub(super) use keys_bar::{DrumKeys, Fold};
 mod paint;
 pub(super) mod pattern;
 
@@ -98,3 +98,6 @@ mod input_refinement_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "midi_pending_drag_ui_tests.rs"]
 mod pending_drag_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod sequencer_tests;

@@ -272,7 +272,7 @@ pub(crate) fn event(
     end: u64,
 ) -> Result<Created, Invalid> {
     let source = project
-        .clip(clip)
+        .editable_audio_clip(clip)
         .ok_or(Invalid("audio clip no longer exists"))?;
     if !source.active() {
         return Err(Invalid("fade edits are disabled for muted clips"));

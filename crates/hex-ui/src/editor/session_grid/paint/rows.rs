@@ -82,11 +82,12 @@ impl EditorView {
                 .session_grid
                 .cells
                 .cell(&state.project, track_id, scene_id);
+            let empty = content.is_none();
             let route = self.route_entry_for_track(track_id.value(), route_snapshot, routes_ready);
-            let selected_cell = self.session_grid.selected_cell == Some((track_id, scene_id))
-                || block
-                    .as_ref()
-                    .is_some_and(|block| block.contains(track_id, scene_id));
+            let selected_cell = block.as_ref().map_or_else(
+                || self.session_grid.selected_cell == Some((track_id, scene_id)),
+                |block| block.contains(track_id, scene_id),
+            );
             let mut cell = div()
                 .id(ElementId::Name(
                     format!("session-cell-{}-{}", track_id.value(), scene_id.value()).into(),
@@ -515,6 +516,15 @@ impl EditorView {
                 },
                 cx,
             );
+            let cell = self.console_cell_transfer_surface(
+                cell,
+                ConsoleDestination::Cell {
+                    track: track_id,
+                    scene: scene_id,
+                },
+                frame,
+                cx,
+            );
             let cell = cell.child(self.console_column_edge(
                 Some(track_id),
                 SessionSceneTarget::Existing(scene_id),
@@ -527,6 +537,35 @@ impl EditorView {
                 ),
                 cx,
             ));
+            let cell =
+                Self::marquee_cell(cell, (track_id, scene_id), empty, revision, generation, cx);
+            let cell = cell.when_some(
+                block.as_ref().filter(|b| b.contains(track_id, scene_id)),
+                |cell, b| {
+                    let side = |draw: bool| px(if draw { 1.0 } else { 0.0 });
+                    let single = b.only.is_some();
+                    cell.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .border_color(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Primary,
+                            )))
+                            .border_t(side(single || b.scenes.first() == Some(&scene_id)))
+                            .border_b(side(single || b.scenes.last() == Some(&scene_id)))
+                            .border_l(side(single || b.tracks.first() == Some(&track_id)))
+                            .border_r(side(single || b.tracks.last() == Some(&track_id)))
+                            .debug_selector(move || {
+                                format!(
+                                    "console-selection-{}-{}",
+                                    track_id.value(),
+                                    scene_id.value()
+                                )
+                            }),
+                    )
+                },
+            );
             row = row.child(cell);
         }
         let scene_drag_entity = cx.entity();

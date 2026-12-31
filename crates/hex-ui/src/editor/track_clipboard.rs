@@ -243,6 +243,15 @@ impl EditorView {
         if ids.is_empty() {
             return;
         }
+        if matches!(p.action, TrackClipboardAction::Import { .. })
+            && state
+                .project
+                .track(first)
+                .is_some_and(|t| t.parent_group().is_some())
+        {
+            self.reveal_filtered_track(first);
+            self.tracks.layout.pending_reveal_track = Some(first);
+        }
         self.tracks.selection.replace(&ids);
         self.selected_track = ids.first().copied();
         self.selected_clip = None;
