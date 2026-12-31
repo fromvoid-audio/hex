@@ -322,8 +322,8 @@ pub use edit::{
     SectionCommand, SplitTarget, TrackCommand, TrackDeviceSlot,
 };
 pub use history::{
-    CapturedMidiCell, Editor, HistoryRemoval, SampleRateHistoryAction, StagedProjectEdit,
-    StagedProjectHistory,
+    CapturedAudioCell, CapturedMidiCell, Editor, HistoryRemoval, SampleRateHistoryAction,
+    StagedProjectEdit, StagedProjectHistory,
 };
 mod import_existing;
 pub use import_existing::ExistingAudioPlacement;

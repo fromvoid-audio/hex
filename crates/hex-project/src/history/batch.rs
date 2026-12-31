@@ -101,6 +101,15 @@ impl Editor {
         for command in commands {
             last = staged.execute(command?)?;
         }
+        self.commit_recorded_steps(staged, last, prepare)
+    }
+
+    pub(super) fn commit_recorded_steps<T, E: From<Invalid>>(
+        &mut self,
+        staged: Self,
+        last: Created,
+        prepare: impl FnOnce(&Project, &Project) -> Result<T, E>,
+    ) -> Result<(Created, T), E> {
         self.undo
             .try_reserve(staged.undo.len())
             .map_err(|_| Invalid("could not reserve recording history"))?;
