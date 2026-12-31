@@ -241,7 +241,7 @@ fn open_selected_take(
             None,
         )
     };
-    let root = resolve_root()?;
+    let root = reader.prepare_recording_root(resolve_root()?)?;
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)

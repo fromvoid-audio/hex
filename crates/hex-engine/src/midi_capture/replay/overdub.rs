@@ -190,6 +190,8 @@ impl<'a> Scheduled<'a> {
             }
             return Ok(Window {
                 replay: self.replay,
+                first_gate: 0,
+                past_last_gate: self.replay.notes.len(),
                 start: index.start,
                 last: index.end - 1,
                 end: index.end,

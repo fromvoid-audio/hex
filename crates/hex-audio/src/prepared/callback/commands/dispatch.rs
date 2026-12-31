@@ -22,7 +22,7 @@ impl Callback {
             || self
                 .capture
                 .sample_recording()
-                .console_take()
+                .console_take_for(cell)
                 .is_none_or(|take| {
                     !take.permits_join(
                         cell,

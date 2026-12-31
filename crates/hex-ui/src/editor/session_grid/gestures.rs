@@ -116,7 +116,25 @@ impl EditorView {
         }
     }
 
-    /// Do what a console button does, for a MIDI pad.
+    /// A hidden track or an old selection from a different view cannot be
+    /// the destination of a new recording.
+    fn selected_console_cell(&self) -> Option<(TrackId, SceneId)> {
+        let (track, scene) = self.session_grid.selected_cell?;
+        let project = &self.state.as_ref()?.project;
+        let visible = self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .launch_indices
+            .iter()
+            .any(|&i| project.tracks().get(i).is_some_and(|t| t.id() == track));
+        (self.mode == crate::editor::EditorMode::Session
+            && visible
+            && project.scenes().iter().any(|s| s.id() == scene))
+        .then_some((track, scene))
+    }
+
+    /// The same cell, transport and quantization for keys and MIDI pads.
     pub(in crate::editor) fn trigger_console_action(
         &mut self,
         action: hex_project::ConsolePadAction,
@@ -141,6 +159,28 @@ impl EditorView {
                 }
             }
             Action::LaunchSelected => self.launch_session_selection(),
+            Action::RecordSelected => {
+                if let Some((track, scene)) = self.selected_console_cell() {
+                    self.toggle_cell_recording(track, scene);
+                }
+            }
+            Action::StopSelected => {
+                if let Some((track, _)) = self.selected_console_cell()
+                    && !self.finish_cell_recording_on(track)
+                {
+                    self.stop_console_track(track, revision);
+                }
+            }
+            Action::CancelSelected => {
+                if let Some((track, _)) = self.selected_console_cell()
+                    && !self.cancel_cell_start_on(track)
+                {
+                    self.queue_session_command(
+                        SessionPlaybackCommand::CancelPending { track: Some(track) },
+                        revision,
+                    );
+                }
+            }
             Action::StopAll => self.queue_session_command(
                 SessionPlaybackCommand::StopAllClips { quantization },
                 revision,

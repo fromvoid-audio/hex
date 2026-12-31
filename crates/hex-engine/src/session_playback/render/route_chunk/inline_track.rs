@@ -103,10 +103,6 @@ impl SessionPlayback {
 
         // Phase 0: Check whether this flat track wave qualifies for parallel native DSP execution.
         let parallel_ctx = ParallelWaveContext {
-            recorded_track: capture
-                .as_deref()
-                .and_then(|sink| sink.recorded_source())
-                .map(|source| source.track()),
             revision,
             chunk_timing,
             frame_count: output.len(),
@@ -140,6 +136,7 @@ impl SessionPlayback {
             let (used_parallel_wave, staged_slots) = self.try_execute_parallel_track_wave(
                 sub_start..sub_end,
                 &parallel_ctx,
+                capture.as_deref(),
                 &mut pages,
                 observer.as_deref(),
                 wave,
@@ -316,7 +313,17 @@ impl SessionPlayback {
                     .as_ref()
                     .is_some_and(|tail| !tail.speculative_is_quiescent())
             });
-        let buffered = has_source_effects
+        // Only Arrangement has a direct additive capture path. A Session
+        // launch replacing a recording must keep reporting the track even
+        // when device metering and all track effects are off.
+        let selected = io
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.selects(capture_id));
+        let arrangement = matches!(self.scratch.routes[index].owner, RouteOwner::Arrangement);
+        let buffered_for_capture = selected && !arrangement;
+        let buffered = buffered_for_capture
+            || has_source_effects
             || power_off_slot.is_some()
             || shared_source
             || live_target
@@ -340,7 +347,7 @@ impl SessionPlayback {
             || mixer_recording_track
             || daw_modulated_track
             || track.requires_ordered_processing();
-        let already_mixed = self.telemetry.device_metering
+        let already_mixed = (self.telemetry.device_metering || buffered_for_capture)
             && !ordered
             && !stateful_effects
             && track.sends().is_empty()
@@ -429,12 +436,7 @@ impl SessionPlayback {
             });
         }
 
-        let selected = io
-            .capture
-            .as_ref()
-            .is_some_and(|capture| capture.selects(capture_id))
-            && matches!(self.scratch.routes[index].owner, RouteOwner::Arrangement);
-        if selected {
+        if selected && arrangement {
             let mut captured = [[0.0; 2]; 256];
             for release in &self.scratch.releases[release_range] {
                 if release.location.tail_group().is_none() {
