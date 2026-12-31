@@ -91,9 +91,7 @@ fn recorded_source<'a>(
     if route.owner != RouteOwner::Silence {
         return None;
     }
-    capture?
-        .recorded_source()
-        .filter(|source| source.track() == route.id.value())
+    capture?.recorded_tracks()?.get(route.id.value())
 }
 
 /// Borrowed live PCM frames routed into a single track before its device chain.
