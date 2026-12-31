@@ -186,6 +186,46 @@ impl Control {
 }
 
 impl Callback {
+    /// Only a print sourced solely from the instrument in this reservation
+    /// shares its MIDI placement. A mixed bus keeps its own capture clock.
+    /// Called while the launch is pending, before any route is transferred.
+    pub(crate) fn align_scene_print(
+        &mut self,
+        delay: impl FnOnce(u64) -> Option<(u32, u32)>,
+    ) -> bool {
+        let Some(take) = self.console.active.as_ref().map(|b| &b.source.take) else {
+            return true;
+        };
+        let Some(active) = self.active.as_mut().filter(|c| take.records(c)) else {
+            return true;
+        };
+        if !take.midi
+            || active.layout.tracks.as_ref() != [take.cell.track]
+            || !active.layout.returns.is_empty()
+            || active.layout.main
+        {
+            return true;
+        }
+        // The MIDI ledger subtracts Main delay from a key's frame. Its
+        // signal arrives at the tap later, so both delays precede frame zero.
+        let timing = delay(take.cell.track).and_then(|(main, tap)| {
+            let shift = u64::from(main) + u64::from(tap);
+            let reserved = take.audio_lane()?.reserved_audio_frames();
+            (shift + (FRAMES as u64) < reserved).then_some((main, shift))
+        });
+        let Some((main, shift)) = timing else {
+            // Cancelling hides this reservation from console_take(). Finish
+            // the bound writer here while its identity is still known.
+            take.abort_scene();
+            self.end(End::SourceChanged);
+            return false;
+        };
+        active.print_main_latency = main;
+        active.print_skip = shift;
+        active.print_delay = shift;
+        true
+    }
+
     /// An aborted Arm can precede this span's first render. Inspect the
     /// incoming owner too. No late or unrelated terminal may stop a new take.
     pub(crate) fn complete_scene_midi(&mut self, id: u64, delivered: Option<u64>) {

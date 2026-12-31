@@ -220,6 +220,18 @@ impl SceneInput {
             }
             self.pending = false;
         }
+        // A paired print may still be receiving its compensated final
+        // samples after the interface has reached the common cut.
+        if self.state == State::Draining
+            && output_end.is_none()
+            && self
+                .output
+                .console
+                .as_ref()
+                .is_none_or(|lane| lane.available() >= self.confirmed)
+        {
+            self.output.stop();
+        }
         if self.input.failure().is_some() {
             return Err(Failure::InputInterrupted);
         }
@@ -297,7 +309,6 @@ impl SceneInput {
                 if Some(end) == limit {
                     self.state = State::Draining;
                     self.input.stop_on_control();
-                    self.output.stop();
                 }
             } else {
                 for lane in &self.output.scene_inputs {

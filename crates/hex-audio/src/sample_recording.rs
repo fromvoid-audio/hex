@@ -182,6 +182,11 @@ pub(crate) struct Callback {
 
 struct Capture {
     captured: u64,
+    // Only the callback advances the paired print. Interface clocks still
+    // own the untrimmed packet and their original grid window.
+    print_skip: u64,
+    print_delay: u64,
+    print_main_latency: u32,
     layout: Layout,
     binding: Option<Arc<AppliedSourceStatus>>,
     state: Arc<AtomicU8>,
@@ -384,6 +389,9 @@ impl Control {
         self.incoming
             .push(Capture {
                 captured: 0,
+                print_skip: 0,
+                print_delay: 0,
+                print_main_latency: 0,
                 layout,
                 binding: binding.clone(),
                 state: state.clone(),
@@ -782,6 +790,19 @@ impl Callback {
     }
 
     pub(crate) fn finish(&mut self, valid_output: bool) {
+        if valid_output
+            && let Some(active) = self.active.as_mut()
+            && active.print_skip != 0
+            && let Some(packet) = &active.stage.packet
+        {
+            // The quantized punch may already have excluded an initial
+            // prefix. Count only the part after that punch against latency.
+            let count = active
+                .print_skip
+                .min(packet.frames.saturating_sub(active.stage.skip) as u64);
+            active.stage.skip += count as usize;
+            active.print_skip -= count;
+        }
         // Interface alignment needs the uncut output timestamps, including
         // preroll and the final graph delay. Restrict only the print's PCM.
         let scene_clock = self.console_take().is_some_and(|take| {
@@ -852,7 +873,7 @@ impl Callback {
             self.end(End::InvalidBlock);
             return;
         }
-        if let Some(packet) = active.stage.packet.take() {
+        if let Some(mut packet) = active.stage.packet.take() {
             let mut captured = packet.frames;
             if let Some(take) = self
                 .console
@@ -873,6 +894,19 @@ impl Callback {
                         captured = 0;
                     } else if let Some(length) = take.length() {
                         captured = captured.min(length.saturating_sub(active.captured) as usize);
+                    }
+                }
+                if active.print_main_latency > 0
+                    && let Some(length) = take.length()
+                {
+                    // After the final in-window sample reaches the tap, the
+                    // instrument can already be playing the next loop. Keep
+                    // the grid length without printing those attacks twice.
+                    let end = length.saturating_sub(u64::from(active.print_main_latency));
+                    let keep = end.saturating_sub(active.captured).min(captured as u64) as usize;
+                    if keep < captured {
+                        // Only the instrument's sole routed layer is paired.
+                        packet.pcm[start + keep..start + captured].fill([0.; 2]);
                     }
                 }
                 take.write_routed(active.captured, &packet, start..start + captured);
