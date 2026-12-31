@@ -3,8 +3,9 @@
 //! MIDI owns confirmed events. Audio owns PCM. The callback alone resolves
 //! the launch grid and reads the take while it belongs to its track.
 mod owners;
+mod scene;
 mod sequence;
-pub use sequence::ConsoleCut;
+pub use sequence::{ConsoleCapacity, ConsoleCut};
 pub(crate) mod punch;
 #[cfg(test)]
 mod retention_tests;
@@ -37,9 +38,17 @@ pub enum ConsoleFinish {
 /// this duration closes it. Reserve the final quantum to avoid truncation.
 pub const AUDIO_LOOP_SECONDS: usize = 60;
 
+pub(super) fn audio_frames(rate: u32) -> Option<usize> {
+    (rate as usize)
+        .checked_mul(AUDIO_LOOP_SECONDS)?
+        .checked_add(FRAMES)
+}
+
 pub(crate) struct Take {
+    pub(super) writer: super::live_writer::WriterProgress,
     cell: RecordedCell,
     sequence: sequence::Sequence,
+    additional: Box<[Source]>,
     generation: u64,
     epoch: u64,
     midi: bool,
@@ -74,10 +83,7 @@ impl Take {
         let n = if midi {
             0
         } else {
-            (rate as usize)
-                .checked_mul(AUDIO_LOOP_SECONDS)
-                .and_then(|n| n.checked_add(FRAMES))
-                .ok_or(Invalid("invalid loop buffer size"))?
+            audio_frames(rate).ok_or(Invalid("invalid loop buffer size"))?
         };
         let mut samples = Vec::new();
         samples
@@ -87,6 +93,7 @@ impl Take {
         let serial = sequence::serial()?;
         Ok(Self {
             sequence: sequence::Sequence::default(),
+            additional: Box::default(),
             cell: RecordedCell {
                 serial,
                 track,
@@ -108,6 +115,7 @@ impl Take {
             cancelled: AtomicBool::new(false),
             sealed: AtomicBool::new(false),
             samples: samples.into_boxed_slice(),
+            writer: Default::default(),
             published: AtomicU64::new(0),
             limit_reached: AtomicBool::new(false),
             voice_pressure: None,
@@ -129,12 +137,12 @@ impl Take {
             | Cmd::ReturnTrackToArrangement {
                 track,
                 quantization,
-            } if track.value() == self.cell.track => grid_code(quantization),
+            } if track.value() == self.current_track() => grid_code(quantization),
             Cmd::StopAllClips { quantization } | Cmd::BackToArrangement { quantization } => {
                 grid_code(quantization)
             }
             Cmd::CancelPending { track }
-                if track.is_none_or(|id| id.value() == self.cell.track) =>
+                if track.is_none_or(|id| id.value() == self.current_track()) =>
             {
                 Some(CANCEL)
             }
@@ -201,6 +209,11 @@ impl Take {
     }
 
     fn cancel(&self) {
+        if !self.sealed.load(Acquire) {
+            for other in &self.additional {
+                other.take.cancelled.store(true, Release);
+            }
+        }
         self.cancelled.store(true, Release);
     }
 
@@ -320,18 +333,21 @@ impl Take {
         frame: u64,
         resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
     ) {
-        if self.midi || self.end.load(Acquire) <= frame || self.limit_reached.load(Relaxed) {
+        let Some(audio) = self.audio_lane() else {
+            return;
+        };
+        if self.end.load(Acquire) <= frame || self.limit_reached.load(Relaxed) {
             return;
         }
         let start = self.start.load(Acquire);
-        if frame.saturating_sub(start) < (self.samples.len() - FRAMES) as u64 {
+        if frame.saturating_sub(start) < (audio.samples.len() - FRAMES) as u64 {
             return;
         }
         let Some((cut, beat)) = resolve(LaunchQuantization::Immediate) else {
             self.cancel();
             return;
         };
-        if cut != frame || cut.saturating_sub(start) > self.samples.len() as u64 {
+        if cut != frame || cut.saturating_sub(start) > audio.samples.len() as u64 {
             self.cancel();
             return;
         }
@@ -361,21 +377,21 @@ impl Take {
                 .is_some_and(|state| Arc::ptr_eq(state, &capture.state))
     }
 
-    pub(super) fn write_routed(&self, offset: u64, packet: &Packet) {
+    pub(super) fn write_routed(&self, offset: u64, packet: &Packet, range: std::ops::Range<usize>) {
         // A timing observation without routed feeds has no authority to
         // publish samples. The input drain owns that range.
-        if self.gains.is_empty() || offset >= self.samples.len() as u64 {
+        if self.gains.is_empty() || range.is_empty() || offset >= self.samples.len() as u64 {
             return;
         }
         let mut mix = [[0.0; 2]; FRAMES];
         for (layer, gain) in packet.pcm.chunks_exact(FRAMES).zip(&self.gains) {
-            for (dst, src) in mix[..packet.frames].iter_mut().zip(layer) {
+            for (dst, src) in mix[..range.len()].iter_mut().zip(&layer[range.clone()]) {
                 dst[0] += src[0] * gain;
                 dst[1] += src[1] * gain;
             }
         }
-        if hex_engine::all_finite_frames(&mix[..packet.frames]) {
-            self.write(offset, &mix[..packet.frames]);
+        if hex_engine::all_finite_frames(&mix[..range.len()]) {
+            self.write(offset, &mix[..range.len()]);
         }
     }
 
@@ -463,7 +479,7 @@ pub(crate) struct Source {
 
 impl hex_engine::session_playback::RecordedTrackSource for Source {
     fn track(&self) -> u64 {
-        self.take.cell.track
+        self.take.current_track()
     }
     fn is_instrument(&self) -> bool {
         self.replay.is_some()
@@ -546,11 +562,23 @@ impl Control {
         reader: Option<&mut Reader>,
         replay: Option<Box<Replay>>,
     ) -> Result<(), Invalid> {
-        self.console.admit(&take)?;
         if let Some(reader) = reader.as_ref() {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
         }
+        let take = self.publish_source(take, replay)?;
+        if let Some(reader) = reader {
+            reader.console = Some(take);
+        }
+        Ok(())
+    }
+
+    fn publish_source(
+        &mut self,
+        mut take: Take,
+        replay: Option<Box<Replay>>,
+    ) -> Result<Arc<Take>, Invalid> {
+        self.console.admit(&take)?;
         take.voice_pressure = replay.as_deref().map(Replay::voice_pressure);
         let take = Arc::new(take);
         self.console
@@ -560,15 +588,12 @@ impl Control {
                 replay,
             })
             .map_err(|_| Invalid("previous clip recording is still pending"))?;
-        if let Some(reader) = reader {
-            reader.console = Some(Arc::clone(&take));
-        }
-        if let Some(old) = self.console.active.replace(take)
-            && !old.cancelled.load(Acquire)
+        if let Some(old) = self.console.active.replace(Arc::clone(&take))
+            && !old.released()
         {
             self.console.sealed.push(old);
         }
-        Ok(())
+        Ok(take)
     }
     pub(crate) fn queue_console(&self, grid: LaunchQuantization) -> Result<RecordedCell, Invalid> {
         let take = self
@@ -689,7 +714,9 @@ impl Callback {
             take.cancel();
         }
         if let Ok(queued) = self.console.incoming.peek() {
-            queued.take.cancel();
+            for source in queued.lanes() {
+                source.take.cancel();
+            }
         }
     }
 
@@ -704,11 +731,23 @@ impl Callback {
     ) {
         self.console.poll();
         let state = &self.console;
-        for old in state.sealed.iter().flatten().map(|s| s.take.as_ref()) {
+        for old in state
+            .sealed
+            .iter()
+            .flatten()
+            .flat_map(|s| s.take.lanes())
+            .chain(
+                state
+                    .active
+                    .iter()
+                    .filter(|s| s.take.sealed.load(Acquire))
+                    .flat_map(|s| s.take.additional.iter().map(|a| a.take.as_ref())),
+            )
+        {
             if old.generation != generation
                 || old.epoch != epoch
                 || !playing
-                || !reserved(old.cell.track)
+                || !reserved(old.current_track())
             {
                 old.cancel();
             } else {
@@ -728,7 +767,7 @@ impl Callback {
             || !playing
             || take.writer_abandoned()
             || (take.boundary().is_some()
-                && !reserved(take.cell.track)
+                && !reserved(take.current_track())
                 && !take.immediate_stop.load(Acquire))
         {
             take.cancel();
@@ -751,10 +790,17 @@ impl Callback {
         }
         take.apply_action(frame, &resolve);
         take.close_at_limit(frame, resolve);
+        if !take.sealed.load(Relaxed) {
+            take.finish_scene(frame);
+        }
         if frame >= take.end.load(Relaxed) {
             take.sealed.store(true, Release);
         }
     }
+    pub(crate) fn replace_console_at(&self, track: u64, frame: u64) {
+        self.console.replace_at(track, frame);
+    }
+
     pub(crate) fn console_take_for(&self, cell: RecordedCell) -> Option<&Take> {
         self.console.takes().find(|t| t.current_cell() == cell)
     }
