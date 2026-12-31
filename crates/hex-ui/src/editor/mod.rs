@@ -125,6 +125,7 @@ mod computer_keyboard;
 mod console_clip_drag;
 mod console_columns;
 mod console_drop;
+mod console_health;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod console_selection_ui_test;
 mod console_track_page;
@@ -601,6 +602,10 @@ actions!(
         QuitFromMenu
     ]
 );
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = hex_editor, no_json)]
+pub(super) struct SelectedConsoleAction(hex_project::ConsolePadAction);
 
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = hex_editor, no_json)]

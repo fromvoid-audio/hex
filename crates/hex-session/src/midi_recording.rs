@@ -15,8 +15,13 @@ pub use take::MidiTake;
 mod binding;
 pub use binding::SessionClipCapture;
 mod finish;
+mod passes;
+pub use passes::MidiOverdub;
 mod quantization;
+mod segments;
+#[cfg(test)]
 pub(crate) use finish::finish_ordered_take;
+pub(crate) use finish::{MidiRecordingBatch, MidiTakeEdit, finish_worker_take};
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
@@ -38,6 +43,65 @@ pub struct CompletedMidiTake {
     pub notes: Vec<RecordedMidiNote>,
     pub author_order: Option<MidiAuthorOrder>,
     pub expressions: Vec<RecordedNoteExpression>,
+}
+
+/// MIDI delivered at the same performance edge as a set of audio files.
+/// The caller keeps the original buffers until the entire scene is acknowledged.
+#[derive(Clone, Debug)]
+pub struct SceneMidiTake {
+    pub binding: std::sync::Arc<MidiTakeBinding>,
+    pub notes: std::sync::Arc<[RecordedMidiNote]>,
+    pub expressions: std::sync::Arc<[RecordedNoteExpression]>,
+    pub stop_frame: u64,
+}
+
+impl SceneMidiTake {
+    pub(crate) fn command(
+        &self,
+        project: &Project,
+        row: SceneId,
+        frames: u64,
+        repeat: hex_project::SessionAudioRepeat,
+    ) -> Result<Option<Command>, &'static str> {
+        let MidiTakeTarget::NewSession {
+            scene,
+            start,
+            cuts,
+            scheduled_end,
+            ..
+        } = &self.binding.target
+        else {
+            return Err("scene recording needs a new midi cell");
+        };
+        if *scene != row
+            || !cuts.is_empty()
+            || self.stop_frame.checked_sub(self.binding.first_frame()) != Some(frames)
+        {
+            return Err("midi recording differs from the scene window");
+        }
+        let end = match repeat {
+            hex_project::SessionAudioRepeat::Musical(period) => BeatTime::from_raw(
+                start
+                    .raw()
+                    .checked_add(period.raw())
+                    .ok_or("scene period too long")?,
+            ),
+            hex_project::SessionAudioRepeat::Source => self.binding.grid_beat(self.stop_frame)?,
+            hex_project::SessionAudioRepeat::Once => return Err("scene recording needs a loop"),
+        };
+        if scheduled_end.is_some_and(|beat| beat != end) {
+            return Err("midi recording differs from the scene period");
+        }
+        let mut binding = (*self.binding).clone();
+        binding.set_session_end(end)?;
+        finish_take_with_expression(
+            project,
+            &binding,
+            &self.notes,
+            &self.expressions,
+            self.stop_frame,
+        )
+    }
 }
 
 /// One time-varying per-note expression sample in the audible content-frame clock.
@@ -84,7 +148,16 @@ pub struct RecordedMidiNote {
     pub velocity: u8,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
+struct ConsoleMidiCut {
+    track: TrackId,
+    instrument: DeviceId,
+    scene: SceneId,
+    frame: u64,
+    beat: BeatTime,
+}
+
+#[derive(Clone, Debug)]
 enum MidiTakeTarget {
     ExistingClip {
         clip: ClipId,
@@ -128,6 +201,7 @@ enum MidiTakeTarget {
     /// cell. `start` is the whole performance beat at or before the punch-in.
     NewSession {
         scene: SceneId,
+        cuts: Vec<ConsoleMidiCut>,
         scheduled_end: Option<BeatTime>,
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         start: BeatTime,
@@ -180,7 +254,7 @@ fn anchored_frame_to_beat(
 /// The source token retains actual canonical backing; one active take owns one
 /// bounded token and tempo map. Arming is transient capture state, not a saved
 /// project field. No source, note, device or clip identity is allocated here.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MidiTakeBinding {
     track: TrackId,
     instrument: DeviceId,

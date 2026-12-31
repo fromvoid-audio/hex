@@ -598,6 +598,22 @@ impl Playback {
             .unwrap_or(0)
     }
 
+    /// Frames from a live source to its track tap, including the first
+    /// compensated output edge in the currently installed graph.
+    pub fn track_capture_arrival_frames(&self, track: u64) -> Option<u32> {
+        let graph = self
+            .runtime
+            .session()
+            .and_then(|runtime| runtime.retained_signal_graph())
+            .or(self.project.signal_graph.as_deref());
+        match graph {
+            Some(g) => g
+                .main_latency()
+                .checked_sub(g.capture_to_pre_main_frames(track)?),
+            None => Some(0),
+        }
+    }
+
     /// Check selected sources against the current canonical render graph.
     pub fn project_sample_sources_supported(
         &self,

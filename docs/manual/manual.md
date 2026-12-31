@@ -401,7 +401,17 @@ select a clip or scene name and press `return` to launch it. launches and stops 
 
 arm a track to turn **■** in its empty cells into **●**. click **●** to start a take. the clip editor opens and shows your notes or waveform as you record. held notes grow until you release them. click **●** again to finish and loop the new clip from its beginning. click **■** above the mixer to finish without launching it.
 
-midi clips round to whole beats. audio clips keep the exact recorded length and use the track's chosen input, from another track or your audio interface. the arrangement loop does not end a cell recording.
+select an empty cell on an armed track and press `shift`-`return` to record. press it again during the take to queue playback. `option`-`shift`-`return` cancels a waiting start or withdraws a queued finish on that track. `option`-`return` stops the selected track. these shortcuts and mapped pads leave text entry alone.
+
+the cell shows **setup** while the input opens, **in** for a count or queued start, and **rec** once recording begins. the notes or waveform show what has arrived. **queued** changes to **end** with the time left once the audio clock confirms the line. keep playing until then. **▶ saving** means the loop is playing while hex stores it. the line below shows its position. **saved** confirms the clip has taken over playback. if **check** appears, read the status message before trying again. a saved clip can be launched again after restoring the output.
+
+the start and finish follow the launch quantization in the toolbar. if an input is still getting ready at the line, recording waits for the next one. choose **none** for an immediate start or finish. a grid-aligned audio loop stays in time with the set and keeps the original recording. audio uses the track’s chosen input from another track or an audio interface. the arrangement loop does not end a cell recording.
+
+## recording a scene
+
+arm two or more tracks and choose a row with an empty cell on each one. click **●** beside the scene launch button. hex waits for every input and starts the tracks on the same line. click the row’s **■** to finish together and play the loops. one undo removes the recorded pass.
+
+a scene can record one instrument, one audio track routed from the mix and up to four stereo pairs from the selected interface. interface tracks take channels 1–2, 3–4, 5–6 and 7–8 in project order, regardless of which track you armed first. check the channel count and sample rate before starting. if you hear the input through your interface, turn off software monitoring on that track.
 
 ## following clips and scenes
 
@@ -812,7 +822,7 @@ press `space` in a plug-in window to play and stop. you can turn that off under 
 
 **auto map** links any cc knob on your controller to the control you clicked last. click a parameter, turn the knob, then click another. switch it off from the midi menu in the status bar.
 
-**pads** can launch and stop in the console. choose your midi input first, then right-click a scene or clip, choose **map a midi pad…** and press the pad. a button that sends a cc works too. the midi menu in the status bar lists every pad and has the ones that launch the selection, stop all clips and cancel queued launches. click a line to press another pad, or **×** to remove it.
+**pads** can launch and stop in the console. choose your midi input first, then right-click a scene or clip, choose **map a midi pad…** and press the pad. a button that sends a cc works too. the midi menu in the status bar lists every pad and lets you map record or finish, stop and cancel for the selected cell’s track. you can also map launch selection, stop all clips and cancel queued launches. click a line to press another pad, or **×** to remove it.
 
 - a mapped pad no longer plays the instrument. every other key and pad does.
 - launches wait for the launch quantization, as with a click, and are recorded in a jam.
@@ -1855,6 +1865,9 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | copy console clips to empty cells | `option`-drag |
 | move clips with their device chains to new tracks | `option`-drag to a gap |
 | launch the selected console clip, scene or group cell | `return` |
+| record or finish the selected console cell | `shift`-`return` |
+| stop the selected console track | `option`-`return` |
+| cancel the selected console track’s queued action | `option`-`shift`-`return` |
 | move a console scene earlier / later | `command+option+up` / `command+option+down` |
 | previous / next console return header | `left` / `right` |
 | mute the focused return | `\` |

@@ -18,6 +18,13 @@ pub(crate) mod fixture;
 mod monitor_stream;
 pub use monitor_stream::{MonitorBlock, MonitorStream, MonitorStreamError};
 mod monitor;
+mod pairs;
+#[cfg(all(test, feature = "allocation-probe"))]
+pub(crate) use pairs::SceneInterface;
+pub use pairs::{
+    MAX_INPUT_PAIRS, PairCapture, PreparedSceneInput, SceneInput, SceneInputSetup,
+    check_scene_input, spawn_scene_input_setup,
+};
 mod setup;
 mod take;
 mod take_alignment;
@@ -36,7 +43,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub use monitor::{InputMonitor, InputMonitorEnd, MonitorCapture};
 use rtrb::{Consumer, Producer, RingBuffer};
 pub use setup::{
-    MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob,
+    MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob, check_selected_input,
     spawn_monitor_input_setup, spawn_selected_take_setup,
 };
 use std::{
@@ -85,7 +92,8 @@ const OPEN_FAILED: u8 = 5;
 const WORKER_FAILED: u8 = 6;
 static INPUT_OCCUPIED: AtomicBool = AtomicBool::new(false);
 
-/// Capture requires mono or stereo at the requested rate (8–192 kHz).
+/// Single capture requires mono or stereo at the requested rate (8–192 kHz).
+/// Pair capture uses the actual native channel count of the shared stream.
 /// Native signed integer and f32 samples are copied into f32 blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputConfig {
@@ -215,6 +223,10 @@ impl Lease {
         {
             return Err(InputCaptureError::InvalidConfiguration);
         }
+        Self::reserve()
+    }
+
+    fn reserve() -> Result<Self, InputCaptureError> {
         INPUT_OCCUPIED
             .compare_exchange(false, true, AcqRel, Acquire)
             .map_err(|_| InputCaptureError::Busy)?;

@@ -195,6 +195,8 @@ pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) cells: super::session_grid::CellLookup,
     pub(in crate::editor) jam: super::session_grid::JamRecorder,
     pub(in crate::editor) cell_recording: Option<super::midi_recording::CellRecording>,
+    pub(in crate::editor) cell_joins: Vec<super::midi_recording::PendingJoin>,
+    pub(in crate::editor) cell_feedback: Vec<super::midi_recording::CellFeedback>,
     /// Output identity and Play ticket for the current stopped cell start.
     pub(in crate::editor) cell_start: Option<(u64, u64)>,
     pub(super) active_clip_drag: Option<super::console_clip_drag::ConsoleClipDrag>,
@@ -232,6 +234,8 @@ impl Default for SessionGridState {
             cells: Default::default(),
             jam: Default::default(),
             cell_recording: None,
+            cell_joins: Vec::new(),
+            cell_feedback: Vec::new(),
             cell_start: None,
             active_clip_drag: None,
             console_scroll_scheduled: false,
@@ -871,6 +875,7 @@ impl Default for TrackWorkspaceState {
 
 /// Live input routing and audio/MIDI/automation recording & capture state owned by [`super::EditorView`].
 pub(in crate::editor) struct RecordingState {
+    pub(in crate::editor) health: super::console_health::Health,
     pub(in crate::editor) audio: audio_recording::Recorder,
     pub(in crate::editor) mode: record_mode::RecordMode,
     pub(in crate::editor) capture_midi: capture_midi::CaptureMidiState,
@@ -891,6 +896,7 @@ impl RecordingState {
         computer_keyboard_keys: Subscription,
     ) -> Self {
         Self {
+            health: Default::default(),
             audio: audio_recording::Recorder::default(),
             mode: record_mode::RecordMode::default(),
             capture_midi: capture_midi::CaptureMidiState::new(),

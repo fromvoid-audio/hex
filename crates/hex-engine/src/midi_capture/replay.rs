@@ -7,7 +7,27 @@ use hex_project::{
     BeatTime, MAX_NOTE_EXPRESSION_POINTS, NoteExpression, NoteExpressionPoint, ResolvedInputGrid,
     TempoMap,
 };
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// Upper bound for concurrent replay gates. The active instrument can have
+/// a lower capacity, and physical keys also use native instrument voices.
+pub const MAX_REPLAY_VOICES: usize = crate::live_keyboard_runtime::VOICES;
+
+/// A sticky warning about replay demand, independent of capture admission.
+/// A render can be retried, so this never counts speculative attempts as notes.
+#[derive(Clone, Default)]
+pub struct VoicePressure(Arc<AtomicBool>);
+impl VoicePressure {
+    pub fn exceeded(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 /// The capture contract permits 16,384 onsets and 320 concurrently held gates.
 pub const MAX_GATES: usize = 16_384;
@@ -35,7 +55,9 @@ struct Note {
 /// One recording. The input grid and clock are captured at preparation and
 /// cannot be affected by an edit between the last note and the first repeat.
 pub struct Replay {
+    pressure: VoicePressure,
     tempo: TempoMap,
+    minimum_gate: u64,
     anchor: Option<SessionClockAnchor>,
     grid: ResolvedInputGrid,
     notes: Vec<Note>,
@@ -68,7 +90,37 @@ pub struct Window<'a> {
     end: u64,
 }
 
+/// A single, immutable scheduling decision borrowed by a render attempt.
+/// Times are absolute performance positions. A queued Stop may cut a repeat.
+#[derive(Clone, Copy)]
+pub struct Scheduled<'a> {
+    pub serial: u64,
+    pub replay: &'a Replay,
+    pub start_beat: u64,
+    pub launch_frame: u64,
+    pub launch_beat: u64,
+    pub stop_frame: u64,
+}
+
+impl<'a> Scheduled<'a> {
+    pub fn window(self) -> Result<Window<'a>, Invalid> {
+        self.replay.window(
+            BeatTime::from_raw(self.start_beat),
+            BeatTime::from_raw(self.launch_beat),
+            self.launch_frame,
+        )
+    }
+}
+
 impl Replay {
+    /// Clone this handle during preparation, before transferring the tape.
+    pub fn voice_pressure(&self) -> VoicePressure {
+        self.pressure.clone()
+    }
+
+    pub(crate) fn report_voice_pressure(&self) {
+        self.pressure.0.store(true, Ordering::Release);
+    }
     /// Reserve one fixed slice per note, so simultaneous MPE gestures never
     /// compete for a queue slot needed by an unrelated release.
     pub fn prepare(
@@ -92,6 +144,8 @@ impl Replay {
             }; MAX_NOTE_EXPRESSION_POINTS],
         );
         Ok(Self {
+            pressure: VoicePressure::default(),
+            minimum_gate: crate::midi_template::minimum_recorded_gate(&tempo)?,
             tempo,
             anchor,
             grid,
@@ -279,7 +333,8 @@ impl Replay {
         }
         let last = self
             .beat(end_frame.checked_sub(1).ok_or(CLOCK)?)?
-            .clamp(start.raw(), end.raw() - 1);
+            .min(end.raw().saturating_sub(self.minimum_gate))
+            .max(start.raw());
         // Filter by compensated input time before snapping. A held key
         // belongs only to its attack cell, even across a rounded grid edge.
         // Leave indices absolute so active voices keep their identities.
@@ -303,9 +358,21 @@ impl Replay {
         })
     }
 }
+
+/// Include the confirmed start among input grid landmarks, even if a
+/// shorter launch interval places it between two grid lines. Keep the
+/// later landmark on a tie. With input quantization off, raw equals snapped.
+pub fn cell_onset(raw: u64, snapped: u64, start: u64, latest: u64) -> u64 {
+    if raw.saturating_sub(start) < raw.abs_diff(snapped) {
+        start
+    } else {
+        snapped.min(latest).max(start)
+    }
+}
+
 impl<'a> Window<'a> {
     fn onset(&self, note: &Note) -> u64 {
-        note.snapped.clamp(self.start, self.last) - self.start
+        cell_onset(note.raw, note.snapped, self.start, self.last) - self.start
     }
     pub fn gate(&self, index: usize) -> Option<Gate<'a>> {
         if !(self.first_gate..self.past_last_gate).contains(&index) {
@@ -320,22 +387,12 @@ impl<'a> Window<'a> {
         let raw = note
             .duration
             .unwrap_or_else(|| self.end.saturating_sub(note.raw));
-        let mut end = end.min(start.saturating_add(raw.min(self.end - note.raw)));
+        // The loop can start at any tempo or sub-frame phase, even when
+        // the input used the final sample of this cell.
+        let duration = raw.min(self.end - note.raw).max(self.replay.minimum_gate);
+        let end = end.min(start.saturating_add(duration));
         if end <= start {
             return None;
-        }
-        // Snapping across a faster tempo seam can collapse a one-frame gate.
-        // Match the editor's one-frame minimum only when both edges coincide.
-        if note.snapped != note.raw {
-            let frame = self.replay.frame(self.start + start).ok()?;
-            if self.replay.frame(self.start + end).ok()? <= frame {
-                end = self
-                    .replay
-                    .beat(frame.checked_add(1)?)
-                    .ok()?
-                    .min(self.end)
-                    .checked_sub(self.start)?;
-            }
         }
         let points = &self.replay.points[index][..note.point_count];
         let count = points.partition_point(|p| p.offset.raw() <= end - start);

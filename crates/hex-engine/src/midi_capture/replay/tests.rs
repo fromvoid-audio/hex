@@ -89,7 +89,16 @@ fn snapped_gates_retain_independent_expression_and_close_at_the_seam() {
         .attacks(third + 1..BeatTime::ONE.raw())
         .next()
         .unwrap();
-    assert_eq!(last.start, clock().frame_to_beat(23999).unwrap().raw());
+    // A canonical frame round trip would leave 178,957 ticks here,
+    // one tick short of a full gate under the playback admission bound.
+    assert_eq!(last.start, clock().frame_to_beat(23999).unwrap().raw() - 1);
+    assert_eq!(last.start, BeatTime::ONE.raw() - 178_958);
+    assert_eq!(
+        clock()
+            .beat_to_frame(BeatTime::from_raw(last.start))
+            .unwrap(),
+        23_999
+    );
     assert_eq!(last.end, BeatTime::ONE.raw());
     assert_eq!(period.gate(last.index), Some(last));
 }
@@ -243,6 +252,81 @@ fn a_one_frame_note_snapped_into_a_faster_region_still_sounds() {
 }
 
 #[test]
+fn quantized_attacks_reserve_held_voices_and_preserve_every_edit_note() {
+    use crate::live_keyboard_runtime::replay::{Change, Held, ReplayFrame};
+    let tempo = clock();
+    let timing = crate::PreparedTempoMap::prepare(tempo.clone(), 48_000).unwrap();
+    let source = source();
+    for burst in [63, 64, 65, 112] {
+        let mut tape = Replay::prepare(tempo.clone(), None, triplet()).unwrap();
+        tape.record(event(source, 1, 0, on()), 0, false).unwrap();
+        for n in 0..burst {
+            let frame = 7700 + n * 2;
+            tape.record(event(source, n + 2, frame, on()), frame, false)
+                .unwrap();
+            tape.record(
+                event(source, n + 2, frame + 1, MidiCaptureEvent::Off),
+                frame + 1,
+                false,
+            )
+            .unwrap();
+        }
+        let plan = Scheduled {
+            serial: 9,
+            replay: &tape,
+            start_beat: 0,
+            launch_frame: 24_000,
+            launch_beat: BeatTime::from_quarters(1).unwrap().raw(),
+            stop_frame: 48_000,
+        };
+        let held = Held {
+            id: 1,
+            token: 9,
+            key: 0,
+            onset: 24_000,
+        };
+        let pressure = tape.voice_pressure();
+        let mut replay = ReplayFrame::default();
+        let due = replay
+            .stage(Some(plan), &timing, 32_000, std::iter::once(held))
+            .unwrap();
+        let (_, events) = replay.drain();
+        assert_eq!(events.len(), 63, "one voice is already held, burst {burst}");
+        assert!(
+            events
+                .iter()
+                .enumerate()
+                .all(|(i, e)| matches!(e, Change::Attack { index, .. } if *index == i + 1))
+        );
+        assert_eq!(
+            plan.window().unwrap().attacks(0..u64::MAX).count() as u64,
+            burst + 1
+        );
+        assert_eq!(due, 32_001);
+        assert_eq!(pressure.exceeded(), burst + 1 > MAX_REPLAY_VOICES as u64);
+        let all = std::iter::once(held).chain((1..64).map(|key| Held {
+            id: key as u64 + 1,
+            token: 9,
+            key,
+            onset: 32_000,
+        }));
+        replay.stage(Some(plan), &timing, due, all).unwrap();
+        let (_, changes) = replay.drain();
+        assert_eq!(changes.len(), 63);
+        assert!(
+            changes
+                .iter()
+                .enumerate()
+                .all(|(i, c)| matches!(c, Change::Release(id) if *id == i as u64 + 2))
+        );
+        replay
+            .stage(None, &timing, due + 1, std::iter::once(held))
+            .unwrap();
+        assert!(matches!(replay.drain().1, [Change::Release(1)]));
+    }
+}
+
+#[test]
 fn consecutive_cells_filter_before_snapping_and_keep_original_gate_indices() {
     let source = source();
     for tempo in [
@@ -295,5 +379,53 @@ fn consecutive_cells_filter_before_snapping_and_keep_original_gate_indices() {
             }
             index += 2;
         }
+    }
+}
+
+#[test]
+fn short_cell_keeps_the_nearest_downbeat_and_the_final_frame() {
+    for (rate, bpm) in [
+        (48_000, 120_000_000),
+        (44_100, 127_000_000),
+        (96_000, 137_000_000),
+    ] {
+        let map = TempoMap::constant(rate, Tempo::new(bpm).unwrap()).unwrap();
+        let grid = ResolvedInputGrid::new(vec![
+            MusicalGridSegment::new(BeatTime::ZERO, None, BeatTime::from_ratio(1, 4).unwrap())
+                .unwrap(),
+        ])
+        .unwrap();
+        let mut tape = Replay::prepare(map.clone(), None, grid).unwrap();
+        let start = BeatTime::from_ratio(1, 8).unwrap();
+        let end = BeatTime::from_ratio(1, 4).unwrap();
+        let first = map.beat_to_frame(start).unwrap();
+        let stop = map.beat_to_frame(end).unwrap();
+        let input = source();
+        for (id, frame, kind) in [
+            (1, first + 128, on()),
+            (1, first + 384, MidiCaptureEvent::Off),
+            (2, stop - 1, on()),
+            (2, stop, MidiCaptureEvent::Off),
+        ] {
+            tape.record(event(input, id, frame, kind), frame, false)
+                .unwrap();
+        }
+        let window = tape.window(start, end, stop).unwrap();
+        let hits: Vec<_> = window.attacks(0..end.raw() - start.raw()).collect();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].start, 0);
+        let release = map.frame_to_beat(first + 384).unwrap().raw()
+            - map.frame_to_beat(first + 128).unwrap().raw();
+        assert_eq!(hits[0].end, release);
+        assert_eq!(hits[1].end, end.raw() - start.raw());
+        assert_eq!(
+            map.beat_to_frame(BeatTime::from_raw(start.raw() + hits[1].start))
+                .unwrap(),
+            stop - 1
+        );
+        // Even the shortest retrigger must advance a whole frame at every
+        // phase, allowing for the tempo prefix truncation used at admission.
+        let width = u128::from(hits[1].end - hits[1].start);
+        assert!(width * 60_000_000 * u128::from(rate) / u128::from(bpm) >= (1u128 << 32) + 1024);
     }
 }

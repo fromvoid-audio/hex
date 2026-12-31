@@ -39,7 +39,13 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = CONSOLE_MIDI_WINDOW_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = CONSOLE_RECORDING_PAD_SCHEMA_VERSION;
+/// Schema 201 adds explicit actions for the selected Console cell. Earlier
+/// mappings keep their launch, stop-all and cancel-all semantics.
+pub const CONSOLE_RECORDING_PAD_SCHEMA_VERSION: u32 = 201;
+/// Schema 200 stores a positive musical period beside a Console source cycle.
+/// Earlier cycles have only source frames and remain free-running on open.
+pub const CONSOLE_AUDIO_PERIOD_SCHEMA_VERSION: u32 = 200;
 /// Directed Console MIDI read windows.
 pub const CONSOLE_MIDI_WINDOW_SCHEMA_VERSION: u32 = 199;
 /// Console MIDI clips with explicit Arrangement return lengths.

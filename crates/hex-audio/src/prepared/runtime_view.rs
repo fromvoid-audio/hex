@@ -99,6 +99,12 @@ impl RuntimeRef<'_> {
         }
     }
 
+    pub(super) fn track_capture_arrival_frames(&self, track: u64) -> Option<u32> {
+        match self {
+            Self::Ordinary(p) => p.track_capture_arrival_frames(track),
+            Self::Eligible(p) => p.track_capture_arrival_frames(track),
+        }
+    }
     pub(super) fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
         match self {
             Self::Ordinary(p) => p.capture_to_pre_main_frames(track),
@@ -658,6 +664,17 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.apply_action(action),
         }
     }
+    pub(super) fn transfer_recording_routes(
+        &mut self,
+        tracks: &[u64],
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<(), hex_engine::PlaybackActionError> {
+        match self {
+            Self::Ordinary(p) => p.transfer_recording_routes(tracks, grid),
+            Self::Eligible(p) => p.transfer_recording_routes(tracks, grid),
+        }
+    }
+
     /// Pause/Stop while playing fade out before applying (Pulse #4138).
     pub(super) fn try_apply_declicked_action(
         &mut self,

@@ -32,6 +32,7 @@ impl Client {
         target: crate::midi_recording::Target,
         scene: u64,
         grid: hex_engine::LaunchQuantization,
+        replay: hex_engine::midi_capture::replay::Replay,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
@@ -43,7 +44,7 @@ impl Client {
             generation: target.project_generation,
             epoch: target.transport_epoch,
             grid,
-            input: PunchInput::Midi(target.capture.take_id),
+            input: PunchInput::Midi(target.capture.take_id, Box::new(replay)),
         })
     }
 
@@ -71,6 +72,57 @@ impl Client {
         })
     }
 
+    /// Reserve one scene in capture order (instrument, routed print, then
+    /// interface pairs). The worker opens every sink before readying the
+    /// supplied reader. The callback alone can transfer the tracks.
+    pub fn arm_console_scene(
+        &mut self,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+        midi: Option<(
+            crate::midi_recording::Target,
+            hex_engine::midi_capture::replay::Replay,
+        )>,
+        reader: &mut crate::sample_recording::Reader,
+        physical: &[u64],
+    ) -> Result<Vec<hex_engine::session_playback::RecordedCell>, Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        let epoch = control.status.transport_epoch.load(Acquire);
+        for (_, stream) in &mut reader.scene_monitors {
+            control.input_monitor.configure_stream(stream)
+        }
+        let target = midi.as_ref().map(|(target, _)| *target);
+        let cells = control
+            .sample_recording
+            .prepare_scene(scene, grid, epoch, midi, reader, physical)?;
+        if let Some(target) = target
+            && let Err(reason) = control.midi_recording.begin(target)
+        {
+            control.sample_recording.cancel_console_capture();
+            reader.stop();
+            return Err(Invalid(reason));
+        }
+        Ok(cells)
+    }
+
+    /// A failed monitor is silent but never stops an independent recorder.
+    pub fn scene_monitor_failed(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|o| o.sample_recording.scene_monitor_failed(cell))
+    }
+
+    /// Exact beat duration in project ticks for a grid-bound audio cell.
+    pub fn console_period(&self, cell: hex_engine::session_playback::RecordedCell) -> Option<u64> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_period(cell)
+    }
+
     /// The first frame and exact beat acknowledged on the device.
     pub fn console_punch(&self) -> Option<(u64, u64)> {
         self.endpoints.owner_ref()?.sample_recording.console_punch()
@@ -78,6 +130,57 @@ impl Client {
     /// Most recent projection while capture and route admission are pending.
     pub fn pending_console_punch(&self) -> Option<u64> {
         self.endpoints.owner_ref()?.sample_recording.pending_punch()
+    }
+
+    /// Control-side observations only. Neither call consumes a receipt.
+    pub fn console_capacity(&self) -> Option<crate::sample_recording::ConsoleCapacity> {
+        let owner = self.endpoints.owner_ref()?;
+        let frame = owner
+            .status
+            .performance_frame
+            .load(std::sync::atomic::Ordering::Acquire);
+        Some(owner.sample_recording.console_capacity(frame))
+    }
+
+    pub fn midi_backlog(&self) -> Option<crate::midi_recording::MidiBacklog> {
+        Some(self.endpoints.owner_ref()?.midi_recording.backlog())
+    }
+
+    /// Identity of the current foreground reservation on this output.
+    pub fn console_recording_cell(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.console_cell()
+    }
+
+    /// Keep a ready input open and switch only the destination at the grid.
+    /// The caller validates and reserves the empty project cell before enqueue.
+    pub fn queue_next_console_cell(
+        &mut self,
+        from: hex_engine::session_playback::RecordedCell,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<crate::sample_recording::ConsoleCut, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_next_cell(from, scene, grid)
+    }
+
+    /// Change the destination of the same continuous input. Control must
+    /// validate an empty, armed cell with compatible routing and content.
+    /// Playback rechecks both track owners when the grid line arrives.
+    pub fn queue_console_destination(
+        &mut self,
+        from: hex_engine::session_playback::RecordedCell,
+        track: u64,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<crate::sample_recording::ConsoleCut, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_destination(from, track, scene, grid)
     }
 
     pub fn queue_console_finish(
@@ -106,6 +209,19 @@ impl Client {
             .is_some_and(|control| control.sample_recording.console_action(command))
     }
 
+    /// The callback has closed an unattended audio take at its reserved limit.
+    pub fn console_limit_finish(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.limit_finish()
+    }
+
+    /// A replay burst exceeded its voice budget. All confirmed notes are
+    /// still available for the committed clip.
+    pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|owner| owner.sample_recording.console_voice_pressure(cell))
+    }
+
     pub fn console_finish(
         &self,
         cell: hex_engine::session_playback::RecordedCell,
@@ -115,6 +231,32 @@ impl Client {
             .map_or(crate::sample_recording::ConsoleFinish::Stopped, |control| {
                 control.sample_recording.console_finish(cell)
             })
+    }
+
+    /// Fetch only the launch that belongs to this exact sealed recording.
+    pub fn console_boundary_for(
+        &self,
+        cell: hex_engine::session_playback::RecordedCell,
+    ) -> Option<(u64, u64)> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_boundary_for(cell)
+    }
+
+    /// Withdraw one take without touching a later recording or a neighbor.
+    pub fn cancel_console_cell(&self, cell: hex_engine::session_playback::RecordedCell) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_cell(cell);
+        }
+    }
+
+    /// Abort a foreground recorder. During setup the last sealed clip
+    /// might still occupy the active slot, and belongs to a different edit.
+    pub fn cancel_console_capture(&self) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_capture();
+        }
     }
 
     pub fn cancel_console_loop(&self) {

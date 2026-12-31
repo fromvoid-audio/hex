@@ -18,18 +18,22 @@ use std::sync::{
     },
 };
 
-pub use console::ConsoleFinish;
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleCapacity, ConsoleCut, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
+pub use live_writer::ConsoleWriterStatus;
+pub use takes::console_file_bytes;
 
 pub(crate) mod console;
+pub(crate) mod live_writer;
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
 mod waveform;
 pub use output_clock_index::{OutputClockIndex, OutputClockIndexError, OutputClockPacket};
 pub use takes::{
-    Take, TakeWriteError, TakeWriteJob, Takes, spawn_take_writer, write_take_in_root, write_takes,
+    Take, TakeWriteError, TakeWriteJob, Takes, spawn_scene_writer, spawn_take_writer,
+    write_take_in_root, write_takes,
 };
 pub use timing::TimingSpan;
 pub(crate) use waveform::LiveWaveform;
@@ -150,6 +154,9 @@ impl BoundSource {
 
 pub struct Reader {
     pub(crate) console: Option<Arc<console::Take>>,
+    scene_owner: Option<Arc<console::Take>>,
+    pub(crate) scene_monitors: Vec<(u64, Box<crate::input_capture::MonitorStream>)>,
+    pub(crate) scene_inputs: Box<[Arc<console::Take>]>,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
     state: Arc<AtomicU8>,
@@ -175,6 +182,11 @@ pub(crate) struct Callback {
 
 struct Capture {
     captured: u64,
+    // Only the callback advances the paired print. Interface clocks still
+    // own the untrimmed packet and their original grid window.
+    print_skip: u64,
+    print_delay: u64,
+    print_main_latency: u32,
     layout: Layout,
     binding: Option<Arc<AppliedSourceStatus>>,
     state: Arc<AtomicU8>,
@@ -377,6 +389,9 @@ impl Control {
         self.incoming
             .push(Capture {
                 captured: 0,
+                print_skip: 0,
+                print_delay: 0,
+                print_main_latency: 0,
                 layout,
                 binding: binding.clone(),
                 state: state.clone(),
@@ -394,6 +409,9 @@ impl Control {
         self.active_wake = Some(Arc::clone(&wake));
         Ok(Reader {
             console: None,
+            scene_inputs: Box::default(),
+            scene_monitors: Vec::new(),
+            scene_owner: None,
             full: captured,
             recycle,
             state,
@@ -425,6 +443,7 @@ impl Control {
     }
 
     pub fn reclaim(&mut self) {
+        self.console.reclaim();
         if self.retired.pop().is_ok() {
             self.active = None;
             if let Some(wake) = self.active_wake.take() {
@@ -499,6 +518,19 @@ impl Reader {
     pub fn stop(&self) {
         request_stop(&self.state);
         self.wake.notify();
+    }
+
+    pub(crate) fn scene_cancelled(&self) -> bool {
+        self.scene_owner
+            .as_ref()
+            .is_some_and(|take| take.cancelled_before_seal())
+    }
+
+    pub(crate) fn abort_scene(&self) {
+        if let Some(root) = &self.scene_owner {
+            root.abort_scene();
+        }
+        self.stop();
     }
 
     pub(crate) fn wake_generation(&self) -> u64 {
@@ -760,6 +792,29 @@ impl Callback {
     pub(crate) fn finish(&mut self, valid_output: bool) {
         if valid_output
             && let Some(active) = self.active.as_mut()
+            && active.print_skip != 0
+            && let Some(packet) = &active.stage.packet
+        {
+            // The quantized punch may already have excluded an initial
+            // prefix. Count only the part after that punch against latency.
+            let count = active
+                .print_skip
+                .min(packet.frames.saturating_sub(active.stage.skip) as u64);
+            active.stage.skip += count as usize;
+            active.print_skip -= count;
+        }
+        // Interface alignment needs the uncut output timestamps, including
+        // preroll and the final graph delay. Restrict only the print's PCM.
+        let scene_clock = self.console_take().is_some_and(|take| {
+            take.has_scene_inputs()
+                && self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| take.records(active))
+        });
+        if valid_output
+            && !scene_clock
+            && let Some(active) = self.active.as_mut()
             && active.stage.skip != 0
         {
             if let Err(end) = active.stage.trim_before_punch() {
@@ -775,7 +830,8 @@ impl Callback {
         // The last routed packet can straddle the launch. Keep the timing
         // evidence and PCM at exactly the same half-open boundary.
         if valid_output
-            && let Some(take) = self.console.active.as_deref()
+            && !scene_clock
+            && let Some(take) = self.console.active.as_ref().map(|s| s.source.take.as_ref())
             && let Some(length) = take.length()
             && let Some(active) = self.active.as_mut()
             && take.records(active)
@@ -817,16 +873,45 @@ impl Callback {
             self.end(End::InvalidBlock);
             return;
         }
-        if let Some(packet) = active.stage.packet.take() {
+        if let Some(mut packet) = active.stage.packet.take() {
+            let mut captured = packet.frames;
             if let Some(take) = self
                 .console
                 .active
-                .as_deref()
+                .as_ref()
+                .map(|s| s.source.take.as_ref())
                 .filter(|t| !active.layout.timing_only && t.records(active))
+                .and_then(console::Take::audio_lane)
             {
-                take.write_routed(active.captured, &packet);
+                let start = if scene_clock {
+                    active.stage.skip.min(packet.frames)
+                } else {
+                    0
+                };
+                captured = packet.frames - start;
+                if scene_clock {
+                    if take.punch().is_none() {
+                        captured = 0;
+                    } else if let Some(length) = take.length() {
+                        captured = captured.min(length.saturating_sub(active.captured) as usize);
+                    }
+                }
+                if active.print_main_latency > 0
+                    && let Some(length) = take.length()
+                {
+                    // After the final in-window sample reaches the tap, the
+                    // instrument can already be playing the next loop. Keep
+                    // the grid length without printing those attacks twice.
+                    let end = length.saturating_sub(u64::from(active.print_main_latency));
+                    let keep = end.saturating_sub(active.captured).min(captured as u64) as usize;
+                    if keep < captured {
+                        // Only the instrument's sole routed layer is paired.
+                        packet.pcm[start + keep..start + captured].fill([0.; 2]);
+                    }
+                }
+                take.write_routed(active.captured, &packet, start..start + captured);
             }
-            active.captured = active.captured.saturating_add(packet.frames as u64);
+            active.captured = active.captured.saturating_add(captured as u64);
             if let Err(PushError::Full(packet)) = active.full.push(packet) {
                 active.stage.packet = Some(packet);
                 self.end(End::Backpressure);

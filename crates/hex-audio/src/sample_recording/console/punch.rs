@@ -4,7 +4,7 @@
 use super::*;
 
 pub(crate) enum Input<'a> {
-    Midi(u64),
+    Midi(u64, Box<Replay>),
     Audio(&'a mut Reader),
 }
 
@@ -19,9 +19,9 @@ pub(crate) struct Request<'a> {
 
 impl Control {
     pub(crate) fn prepare_console(&mut self, request: Request<'_>) -> Result<(), Invalid> {
-        let (midi, reader) = match request.input {
-            Input::Midi(id) => (Some(id), None),
-            Input::Audio(reader) => (None, Some(reader)),
+        let (midi, reader, replay) = match request.input {
+            Input::Midi(id, replay) => (Some(id), None, Some(replay)),
+            Input::Audio(reader) => (None, Some(reader), None),
         };
         let mut take = Take::new(
             self.rate,
@@ -33,11 +33,11 @@ impl Control {
         )?;
         take.admission.grid = Some(request.grid);
         take.admission.midi_id = midi;
-        self.publish_take(take, reader)
+        self.publish_take(take, reader, replay)
     }
 
     pub(crate) fn console_punch(&self) -> Option<(u64, u64)> {
-        self.console.active.as_ref()?.punch()
+        self.console.active.as_ref()?.current_punch()
     }
 
     pub(crate) fn pending_punch(&self) -> Option<u64> {
@@ -50,7 +50,7 @@ impl Control {
 
 pub(super) struct Admission {
     pub(super) grid: Option<LaunchQuantization>,
-    midi_id: Option<u64>,
+    pub(super) midi_id: Option<u64>,
     input_ready: AtomicBool,
     origin: AtomicU64,
     target: AtomicU64,
@@ -111,12 +111,13 @@ impl Callback {
         span: std::ops::Range<usize>,
         midi_id: Option<u64>,
         project: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
-        transfer: impl FnOnce(u64, LaunchQuantization) -> bool,
+        transfer: impl FnOnce(&[u64], LaunchQuantization) -> bool,
     ) -> bool {
         let Some(take) = self
             .console
             .active
-            .as_deref()
+            .as_ref()
+            .map(|s| s.source.take.as_ref())
             .filter(|t| !t.cancelled.load(Acquire))
         else {
             return true;
@@ -131,22 +132,27 @@ impl Callback {
             .active
             .as_mut()
             .filter(|c| take.records(c) && c.stage.packet.is_some());
-        let ready = if let Some(id) = take.admission.midi_id {
-            Some(id) == midi_id
+        let midi_ready = take.admission.midi_id.is_none_or(|id| Some(id) == midi_id);
+        let audio_ready = if take.audio_lane().is_none() {
+            true
         } else if let Some(active) = capture.as_ref() {
-            if active.layout.timing_only {
-                if take.admission.origin.load(Relaxed) == UNSET {
-                    take.admission
-                        .origin
-                        .store(frame.saturating_sub(span.start as u64), Release);
+            if active.layout.timing_only || take.has_scene_inputs() {
+                let origin = frame.saturating_sub(span.start as u64);
+                let mut ready = true;
+                for lane in take.lanes().filter(|t| !t.midi && t.gains.is_empty()) {
+                    if lane.admission.origin.load(Relaxed) == UNSET {
+                        lane.admission.origin.store(origin, Release);
+                    }
+                    ready &= lane.admission.input_ready.load(Acquire);
                 }
-                take.admission.input_ready.load(Acquire)
+                ready
             } else {
                 true
             }
         } else {
             false
         };
+        let ready = midi_ready && audio_ready;
         let Some((at, beat)) = project(grid) else {
             take.cancel();
             return false;
@@ -160,12 +166,29 @@ impl Callback {
         if !due {
             return true;
         }
-        if take.cancelled.load(Acquire) || !transfer(take.cell.track, grid) {
+        let mut tracks = [0; hex_engine::session_playback::MAX_RECORDED_TRACKS];
+        for (track, lane) in tracks.iter_mut().zip(take.lanes()) {
+            *track = lane.cell.track;
+        }
+        let tracks = &tracks[..1 + take.additional.len()];
+        if take.lanes().any(|lane| lane.cancelled.load(Acquire)) || !transfer(tracks, grid) {
             take.cancel();
             return false;
         }
-        take.admission.start_beat.store(beat, Relaxed);
-        take.start.store(at, Release);
+        // Confirm the leader last. Its release acknowledges the whole punch.
+        for lane in take
+            .additional
+            .iter()
+            .map(|s| s.take.as_ref())
+            .chain(std::iter::once(take))
+        {
+            self.console.replace_at(lane.cell.track, at);
+            if !lane.midi && lane.gains.is_empty() && lane.admission.origin.load(Relaxed) == UNSET {
+                lane.admission.origin.store(at, Release);
+            }
+            lane.admission.start_beat.store(beat, Relaxed);
+            lane.start.store(at, Release);
+        }
         true
     }
 }
@@ -212,7 +235,8 @@ mod tests {
             callback.begin_console(2, 3, at, true, project, |_| true);
             assert!(
                 callback.punch_console(at, 0..4, None, project, |track, grid| {
-                    transfers.push((track, grid, line));
+                    assert_eq!(track, &[1]);
+                    transfers.push((track[0], grid, line));
                     true
                 })
             );
@@ -235,6 +259,9 @@ mod tests {
             Some(End::Stopped)
         );
         assert_eq!(samples, (20..30).map(|i| [i as f32; 2]).collect::<Vec<_>>());
+        drop(reader);
+        callback.begin_console(2, 3, 32, true, |_| Some((40, 4000)), |_| true);
+        assert_eq!(control.console_boundary(), Some((30, 3000)));
     }
 
     #[test]
@@ -248,7 +275,21 @@ mod tests {
                     generation: 2,
                     epoch: 3,
                     grid: Quarter,
-                    input: Input::Midi(7),
+                    input: Input::Midi(
+                        7,
+                        Box::new(
+                            hex_engine::midi_capture::replay::Replay::prepare(
+                                hex_project::TempoMap::constant(
+                                    48_000,
+                                    hex_project::Tempo::DEFAULT,
+                                )
+                                .unwrap(),
+                                None,
+                                hex_project::ResolvedInputGrid::off(),
+                            )
+                            .unwrap(),
+                        ),
+                    ),
                 })
                 .unwrap();
             let project = |_| Some((100, 200));

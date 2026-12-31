@@ -62,6 +62,9 @@ impl EditorView {
         if history {
             self.cancel_midi_audition();
         }
+        if matches!(request, Request::Undo) && self.undo_sealed_cell() {
+            return true;
+        }
         // Freeze import policy once, before this request can enter either queue.
         let request = match self.capture_audio_import_policy(request) {
             Ok(request) => request,
@@ -358,6 +361,9 @@ impl EditorView {
                 | Request::RepublishPausedPlayback
         );
         let own_midi_request = match &request {
+            Request::ImportAudioBatch { control, .. } => {
+                self.midi_editor.recorder.accepts_scene_commit(control)
+            }
             Request::CommitMidiTake { request_id, .. } => {
                 self.midi_editor.recorder.accepts_commit(*request_id)
             }

@@ -160,7 +160,7 @@ fn source_for_profile_with_authored(
     )
 }
 
-fn source_for_profile_with_authored_mode(
+pub(in crate::prepared) fn source_for_profile_with_authored_mode(
     control: &mut Control,
     identity: hex_lattice::ProcessorInstanceIdentity,
     fixture: &str,
@@ -241,7 +241,10 @@ fn fixture_path(fixture: &str) -> std::path::PathBuf {
         "hex-vst3-host.app/Contents/Resources/fixtures/{fixture}.vst3"
     ))
 }
-fn recover(control: &mut Control, binding: Binding) -> crate::NativeSourcePreparationReturn {
+pub(in crate::prepared) fn recover(
+    control: &mut Control,
+    binding: Binding,
+) -> crate::NativeSourcePreparationReturn {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         control.reclaim();
@@ -613,4 +616,4 @@ fn native_endpoint_return_visits_sources_after_a_vacant_cell() {
 }
 
 #[cfg(feature = "allocation-probe")]
-mod rendering;
+pub(in crate::prepared) mod rendering;

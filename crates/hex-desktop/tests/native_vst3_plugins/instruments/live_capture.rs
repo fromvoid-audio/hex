@@ -1,3 +1,4 @@
+mod console;
 mod printed_take;
 
 use super::*;
@@ -52,6 +53,7 @@ fn held_note_stays_aligned_when_a_parallel_track_sets_the_latency() {
 }
 
 enum Capture {
+    Console { rate: u32, block: usize },
     RemoveHosted { parallel: bool },
     EditChain { before_hosted: bool },
     Audio,
@@ -61,8 +63,10 @@ enum Capture {
 
 fn record_live_keys(capture: Capture) {
     let remove_hosted = matches!(capture, Capture::RemoveHosted { .. });
-    let record_midi =
-        matches!(capture, Capture::Paired | Capture::EditChain { .. }) || remove_hosted;
+    let record_midi = matches!(
+        capture,
+        Capture::Console { .. } | Capture::Paired | Capture::EditChain { .. }
+    ) || remove_hosted;
     let select_during_take = matches!(capture, Capture::SelectDuringTake);
     use hex_audio::midi_recording::{Receipt, Target};
     use hex_engine::midi_capture::{MidiCaptureBinding, MidiCaptureEvent};
@@ -109,11 +113,23 @@ fn record_live_keys(capture: Capture) {
             presentation,
             directory.join("plugin-catalog.json"),
         )
+    } else if let Capture::Console { rate, .. } = capture {
+        ResidentHarness::with_plugins_at_rate(host(), presentation, rate)
     } else {
         ResidentHarness::with_plugins(host(), presentation)
     };
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
+    if matches!(capture, Capture::Console { .. }) {
+        let event = h.run(Request::Edit(
+            hex_project::ClipCommand::AddScene {
+                name: "take".into(),
+            }
+            .into(),
+        ));
+        assert!(event.error.is_none(), "{:?}", event.error);
+        (applied, _) = h.applied(applied);
+    }
     let added = h.run(Request::Edit(
         hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
@@ -263,12 +279,24 @@ fn record_live_keys(capture: Capture) {
     let current = audio.status().unwrap().recording_source().unwrap();
     let start = audio.status().unwrap().position.load(Acquire);
     if record_midi {
-        let binding = MidiTakeBinding::capture_track(
-            &installed.state.project,
-            track,
-            start,
-            hex_project::ResolvedInputGrid::off(),
-        )
+        let binding = if matches!(capture, Capture::Console { .. }) {
+            let p = &installed.state.project;
+            MidiTakeBinding::capture_session_cell(
+                p,
+                track,
+                p.scenes().last().unwrap().id(),
+                None,
+                audio.status().unwrap().performance_frame.load(Acquire),
+                hex_project::ResolvedInputGrid::off(),
+            )
+        } else {
+            MidiTakeBinding::capture_track(
+                &installed.state.project,
+                track,
+                start,
+                hex_project::ResolvedInputGrid::off(),
+            )
+        }
         .unwrap();
         let target = Target {
             capture: MidiCaptureBinding {
@@ -290,6 +318,18 @@ fn record_live_keys(capture: Capture) {
             output_identity: current.output_identity,
             transport_epoch: audio.status().unwrap().transport_epoch.load(Acquire),
         };
+        if let Capture::Console { block, .. } = capture {
+            let (_, scene) = binding.new_session_cell().unwrap();
+            return console::exercise(
+                &mut h,
+                block,
+                &keys,
+                target,
+                binding.prepare_console_replay().unwrap(),
+                scene,
+                destination,
+            );
+        }
         audio.control.midi_begin(target).unwrap();
     }
     let mut take = audio

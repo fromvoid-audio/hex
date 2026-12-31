@@ -6,6 +6,7 @@ impl EditorView {
         if !self.recording.computer_keyboard.prepared || !self.controller_capture_ready() {
             return Ok(false);
         }
+        self.validate_recording_scene()?;
         let route_snapshot = self.current_route_snapshot();
         let binding = self
             .midi_editor
@@ -53,6 +54,10 @@ impl EditorView {
         } else {
             None
         };
+        let replay = punched
+            .as_ref()
+            .map(|binding| binding.prepare_console_replay())
+            .transpose()?;
         let binding = punched.as_ref().unwrap_or(binding);
         let Some(take_id) = self
             .midi_editor
@@ -89,21 +94,44 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
-        if let Some((_, scene)) = binding.new_session_cell()
-            && audio
-                .control
-                .arm_console_midi(target, scene.value(), self.session_grid.quantization)
-                .is_err()
-        {
-            let _ = input.seal_ordered_keys_on_control(keys);
-            return Err("could not prepare recorded clip playback");
-        }
-        if let Err(reason) = audio.control.midi_begin(target) {
-            if punched.is_some() {
-                audio.control.cancel_console_loop();
+        if let Some(take) = self.midi_editor.recorder.scene.as_mut() {
+            let result = replay
+                .ok_or("missing replay for armed scene")
+                .and_then(|replay| {
+                    take.arm(
+                        &mut audio.control,
+                        source,
+                        self.session_grid.quantization,
+                        Some((target, replay)),
+                        self.state.as_ref().and_then(|s| s.document_path.clone()),
+                    )
+                });
+            if let Err(reason) = result {
+                let _ = input.seal_ordered_keys_on_control(keys);
+                return Err(reason);
             }
-            let _ = input.seal_ordered_keys_on_control(keys);
-            return Err(reason);
+        } else {
+            if let (Some((_, scene)), Some(replay)) = (binding.new_session_cell(), replay)
+                && audio
+                    .control
+                    .arm_console_midi(
+                        target,
+                        scene.value(),
+                        self.session_grid.quantization,
+                        replay,
+                    )
+                    .is_err()
+            {
+                let _ = input.seal_ordered_keys_on_control(keys);
+                return Err("could not prepare recorded clip playback");
+            }
+            if let Err(reason) = audio.control.midi_begin(target) {
+                if punched.is_some() {
+                    audio.control.cancel_console_loop();
+                }
+                let _ = input.seal_ordered_keys_on_control(keys);
+                return Err(reason);
+            }
         }
         if punched.is_some() {
             self.midi_editor.recorder.binding = punched;
@@ -142,6 +170,10 @@ impl EditorView {
             }
             return changed;
         }
+        if self.poll_scene_writer() {
+            return true;
+        }
+        let switched = self.poll_next_midi_cell();
         if matches!(
             self.midi_editor.recorder.mode,
             Mode::Preparing | Mode::Capturing | Mode::Finishing
@@ -195,7 +227,7 @@ impl EditorView {
             return true;
         }
         let previous_count = self.midi_editor.recorder.console_onsets;
-        let mut changed = false;
+        let mut changed = switched;
         // The callback's bounded ring is drained on control, without taking any
         // project/audio owner into GPUI. Terminal has independent queue capacity.
         for _ in 0..1026 {
@@ -210,6 +242,9 @@ impl EditorView {
                 continue;
             }
             changed = true;
+            if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
+                self.poll_next_midi_cell();
+            }
             if self.midi_editor.recorder.mode == Mode::Interrupted {
                 if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
                     self.midi_editor.recorder.seal();

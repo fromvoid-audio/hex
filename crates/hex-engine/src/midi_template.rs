@@ -570,6 +570,24 @@ fn conservative_window_raw(sample_rate: u32, max_micro_bpm: u64) -> Result<u64, 
         .map_err(|_| MidiTemplateError::ArithmeticOverflow)
 }
 
+/// Smallest gate, in raw beats, guaranteed to advance by at least one
+/// frame at every phase of this map. Invert the same conservative bound as
+/// `require_positive_frame_advance` once during capture preparation.
+pub fn minimum_recorded_gate(map: &hex_project::TempoMap) -> Result<u64, crate::Invalid> {
+    const INVALID: crate::Invalid = crate::Invalid("invalid recorded midi tempo");
+    let fastest = map
+        .points()
+        .iter()
+        .map(|point| point.tempo().micro_bpm())
+        .max()
+        .ok_or(INVALID)?;
+    // Both factors fit u64, and the denominator uses the validated project rate.
+    let numerator = (FRAME_Q32 + MAX_PREFIX_TRUNCATION_Q32) * u128::from(fastest);
+    let denominator = FRAME_FACTOR_NUMERATOR * u128::from(map.sample_rate());
+    let ticks = ceil_div(numerator, denominator).map_err(|_| INVALID)?;
+    u64::try_from(ticks).map_err(|_| INVALID)
+}
+
 fn require_positive_frame_advance(
     raw_beat_advance: u64,
     sample_rate: u32,

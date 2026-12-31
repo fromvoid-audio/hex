@@ -27,6 +27,7 @@ mod handoff_plan;
 mod hardware;
 mod live_keys;
 mod render;
+mod replay;
 
 pub(super) use handoff::{Handoff, HeldInstrumentCut, INCOMPATIBLE_HANDOFF};
 pub(super) use handoff_plan::HandoffPlanRequest;
@@ -37,6 +38,7 @@ const MAX_AUTHORED_EVENTS_AT_CUT: usize = 2 * MAX_FOREIGN_NOTES;
 const MAX_RENDER_EVENTS: usize = MAX_AUTHORED_EVENTS_AT_CUT
     + 2 * COMPUTER_KEY_COUNT
     + hardware::NOTE_BUDGET
+    + replay::RESERVED
     + hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES;
 
 /// Encode the signed ±48-semitone tuning range used for an identified note.
@@ -67,6 +69,7 @@ struct Ledger {
     reconciled_gates: bool,
     live: live_keys::Gates,
     hardware: hardware::Gates,
+    replay: replay::Gates,
     quantum_offset: u16,
     authored_quantum: authored_clock::Quantum,
 }
@@ -77,7 +80,7 @@ impl Ledger {
     }
 
     fn has_any_held_notes(&self) -> bool {
-        self.has_held_notes() || self.live.held() || self.hardware.held()
+        self.has_held_notes() || self.live.held() || self.hardware.held() || self.replay.held()
     }
 }
 
@@ -151,6 +154,7 @@ impl ForeignArrangement {
             .is_none_or(|route| route == RouteOwner::Arrangement)
             && !ledger.live.held()
             && !ledger.hardware.held()
+            && !ledger.replay.held()
     }
 
     pub(super) fn prepare(revision: &PreparedRevision) -> Result<Self, SessionPlaybackError> {
@@ -376,6 +380,7 @@ impl ForeignArrangement {
             scratch.reconciled_gates = committed.reconciled_gates;
             scratch.live = committed.live;
             scratch.hardware = committed.hardware;
+            scratch.replay = committed.replay;
             scratch.quantum_offset = committed.quantum_offset;
             scratch.authored_quantum = committed.authored_quantum;
         }
