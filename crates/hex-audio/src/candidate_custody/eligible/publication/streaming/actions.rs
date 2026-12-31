@@ -77,13 +77,14 @@ impl ActiveView<'_> {
             workspace.scheduled = Some(ScheduledAction {
                 launch: matches!(
                     action,
-                    PlaybackAction::Session(
-                        Command::LaunchClip { .. }
-                            | Command::LaunchClipWithNoteChase { .. }
-                            | Command::LaunchScene { .. }
-                            | Command::LaunchSceneWithNoteChase { .. }
-                            | Command::LaunchGroupScene { .. }
-                    )
+                    PlaybackAction::LaunchAndPlay(_)
+                        | PlaybackAction::Session(
+                            Command::LaunchClip { .. }
+                                | Command::LaunchClipWithNoteChase { .. }
+                                | Command::LaunchScene { .. }
+                                | Command::LaunchSceneWithNoteChase { .. }
+                                | Command::LaunchGroupScene { .. }
+                        )
                 ),
                 ticket,
                 due,
