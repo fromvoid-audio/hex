@@ -261,7 +261,6 @@ impl EditorView {
                             "recording track input · {} s loop limit",
                             hex_audio::sample_recording::AUDIO_LOOP_SECONDS
                         )
-                        .into()
                     } else {
                         "recording track input · click to stop".into()
                     };
