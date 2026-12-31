@@ -22,6 +22,36 @@ pub fn imported_clip_name(path: &std::path::Path) -> String {
     audio_file_stem(path).unwrap_or_else(|| DEFAULT_AUDIO_CLIP_NAME.into())
 }
 
+/// Keep the filename on the clip. For a new track omit padded library
+/// indices, preserving model numbers, note names and unpadded tempo values.
+pub fn sample_track_name(project: &Project, path: Option<&std::path::Path>) -> String {
+    let Some(stem) = path.and_then(audio_file_stem) else {
+        return project.next_default_track_name(0);
+    };
+    let separator = [' ', '_', '-'];
+    let index = |part: &str| {
+        part.len() >= 2 && part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut name = stem.as_str();
+    if let Some((prefix, rest)) = name.split_once(separator)
+        && index(prefix)
+    {
+        name = rest.trim_start_matches(separator);
+    }
+    if let Some((rest, suffix)) = name.rsplit_once([' ', '_'])
+        && index(suffix)
+    {
+        name = rest.trim_end_matches(separator);
+    }
+    let label = name
+        .split('_')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if label.trim().is_empty() { stem } else { label }
+}
+
 impl Project {
     pub fn clip_name(&self, id: ClipId) -> Option<&str> {
         self.clip(id)

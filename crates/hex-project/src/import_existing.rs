@@ -138,8 +138,7 @@ impl Project {
                 start,
             ),
             ExistingAudioPlacement::Clip { track, start, .. } => {
-                self.track(track).ok_or(Invalid("track no longer exists"))?;
-                (track, start)
+                (self.audio_import_owner(track, asset, None, false)?, start)
             }
         };
         let clip = match self.apply(Command::from(crate::ClipCommand::PlaceClip {

@@ -208,6 +208,38 @@ fn project_sample_request_reuses_resident_identity_and_refuses_stale_source() {
     service.submit(Request::Undo).unwrap();
     let undone = next_event(&service);
     assert_eq!(undone.state.project.tracks().len(), 1);
+    service
+        .submit(Request::Edit(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "kit".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+    let grouped = next_event(&service);
+    let group = grouped.state.project.tracks()[0].id();
+    service
+        .submit(insert(
+            grouped.state.revision,
+            AudioBatchDestination::Track {
+                track: group,
+                start: 123,
+            },
+        ))
+        .unwrap();
+    let child = next_event(&service);
+    assert!(child.error.is_none(), "{:?}", child.error);
+    let row = &child.state.project.tracks()[2];
+    assert_eq!(row.parent_group(), Some(group));
+    assert_eq!(row.gain(), 0.5);
+    assert_eq!(row.clips()[0].asset(), asset);
+    assert_eq!(row.clips()[0].start(), 123);
+    service.submit(Request::Undo).unwrap();
+    assert_eq!(
+        next_event(&service).state.project.tracks(),
+        grouped.state.project.tracks()
+    );
 }
 
 #[test]
