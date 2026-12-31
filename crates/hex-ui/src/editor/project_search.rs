@@ -289,31 +289,11 @@ impl EditorView {
         cx.notify();
     }
 
-    fn search_reveal_track(&mut self, id: TrackId) {
-        let Some(p) = self.state.as_ref().map(|s| &s.project) else {
-            return;
-        };
-        let Some(t) = p.track(id) else { return };
-        let projection = &mut self.timeline_nav.arrangement_focus.projection;
-        if projection.tag_filter().is_some_and(|tag| !t.has_tag(tag)) {
-            projection.set_tag_filter(None);
-        }
-        let mut parent = t.parent_group();
-        for _ in 0..hex_project::MAX_TRACKS {
-            let Some(group) = parent else { break };
-            if projection.folded(group) {
-                projection.toggle_fold(group);
-            }
-            parent = p.track(group).and_then(|t| t.parent_group());
-        }
-        self.timeline_nav.arrangement_focus.reveal_created_track(id);
-        self.reconcile_arrangement_focus();
-    }
     fn search_channel(&mut self, owner: Owner, w: &mut Window, cx: &mut Context<Self>) {
         self.set_mode(EditorMode::Arrangement);
         match owner {
             Owner::Track(id) => {
-                self.search_reveal_track(id);
+                self.reveal_filtered_track(id);
                 device_panel::navigate_to_track(self, id, w, cx);
             }
             Owner::Return(id) => {
@@ -384,7 +364,7 @@ impl EditorView {
             }
             Target::Cell(track, id) => {
                 self.set_mode(EditorMode::Session);
-                self.search_reveal_track(track);
+                self.reveal_filtered_track(track);
                 self.select_session_cell(track, id);
             }
             Target::Sample(id) => self.jump_project_sample(id, w, cx),

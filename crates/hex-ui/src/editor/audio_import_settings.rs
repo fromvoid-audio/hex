@@ -24,43 +24,63 @@ impl EditorView {
     }
 
     pub(super) fn capture_audio_import_policy(&self, request: Request) -> Result<Request, String> {
-        let mut request = self.settings.audio_import.capture(
-            request,
-            AudioBatchContext {
-                project_generation: self.project_generation,
-                revision: self.state.as_ref().map_or(0, |state| state.revision),
-                active_gesture: self.device_panel.gesture.snapshot().is_some(),
-            },
-        )?;
-        if let Request::ImportAudioBatch {
-            destination:
-                AudioBatchDestination::NewTracks { .. }
-                | AudioBatchDestination::Console(ConsoleDestination::NewTrack { .. }),
-            options,
-            ..
-        } = &mut request
-        {
-            options.new_track_gain = Some(
-                self.settings
-                    .track_defaults
-                    .captured_gain()
-                    .map_err(str::to_owned)?,
-            );
-        }
-        if let Request::InsertProjectSample {
-            destination:
-                AudioBatchDestination::NewTracks { .. }
-                | AudioBatchDestination::Console(ConsoleDestination::NewTrack { .. }),
-            new_track_gain,
-            ..
-        } = &mut request
-        {
-            *new_track_gain = Some(
-                self.settings
-                    .track_defaults
-                    .captured_gain()
-                    .map_err(str::to_owned)?,
-            );
+        let context = AudioBatchContext {
+            project_generation: self.project_generation,
+            revision: self.state.as_ref().map_or(0, |state| state.revision),
+            active_gesture: self.device_panel.gesture.snapshot().is_some(),
+        };
+        let group = |id| {
+            self.state
+                .as_ref()
+                .and_then(|s| s.project.track(id))
+                .is_some_and(hex_project::Track::is_group)
+        };
+        // Group drops need the same captured gain and admission as gap drops,
+        // including when automatic warp is disabled.
+        let request = match request {
+            Request::ImportToTrackWithOverwrite { path, track, start } if group(track) => {
+                Request::audio_batch(
+                    vec![path],
+                    AudioBatchDestination::Track { track, start },
+                    context,
+                )?
+                .0
+            }
+            request => request,
+        };
+        let mut request = self.settings.audio_import.capture(request, context)?;
+        let creates_track = |destination: AudioBatchDestination| match destination {
+            AudioBatchDestination::NewTracks { .. }
+            | AudioBatchDestination::Console(ConsoleDestination::NewTrack { .. }) => true,
+            AudioBatchDestination::Track { track, .. } => group(track),
+            _ => false,
+        };
+        match &mut request {
+            Request::ImportAudioBatch {
+                destination,
+                options,
+                ..
+            } if creates_track(*destination) => {
+                options.new_track_gain = Some(
+                    self.settings
+                        .track_defaults
+                        .captured_gain()
+                        .map_err(str::to_owned)?,
+                );
+            }
+            Request::InsertProjectSample {
+                destination,
+                new_track_gain,
+                ..
+            } if creates_track(*destination) => {
+                *new_track_gain = Some(
+                    self.settings
+                        .track_defaults
+                        .captured_gain()
+                        .map_err(str::to_owned)?,
+                );
+            }
+            _ => {}
         }
         match request {
             Request::Import(path) => Ok(Request::ImportToNewTrackWithGain {

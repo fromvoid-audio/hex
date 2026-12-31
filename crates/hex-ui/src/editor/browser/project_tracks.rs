@@ -154,14 +154,19 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((before, _)) = self.saved_track_target(window.mouse_position()) {
+        if let Some((destination, _)) = self.saved_track_target(window.mouse_position()) {
+            let before = destination.before;
+            let source = if before.is_none() && destination.parent_group.is_some() {
+                drag.track
+                    .clone()
+                    .at_library_drop(destination.parent_group, hex_project::BeatTime::ZERO)
+            } else {
+                drag.track.clone()
+            };
             self.start_track_clipboard(
                 drag.generation,
                 drag.revision,
-                TrackClipboardAction::Import {
-                    source: drag.track.clone(),
-                    before,
-                },
+                TrackClipboardAction::Import { source, before },
             );
             self.focus.focus(window);
         }

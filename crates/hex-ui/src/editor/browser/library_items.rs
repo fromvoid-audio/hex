@@ -303,7 +303,11 @@ impl EditorView {
         let line = self
             .painted_track_insertion_target(x, y)
             .or_else(|| self.painted_header_track_insertion_target(x, y))
-            .map(|(_, _, line)| line);
+            .map(|(_, _, line)| line)
+            .or_else(|| {
+                let (target, line) = self.saved_track_target(point)?;
+                (target.before.is_none() && target.parent_group.is_some()).then_some(line)
+            });
         if drag.line.replace(line) != line {
             cx.notify();
         }

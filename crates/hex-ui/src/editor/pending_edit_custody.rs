@@ -241,7 +241,7 @@ impl EditorView {
                 && event.error.is_none()
                 && let Some(hex_project::Created::Track(first)) = event.created
             {
-                self.reveal_console_placement(&event.state.project, first);
+                self.reveal_inserted_lanes(&event.state.project, first);
             }
             self.retire_console_clip_drop();
         }

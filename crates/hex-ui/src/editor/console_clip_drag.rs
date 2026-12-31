@@ -322,41 +322,6 @@ impl EditorView {
         }
     }
 
-    // The receipt identifies the first new lane. Compare the two revisions
-    // before installing the new state to retain the other inserted lanes too.
-    pub(super) fn reveal_console_placement(
-        &mut self,
-        project: &hex_project::Project,
-        first: TrackId,
-    ) {
-        let Some(previous) = self.state.as_ref() else {
-            return;
-        };
-        let created = project
-            .tracks()
-            .iter()
-            .filter(|t| !t.is_drum_pad() && previous.project.track(t.id()).is_none())
-            .collect::<Vec<_>>();
-        let focus = &mut self.timeline_nav.arrangement_focus;
-        if focus
-            .projection
-            .tag_filter()
-            .is_some_and(|tag| created.iter().any(|t| !t.has_tag(tag)))
-        {
-            focus.projection.set_tag_filter(None);
-        }
-        for t in created {
-            focus.reveal_created_track(t.id());
-        }
-        let mut parent = project.track(first).and_then(|t| t.parent_group());
-        while let Some(group) = parent {
-            if focus.projection.folded(group) {
-                focus.projection.toggle_fold(group);
-            }
-            parent = project.track(group).and_then(|t| t.parent_group());
-        }
-        self.tracks.layout.pending_reveal_track = Some(first);
-    }
     pub(super) fn retire_console_clip_drop(&mut self) -> bool {
         self.session_grid.pending_clip_drop.take().is_some()
             | self.session_grid.pending_cell_transfer.take().is_some()
