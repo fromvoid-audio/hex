@@ -35,6 +35,7 @@ enum Mode {
 #[derive(Default)]
 pub(super) struct Recorder {
     mode: Mode,
+    scene: Option<console_cell::scene::SceneTake>,
     serial: u64,
     commit_serial: u64,
     pending_commit: Option<u64>,
@@ -56,6 +57,11 @@ pub(super) struct Recorder {
     commit_deferred: bool,
     last_live_preview_frame: Option<u64>,
     console_onsets: u64,
+    next_cell: Option<(
+        (hex_project::TrackId, hex_project::SceneId),
+        hex_audio::sample_recording::ConsoleCut,
+    )>,
+    cell_start: Option<u64>,
     overview: Option<Box<overview::CellOverview>>,
 }
 
@@ -69,6 +75,7 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     take: Option<&'a MidiTake>,
     performance: Option<u64>,
     cursor: u64,
+    cell_start: Option<u64>,
 }
 impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
@@ -80,15 +87,14 @@ impl Recorder {
     pub(super) fn permits_device_controls(&self) -> bool {
         self.mode == Mode::Capturing && self.take.is_some()
     }
-    /// Only a live Arrangement take with frozen loop bounds can follow an
-    /// on/off change. Console clip recording has its own performance clock.
+    /// The binding owns whether the take can follow a saved region toggle.
     pub(super) fn permits_loop_toggle(&self) -> bool {
         self.mode == Mode::Capturing
             && self.take.is_some()
             && self
                 .binding
-                .as_ref()
-                .is_some_and(|binding| binding.is_open_ended() && binding.loop_bounds().is_some())
+                .as_deref()
+                .is_some_and(MidiTakeBinding::permits_loop_toggle)
     }
     /// True while the audio endpoint may still hold the `MIDI` recording bit in
     /// `publication_pending`, which causes `RestoreStoppedPlayback` to fail
@@ -151,6 +157,9 @@ impl Recorder {
     }
     fn clear(&mut self) {
         self.seal();
+        if let Some((_, cut)) = self.next_cell.take() {
+            cut.cancel();
+        }
         let serial = self.serial;
         let commit_serial = self.commit_serial;
         *self = Self {
@@ -176,8 +185,10 @@ mod overview;
 mod poll;
 mod preview;
 
-pub(super) use console_cell::CellRecording;
+pub(super) use console_cell::{CellFeedback, CellRecording, PendingJoin};
 
+#[cfg(all(test, feature = "ui-test-support"))]
+mod consecutive_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod console_cell_tests;
 #[cfg(all(test, feature = "ui-test-support"))]

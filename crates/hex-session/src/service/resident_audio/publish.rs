@@ -581,6 +581,66 @@ pub(super) fn runtime_allowance_with_loop(
         ))
 }
 
+/// Publish one graph with all cell or pass history already reserved.
+/// Captures on an armed instrument use the ordinary worker owner, including
+/// projects with file-backed media.
+pub(in crate::service) fn execute_midi_take(
+    session: &mut Session,
+    edit: crate::midi_recording::MidiTakeEdit,
+    previous: Option<&PreparedRevision>,
+    context: hex_engine::AudioSourceContext,
+    events: &mut WorkerEvents,
+    resident: &mut Option<Snapshot>,
+    admission: sampler_export::Admission<'_>,
+) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
+    use crate::midi_recording::MidiTakeEdit;
+    let batch = match edit {
+        MidiTakeEdit::Single(command) => {
+            return execute_command(
+                session, command, previous, context, events, resident, admission,
+            );
+        }
+        MidiTakeEdit::Batch(batch) => batch,
+    };
+    if let Some(sink) = events.resident_audio() {
+        let (created, snapshot) = session
+            .resident_transition_timed(
+                Transition::MidiRecording(batch),
+                ResidentSinkContext {
+                    context,
+                    sink,
+                    admission,
+                },
+                resident.as_ref(),
+                None,
+                None,
+            )?
+            .ok_or(SessionError::Invalid(
+                "resident recording produced no transition",
+            ))?;
+        let prepared = Arc::clone(&snapshot.prepared);
+        *resident = Some(snapshot);
+        Ok((created, prepared))
+    } else {
+        let media = session.media_bank();
+        let table = session.sine_table();
+        batch.execute(&mut session.editor, |source, candidate| {
+            let prepared = crate::prepare_transition_with_waveforms(
+                source,
+                candidate,
+                previous,
+                &media,
+                table,
+                &session.audio_transforms,
+                &session.audio_clip_waveforms,
+            )?;
+            Ok(Arc::new(crate::tuning_prepared_transition(
+                prepared, source, candidate, previous,
+            )?))
+        })
+    }
+}
+
 /// One command seam for typed worker requests and ordinary edits. The native consumer publishes
 /// inside Editor's reserved transaction; plain/headless and verified consumers keep their route.
 pub(in crate::service) fn execute_command(
