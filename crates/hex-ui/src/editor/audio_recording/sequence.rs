@@ -45,13 +45,13 @@ impl Recorder {
 impl EditorView {
     pub(in crate::editor) fn poll_next_audio_cell(&mut self) -> bool {
         let audio = &mut self.recording.audio;
-        let Some((scene, cut)) = &audio.next_cell else {
+        let Some(((next, scene), cut)) = &audio.next_cell else {
             return false;
         };
         if cut.pending() {
             return false;
         }
-        let scene = *scene;
+        let (next, scene) = (*next, *scene);
         let confirmed = cut.confirmed().is_some();
         let window = cut.previous_audio_window();
         audio.next_cell = None;
@@ -74,8 +74,8 @@ impl EditorView {
             end_frame,
             period: period.map(BeatTime::from_raw),
         });
-        audio.sequence.current = Some((track, scene));
-        self.select_session_cell(track, scene);
+        audio.sequence.current = Some((next, scene));
+        self.select_session_cell(next, scene);
         self.status = "recording".into();
         true
     }

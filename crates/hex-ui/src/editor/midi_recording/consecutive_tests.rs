@@ -51,6 +51,18 @@ fn begin(
     hex_project::TrackId,
     Vec<hex_project::SceneId>,
 ) {
+    begin_tracks(cx, count, false)
+}
+
+fn begin_tracks(
+    cx: &mut TestAppContext,
+    count: usize,
+    alternate: bool,
+) -> (
+    WorkerUiFixture,
+    hex_project::TrackId,
+    Vec<hex_project::SceneId>,
+) {
     let mut set = open_with_setup(cx, false, true, None, false, |edit| {
         let p = edit(
             TrackCommand::InsertTrackWithDevice {
@@ -61,6 +73,17 @@ fn begin(
             }
             .into(),
         );
+        if alternate {
+            edit(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "second keys".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::test_instrument_state().unwrap(),
+                }
+                .into(),
+            );
+        }
         for i in p.scenes().len()..count {
             edit(
                 ClipCommand::AddScene {
@@ -77,7 +100,11 @@ fn begin(
         let p = &v.state.as_ref().unwrap().project;
         let track = p.tracks()[0].id();
         let scenes: Vec<_> = p.scenes().iter().map(|s| s.id()).collect();
+        let other = p.tracks().last().unwrap().id();
         v.toggle_track_arm(track, v.project_generation, false);
+        if alternate {
+            v.toggle_track_arm(other, v.project_generation, true);
+        }
         v.toggle_cell_recording(track, scenes[0]);
         (track, scenes)
     });
@@ -91,9 +118,35 @@ fn begin(
 fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell(
     cx: &mut TestAppContext,
 ) {
+    exercise_slots(cx, false);
+}
+
+#[gpui::test]
+fn alternating_midi_destinations_keep_their_own_pitches_and_last_launch(cx: &mut TestAppContext) {
+    exercise_slots(cx, true);
+}
+
+fn exercise_slots(cx: &mut TestAppContext, alternate: bool) {
     const WIDTH: u64 = 3_000;
-    let (mut set, track, scenes) = begin(cx, 17);
+    let (mut set, track, scenes) = begin_tracks(cx, 17, alternate);
     let editor = set.editor.clone();
+    let other = editor.read_with(cx, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .last()
+            .unwrap()
+            .id()
+    });
+    let slot = |i: usize| {
+        if alternate {
+            ([track, other][i % 2], scenes[i / 2])
+        } else {
+            (track, scenes[i])
+        }
+    };
     let (input, first) = editor.read_with(cx, |v, _| {
         let r = &v.midi_editor.recorder;
         (
@@ -102,7 +155,7 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
         )
     });
     for i in 0..16 {
-        let scene = scenes[i];
+        let (track, scene) = slot(i);
         let pitch = 48 + i as u8;
         input.set_key(0, Some((pitch, 100, i as u64 + 1))).unwrap();
         render(&mut set, 256);
@@ -130,8 +183,13 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
                 v.toggle_cell_recording(track, if i == 2 { scenes[0] } else { scenes[16] });
                 assert!(v.error.take().is_some());
             }
-            v.toggle_cell_recording(track, if i < 15 { scenes[i + 1] } else { scene });
-            assert!(v.error.is_none(), "{:?}", v.error);
+            let (next, row) = slot((i + 1).min(15));
+            v.toggle_cell_recording(next, row);
+            assert!(v.error.is_none(), "midi destination {i}: {:?}", v.error);
+            if i < 15 {
+                v.refresh_cell_feedback();
+                assert_eq!(v.cell_feedback(next, row).unwrap().label(), "queued");
+            }
             assert_eq!(v.active_recording_cell(), Some((track, scene)));
             let at = v.audio_status().unwrap().performance_frame.load(Acquire);
             first + (i as u64 + 1) * WIDTH - at
@@ -151,7 +209,8 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
     });
     editor.read_with(cx, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
-        for (i, &scene) in scenes.iter().take(16).enumerate() {
+        for i in 0..16 {
+            let (track, scene) = slot(i);
             let id = p.session_cell(track, scene).unwrap().clip_id().unwrap();
             let source = p.midi_source(id).unwrap();
             assert_eq!(source.loop_end(), BeatTime::from_ratio(1, 8).unwrap());
@@ -180,8 +239,8 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
     });
     editor.read_with(cx, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
-        assert!(p.session_cell(track, scenes[15]).is_none());
-        assert!(p.session_cell(track, scenes[14]).is_some());
+        assert!(p.session_cell(slot(15).0, slot(15).1).is_none());
+        assert!(p.session_cell(slot(14).0, slot(14).1).is_some());
     });
     set.finish(cx);
 }

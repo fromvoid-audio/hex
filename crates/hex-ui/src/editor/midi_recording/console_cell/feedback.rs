@@ -153,25 +153,17 @@ impl EditorView {
                 notice: None,
             });
         }
-        let queued = self
-            .midi_editor
-            .recorder
+        let queued = self.midi_editor.recorder.next_cell.as_ref().or(self
+            .recording
+            .audio
             .next_cell
-            .as_ref()
-            .zip(self.midi_editor.recorder.target_track())
-            .or_else(|| {
-                self.recording
-                    .audio
-                    .next_cell
-                    .as_ref()
-                    .zip(self.recording.audio.cell().map(|(track, _)| track))
-            });
-        if let Some(((scene, cut), track)) = queued
+            .as_ref());
+        if let Some(((track, scene), cut)) = queued
             && cut.pending()
         {
             new.push(CellFeedback {
                 generation: self.project_generation,
-                track,
+                track: *track,
                 scene: *scene,
                 cue: Cue::Queued,
                 notice: None,

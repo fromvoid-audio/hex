@@ -105,12 +105,12 @@ impl EditorView {
     }
 
     fn cell_records_audio(&self, track: TrackId) -> bool {
-        let audio = &self.recording.audio;
-        self.state
-            .as_ref()
-            .and_then(|state| state.project.track(track))
-            .is_some_and(|track| track.instrument().is_none())
-            && audio.is_audio_armed(self.project_generation, track)
+        self.is_track_armed(track)
+            && self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .is_some_and(|track| !track.is_group() && track.instrument().is_none())
     }
 
     /// Include the last pending handoff for the selected clip preview.
@@ -498,7 +498,7 @@ impl EditorView {
                 }
                 self.session_grid.cell_recording = None;
                 if audio {
-                    self.toggle_audio_take(Some(take.scene));
+                    self.toggle_audio_take(Some((take.track, take.scene)));
                 } else {
                     self.toggle_midi_take(Some(take.track), Some(take.scene));
                     self.clear_unused_scene();
