@@ -243,13 +243,47 @@ impl Request {
         let cell = crate::import_batch::ConsoleDestination::Cell { track, scene };
         let (mut request, control) =
             Self::audio_batch(vec![path], AudioBatchDestination::Console(cell), context)?;
-        if let Self::ImportAudioBatch { options, .. } = &mut request {
+        if let Self::ImportAudioBatch { work, options, .. } = &mut request {
+            *work = crate::import_batch_decode::AudioBatchWork::Recording(
+                crate::import_batch::ConsoleRecording {
+                    earlier: Vec::new(),
+                    frames: None,
+                },
+            );
             options.console_repeat = period.map_or(
                 hex_project::SessionAudioRepeat::Source,
                 hex_project::SessionAudioRepeat::Musical,
             );
             options.validate().map_err(|error| error.to_string())?;
         }
+        Ok((request, control))
+    }
+
+    /// Commit one complete recording. Earlier cells end at the given offsets
+    /// into the same file. Only the last cell joins the current playback.
+    pub fn recorded_console_sequence(
+        path: PathBuf,
+        track: hex_project::TrackId,
+        scene: hex_project::SceneId,
+        context: AudioBatchContext,
+        period: Option<hex_project::BeatTime>,
+        earlier: Vec<hex_project::CapturedAudioCell>,
+        frames: u64,
+    ) -> Result<(Self, Arc<AudioBatchControl>), String> {
+        if frames == 0 || earlier.len() >= hex_project::MAX_SCENES {
+            return Err("invalid length or cell count for recording".into());
+        }
+        let (mut request, control) =
+            Self::recorded_console_take_with_period(path, track, scene, context, period)?;
+        let Self::ImportAudioBatch {
+            work: crate::import_batch_decode::AudioBatchWork::Recording(recording),
+            ..
+        } = &mut request
+        else {
+            return Err("could not prepare recorded audio cells".into());
+        };
+        recording.earlier = earlier;
+        recording.frames = Some(frames);
         Ok((request, control))
     }
 

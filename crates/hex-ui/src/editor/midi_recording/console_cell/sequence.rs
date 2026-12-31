@@ -1,26 +1,47 @@
-//! Queue one destination ahead of the live MIDI input. Only the device
+//! Queue one destination ahead of the live input. Only the device
 //! can move the clip boundary. The original source stamp stays pinned.
 use super::*;
 
 impl EditorView {
-    pub(super) fn queue_midi_cell(&mut self, track: TrackId, scene: SceneId) -> bool {
+    pub(super) fn queue_next_recording_cell(&mut self, track: TrackId, scene: SceneId) -> bool {
+        if self.session_grid.cell_recording.is_some() {
+            return false;
+        }
         let recorder = &mut self.midi_editor.recorder;
-        let Some((owner, active)) = recorder.binding.as_ref().and_then(|b| b.new_session_cell())
-        else {
+        let (owner, active, output, queued) = if let Some((owner, active)) =
+            recorder.binding.as_ref().and_then(|b| b.new_session_cell())
+        {
+            if recorder.mode != Mode::Capturing
+                || recorder.take.is_none()
+                || recorder.generation != self.project_generation
+            {
+                return false;
+            }
+            (
+                owner,
+                active,
+                recorder.output_identity,
+                &mut recorder.next_cell,
+            )
+        } else if let Some((owner, active, output)) =
+            self.recording.audio.running_cell(self.project_generation)
+        {
+            (
+                owner,
+                active,
+                Some(output),
+                &mut self.recording.audio.next_cell,
+            )
+        } else {
             return false;
         };
-        if owner != track
-            || recorder.mode != Mode::Capturing
-            || recorder.take.is_none()
-            || self.session_grid.cell_recording.is_some()
-            || recorder.generation != self.project_generation
-        {
+        if owner != track {
             return false;
         }
         let Some(audio) = self
             .audio
             .as_mut()
-            .filter(|a| a.control.output_identity() == recorder.output_identity)
+            .filter(|a| a.control.output_identity() == output)
         else {
             return false;
         };
@@ -31,9 +52,9 @@ impl EditorView {
         else {
             return false;
         };
-        if let Some((next, cut)) = &recorder.next_cell {
+        if let Some((next, cut)) = queued.as_ref() {
             if *next == scene && cut.cancel() {
-                recorder.next_cell = None;
+                *queued = None;
                 self.error = None;
                 self.status = "recording".into();
             } else {
@@ -55,7 +76,7 @@ impl EditorView {
             self.session_grid.quantization,
         ) {
             Ok(cut) => {
-                recorder.next_cell = Some((scene, cut));
+                *queued = Some((scene, cut));
                 self.error = None;
                 self.status = "recording · next clip queued".into();
             }

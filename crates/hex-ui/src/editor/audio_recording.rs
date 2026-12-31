@@ -17,6 +17,7 @@ mod loop_switch;
 mod paused_input;
 mod recording_lifecycle;
 mod routed;
+mod sequence;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 use hex_audio::{
@@ -117,6 +118,11 @@ struct Preview {
 
 #[derive(Default)]
 pub(super) struct Recorder {
+    sequence: sequence::Sequence,
+    pub(super) next_cell: Option<(
+        hex_project::SceneId,
+        hex_audio::sample_recording::ConsoleCut,
+    )>,
     preview: Option<Preview>,
     stage: Stage,
     clock: Option<loop_switch::TakeClock>,
@@ -162,8 +168,13 @@ impl Recorder {
         cell: Option<hex_project::SceneId>,
     ) -> Option<&TakeWaveform> {
         let preview = self.preview.as_ref()?;
+        let current = preview.binding.cell.map(|initial| {
+            self.sequence
+                .current
+                .unwrap_or((preview.binding.track, initial))
+        });
         (preview.binding.track == track
-            && preview.binding.cell == cell
+            && current == cell.map(|scene| (track, scene))
             && preview.binding.context.project_generation == generation
             && (self.blocks_edits() || self.pending_commit_path.is_some()))
         .then_some(&preview.peaks)
@@ -178,7 +189,11 @@ impl Recorder {
             Stage::Routed(take) => take.binding,
             Stage::Opening { binding, .. } | Stage::Capturing { binding, .. } => *binding,
         };
-        Some((binding.track, binding.cell?))
+        Some(
+            self.sequence
+                .current
+                .unwrap_or((binding.track, binding.cell?)),
+        )
     }
 
     /// The input is not being recorded yet, so ending the take keeps nothing.

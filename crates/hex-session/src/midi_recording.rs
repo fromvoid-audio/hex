@@ -91,6 +91,8 @@ pub struct RecordedMidiNote {
 
 #[derive(Clone, Copy, Debug)]
 struct ConsoleMidiCut {
+    track: TrackId,
+    instrument: DeviceId,
     scene: SceneId,
     frame: u64,
     beat: BeatTime,

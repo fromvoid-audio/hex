@@ -471,6 +471,84 @@ mod tests {
     }
 
     #[test]
+    fn clocked_impulses_keep_the_first_and_last_sample_on_every_repeat() {
+        use crate::sample_recording::OutputClock;
+        use cpal::StreamInstant;
+        const LEN: usize = 279;
+        const PRE: usize = 99;
+        for rate in [44_100, 48_000, 96_000] {
+            let temp = Temp::new();
+            let start = 50_000;
+            let latency = 71;
+            // Output callback starts 13 samples before this packet. Input
+            // capture starts 99 samples before the audible grid line.
+            let stamp = |at: u64| {
+                StreamInstant::new(
+                    1,
+                    ((at * 1_000_000_000 + u64::from(rate) / 2) / u64::from(rate)) as u32,
+                )
+            };
+            let clock = OutputClock {
+                playback: stamp(0),
+                offset_frames: 13,
+                graph_latency_frames: Some(latency),
+                origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+            };
+            let first = crate::input_capture::coordinated::console_clock::first_performance(
+                rate,
+                stamp(13 + u64::from(latency) + 201 - 5),
+                5,
+                clock,
+                start - 300,
+            )
+            .unwrap();
+            assert_eq!(first, start - PRE as u64);
+            let mut input_frames = vec![[0.0; 2]; PRE + LEN + 64];
+            input_frames[PRE - 1] = [0.75; 2];
+            input_frames[PRE] = [1.0; 2];
+            input_frames[PRE + LEN - 1] = [-1.0; 2];
+            input_frames[PRE + LEN] = [-0.75; 2];
+            let mut input = source(
+                input_frames
+                    .chunks(73)
+                    .enumerate()
+                    .map(|(i, data)| block(i as u64, i as u64, if i == 0 { 5 } else { 0 }, data))
+                    .collect(),
+                InputEnd::Stopped,
+            );
+            let console = crate::sample_recording::console::scheduled_input_at(start, LEN as u64);
+            let preview = PreviewSender::Console {
+                first_performance: Some(first),
+                take: console.clone(),
+                wave: crate::sample_recording::LiveWaveform::default(),
+            };
+            let take = run_from(
+                &mut input,
+                temp.file(),
+                rate,
+                32,
+                MAX_FRAMES,
+                (0, 5),
+                Some(preview),
+            )
+            .unwrap();
+            assert!(matches!(take.end, InputTakeEnd::Stopped));
+            assert_eq!((take.frames, take.skipped), (LEN as u64, PRE as u64));
+            assert_eq!(
+                take.timing.last().unwrap().frames,
+                ((PRE + LEN) % 73) as u32
+            );
+            let mut out = vec![[0.0; 2]; 16 * LEN];
+            for (i, dst) in out.chunks_mut(127).enumerate() {
+                console.mix(start + LEN as u64 + (i * 127) as u64, dst);
+            }
+            for pass in out.chunks_exact(LEN) {
+                assert_eq!(pass, &input_frames[PRE..PRE + LEN]);
+            }
+        }
+    }
+
+    #[test]
     fn a_grid_punch_trims_input_inside_a_split_callback_and_keeps_raw_offsets() {
         let temp = Temp::new();
         let samples = [[0.125, -0.25], [0.5, 0.5], [1.0; 2]];

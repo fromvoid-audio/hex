@@ -316,6 +316,7 @@ fn same_instrument_can_reserve_an_empty_successor_before_the_cut() {
         #[cfg(not(feature = "allocation-probe"))]
         render();
         assert_eq!(cut.confirmed(), Some((start, beat)));
+        assert_eq!(cut.previous_audio_window(), None);
         assert!(!cut.pending() && !cut.cancel());
         assert_eq!(control.console_punch(), cut.confirmed());
         assert_eq!(take.midi_punch(11), Some(0));
@@ -393,6 +394,7 @@ fn continuous_audio_keeps_all_pcm_but_only_plays_the_last_cell() {
     assert!(!refused.cancel());
     source.advance_console(3990, 64, None, |_| Some((4000, beat)), |_| true);
     assert!(abandoned.confirmed().is_none());
+    assert_eq!(abandoned.previous_audio_window(), None);
     assert_eq!(cut.confirmed(), Some((4000, beat)));
     assert!(control.queue_next_cell(cut.cell(), 1, Quarter).is_err());
     assert!(control.queue_next_cell(cut.cell(), 2, Quarter).is_err());
@@ -423,4 +425,39 @@ fn continuous_audio_keeps_all_pcm_but_only_plays_the_last_cell() {
     }
     assert!(source.permits_join(end, 6, 7, (8000, 2 * beat)));
     assert!(!source.permits_join(first, 6, 7, (8000, 2 * beat)));
+}
+
+#[test]
+fn previous_audio_cell_keeps_its_relative_cut_and_grid_period_after_switches() {
+    use hex_engine::LaunchQuantization::{Immediate, Quarter};
+    let (mut control, mut callback) = super::super::channel(8_000);
+    let mut take = Take::new(8_000, 1, 1, 6, 7, Some(512)).unwrap();
+    take.admission.grid = Some(Quarter);
+    let mut from = take.cell;
+    control.publish_take(take, None, None).unwrap();
+    callback.begin_console(6, 7, 512, true, |_| None, |_| true);
+    let source = callback.console_take().unwrap();
+    let beat = hex_project::BeatTime::ONE.raw();
+    let mut history = Vec::new();
+    for (index, grid) in [Quarter, Immediate, Quarter, Quarter]
+        .into_iter()
+        .enumerate()
+    {
+        let next = index as u64 + 1;
+        let cut = control.queue_next_cell(from, next + 1, grid).unwrap();
+        let at = 512 + 4_000 * next;
+        source.advance_console(at - 7, 37, None, |_| Some((at, next * beat)), |_| true);
+        assert!(cut.confirmed().is_some());
+        history.push((from, cut));
+        from = history.last().unwrap().1.cell();
+    }
+    control.cancel_console_cell(from);
+    for (i, (cell, cut)) in history.iter().enumerate() {
+        assert_eq!(control.console_period(*cell), None);
+        assert_eq!(cut.confirmed().unwrap().0, 512 + 4_000 * (i as u64 + 1));
+        assert_eq!(
+            cut.previous_audio_window().unwrap(),
+            (4_000 * (i as u64 + 1), matches!(i, 0 | 3).then_some(beat))
+        );
+    }
 }

@@ -1,9 +1,10 @@
 //! Atomic multi-command and audio-import batch execution.
 use super::*;
 
-/// One empty Console destination and its completed performance. The
-/// recording owner supplies the same armed track for the whole sequence.
+/// One completed interval with its own empty destination. Consecutive
+/// takes can occupy different armed tracks in the same scene.
 pub struct CapturedMidiCell {
+    pub track: crate::TrackId,
     pub scene: crate::SceneId,
     pub source_length: crate::BeatTime,
     pub notes: crate::CapturedNoteBatch,
@@ -11,9 +12,9 @@ pub struct CapturedMidiCell {
 
 impl CapturedMidiCell {
     /// Use the same clip creation and note validation for one cell or many.
-    pub fn into_command(self, track: crate::TrackId) -> Command {
+    pub fn into_command(self) -> Command {
         let create = crate::ClipCommand::CreateSessionMidiClip {
-            track,
+            track: self.track,
             scene: self.scene,
             name: "recorded midi".into(),
             source_length: self.source_length,
@@ -69,7 +70,6 @@ impl Editor {
     /// final graph to reach playback. On refusal no destination is consumed.
     pub fn execute_midi_cells_prepared<T, E: From<Invalid>>(
         &mut self,
-        track: crate::TrackId,
         cells: Vec<CapturedMidiCell>,
         prepare: impl FnOnce(&Project, &Project) -> Result<T, E>,
     ) -> Result<(Created, T), E> {
@@ -84,7 +84,7 @@ impl Editor {
             if empty {
                 return Err(Invalid("empty recorded midi cell"));
             }
-            Ok(cell.into_command(track))
+            Ok(cell.into_command())
         });
         self.execute_recorded_steps(commands, prepare)
     }
@@ -101,6 +101,15 @@ impl Editor {
         for command in commands {
             last = staged.execute(command?)?;
         }
+        self.commit_recorded_steps(staged, last, prepare)
+    }
+
+    pub(super) fn commit_recorded_steps<T, E: From<Invalid>>(
+        &mut self,
+        staged: Self,
+        last: Created,
+        prepare: impl FnOnce(&Project, &Project) -> Result<T, E>,
+    ) -> Result<(Created, T), E> {
         self.undo
             .try_reserve(staged.undo.len())
             .map_err(|_| Invalid("could not reserve recording history"))?;
