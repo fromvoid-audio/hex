@@ -73,6 +73,9 @@ impl EditorView {
             else {
                 continue;
             };
+            let column_width = self.console_track_width(track.id());
+            let button_only = column_width == crate::editor::console_mixer_resize::BUTTON_WIDTH;
+            let details = column_width >= hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH;
             if track.is_drum_pad() {
                 row = row.child(pending_device_column(active_theme, column_width));
                 continue;
@@ -103,6 +106,8 @@ impl EditorView {
                 .items_center()
                 .justify_between()
                 .px_2()
+                .when(button_only, |cell| cell.px_0().justify_center())
+                .when(!details, |cell| cell.overflow_hidden())
                 .border_l_1()
                 .border_color(rgb(theme::color_in(
                     active_theme,
@@ -146,7 +151,7 @@ impl EditorView {
                         session_clip_text(active_theme, track.color(), flavor, fill, clip.active());
                     cell = cell
                         .gap(px(4.0))
-                        .px(px(6.0))
+                        .px(px(if button_only { 0. } else { 6. }))
                         .child(session_clip_backdrop(
                             active_theme,
                             Some(clip_id),
@@ -168,11 +173,17 @@ impl EditorView {
                                 );
                             }),
                         )
-                        .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
-                        .children(
-                            self.clip_alias_indicator(clip_id, fill, clip.active(), active_theme)
+                        .when(details && self.clip_has_alias(clip_id), |cell| {
+                            cell.pr(px(15.0)).children(
+                                self.clip_alias_indicator(
+                                    clip_id,
+                                    fill,
+                                    clip.active(),
+                                    active_theme,
+                                )
                                 .map(|badge| badge.right(px(8.0))),
-                        )
+                            )
+                        })
                         .child(
                             self.session_icon(
                                 active_theme,
@@ -215,7 +226,10 @@ impl EditorView {
                                 format!("launch-midi-{}-{}", track_id.value(), scene_id.value())
                             }),
                         )
-                        .map(|cell| {
+                        .when(!button_only, |cell| {
+                            if !details {
+                                return cell.child(self.clip_name_label(clip_id, &title));
+                            }
                             if let Some(notes) = self.console_recording_notes(
                                 track_id,
                                 scene_id,
@@ -235,14 +249,16 @@ impl EditorView {
                                     column_width,
                                 ))
                         })
-                        .children(route_markers.into_iter().flatten().map(|marker| {
-                            self.route_marker(
-                                marker.glyph,
-                                marker.label,
-                                track_id.value(),
-                                scene_id.value(),
-                            )
-                        }))
+                        .children(route_markers.into_iter().flatten().filter(|_| details).map(
+                            |marker| {
+                                self.route_marker(
+                                    marker.glyph,
+                                    marker.label,
+                                    track_id.value(),
+                                    scene_id.value(),
+                                )
+                            },
+                        ))
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)
@@ -296,7 +312,7 @@ impl EditorView {
                         session_clip_text(active_theme, track.color(), flavor, fill, clip.active());
                     cell = cell
                         .gap(px(4.0))
-                        .px(px(6.0))
+                        .px(px(if button_only { 0. } else { 6. }))
                         .child(session_clip_backdrop(
                             active_theme,
                             Some(clip_id),
@@ -318,11 +334,17 @@ impl EditorView {
                                 );
                             }),
                         )
-                        .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
-                        .children(
-                            self.clip_alias_indicator(clip_id, fill, clip.active(), active_theme)
+                        .when(details && self.clip_has_alias(clip_id), |cell| {
+                            cell.pr(px(15.0)).children(
+                                self.clip_alias_indicator(
+                                    clip_id,
+                                    fill,
+                                    clip.active(),
+                                    active_theme,
+                                )
                                 .map(|badge| badge.right(px(8.0))),
-                        )
+                            )
+                        })
                         .child(
                             self.session_icon(
                                 active_theme,
@@ -363,23 +385,29 @@ impl EditorView {
                                 format!("launch-audio-{}-{}", track_id.value(), scene_id.value())
                             }),
                         )
-                        .child(self.clip_name_label(clip_id, clip.name()))
-                        .children(self.clip_follow_badge(clip_id, active_theme))
-                        .children(self.console_loop_display(
-                            route_markers,
-                            (track_id, scene_id),
-                            text,
-                            self.clip_has_alias(clip_id),
-                            column_width,
+                        .when(!button_only, |cell| {
+                            cell.child(self.clip_name_label(clip_id, clip.name()))
+                        })
+                        .when(details, |cell| {
+                            cell.children(self.clip_follow_badge(clip_id, active_theme))
+                                .children(self.console_loop_display(
+                                    route_markers,
+                                    (track_id, scene_id),
+                                    text,
+                                    self.clip_has_alias(clip_id),
+                                    column_width,
+                                ))
+                        })
+                        .children(route_markers.into_iter().flatten().filter(|_| details).map(
+                            |marker| {
+                                self.route_marker(
+                                    marker.glyph,
+                                    marker.label,
+                                    track_id.value(),
+                                    scene_id.value(),
+                                )
+                            },
                         ))
-                        .children(route_markers.into_iter().flatten().map(|marker| {
-                            self.route_marker(
-                                marker.glyph,
-                                marker.label,
-                                track_id.value(),
-                                scene_id.value(),
-                            )
-                        }))
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)
@@ -410,7 +438,7 @@ impl EditorView {
                             active_theme,
                             theme::PaletteRole::Muted,
                         )))
-                        .child(theme::text("stop"))
+                        .when(!button_only, |cell| cell.child(theme::text("stop")))
                         .child(theme::text("■"))
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
@@ -452,7 +480,7 @@ impl EditorView {
                         });
                     let recording = self.recording_cell() == Some((track_id, scene_id));
                     let mut notes = None;
-                    if recording {
+                    if recording && details {
                         let fill = theme::clip_activity_fill(
                             active_theme,
                             track.color(),
@@ -486,7 +514,7 @@ impl EditorView {
                                 track_id,
                                 scene_id,
                                 generation,
-                                notes.is_some(),
+                                notes.is_some() || !details,
                                 cx,
                             )
                             .into_any_element()

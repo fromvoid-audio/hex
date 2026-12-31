@@ -73,10 +73,14 @@ impl Workload {
             &timing,
         )?;
         let table = hex_devices::SineTable::new();
+        let instrument = hex_devices::prepare_test_instrument(timing.sample_rate())?;
         let mut templates = Vec::new();
         templates.try_reserve_exact(SOURCES)?;
         for _ in 0..SOURCES {
-            templates.push(PreparedMidiInstrumentTemplate::prepare(&source, &table)?);
+            templates.push(PreparedMidiInstrumentTemplate::prepare_with_instrument(
+                &source,
+                instrument.as_ref(),
+            )?);
         }
         let period = timing.beat_to_frame(extent)?;
         let gate = timing.beat_to_frame(BeatTime::from_quarters(gate_beats)?)?;
