@@ -310,9 +310,9 @@ pub use session::{
     MAX_CONSOLE_PAD_PORT_BYTES, MAX_CONSOLE_PADS, MAX_SCENE_FOLLOW_BARS, MAX_SCENE_MORPH_BARS,
     MAX_SCENE_RECALL_VALUES, Scene, SceneFollowAction, SceneFollowActionSnapshot,
     SceneLeadInSnapshot, SceneRecallSnapshot, SceneRecallTarget, SceneRecallValue,
-    SceneRecallValueSnapshot, SceneTimeline, SessionAudioClip, SessionAudioLoop, SessionCell,
-    SessionCellContent, SessionClipPlacement, SessionColumnTarget, SessionGrid, SessionMidiClip,
-    SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
+    SceneRecallValueSnapshot, SceneTimeline, SessionAudioClip, SessionAudioLoop,
+    SessionAudioRepeat, SessionCell, SessionCellContent, SessionClipPlacement, SessionColumnTarget,
+    SessionGrid, SessionMidiClip, SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
 };
 pub mod timebase;
 pub use edit::{

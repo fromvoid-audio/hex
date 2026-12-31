@@ -109,6 +109,24 @@ fn stage_retained(path: PathBuf, source: StorageError) -> StorageError {
     StorageError::Io(io::Error::other(StageRetained { path, source }))
 }
 
+/// Available bytes on the recording volume. An untitled set's take folder
+/// may not exist yet. Inspect its nearest existing directory without creating
+/// anything or mistaking a broken link or an access failure for a missing leaf.
+pub fn recording_space(root: &Path) -> io::Result<u64> {
+    let path = std::path::absolute(root)?;
+    for directory in path.ancestors() {
+        match fs::symlink_metadata(directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+            Ok(_) if !fs::metadata(directory)?.is_dir() => {
+                return Err(io::Error::other("recording folder is not a directory"));
+            }
+            Ok(_) => return fs2::available_space(directory),
+        }
+    }
+    Err(io::Error::other("recording volume is unavailable"))
+}
+
 /// Return the marked parent of a project document, if it has one.
 pub fn root_for_document(path: &Path) -> io::Result<Option<&Path>> {
     let Some(parent) = path.parent() else {

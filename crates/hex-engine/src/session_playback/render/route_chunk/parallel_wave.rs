@@ -12,7 +12,6 @@ pub(super) struct ParallelWaveContext<'a, T> {
     pub(super) chunk_timing: RouteChunkTiming,
     pub(super) frame_count: usize,
     pub(super) sources: Option<crate::native_device_resources::SamplerSourcesRef<'a>>,
-    pub(super) recorded_track: Option<u64>,
     pub(super) live_audio: Option<LiveTrackAudio<'a>>,
     pub(super) region: Option<LoopRegion>,
     pub(super) loop_fade: Option<crate::loop_seam::LoopEndFade>,
@@ -43,6 +42,7 @@ impl SessionPlayback {
         &mut self,
         track_range: std::ops::Range<usize>,
         ctx: &ParallelWaveContext<'_, T>,
+        capture: Option<&dyn CaptureSink>,
         pages: &mut Option<&mut P>,
         observer: Option<&crate::NodeSignalObserver<'_>>,
         wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
@@ -81,7 +81,7 @@ impl SessionPlayback {
             let release_range =
                 advance_release_range(&self.scratch.releases, &mut scan_release_cursor, index);
             if !precompute.track_static_eligible(index)
-                || ctx.recorded_track == Some(self.scratch.routes[index].id.value())
+                || recorded_source(capture, &self.scratch.routes[index]).is_some()
             {
                 continue;
             }

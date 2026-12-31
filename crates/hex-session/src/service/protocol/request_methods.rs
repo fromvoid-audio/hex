@@ -228,11 +228,27 @@ impl Request {
         scene: hex_project::SceneId,
         context: AudioBatchContext,
     ) -> Result<(Self, Arc<AudioBatchControl>), String> {
+        Self::recorded_console_take_with_period(path, track, scene, context, None)
+    }
+
+    /// Keep a quantized take on its acknowledged musical period. A free
+    /// take repeats exactly the number of frames actually recorded.
+    pub fn recorded_console_take_with_period(
+        path: PathBuf,
+        track: hex_project::TrackId,
+        scene: hex_project::SceneId,
+        context: AudioBatchContext,
+        period: Option<hex_project::BeatTime>,
+    ) -> Result<(Self, Arc<AudioBatchControl>), String> {
         let cell = crate::import_batch::ConsoleDestination::Cell { track, scene };
         let (mut request, control) =
             Self::audio_batch(vec![path], AudioBatchDestination::Console(cell), context)?;
         if let Self::ImportAudioBatch { options, .. } = &mut request {
-            options.loop_console_clip = true;
+            options.console_repeat = period.map_or(
+                hex_project::SessionAudioRepeat::Source,
+                hex_project::SessionAudioRepeat::Musical,
+            );
+            options.validate().map_err(|error| error.to_string())?;
         }
         Ok((request, control))
     }

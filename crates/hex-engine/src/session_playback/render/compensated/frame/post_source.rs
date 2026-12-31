@@ -176,6 +176,7 @@ impl SessionPlayback {
                 } else {
                     &mut audio
                 },
+                timing,
             );
         }
         if self.source_effects.has_chain(index) {
