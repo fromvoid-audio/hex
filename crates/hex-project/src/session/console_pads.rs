@@ -20,6 +20,9 @@ pub enum ConsolePadAction<Scene = SceneId, Clip = ClipId> {
     LaunchScene(Scene),
     LaunchClip(Clip),
     LaunchSelected,
+    RecordSelected,
+    StopSelected,
+    CancelSelected,
     StopAll,
     CancelQueued,
 }
@@ -109,6 +112,9 @@ pub(crate) fn capture(grid: &SessionGrid) -> Vec<ConsolePadSnapshot> {
                 Action::LaunchScene(scene) => Action::LaunchScene(scene.value()),
                 Action::LaunchClip(clip) => Action::LaunchClip(clip.value()),
                 Action::LaunchSelected => Action::LaunchSelected,
+                Action::RecordSelected => Action::RecordSelected,
+                Action::StopSelected => Action::StopSelected,
+                Action::CancelSelected => Action::CancelSelected,
                 Action::StopAll => Action::StopAll,
                 Action::CancelQueued => Action::CancelQueued,
             })
@@ -139,6 +145,9 @@ pub(crate) fn restore(
                 Action::LaunchScene(scene) => Action::LaunchScene(SceneId(scene)),
                 Action::LaunchClip(clip) => Action::LaunchClip(ClipId(clip)),
                 Action::LaunchSelected => Action::LaunchSelected,
+                Action::RecordSelected => Action::RecordSelected,
+                Action::StopSelected => Action::StopSelected,
+                Action::CancelSelected => Action::CancelSelected,
                 Action::StopAll => Action::StopAll,
                 Action::CancelQueued => Action::CancelQueued,
             };

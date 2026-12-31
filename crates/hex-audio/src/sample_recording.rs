@@ -18,18 +18,22 @@ use std::sync::{
     },
 };
 
-pub use console::ConsoleFinish;
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleCapacity, ConsoleCut, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
+pub use live_writer::ConsoleWriterStatus;
+pub use takes::console_file_bytes;
 
 pub(crate) mod console;
+pub(crate) mod live_writer;
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
 mod waveform;
 pub use output_clock_index::{OutputClockIndex, OutputClockIndexError, OutputClockPacket};
 pub use takes::{
-    Take, TakeWriteError, TakeWriteJob, Takes, spawn_take_writer, write_take_in_root, write_takes,
+    Take, TakeWriteError, TakeWriteJob, Takes, spawn_scene_writer, spawn_take_writer,
+    write_take_in_root, write_takes,
 };
 pub use timing::TimingSpan;
 pub(crate) use waveform::LiveWaveform;
@@ -150,6 +154,8 @@ impl BoundSource {
 
 pub struct Reader {
     pub(crate) console: Option<Arc<console::Take>>,
+    scene_owner: Option<Arc<console::Take>>,
+    pub(crate) scene_inputs: Box<[Arc<console::Take>]>,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
     state: Arc<AtomicU8>,
@@ -185,6 +191,7 @@ struct Capture {
 
 pub(crate) struct Stage {
     packet: Option<Packet>,
+    skip: usize,
     seen_main: [bool; FRAMES],
     valid: bool,
 }
@@ -383,6 +390,7 @@ impl Control {
                 full,
                 stage: Stage {
                     packet: None,
+                    skip: 0,
                     seen_main: [false; FRAMES],
                     valid: false,
                 },
@@ -392,6 +400,8 @@ impl Control {
         self.active_wake = Some(Arc::clone(&wake));
         Ok(Reader {
             console: None,
+            scene_inputs: Box::default(),
+            scene_owner: None,
             full: captured,
             recycle,
             state,
@@ -423,6 +433,7 @@ impl Control {
     }
 
     pub fn reclaim(&mut self) {
+        self.console.reclaim();
         if self.retired.pop().is_ok() {
             self.active = None;
             if let Some(wake) = self.active_wake.take() {
@@ -497,6 +508,19 @@ impl Reader {
     pub fn stop(&self) {
         request_stop(&self.state);
         self.wake.notify();
+    }
+
+    pub(crate) fn scene_cancelled(&self) -> bool {
+        self.scene_owner
+            .as_ref()
+            .is_some_and(|take| take.cancelled_before_seal())
+    }
+
+    pub(crate) fn abort_scene(&self) {
+        if let Some(root) = &self.scene_owner {
+            root.abort_scene();
+        }
+        self.stop();
     }
 
     pub(crate) fn wake_generation(&self) -> u64 {
@@ -695,13 +719,19 @@ impl Callback {
         }
         if state == STOP {
             self.end(End::Stopped);
-        } else if frames > FRAMES || active.stage.packet.is_some() {
+        } else if frames > FRAMES || active.stage.packet.as_ref().is_some_and(|p| p.frames != 0) {
             self.end(End::InvalidBlock);
         } else if frames != 0 {
-            let Some(mut packet) = active.free.pop().ok() else {
+            let Some(mut packet) = active
+                .stage
+                .packet
+                .take()
+                .or_else(|| active.free.pop().ok())
+            else {
                 self.end(End::Backpressure);
                 return;
             };
+            active.stage.skip = 0;
             packet.frames = frames;
             packet.timing.clear();
             packet.output_clock = None;
@@ -750,10 +780,35 @@ impl Callback {
     }
 
     pub(crate) fn finish(&mut self, valid_output: bool) {
+        // Interface alignment needs the uncut output timestamps, including
+        // preroll and the final graph delay. Restrict only the print's PCM.
+        let scene_clock = self.console_take().is_some_and(|take| {
+            take.has_scene_inputs()
+                && self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| take.records(active))
+        });
+        if valid_output
+            && !scene_clock
+            && let Some(active) = self.active.as_mut()
+            && active.stage.skip != 0
+        {
+            if let Err(end) = active.stage.trim_before_punch() {
+                self.end(end);
+                return;
+            }
+            if active.stage.packet.as_ref().is_some_and(|p| p.frames == 0) {
+                // Reuse a pre-roll packet locally. No writer wakeup or queue
+                // credit is needed while the preceding clip keeps playing.
+                return;
+            }
+        }
         // The last routed packet can straddle the launch. Keep the timing
         // evidence and PCM at exactly the same half-open boundary.
         if valid_output
-            && let Some(take) = self.console.active.as_deref()
+            && !scene_clock
+            && let Some(take) = self.console.active.as_ref().map(|s| s.take.as_ref())
             && let Some(length) = take.length()
             && let Some(active) = self.active.as_mut()
             && take.records(active)
@@ -796,15 +851,31 @@ impl Callback {
             return;
         }
         if let Some(packet) = active.stage.packet.take() {
+            let mut captured = packet.frames;
             if let Some(take) = self
                 .console
                 .active
-                .as_deref()
+                .as_ref()
+                .map(|s| s.take.as_ref())
                 .filter(|t| !active.layout.timing_only && t.records(active))
+                .and_then(console::Take::audio_lane)
             {
-                take.write_routed(active.captured, &packet);
+                let start = if scene_clock {
+                    active.stage.skip.min(packet.frames)
+                } else {
+                    0
+                };
+                captured = packet.frames - start;
+                if scene_clock {
+                    if take.punch().is_none() {
+                        captured = 0;
+                    } else if let Some(length) = take.length() {
+                        captured = captured.min(length.saturating_sub(active.captured) as usize);
+                    }
+                }
+                take.write_routed(active.captured, &packet, start..start + captured);
             }
-            active.captured = active.captured.saturating_add(packet.frames as u64);
+            active.captured = active.captured.saturating_add(captured as u64);
             if let Err(PushError::Full(packet)) = active.full.push(packet) {
                 active.stage.packet = Some(packet);
                 self.end(End::Backpressure);
@@ -837,6 +908,37 @@ impl Callback {
 }
 
 impl Stage {
+    fn trim_before_punch(&mut self) -> Result<(), End> {
+        let packet = self.packet.as_mut().ok_or(End::InvalidBlock)?;
+        let skip = self.skip;
+        let before = packet.frames;
+        packet.frames = before.checked_sub(skip).ok_or(End::InvalidBlock)?;
+        if packet.frames == 0 {
+            return Ok(());
+        }
+        self.seen_main.copy_within(skip..before, 0);
+        for layer in packet.pcm.chunks_exact_mut(FRAMES) {
+            layer.copy_within(skip..before, 0);
+        }
+        let cut = skip as u64;
+        packet.timing.retain(|span| span.take_end > cut);
+        for span in &mut packet.timing {
+            span.timeline_start = span
+                .timeline_start
+                .checked_add(cut.saturating_sub(span.take_start))
+                .ok_or(End::InvalidBlock)?;
+            span.take_start = span.take_start.saturating_sub(cut);
+            span.take_end -= cut;
+        }
+        if let Some(clock) = &mut packet.output_clock {
+            clock.offset_frames = clock
+                .offset_frames
+                .checked_add(skip as u32)
+                .ok_or(End::InvalidBlock)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn observe_timing(
         &mut self,
         offset: usize,

@@ -15,8 +15,23 @@ use std::{
     time::Duration,
 };
 
+pub(crate) mod scene;
+pub use scene::spawn_scene_writer;
+
 pub(crate) const HEADER: u64 = 44;
 pub(crate) const FRAME_BYTES: u64 = 8;
+fn file_bytes(frames: u64) -> Option<u64> {
+    frames.checked_mul(FRAME_BYTES)?.checked_add(HEADER)
+}
+
+/// Space reserved by admission for one open-ended stereo recording.
+pub fn console_file_bytes(rate: u32) -> Option<u64> {
+    if !(1..=hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE).contains(&rate) {
+        return None;
+    }
+    file_bytes(super::console::audio_frames(rate)? as u64)
+}
+
 pub(crate) const MAX_FRAMES: u64 = (u32::MAX as u64 - (HEADER - 8)) / FRAME_BYTES;
 
 #[derive(Clone, Debug)]
@@ -66,6 +81,8 @@ pub fn write_take_in_root(
 /// Owned background worker handle writing sample takes to WAV files.
 pub struct TakeWriteJob {
     preview: LiveWaveform,
+    scene: Vec<(u64, LiveWaveform)>,
+    scene_stop: Option<crate::input_capture::InputStop>,
     preview_source: Option<Source>,
     result: Receiver<Result<Takes, TakeWriteError>>,
     handle: Option<JoinHandle<()>>,
@@ -82,8 +99,19 @@ impl TakeWriteJob {
         self.preview.snapshot()
     }
 
+    /// Independent, bounded peaks for a confirmed track in an armed scene.
+    pub fn waveform_for(&self, track: u64) -> Option<Arc<TakeWaveform>> {
+        if self.preview_source == Some(Source::Track(track)) {
+            return self.waveform();
+        }
+        self.scene.iter().find(|(id, _)| *id == track)?.1.snapshot()
+    }
+
     /// Signal this take only, even if the output has since been replaced.
     pub fn request_stop(&self) {
+        if let Some(input) = &self.scene_stop {
+            input.stop_on_control();
+        }
         if let Some((state, wake)) = &self.stop {
             super::request_stop(state);
             wake.notify();
@@ -109,6 +137,8 @@ impl TakeWriteJob {
     pub fn from_test_receiver(result: Receiver<Result<Takes, TakeWriteError>>) -> Self {
         Self {
             preview: LiveWaveform::default(),
+            scene: Vec::new(),
+            scene_stop: None,
             preview_source: None,
             result,
             handle: None,
@@ -119,7 +149,46 @@ impl TakeWriteJob {
 
 impl Drop for TakeWriteJob {
     fn drop(&mut self) {
+        if self.scene_stop.is_some() {
+            self.request_stop();
+        }
         let _ = crate::join_bounded(&mut self.handle, Duration::ZERO);
+    }
+}
+
+impl Reader {
+    /// Worker only. Check the full stereo loop reserve before admitting
+    /// packets. Free space can still change while writing the take.
+    pub(crate) fn prepare_recording_root(&self, root: PathBuf) -> Result<PathBuf, String> {
+        self.recording_root(root, hex_storage::project_folder::recording_space)
+    }
+
+    fn recording_root(
+        &self,
+        root: PathBuf,
+        available: impl FnOnce(&Path) -> io::Result<u64>,
+    ) -> Result<PathBuf, String> {
+        let Some(take) = self.console.as_ref() else {
+            return Ok(root);
+        };
+        // A physical input uses a timing-only output reader with no taps.
+        // Its input worker writes one stereo file.
+        let files = (self.sources().len() + self.scene_inputs.len()).max(1) as u64;
+        let need = file_bytes(take.reserved_audio_frames())
+            .and_then(|bytes| bytes.checked_mul(files))
+            .ok_or("recording is too large for this volume")?;
+        let free = available(&root).map_err(|error| {
+            format!("cannot check recording space · check the project folder · {error}")
+        })?;
+        if free < need {
+            const MIB: u64 = 1024 * 1024;
+            return Err(format!(
+                "free space for recording · {} MiB needed · {} MiB available",
+                need.div_ceil(MIB),
+                free / MIB
+            ));
+        }
+        Ok(root)
     }
 }
 
@@ -138,13 +207,16 @@ pub fn spawn_take_writer(
     let handle = thread::Builder::new()
         .name("hex-sample-takes".into())
         .spawn(move || {
-            let outcome = write_take_in_root(resolve_root(), &dir_name, |directory| {
+            let root = resolve_root().and_then(|root| reader.prepare_recording_root(root));
+            let outcome = write_take_in_root(root, &dir_name, |directory| {
                 write_takes_with_preview(reader, directory, Some(&publishing))
             });
             let _ = complete.send(outcome);
         })?;
     Ok(TakeWriteJob {
         preview,
+        scene: Vec::new(),
+        scene_stop: None,
         preview_source,
         result,
         handle: Some(handle),
@@ -197,6 +269,10 @@ fn write_bounded(
     preview: Option<&LiveWaveform>,
     timing_limit: usize,
 ) -> io::Result<Takes> {
+    if !reader.scene_inputs.is_empty() {
+        reader.abort_scene();
+        return Err(io::Error::other("this scene requires an interface writer"));
+    }
     std::fs::create_dir(directory)?;
     let rate = reader.sample_rate();
     let mut files = Vec::with_capacity(reader.sources().len());
@@ -212,7 +288,8 @@ fn write_bounded(
             .create_new(true)
             .open(&path)?;
         write_open_header(&mut file, rate)?;
-        files.push((source, path, file));
+        let sink = super::live_writer::Sink::new(file, reader.console.as_ref())?;
+        files.push((source, path, sink));
     }
     reader.ready();
     // A Console clip plays the complete file from zero, across any loop wraps.
@@ -240,16 +317,22 @@ fn write_bounded(
                 ));
                 return;
             }
-            for (layer, (_, _, file)) in files.iter_mut().enumerate() {
+            for (layer, (_, _, sink)) in files.iter_mut().enumerate() {
                 let Some(samples) = Reader::source_frames(pcm, frames, layer) else {
                     write_error = Some(io::Error::other("sample recording packet is incomplete"));
                     return;
                 };
-                let bytes = encode_frames(samples, &mut encoded);
-                #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-                let result = write_fault::packet(file, layer, written, bytes);
-                #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-                let result = file.write_all(bytes);
+                let result = sink.submit(written, samples, |file| {
+                    let bytes = encode_frames(samples, &mut encoded);
+                    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+                    {
+                        write_fault::packet(file, layer, written, bytes)
+                    }
+                    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+                    {
+                        file.write_all(bytes)
+                    }
+                });
                 if let Err(error) = result {
                     write_error = Some(error);
                     return;
@@ -277,7 +360,7 @@ fn write_bounded(
                     return;
                 }
             }
-            // Only publish after every file accepted this packet.
+            // Console previews follow confirmed samples even while disk is behind.
             if let Some(preview) = preview
                 && let Some(layer) = files.len().checked_sub(1)
                 && let Some(samples) = Reader::source_frames(pcm, frames, layer)
@@ -300,10 +383,35 @@ fn write_bounded(
         }
         reader.wait_for_activity(seen, Duration::from_millis(1));
     };
+    if reader.scene_owner.is_some()
+        && (end != End::Stopped
+            || written == 0
+            || reader.console.as_ref().and_then(|take| take.length()) != Some(written))
+    {
+        reader.abort_scene();
+        write_error.get_or_insert_with(|| {
+            io::Error::other("scene print did not reach its confirmed finish")
+        });
+    }
+    let mut finished = Vec::with_capacity(files.len());
+    let mut end = end;
+    for (source, path, sink) in files {
+        let (file, saved, result) = sink.finish(written)?;
+        if let Err(error) = result {
+            written = written.min(saved);
+            write_error = Some(error);
+            end = End::StorageFailed;
+        }
+        finished.push((source, path, file));
+    }
+    timing_index.retain(|span| span.take_start < written);
+    if let Some(last) = timing_index.last_mut() {
+        last.take_end = last.take_end.min(written);
+    }
     let timing: Arc<[TimingSpan]> = timing_index.into();
-    let mut takes = Vec::with_capacity(files.len());
+    let mut takes = Vec::with_capacity(finished.len());
     let mut failure = None;
-    for (source, path, mut file) in files {
+    for (source, path, mut file) in finished {
         // One failed header or sync must not strand sibling PCM behind empty headers.
         if let Err(error) = finalize(&mut file, rate, written) {
             failure.get_or_insert(error);
@@ -619,6 +727,83 @@ mod tests {
             );
             assert!(buf.is_empty());
         }
+    }
+
+    #[test]
+    fn console_storage_admission_checks_every_wav_before_accepting_input() {
+        let path = crate::test_temp::unique_path("hex-missing-take-root");
+        for (physical, files) in [(true, 1_u64), (false, 1), (false, 2)] {
+            let (mut control, _callback) = crate::sample_recording::channel(8_000);
+            let mut reader = control
+                .start_inner(2, &[], !physical, None, physical)
+                .unwrap();
+            assert_eq!(reader.sources().len(), usize::from(!physical));
+            if files == 2 {
+                reader.sources = Box::new([Source::Track(1), Source::Track(2)]);
+            }
+            // An ordinary take has no fixed Console reservation.
+            assert_eq!(
+                reader
+                    .recording_root(path.clone(), |_| panic!("unexpected query"))
+                    .unwrap(),
+                path
+            );
+            control
+                .arm_console(1, 1, 2, 3, None, Some(&mut reader))
+                .unwrap();
+            let bytes = (44 + (60 * 8_000 + 256) * 8) * files;
+            assert_eq!(console_file_bytes(8_000).unwrap() * files, bytes);
+            assert_eq!(console_file_bytes(0), None);
+            assert_eq!(console_file_bytes(u32::MAX), None);
+            let short = reader
+                .recording_root(path.clone(), |root| {
+                    assert_eq!(root, path);
+                    Ok(bytes - 1)
+                })
+                .unwrap_err();
+            assert!(short.contains("free") && short.contains("MiB"), "{short}");
+            assert!(
+                reader
+                    .recording_root(
+                        path.clone(),
+                        |_| Err(io::ErrorKind::PermissionDenied.into())
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                reader.recording_root(path.clone(), |_| Ok(bytes)).unwrap(),
+                path
+            );
+            assert!(!path.exists());
+            assert!(
+                reader.ready(),
+                "checking the volume must not start recording"
+            );
+        }
+    }
+
+    #[test]
+    fn console_writer_declines_an_invalid_volume_before_creating_a_take() {
+        let (mut control, mut callback) = crate::sample_recording::channel(8_000);
+        let mut reader = control.start(1, &[], true).unwrap();
+        control
+            .arm_console(1, 2, 1, 3, None, Some(&mut reader))
+            .unwrap();
+        let occupied = crate::test_temp::unique_path("hex-occupied-take-root");
+        std::fs::write(&occupied, b"preserve").unwrap();
+        let root = occupied.clone();
+        let mut job = spawn_take_writer(reader, move || Ok(root), "new".into()).unwrap();
+        assert!(job.shutdown(Duration::from_millis(500)));
+        assert!(matches!(
+            job.try_recv(),
+            Ok(Err(TakeWriteError::Storage(message)))
+                if message.contains("cannot check recording space")
+        ));
+        callback.begin(4);
+        callback.begin_console(1, 3, 0, true, |_| None, |_| true);
+        assert!(callback.console_take().is_none());
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"preserve");
+        std::fs::remove_file(occupied).unwrap();
     }
 
     #[test]

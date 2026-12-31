@@ -421,3 +421,45 @@ fn writer_reserve_keeps_mono_and_stereo_separate_from_monitor_pressure() {
         }
     }
 }
+
+#[test]
+fn the_requested_stereo_pair_from_a_wide_stream_keeps_both_channels() {
+    let (mut writer, _, shared) = channel(8);
+    let (output, mut input) = recording_queue(48_000);
+    writer.output = WriterOutput::Pairs(Box::new([writer::PairWriter {
+        pair: 3,
+        output,
+        monitor: None,
+    }]));
+    let mut samples = Vec::new();
+    for frame in 0..FRAMES + 7 {
+        for channel in 0..8 {
+            samples.push((frame * 8 + channel) as f32 / 4096.);
+        }
+    }
+    let submit = || writer.submit(&samples, 73);
+    #[cfg(feature = "allocation-probe")]
+    assert_eq!(allocation_counter::measure(submit), Default::default());
+    #[cfg(not(feature = "allocation-probe"))]
+    {
+        let mut submit = submit;
+        submit();
+    }
+    assert_eq!(shared.fault.load(Acquire), NO_FAULT);
+    for part in 0..2 {
+        let block = input.pop().unwrap();
+        assert_eq!(
+            (block.stamp, block.sequence, block.offset_frames),
+            (73, part, part as u32 * FRAMES as u32)
+        );
+        assert_eq!(block.frames, if part == 0 { FRAMES } else { 7 });
+        for i in 0..block.frames {
+            let at = (part as usize * FRAMES + i) * 8;
+            assert_eq!(
+                block.pcm[i],
+                [samples[at + 6], samples[at + 7]],
+                "requested pair 4"
+            );
+        }
+    }
+}

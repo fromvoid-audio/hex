@@ -413,6 +413,17 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(
+            |view, action: &super::super::SelectedConsoleAction, window, cx| {
+                if super::super::session_navigation::session_editor_has_focus(
+                    view.mode,
+                    view.midi_editor.focus.is_focused(window),
+                ) {
+                    view.trigger_console_action(action.0);
+                    cx.notify();
+                }
+            },
+        ))
+        .on_action(cx.trace(
             |view, _: &super::super::LaunchSessionSelection, window, cx| {
                 if super::super::session_navigation::session_editor_has_focus(
                     view.mode,

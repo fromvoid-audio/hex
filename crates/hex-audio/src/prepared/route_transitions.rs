@@ -14,8 +14,8 @@ use hex_engine::AppliedSessionRouteTransition;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// Fixed callback-to-control ring capacity for applied Session route
-/// transitions.
-pub const ROUTE_TRANSITION_CAPACITY: usize = 256;
+/// transitions. Reserve four full-width scene changes between control drains.
+pub const ROUTE_TRANSITION_CAPACITY: usize = 4 * hex_engine::MAX_SESSION_ROUTE_TRACKS;
 
 /// One callback-delivered applied Session route transition stamped with its
 /// owning output identity, installed audio revision, control generation, and
@@ -319,6 +319,22 @@ mod tests {
                 .count,
             0
         );
+
+        // The control thread can miss four complete scene bursts.
+        for i in 0..4 * hex_project::MAX_TRACKS {
+            let clip = if i % 2 == 0 { clip_2 } else { clip_1 };
+            control
+                .session_command_with_ticket(SessionPlaybackCommand::LaunchClip {
+                    clip,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+            callback.begin_block();
+            callback.render(&mut block[..4]).unwrap();
+        }
+        let burst = control.drain_session_route_transitions(|_| ());
+        assert!(!burst.overflowed);
+        assert_eq!(burst.count, 4 * hex_project::MAX_TRACKS);
 
         // Fill ring past ROUTE_TRANSITION_CAPACITY without draining: overflow is surfaced,
         // audio still renders cleanly, and priority Stop stays effective!

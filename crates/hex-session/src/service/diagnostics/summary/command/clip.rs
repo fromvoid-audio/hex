@@ -224,9 +224,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             conversion_version,
             source_start,
             source_end,
-            looping,
+            repeat,
         } => {
-            describe!("import_prepared_session_audio_clip"; ["track" => track.value(), "scene" => scene.value(), "name_redacted_bytes" => name.len(), "path_redacted_bytes" => path.as_os_str().len(), "source_sample_rate" => source_sample_rate, "source_frames" => source_frames, "playback_frames" => playback_frames, "conversion_version" => conversion_version, "source_start" => source_start, "source_end" => source_end, "looping" => looping]; omitted="")
+            describe!("import_prepared_session_audio_clip"; ["track" => track.value(), "scene" => scene.value(), "name_redacted_bytes" => name.len(), "path_redacted_bytes" => path.as_os_str().len(), "source_sample_rate" => source_sample_rate, "source_frames" => source_frames, "playback_frames" => playback_frames, "conversion_version" => conversion_version, "source_start" => source_start, "source_end" => source_end, "repeat" => repeat]; omitted="")
         }
         ClipCommand::ImportExistingAudio { asset, placement } => match placement {
             ExistingAudioPlacement::NewTrack {
