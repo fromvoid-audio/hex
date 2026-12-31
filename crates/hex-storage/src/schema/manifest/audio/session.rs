@@ -4,7 +4,7 @@ use super::*;
 // Session grid
 // ---------------------------------------------------------------------------
 
-fn read_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+fn read_present_u64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     u64::deserialize(d).map(Some)
 }
 
@@ -23,7 +23,7 @@ struct SceneSer<'a> {
 struct SceneDe {
     #[serde(default, deserialize_with = "read_timeline")]
     timeline: Option<TimelineDe>,
-    #[serde(default, deserialize_with = "read_origin")]
+    #[serde(default, deserialize_with = "read_present_u64")]
     alternative_origin: Option<u64>,
     id: u64,
     name: String,
@@ -34,6 +34,23 @@ struct SceneDe {
 struct SessionAudioLoopDto {
     start: u64,
     end: u64,
+    // Missing in older manifests. Explicit null and zero have no meaning.
+    #[serde(
+        default,
+        deserialize_with = "read_present_u64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    period_raw: Option<u64>,
+}
+
+impl SessionAudioLoopDto {
+    fn into_loop(self) -> Result<SessionAudioLoop, StorageError> {
+        let cycle = SessionAudioLoop::new(self.start, self.end).map_err(invalid)?;
+        match self.period_raw {
+            None => Ok(cycle),
+            Some(raw) => cycle.with_period(BeatTime::from_raw(raw)).map_err(invalid),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -281,6 +298,7 @@ impl<'a> SessionSer<'a> {
                                             SessionAudioLoopDto {
                                                 start: l.start(),
                                                 end: l.end(),
+                                                period_raw: l.period().map(BeatTime::raw),
                                             }
                                         }),
                                         gain_millidb: clip.gain().millidb(),
@@ -375,7 +393,7 @@ impl SessionDe {
                             source_end: clip.source_end,
                             loop_range: clip
                                 .loop_range
-                                .map(|l| SessionAudioLoop::new(l.start, l.end).map_err(invalid))
+                                .map(SessionAudioLoopDto::into_loop)
                                 .transpose()?,
                             gain: ClipGain::new(clip.gain_millidb).map_err(invalid)?,
                         })

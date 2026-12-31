@@ -2125,6 +2125,30 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
     );
 }
 
+fn reserve_midi_loop(control: &mut prepared::Control, target: Target, scene: u64) {
+    use crate::sample_recording::console::punch::{Input, Request};
+    let tempo =
+        hex_project::TempoMap::constant(target.capture.sample_rate, hex_project::Tempo::DEFAULT)
+            .unwrap();
+    let replay = hex_engine::midi_capture::replay::Replay::prepare(
+        tempo,
+        None,
+        hex_project::ResolvedInputGrid::off(),
+    )
+    .unwrap();
+    control
+        .sample_recording
+        .prepare_console(Request {
+            track: target.capture.track.value(),
+            scene,
+            generation: target.project_generation,
+            epoch: target.transport_epoch,
+            grid: hex_engine::LaunchQuantization::Immediate,
+            input: Input::Midi(target.capture.take_id, Box::new(replay)),
+        })
+        .unwrap();
+}
+
 #[test]
 fn console_take_repeats_at_the_grid_inside_a_block_without_control_polling() {
     for (block, gain, latency) in [
@@ -2144,17 +2168,7 @@ fn console_take_repeats_at_the_grid_inside_a_block_without_control_polling() {
             .unwrap();
         let first = control.status.performance_frame.load(Acquire);
         target.capture.first_frame = first;
-        control
-            .sample_recording
-            .arm_console(
-                target.capture.track.value(),
-                1,
-                target.project_generation,
-                target.transport_epoch,
-                Some(first),
-                None,
-            )
-            .unwrap();
+        reserve_midi_loop(&mut control, target, 1);
         target.capture.route =
             hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
         control.midi_recording.begin(target).unwrap();
@@ -2199,17 +2213,7 @@ fn cancel_pending_keeps_the_take_and_allows_another_finish() {
         target.capture.first_frame = first;
         target.capture.route =
             hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
-        control
-            .sample_recording
-            .arm_console(
-                track.value(),
-                1,
-                target.project_generation,
-                target.transport_epoch,
-                Some(first),
-                None,
-            )
-            .unwrap();
+        reserve_midi_loop(&mut control, target, 1);
         control.midi_recording.begin(target).unwrap();
         input.set_key(0, Some((60, 100, 1))).unwrap();
         assert!(deliver(&mut callback, &mut [[0.0; 2]; 64], 2));
@@ -2277,17 +2281,7 @@ fn console_route_stop_cuts_the_pending_take_before_the_next_attack() {
         target.capture.first_frame = first;
         target.capture.route =
             hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
-        control
-            .sample_recording
-            .arm_console(
-                track.value(),
-                1,
-                target.project_generation,
-                target.transport_epoch,
-                Some(first),
-                None,
-            )
-            .unwrap();
+        reserve_midi_loop(&mut control, target, 1);
         control.midi_recording.begin(target).unwrap();
         input.set_key(0, Some((60, 100, 1))).unwrap();
         let mut reference = [[0.0; 2]; 64];
