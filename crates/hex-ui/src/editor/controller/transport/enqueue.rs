@@ -361,6 +361,9 @@ impl EditorView {
                 | Request::RepublishPausedPlayback
         );
         let own_midi_request = match &request {
+            Request::ImportAudioBatch { control, .. } => {
+                self.midi_editor.recorder.accepts_scene_commit(control)
+            }
             Request::CommitMidiTake { request_id, .. } => {
                 self.midi_editor.recorder.accepts_commit(*request_id)
             }

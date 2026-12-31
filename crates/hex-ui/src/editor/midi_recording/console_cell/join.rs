@@ -14,7 +14,7 @@ pub(in crate::editor) struct Join {
     pub(super) cell: RecordedCell,
     pub(super) clip: ClipId,
     pub(super) punch: Option<(u64, u64)>,
-    output: u64,
+    pub(super) output: u64,
     pub(super) ticket: Option<u64>,
 }
 
@@ -103,6 +103,9 @@ impl EditorView {
         recorded_audio: bool,
     ) {
         self.reconcile_join_contents(&event.state.project, event.project_replaced);
+        if recorded_audio && self.observe_scene_commit(event) {
+            return;
+        }
         let Some(take) = self.session_grid.cell_recording else {
             return;
         };

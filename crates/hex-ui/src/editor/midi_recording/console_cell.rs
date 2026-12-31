@@ -1,6 +1,7 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
 mod feedback;
 mod join;
+pub(super) mod scene;
 mod sequence;
 use super::*;
 pub(in crate::editor) use feedback::CellFeedback;
@@ -138,6 +139,11 @@ impl EditorView {
         self.wake_poll();
         self.poll_next_midi_cell();
         self.poll_next_audio_cell();
+        let track = if self.is_scene_destination(track, scene) {
+            self.active_recording_cell().map_or(track, |cell| cell.0)
+        } else {
+            track
+        };
         let cell = (track, scene);
         let taking = self.cell_take_runs();
         if self.active_recording_cell() == Some(cell) {
@@ -185,7 +191,10 @@ impl EditorView {
             self.error = Some("arm the track to record".into());
             return;
         }
-        if taking && self.queue_next_recording_cell(track, scene) {
+        if taking
+            && self.midi_editor.recorder.scene.is_none()
+            && self.queue_next_recording_cell(track, scene)
+        {
             return;
         }
         if taking || self.active_recording_cell().is_some() || self.count_remaining().is_some() {
@@ -208,6 +217,7 @@ impl EditorView {
     /// Cancel a count or pending punch. Once capture starts, only an
     /// outstanding grid action may be withdrawn, never the take itself.
     pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
+        let track = self.scene_leader(track);
         if self
             .active_recording_cell()
             .is_some_and(|(id, _)| id == track)
@@ -225,9 +235,10 @@ impl EditorView {
 
     /// End a cell recording on this track without launching it.
     pub(in crate::editor) fn finish_cell_recording_on(&mut self, track: TrackId) -> bool {
+        let leader = self.scene_leader(track);
         if self
             .active_recording_cell()
-            .is_none_or(|(id, _)| id != track)
+            .is_none_or(|(id, _)| id != leader)
         {
             return false;
         }
@@ -308,7 +319,9 @@ impl EditorView {
 
     pub(in crate::editor) fn cancel_cell_launch(&mut self) {
         self.release_cell_start();
+        self.cancel_scene_loops();
         let pending = self.session_grid.cell_recording.take();
+        self.clear_unused_scene();
         if pending.is_some() {
             self.cancel_pre_roll();
         }
@@ -350,7 +363,10 @@ impl EditorView {
             self.release_cell_start();
         }
         if self.session_grid.cell_recording.is_none()
-            && let Some((track, scene)) = self.recording.audio.cell()
+            && let Some((track, scene)) = self.recording.audio.cell().or_else(|| {
+                self.recording_scene()
+                    .and_then(|_| self.active_recording_cell())
+            })
             && let Some(cell) = self
                 .audio
                 .as_ref()
@@ -460,7 +476,11 @@ impl EditorView {
                             step: Step::Begin { playing: true },
                             ..take
                         });
-                        self.toggle_play();
+                        // A cancelled pending punch can leave its transport
+                        // start in flight. A second toggle would pause it.
+                        if !self.desired_playing(playing) && !self.play_start_waiting() {
+                            self.toggle_play();
+                        }
                     } else if !self.desired_playing(playing) && !self.play_start_waiting() {
                         self.cancel_cell_recording();
                     }
@@ -481,6 +501,7 @@ impl EditorView {
                     self.toggle_audio_take(Some(take.scene));
                 } else {
                     self.toggle_midi_take(Some(take.track), Some(take.scene));
+                    self.clear_unused_scene();
                 }
                 true
             }

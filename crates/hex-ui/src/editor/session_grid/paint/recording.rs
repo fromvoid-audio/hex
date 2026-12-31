@@ -10,9 +10,11 @@ impl EditorView {
         fill: u32,
         cx: &Context<Self>,
     ) -> Option<Div> {
+        let current = self.scene_waveform(track, scene);
         self.recording
             .audio
-            .waveform_for(self.project_generation, track, Some(scene))?;
+            .waveform_for(self.project_generation, track, Some(scene))
+            .or(current.as_deref())?;
         let editor = cx.entity();
         let theme = theme::ActiveTheme::get(cx);
         let (ink, _) = theme::clip_note_preview_ink(theme, fill, true);
@@ -20,10 +22,12 @@ impl EditorView {
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 let view = editor.read(cx);
-                let Some(wave) =
-                    view.recording
-                        .audio
-                        .waveform_for(view.project_generation, track, Some(scene))
+                let current = view.scene_waveform(track, scene);
+                let Some(wave) = view
+                    .recording
+                    .audio
+                    .waveform_for(view.project_generation, track, Some(scene))
+                    .or(current.as_deref())
                 else {
                     return;
                 };
