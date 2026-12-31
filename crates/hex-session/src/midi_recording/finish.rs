@@ -37,6 +37,47 @@ pub fn finish_take_with_expression(
     finish_ordered_take(project, binding, notes, expressions, None, stop_frame)
 }
 
+/// A worker admission keeps the original request and receipt together even
+/// when several passes accumulated before the editor could submit them.
+pub(crate) enum MidiTakeEdit {
+    Single(Command),
+    Overdub {
+        clip: ClipId,
+        passes: Vec<CapturedNoteBatch>,
+    },
+}
+
+pub(crate) fn finish_worker_take(
+    project: &Project,
+    binding: &MidiTakeBinding,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    author_order: Option<&MidiAuthorOrder>,
+    stop_frame: u64,
+) -> Result<Option<MidiTakeEdit>, &'static str> {
+    if stop_frame > binding.end_frame()
+        && let Some(overdub) = binding.overdub(hex_project::Editor::MAX_OVERDUB_PASSES)?
+    {
+        if author_order.is_some() {
+            return Err("console overdub requires performance order");
+        }
+        let passes = overdub.layers(project, notes, expressions, stop_frame)?;
+        return Ok((!passes.is_empty()).then_some(MidiTakeEdit::Overdub {
+            clip: overdub.clip(),
+            passes,
+        }));
+    }
+    finish_ordered_take(
+        project,
+        binding,
+        notes,
+        expressions,
+        author_order,
+        stop_frame,
+    )
+    .map(|edit| edit.map(MidiTakeEdit::Single))
+}
+
 pub(crate) fn finish_ordered_take(
     project: &Project,
     binding: &MidiTakeBinding,
@@ -60,88 +101,18 @@ pub(crate) fn finish_ordered_take(
     } else {
         binding.first_frame
     };
-    if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < first_frame {
-        return Err("midi take exceeds its note or time bound");
-    }
-    if !expressions.is_empty() && expressions.len() != notes.len() {
-        return Err("midi take expression count does not match recorded notes");
-    }
-    let mut previous_start = None;
-    // Refuse malformed/unsorted capture before allocating the proposed command.
-    for (idx, note) in notes.iter().enumerate() {
-        if note.pitch > 127
-            || note.channel > 15
-            || !(1..=127).contains(&note.velocity)
-            || note.start_frame < first_frame
-            || note.start_frame >= binding.end_frame
-            || note.end_frame <= note.start_frame
-            || note.end_frame > stop_frame
-            || previous_start.is_some_and(|previous| note.start_frame < previous)
-        {
-            return Err("midi take contains invalid or unordered note spans");
-        }
-        if let Some(expr) = expressions.get(idx) {
-            expr.initial
-                .validate()
-                .map_err(|_| "midi take contains invalid per-note expression")?;
-            if expr.points.len() > hex_project::MAX_NOTE_EXPRESSION_POINTS {
-                return Err("midi take expression curve exceeds point limit");
-            }
-            let mut prev_frame: Option<u64> = None;
-            for point in &expr.points {
-                if point.frame < note.start_frame
-                    || point.frame > note.end_frame
-                    || prev_frame.is_some_and(|p| point.frame <= p)
-                {
-                    return Err("midi take contains invalid or unordered expression timestamps");
-                }
-                point
-                    .expression()
-                    .validate()
-                    .map_err(|_| "midi take contains invalid per-note expression point")?;
-                prev_frame = Some(point.frame);
-            }
-        }
-        previous_start = Some(note.start_frame);
-    }
+    validate_notes(
+        notes,
+        expressions,
+        first_frame,
+        binding.end_frame,
+        stop_frame,
+    )?;
     if notes.is_empty() {
         return Ok(None);
     }
-    if let MidiTakeTarget::ExistingSession {
-        clip,
-        anchor_source_beat,
-        pass_source_end,
-        overdub,
-        ..
-    } = &binding.target
-    {
-        let latest = binding.latest_grid_onset(
-            *anchor_source_beat,
-            pass_source_end.raw(),
-            binding.end_frame,
-        )?;
-        let batch = project_notes(
-            notes,
-            expressions,
-            author_order,
-            |note| {
-                let raw_start = binding.grid_beat(note.start_frame)?;
-                let raw_end = binding.grid_beat(note.end_frame.min(binding.end_frame))?;
-                if raw_end <= raw_start {
-                    return Err("recorded console midi note has no positive audible duration");
-                }
-                let (first, last) = binding.quantize_span(
-                    raw_start,
-                    raw_end,
-                    *anchor_source_beat,
-                    pass_source_end.raw(),
-                    binding.end_frame,
-                    latest,
-                )?;
-                Ok((first.raw(), last.raw() - first.raw(), raw_start.raw()))
-            },
-            |frame| binding.grid_beat(frame).map(BeatTime::raw),
-        )?;
+    if let MidiTakeTarget::ExistingSession { clip, overdub, .. } = &binding.target {
+        let batch = session_notes(binding, notes, expressions)?;
         let mut remove = Vec::new();
         if !*overdub {
             let source = project
@@ -399,6 +370,102 @@ pub(crate) fn finish_ordered_take(
         Some((None, length)) => place_clip_command(binding.track, clip_start, length, batch),
     };
     Ok(Some(command))
+}
+
+pub(super) fn validate_notes(
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    first_frame: u64,
+    end_frame: u64,
+    stop_frame: u64,
+) -> Result<(), &'static str> {
+    if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < first_frame {
+        return Err("midi take exceeds its note or time bound");
+    }
+    if !expressions.is_empty() && expressions.len() != notes.len() {
+        return Err("midi take expression count does not match recorded notes");
+    }
+    let mut previous_start = None;
+    // Refuse malformed/unsorted capture before allocating the proposed command.
+    for (idx, note) in notes.iter().enumerate() {
+        if note.pitch > 127
+            || note.channel > 15
+            || !(1..=127).contains(&note.velocity)
+            || note.start_frame < first_frame
+            || note.start_frame >= end_frame
+            || note.end_frame <= note.start_frame
+            || note.end_frame > stop_frame
+            || previous_start.is_some_and(|previous| note.start_frame < previous)
+        {
+            return Err("midi take contains invalid or unordered note spans");
+        }
+        if let Some(expr) = expressions.get(idx) {
+            expr.initial
+                .validate()
+                .map_err(|_| "midi take contains invalid per-note expression")?;
+            if expr.points.len() > hex_project::MAX_NOTE_EXPRESSION_POINTS {
+                return Err("midi take expression curve exceeds point limit");
+            }
+            let mut prev_frame: Option<u64> = None;
+            for point in &expr.points {
+                if point.frame < note.start_frame
+                    || point.frame > note.end_frame
+                    || prev_frame.is_some_and(|p| point.frame <= p)
+                {
+                    return Err("midi take contains invalid or unordered expression timestamps");
+                }
+                point
+                    .expression()
+                    .validate()
+                    .map_err(|_| "midi take contains invalid per-note expression point")?;
+                prev_frame = Some(point.frame);
+            }
+        }
+        previous_start = Some(note.start_frame);
+    }
+    Ok(())
+}
+
+pub(super) fn session_notes(
+    binding: &MidiTakeBinding,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+) -> Result<CapturedNoteBatch, &'static str> {
+    let MidiTakeTarget::ExistingSession {
+        anchor_source_beat,
+        pass_source_end,
+        ..
+    } = &binding.target
+    else {
+        return Err("midi take has no console pass");
+    };
+    let latest = binding.latest_grid_onset(
+        *anchor_source_beat,
+        pass_source_end.raw(),
+        binding.end_frame,
+    )?;
+    project_notes(
+        notes,
+        expressions,
+        None,
+        |note| {
+            let raw_start = binding.grid_beat(note.start_frame)?;
+            let raw_end = binding.grid_beat(note.end_frame.min(binding.end_frame))?;
+            if raw_end <= raw_start {
+                return Err("recorded console midi note has no positive audible duration");
+            }
+            let (first, last) = binding.quantize_span(
+                raw_start,
+                raw_end,
+                *anchor_source_beat,
+                pass_source_end.raw(),
+                binding.end_frame,
+                latest,
+            )?;
+            Ok((first.raw(), last.raw() - first.raw(), raw_start.raw()))
+        },
+        |frame| binding.grid_beat(frame).map(BeatTime::raw),
+    )
 }
 
 /// Create the clip and its notes in one history step. Both clip edges lie on

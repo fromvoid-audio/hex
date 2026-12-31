@@ -316,6 +316,9 @@ pub(crate) struct CaptureStorage {
     pub(crate) next_keys: bool,
     pub(crate) scratch_next_keys: bool,
     pub(crate) binding: Option<MidiCaptureBinding>,
+    // The device receipt must still match the original target after a loop
+    // switch. Only route validation follows the new graph's clock anchor.
+    pub(crate) route_anchor: Option<crate::SessionClockAnchor>,
     pub(crate) active: bool,
     pub(crate) faulted: Option<MidiCaptureFault>,
     pub(crate) route: usize,
@@ -348,6 +351,7 @@ impl Default for CaptureStorage {
             next_keys: false,
             scratch_next_keys: false,
             binding: None,
+            route_anchor: None,
             active: false,
             faulted: None,
             route: 0,
@@ -367,6 +371,22 @@ impl Default for CaptureStorage {
     }
 }
 impl CaptureStorage {
+    pub(crate) fn bind(&mut self, binding: MidiCaptureBinding) {
+        self.route_anchor = match binding.route {
+            MidiCaptureRoute::SessionMidi { clock_anchor, .. } => clock_anchor,
+            _ => None,
+        };
+        self.binding = Some(binding);
+    }
+
+    pub(crate) fn route_binding(&self) -> Option<MidiCaptureBinding> {
+        let mut binding = self.binding?;
+        if let MidiCaptureRoute::SessionMidi { clock_anchor, .. } = &mut binding.route {
+            *clock_anchor = self.route_anchor;
+        }
+        Some(binding)
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.active && self.faulted.is_none()
     }

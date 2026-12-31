@@ -4,6 +4,7 @@ mod console_cell;
 mod delivery;
 mod expression;
 mod overdubbing;
+mod passes;
 mod quantization;
 
 use super::*;
