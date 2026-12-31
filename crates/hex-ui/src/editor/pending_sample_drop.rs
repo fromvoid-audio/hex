@@ -177,7 +177,7 @@ impl EditorView {
         }
     }
 
-    pub(super) fn sample_drop_complete(&mut self, event: &Event) -> Option<PlacementSelection> {
+    pub(super) fn sample_drop_complete(&mut self, event: &mut Event) -> Option<PlacementSelection> {
         let drop = self.browser.pending_sample_drop.as_mut()?;
         let disposition = drop.receipt.observe(
             self.project_generation,
@@ -188,6 +188,24 @@ impl EditorView {
             return None;
         }
         let drop = self.browser.pending_sample_drop.take()?;
+        if disposition == Disposition::Terminal
+            && event.error.is_none()
+            && let BrowserDropDestination::ExistingTrack { track: group, .. } = drop.destination
+            && let Some(previous) = &self.state
+            && previous
+                .project
+                .track(group)
+                .is_some_and(hex_project::Track::is_group)
+            && let Some(child) = event.state.project.tracks().iter().find(|t| {
+                t.id().value() >= previous.project.next_identity()
+                    && t.parent_group() == Some(group)
+            })
+        {
+            let first = child.id();
+            self.reveal_inserted_lanes(&event.state.project, first);
+            // Reconcile like a gap drop even when file preparation returned no track ID.
+            event.created = Some(hex_project::Created::Track(first));
+        }
         // A single gap drop mints one track, but file imports do not always
         // return a Created value. Compare the receipt with the pre-install
         // identity frontier rather than guessing from filtered row indices.

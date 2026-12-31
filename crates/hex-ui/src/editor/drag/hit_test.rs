@@ -239,17 +239,18 @@ impl crate::editor::EditorView {
         })
     }
 
-    /// Track copies always insert. A row body or header chooses its leading edge.
+    /// Ordinary rows insert before the target. A group body inserts inside it.
     pub(in crate::editor) fn saved_track_target(
         &self,
         pointer: gpui::Point<gpui::Pixels>,
-    ) -> Option<(Option<TrackId>, f32)> {
+    ) -> Option<(hex_project::TrackDestination, f32)> {
+        let project = &self.state.as_ref()?.project;
         let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
         if let Some((before, _, line)) = self
             .painted_track_insertion_target(x, y)
             .or_else(|| self.painted_header_track_insertion_target(x, y))
         {
-            return Some((before, line));
+            return Some((project.track_destination_before(before).ok()?, line));
         }
         let x = if self
             .painted_arrangement_header_column()
@@ -260,7 +261,20 @@ impl crate::editor::EditorView {
             x
         };
         let (track, lane) = self.hovered_track_drop_target(x, y)?;
-        Some((Some(track), lane.top))
+        if project.track(track)?.is_group() {
+            Some((
+                hex_project::TrackDestination {
+                    parent_group: Some(track),
+                    before: None,
+                },
+                lane.top + lane.height,
+            ))
+        } else {
+            Some((
+                project.track_destination_before(Some(track)).ok()?,
+                lane.top,
+            ))
+        }
     }
 
     pub(in crate::editor) fn painted_track_insertion_target(

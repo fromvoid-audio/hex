@@ -2260,6 +2260,26 @@ fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppC
         }
         visual.run_until_parked();
     }
+
+    let (group, target) = fold_browser_target(&editor, visual);
+    let from = visual.debug_bounds("saved-track-1").unwrap().center();
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(from, MouseButton::Left, mods);
+    visual.simulate_mouse_move(from + point(px(12.), px(0.)), MouseButton::Left, mods);
+    visual.simulate_mouse_move(target, MouseButton::Left, mods);
+    visual.simulate_mouse_up(target, MouseButton::Left, mods);
+    visual.run_until_parked();
+    editor.read_with(visual, |v, _| {
+        assert!(v.edit_pending(), "submit the group import")
+    });
+    super::super::track_reorder_ui_test::receive(visual, &editor);
+    editor.read_with(visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let child = p.track(v.selected_track.unwrap()).unwrap();
+        assert_eq!(child.parent_group(), Some(group));
+        assert!(child.name().starts_with("bass"));
+        assert!(v.arrangement_track_visible(child.id()));
+    });
     assert_eq!(std::fs::read(path).unwrap(), bytes);
     visual.simulate_click(arrow, Modifiers::default());
     visual.run_until_parked();
@@ -2475,4 +2495,119 @@ fn library_header_drop_saves_an_editable_track_and_imports_from_places(cx: &mut 
         }
         assert!(std::time::Instant::now() < deadline, "no imported track");
     }
+    let (parent, inside) = fold_browser_target(&editor, visual);
+    let row = row_for(&editor, visual, &samples.join("pad.hextrack"));
+    drag_row(visual, row, inside);
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        settle(&editor, visual);
+        if editor.read_with(visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let p = &v.state.as_ref().unwrap().project;
+            if p.tracks().len() < 4 {
+                return false;
+            }
+            let track = p.track(v.selected_track.unwrap()).unwrap();
+            assert_eq!(track.parent_group(), Some(parent));
+            assert!(track.name().starts_with("pad"));
+            assert!(v.arrangement_track_visible(track.id()));
+            true
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no library track");
+    }
+}
+
+fn fold_browser_target(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+) -> (hex_project::TrackId, gpui::Point<gpui::Pixels>) {
+    editor.update(visual, |v, _| {
+        let id = v.state.as_ref().unwrap().project.tracks()[0].id();
+        assert!(
+            v.enqueue(hex_session::service::Request::Edit(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[id]).unwrap(),
+                    name: "kit".into()
+                }
+                .into()
+            ))
+        );
+    });
+    super::super::track_reorder_ui_test::receive(visual, editor);
+    let id = editor.update(visual, |v, cx| {
+        let id = v.state.as_ref().unwrap().project.tracks()[0].id();
+        v.timeline_nav.arrangement_focus.projection.toggle_fold(id);
+        v.reconcile_arrangement_focus();
+        cx.notify();
+        id
+    });
+    visual.run_until_parked();
+    editor.read_with(visual, |v, _| {
+        let lane = v.painted_track_drop_lane(id).unwrap();
+        (
+            id,
+            point(
+                px(lane.left + lane.width * 0.4),
+                px(lane.top + lane.height * 0.5),
+            ),
+        )
+    })
+}
+
+#[gpui::test]
+fn browser_sample_on_nested_folded_group_reveals_one_child(cx: &mut TestAppContext) {
+    use super::super::track_reorder_ui_test::receive;
+    use hex_session::service::Request;
+    let (handle, editor, _env, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1440.), px(1100.)));
+    settle_catalog(&editor, visual);
+    editor.update(visual, |v, cx| {
+        v.select_browser_source(BrowserSection::Place(samples.clone()), cx);
+        assert!(v.enqueue(Request::Edit(
+            hex_project::TrackCommand::AddTrack { name: "row".into() }.into()
+        )));
+    });
+    receive(visual, &editor);
+    settle_catalog(&editor, visual);
+    let (inner, _) = fold_browser_target(&editor, visual);
+    let (outer, _) = fold_browser_target(&editor, visual);
+    editor.update(visual, |v, cx| {
+        v.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(outer);
+        v.reconcile_arrangement_focus();
+        cx.notify()
+    });
+    visual.run_until_parked();
+    let target = editor.read_with(visual, |v, _| {
+        let lane = v.painted_track_drop_lane(inner).unwrap();
+        point(
+            px(lane.left + lane.width * 0.4),
+            px(lane.top + lane.height * 0.5),
+        )
+    });
+    let row = row_for(&editor, visual, &samples.join("file.wav"));
+    drag_row(visual, row, target);
+    editor.read_with(visual, |v, _| {
+        assert!(v.edit_pending(), "submit the sample drop")
+    });
+    receive(visual, &editor);
+    editor.read_with(visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.tracks().len(), 4);
+        let t = p.track(v.selected_track.unwrap()).unwrap();
+        assert_eq!(t.parent_group(), Some(inner));
+        assert!(t.clips()[0].start() > 0);
+        assert!(v.arrangement_track_visible(t.id()));
+        assert!(p.track(inner).unwrap().clips().is_empty());
+    });
+    editor.update(visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    receive(visual, &editor);
+    editor.read_with(visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project.tracks().len(), 3)
+    });
 }
