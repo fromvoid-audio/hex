@@ -122,7 +122,7 @@ impl SessionPlayback {
                 live_audio.track,
                 live_audio.frames,
                 output.len(),
-                project.as_ref().is_some_and(|tap| !tap.is_timing_only()),
+                project.as_ref().is_some_and(|tap| tap.captures_pcm()),
                 sources,
             )
             .is_err()
@@ -157,11 +157,11 @@ impl SessionPlayback {
         track: TrackId,
         input: &[Frame],
         output_len: usize,
-        has_project_tap: bool,
+        captures_pcm: bool,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
     ) -> Result<(), SessionPlaybackError> {
         if !self.clocks.playing
-            || has_project_tap
+            || captures_pcm
             || output_len != input.len()
             || input.len() > MAX_OUTPUT_CAPTURE_FRAMES
             || !self

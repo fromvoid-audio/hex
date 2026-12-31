@@ -828,3 +828,151 @@ mod control_moves {
         );
     }
 }
+
+#[test]
+fn a_long_set_keeps_every_applied_change_and_one_undo() {
+    use hex_project::{ClipCommand, ConsoleElapsed, Editor, Project, TrackCommand};
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "band".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let mut tracks = Vec::new();
+    let mut clips = Vec::new();
+    for i in 0..16 {
+        let Created::Track(track) = editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: format!("lane {i}"),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::SessionClip(clip) = editor
+            .execute(
+                ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "phrase".into(),
+                    source_length: BeatTime::ONE,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        tracks.push(track);
+        clips.push(clip);
+    }
+    let mut before = editor.project().snapshot();
+    let mut capture = SessionPerformanceCapture::new(editor.project(), start(clock(0), &tracks));
+    let mut previous = [AppliedSessionRouteTarget::Arrangement; 16];
+    let mut batch = Vec::new();
+    for step in 1..=257_u64 {
+        let at = 4_000 * step;
+        for (i, &track) in tracks.iter().enumerate() {
+            let mut item = silence(track, at, at);
+            item.transition.scene = Some(scene);
+            if step % 2 == 1 {
+                item.transition.target = AppliedSessionRouteTarget::SessionMidi {
+                    clip: clips[i],
+                    origin: SessionMidiOrigin::new(item.transition.beat, BeatTime::ZERO),
+                };
+            }
+            item.transition.previous = std::mem::replace(&mut previous[i], item.transition.target);
+            batch.push(item);
+        }
+        // Catch up after a control stall spanning multiple scene gestures.
+        if step % 23 == 0 || step == 257 {
+            capture.record(&batch, false);
+            batch.clear();
+            assert!(capture.observe(clock(at + 4_000)));
+        }
+    }
+    let command = capture.resolve(editor.project()).unwrap().command();
+    let Some(ClipCommand::PlaceConsolePerformance(takes)) = command.as_clip() else {
+        panic!("jam edit")
+    };
+    assert_eq!(takes.len(), 257 * 16);
+    for (i, row) in takes.chunks_exact(257).enumerate() {
+        for (j, take) in row.iter().enumerate() {
+            let at = (j as u64 + 1) * 4_000;
+            assert_eq!(
+                (take.track, take.start, take.end),
+                (tracks[i], at, at + 4_000)
+            );
+            assert_eq!(
+                take.clip.map(|c| (c.id, c.elapsed)),
+                (j % 2 == 0).then_some((clips[i], ConsoleElapsed::Midi(BeatTime::ZERO)))
+            );
+        }
+    }
+    editor.execute(command).unwrap();
+    for &track in &tracks {
+        assert_eq!(
+            editor.project().track(track).unwrap().midi_clips().len(),
+            129
+        );
+    }
+    let committed = editor.project().snapshot();
+    assert!(committed.next_id > before.next_id);
+    // Undo must not reissue the identities of removed clips.
+    before.next_id = committed.next_id;
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), committed);
+}
+
+#[test]
+fn after_a_delivery_gap_the_clock_never_extends_the_last_known_route() {
+    use hex_project::{Editor, Project, TrackCommand};
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "print".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let mut capture = SessionPerformanceCapture::new(editor.project(), start(clock(0), &[track]));
+    assert!(capture.observe(clock(3_800)));
+    // A render can finish between the clock read and the delivery drain.
+    capture.record(&[silence(track, 4000, 4000)], false);
+    assert!(
+        capture.observe(clock(3_900)),
+        "a newer transition incorrectly ended the jam"
+    );
+    assert_eq!(capture.confirmed_end(), 4_000);
+
+    assert!(capture.observe(clock(8_000)));
+    capture.record(&[silence(track, 16_000, 16_000)], true);
+    assert!(
+        !capture.observe(clock(20_000)),
+        "unobserved launches advanced the take"
+    );
+    assert_eq!(capture.first_unconfirmed_frame(), Some(8_000));
+    let recovered = capture.resolve_confirmed(editor.project()).unwrap();
+    assert_eq!(recovered.range(), Some((4_000, 8_000)));
+    capture.record(&[silence(track, 21_000, 21_000)], false);
+    assert_eq!(capture.first_unconfirmed_frame(), Some(8_000));
+    assert_eq!(
+        capture.resolve(editor.project()).unwrap_err(),
+        SessionPerformanceError::Overflow
+    );
+}

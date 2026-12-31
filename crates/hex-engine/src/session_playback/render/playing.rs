@@ -135,6 +135,7 @@ impl SessionPlayback {
         // Keep the next deadline for this render transaction so compensated
         // graphs do not rescan every track several times for every sample.
         let mut next_route = self.next_render_change(performance_frame);
+        let mut next_replay = performance_frame;
         // A one-frame loop revisits the same resident mix on every sample.
         // Reuse only the dry pre-Main frame within this render transaction.
         // Main DSP, clocks, loop passes and the block commit still advance.
@@ -224,12 +225,43 @@ impl SessionPlayback {
                     )
                 });
             }
+            // Project the same event deadlines for compensated and ordinary
+            // rendering. The first span of a new route releases the old gates.
+            if performance_frame >= next_replay || applied_route {
+                let timing = timing_view_for(
+                    revision.session(),
+                    self.periodic_tempo(),
+                    self.clocks.anchor,
+                );
+                let scheduled = recorded_track
+                    .and_then(|id| self.scratch.routes.iter().find(|r| r.id.value() == id))
+                    .and_then(|route| recorded_source(capture.as_deref(), route))
+                    .and_then(|source| source.midi_loop());
+                next_replay = if let Some(keyboard) = self.live_input.computer_keyboard.as_mut() {
+                    keyboard.stage_recorded_midi(
+                        scheduled.filter(|_| recorded_track == Some(keyboard.track().value())),
+                        &timing,
+                        performance_frame,
+                    )
+                } else {
+                    self.foreign_arrangement.stage_recorded_midi(
+                        recorded_track,
+                        scheduled,
+                        &timing,
+                        performance_frame,
+                    )
+                }
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            }
+            let replay_span = usize::try_from(next_replay.saturating_sub(performance_frame))
+                .unwrap_or(usize::MAX)
+                .max(1);
             let upstream_frame_routing = self
                 .compensation
                 .as_ref()
                 .is_some_and(|runtime| runtime.graph.needs_upstream_frame_routing());
             if upstream_frame_routing && resident_source_index == resident_source_end {
-                let mut span_limit = output.len() - output_offset;
+                let mut span_limit = (output.len() - output_offset).min(replay_span);
                 if let Some(next) = next_route.filter(|next| *next > performance_frame) {
                     span_limit = span_limit
                         .min(usize::try_from(next - performance_frame).unwrap_or(usize::MAX));
@@ -547,6 +579,7 @@ impl SessionPlayback {
                     self.span_before_block_routing((output.len() - output_offset).min(256)),
                 )
             };
+            chunk_frames = chunk_frames.min(replay_span);
             if let Some(keyboard) = self.live_input.computer_keyboard.as_ref() {
                 chunk_frames = keyboard.source_input_span(chunk_frames);
             }

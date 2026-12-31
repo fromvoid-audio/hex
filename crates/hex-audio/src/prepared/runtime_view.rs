@@ -295,6 +295,16 @@ impl RuntimeRef<'_> {
             Self::Eligible(p) => p.session_clock_anchor(),
         }
     }
+    pub(super) fn recording_start(
+        &self,
+        grid: hex_engine::LaunchQuantization,
+        epoch: u64,
+    ) -> Option<hex_engine::session_playback::recording_clock::Boundary> {
+        match self {
+            Self::Ordinary(p) => p.recording_start(grid, epoch),
+            Self::Eligible(p) => p.recording_start(grid, epoch),
+        }
+    }
     pub(super) fn launch_boundary(
         &self,
         grid: hex_engine::LaunchQuantization,
@@ -404,7 +414,7 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.finish_monitor_click(output),
         }
     }
-    fn read(&self) -> RuntimeRef<'_> {
+    pub(super) fn read(&self) -> RuntimeRef<'_> {
         match self {
             Self::Ordinary(p) => RuntimeRef::Ordinary(p),
             Self::Eligible(p) => RuntimeRef::Eligible(p),

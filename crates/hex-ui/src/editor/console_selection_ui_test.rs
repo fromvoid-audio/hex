@@ -174,7 +174,15 @@ fn selected_console_columns_span_the_grid_and_mixer_through_horizontal_scroll(
             assert_eq!(column.origin, track.origin);
             assert_eq!(column.size.width, track.size.width);
             assert_eq!(column.bottom(), mixer.bottom());
+            assert!(visual.rendered_border(selection(*id)).is_none());
         }
+        // The second track remains fully in view, even with a partial first track.
+        let divider =
+            Box::leak(format!("session-track-divider-{}", ids[1].value()).into_boxed_str());
+        let line = visual.debug_bounds(divider).unwrap();
+        assert_eq!(line.origin, header(&mut visual, ids[1]).origin);
+        assert_eq!(line.bottom(), mixer.bottom());
+        assert_eq!(line.size.width, gpui::px(2.));
         assert!(visual.debug_bounds(selection(ids[2])).is_none());
     }
     click(&mut visual, ids[2], Modifiers::default());
