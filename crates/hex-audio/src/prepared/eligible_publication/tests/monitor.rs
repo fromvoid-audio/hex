@@ -246,10 +246,15 @@ fn run(level: f32, late: bool) -> Vec<Frame> {
             .publish(stream, source, hex_engine::OutputCaptureId::Track(track))
             .is_ok()
     );
+    let launch = hex_engine::SessionPlaybackCommand::LaunchScene {
+        scene,
+        quantization: hex_engine::LaunchQuantization::ThirtySecond,
+    };
     let ticket = control
-        .session_command_with_ticket(hex_engine::SessionPlaybackCommand::LaunchScene {
-            scene,
-            quantization: hex_engine::LaunchQuantization::ThirtySecond,
+        .action_with_ticket(if late && level > 0. {
+            hex_engine::PlaybackAction::LaunchAndPlay(launch)
+        } else {
+            hex_engine::PlaybackAction::Session(launch)
         })
         .unwrap();
     let mut heard = Vec::new();
