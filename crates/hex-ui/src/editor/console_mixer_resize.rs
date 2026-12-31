@@ -12,20 +12,52 @@ use gpui::{
     WindowId, canvas, div, prelude::*, px, rgb,
 };
 use hex_ui_model::console_mixer_layout::{
-    DEFAULT_COLUMN_WIDTH, DEFAULT_FADER_HEIGHT, HORIZONTAL_SCROLLBAR_HEIGHT, MAX_FADER_HEIGHT,
-    RESIZE_HANDLE_HEIGHT, clamp_column_width, clamp_fader_height, console_max_scroll_px,
-    console_scroll_from_thumb_left, console_scroll_position, console_scrollbar_thumb,
-    max_fader_height_for_body,
+    DEFAULT_COLUMN_WIDTH, DEFAULT_FADER_HEIGHT, HORIZONTAL_SCROLLBAR_HEIGHT, MAX_COLUMN_WIDTH,
+    MAX_FADER_HEIGHT, MIN_COLUMN_WIDTH, RESIZE_HANDLE_HEIGHT, clamp_fader_height,
+    console_scroll_from_thumb_left, console_scrollbar_thumb, max_fader_height_for_body,
 };
 use hex_widgets::{
     SplitterAxis, SplitterEvent, SplitterGesture, SplitterHandleConfig, SplitterInput,
 };
 
+use hex_project::TrackId;
+use std::collections::BTreeMap;
+
+pub(super) const BUTTON_WIDTH: f32 = 24.;
+const STEPS: [f32; 10] = [
+    BUTTON_WIDTH,
+    48.,
+    72.,
+    MIN_COLUMN_WIDTH,
+    120.,
+    DEFAULT_COLUMN_WIDTH,
+    176.,
+    204.,
+    232.,
+    MAX_COLUMN_WIDTH,
+];
+
+fn stepped_width(request: f32) -> f32 {
+    for pair in STEPS.windows(2) {
+        if request < (pair[0] + pair[1]) * 0.5 {
+            return pair[0];
+        }
+    }
+    MAX_COLUMN_WIDTH
+}
+
 pub(in crate::editor) struct State {
     fader_height: f32,
     max_fader_height: f32,
     resize: Option<Resize>,
-    column_width: f32,
+    widths: BTreeMap<TrackId, f32>,
+    width_generation: u64,
+    pub(super) width_revision: u64,
+    // Prefix positions in visible track order, including the final right edge.
+    edges: Vec<f32>,
+    edge_indices: Vec<usize>,
+    edge_revision: Option<u64>,
+    pressed_track: Option<TrackId>,
     column_resize: Option<ColumnResize>,
     pan: Option<HorizontalPan>,
     scrollbar_drag: Option<ScrollbarDrag>,
@@ -41,7 +73,9 @@ struct Resize {
 
 struct ColumnResize {
     gesture: SplitterGesture,
+    track: TrackId,
     start_width: f32,
+    start_scroll: (usize, f32),
     generation: u64,
 }
 
@@ -67,7 +101,13 @@ impl Default for State {
             fader_height: DEFAULT_FADER_HEIGHT,
             max_fader_height: MAX_FADER_HEIGHT,
             resize: None,
-            column_width: DEFAULT_COLUMN_WIDTH,
+            widths: BTreeMap::new(),
+            width_generation: 0,
+            width_revision: 0,
+            edges: Vec::new(),
+            edge_indices: Vec::new(),
+            edge_revision: None,
+            pressed_track: None,
             column_resize: None,
             pan: None,
             scrollbar_drag: None,
@@ -79,11 +119,7 @@ impl Default for State {
 
 impl State {
     pub(super) fn is_active(&self) -> bool {
-        self.resize.is_some()
-    }
-
-    pub(super) fn column_resize_active(&self) -> bool {
-        self.column_resize.is_some()
+        self.resize.is_some() || self.column_resize.is_some()
     }
 
     pub(in crate::editor) fn pan_active(&self) -> bool {
@@ -102,27 +138,146 @@ impl State {
         }
     }
 
-    pub(super) fn update_horizontal_bounds(&mut self, viewport_width: f32, track_count: usize) {
-        if viewport_width.is_finite() && viewport_width >= 0.0 {
-            self.viewport_width = viewport_width;
+    pub(super) fn update_horizontal_bounds(
+        &mut self,
+        viewport_width: f32,
+        generation: u64,
+        revision: u64,
+        tracks: &[hex_project::Track],
+        indices: &[usize],
+    ) {
+        if self.width_generation != generation {
+            self.width_generation = generation;
+            self.widths.clear();
+            self.edge_revision = None;
         }
-        self.track_count = track_count;
+        self.viewport_width = viewport_width.max(0.);
+        self.track_count = indices.len();
+        if self.edge_revision == Some(revision) && self.edge_indices == indices {
+            return;
+        }
+        self.edges.clear();
+        // Keep the common uniform layout constant-time. In mixed layouts the
+        // visible order can change when a group folds, a tag filters or tracks move.
+        if !self.widths.is_empty() {
+            self.edge_indices.clear();
+            self.edge_indices.extend_from_slice(indices);
+            self.edge_revision = Some(revision);
+            let mut left = 0.;
+            self.edges.push(left);
+            for &index in indices {
+                left += tracks
+                    .get(index)
+                    .map_or(DEFAULT_COLUMN_WIDTH, |track| self.width(track.id()));
+                self.edges.push(left);
+            }
+        }
+    }
+
+    fn width(&self, id: TrackId) -> f32 {
+        self.widths
+            .get(&id)
+            .copied()
+            .unwrap_or(DEFAULT_COLUMN_WIDTH)
+    }
+
+    fn set_width(&mut self, id: TrackId, width: f32) {
+        if self.width(id) == width {
+            return;
+        }
+        if width == DEFAULT_COLUMN_WIDTH {
+            self.widths.remove(&id);
+        } else {
+            self.widths.insert(id, width);
+        }
+        self.edge_revision = None;
+        self.width_revision = self.width_revision.wrapping_add(1);
+    }
+
+    pub(super) fn left(&self, index: usize) -> f32 {
+        let index = index.min(self.track_count);
+        self.edges
+            .get(index)
+            .copied()
+            .unwrap_or(index as f32 * DEFAULT_COLUMN_WIDTH)
+    }
+
+    fn total(&self) -> f32 {
+        self.left(self.track_count)
+    }
+
+    fn at(&self, x: f32) -> usize {
+        if self.edges.is_empty() {
+            (x / DEFAULT_COLUMN_WIDTH).floor() as usize
+        } else {
+            self.edges
+                .partition_point(|edge| *edge <= x)
+                .saturating_sub(1)
+        }
+    }
+
+    fn position(&self, scroll: f32) -> (usize, f32) {
+        let x = scroll.clamp(0., self.max_scroll());
+        let index = self.at(x);
+        (index, x - self.left(index))
+    }
+
+    fn max_scroll(&self) -> f32 {
+        if self.viewport_width > 0. {
+            (self.total() - self.viewport_width).max(0.)
+        } else {
+            0.
+        }
+    }
+
+    pub(super) fn page_counts(&self, start: usize, sub: f32) -> (usize, usize) {
+        if self.edges.is_empty() {
+            let full = (self.viewport_width / DEFAULT_COLUMN_WIDTH).floor().max(1.) as usize;
+            let painted = ((self.viewport_width + sub) / DEFAULT_COLUMN_WIDTH).ceil() as usize;
+            return (
+                full,
+                painted
+                    .max(full)
+                    .min(self.track_count.saturating_sub(start).max(full)),
+            );
+        }
+        let right = self.left(start) + sub + self.viewport_width;
+        let last = self.at(right);
+        let full = last.saturating_sub(start).max(1);
+        let painted = (last + usize::from(self.left(last) < right)).saturating_sub(start);
+        (
+            full,
+            painted
+                .max(1)
+                .min(self.track_count.saturating_sub(start).max(1)),
+        )
+    }
+
+    pub(super) fn mixed(&self) -> bool {
+        !self.widths.is_empty()
+    }
+
+    pub(super) fn next_page(&self, start: usize, count: usize) -> (usize, f32) {
+        let next = start.saturating_add(count.max(1));
+        if self.edges.is_empty() {
+            (next.min(self.track_count.saturating_sub(count)), 0.)
+        } else {
+            self.position(self.left(next))
+        }
+    }
+
+    pub(super) fn previous_page(&self, start: usize) -> usize {
+        let target = (self.left(start) - self.viewport_width).max(0.);
+        let first = self.at(target);
+        (first + usize::from(self.left(first) < target)).min(start.saturating_sub(1))
     }
 
     pub(super) fn fader_height(&self) -> f32 {
         clamp_fader_height(self.fader_height, Some(self.max_fader_height))
     }
 
-    pub(super) fn column_width(&self) -> f32 {
-        clamp_column_width(self.column_width)
-    }
-
     pub(super) fn reset_default(&mut self) {
         self.fader_height = DEFAULT_FADER_HEIGHT;
-    }
-
-    pub(super) fn reset_column_width(&mut self) {
-        self.column_width = DEFAULT_COLUMN_WIDTH;
     }
 }
 
@@ -132,7 +287,11 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn console_column_width(&self) -> f32 {
-        self.session_grid.mixer_resize.column_width()
+        DEFAULT_COLUMN_WIDTH
+    }
+
+    pub(super) fn console_track_width(&self, id: TrackId) -> f32 {
+        self.session_grid.mixer_resize.width(id)
     }
 
     pub(in crate::editor) fn console_viewport_width(&self) -> f32 {
@@ -140,22 +299,13 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn console_max_scroll_px(&self) -> f32 {
-        console_max_scroll_px(
-            self.session_grid.mixer_resize.track_count,
-            self.console_column_width(),
-            self.session_grid.mixer_resize.viewport_width,
-        )
+        self.session_grid.mixer_resize.max_scroll()
     }
 
     pub(in crate::editor) fn console_scroll_px(&self) -> f32 {
-        let width = self.console_column_width();
-        let raw = self.session_grid.track_start as f32 * width + self.session_grid.scroll_sub_px;
-        let max_scroll = self.console_max_scroll_px();
-        if max_scroll <= 0.0 {
-            0.0
-        } else {
-            raw.clamp(0.0, max_scroll)
-        }
+        let layout = &self.session_grid.mixer_resize;
+        (layout.left(self.session_grid.track_start) + self.session_grid.scroll_sub_px)
+            .clamp(0., layout.max_scroll())
     }
 
     pub(in crate::editor) fn set_console_scroll_px(
@@ -163,9 +313,10 @@ impl EditorView {
         scroll_px: f32,
         cx: &mut Context<Self>,
     ) -> bool {
-        let max_scroll = self.console_max_scroll_px();
-        let width = self.console_column_width();
-        let (next_start, next_sub) = console_scroll_position(scroll_px, width, max_scroll);
+        if !scroll_px.is_finite() {
+            return false;
+        }
+        let (next_start, next_sub) = self.session_grid.mixer_resize.position(scroll_px);
         if next_start == self.session_grid.track_start
             && (next_sub - self.session_grid.scroll_sub_px).abs() < 0.01
         {
@@ -267,7 +418,15 @@ impl EditorView {
             changed = true;
         }
         if let Some(resize) = self.session_grid.mixer_resize.column_resize.take() {
-            self.session_grid.mixer_resize.column_width = resize.start_width;
+            if resize.generation == self.project_generation {
+                self.session_grid
+                    .mixer_resize
+                    .set_width(resize.track, resize.start_width);
+                (
+                    self.session_grid.track_start,
+                    self.session_grid.scroll_sub_px,
+                ) = resize.start_scroll;
+            }
             changed = true;
         }
         if self.session_grid.mixer_resize.pan.take().is_some() {
@@ -368,19 +527,12 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn clamp_console_horizontal_scroll(&mut self) {
-        let max_scroll = self.console_max_scroll_px();
-        if max_scroll <= 0.5 {
-            self.session_grid.scroll_sub_px = 0.0;
-        } else if self.session_grid.scroll_sub_px > 0.0 {
-            let width = self.console_column_width();
-            let raw = self.session_grid.track_start as f32 * width
-                + self
-                    .session_grid
-                    .scroll_sub_px
-                    .min((width - 0.001).max(0.0));
-            let (start, sub) = console_scroll_position(raw, width, max_scroll);
-            self.session_grid.track_start = start;
-            self.session_grid.scroll_sub_px = sub;
+        let layout = &self.session_grid.mixer_resize;
+        if layout.mixed() || self.session_grid.scroll_sub_px > 0. {
+            (
+                self.session_grid.track_start,
+                self.session_grid.scroll_sub_px,
+            ) = layout.position(self.console_scroll_px());
         }
     }
 
@@ -401,8 +553,10 @@ impl EditorView {
         if !requested.is_finite() {
             return self.cancel_console_mixer_resize(cx);
         }
-        self.session_grid.mixer_resize.column_width = clamp_column_width(requested);
-        self.clamp_console_horizontal_scroll();
+        let track = resize.track;
+        self.session_grid
+            .mixer_resize
+            .set_width(track, stepped_width(requested));
         cx.notify();
         true
     }
@@ -491,10 +645,18 @@ impl EditorView {
                 self.session_grid.mixer_resize.pan = None;
                 self.session_grid.mixer_resize.scrollbar_drag = None;
                 window.focus(&self.focus);
-                let start_width = self.console_column_width();
+                let Some(track) = self.session_grid.mixer_resize.pressed_track.take() else {
+                    return false;
+                };
+                let start_width = self.console_track_width(track);
                 self.session_grid.mixer_resize.column_resize = Some(ColumnResize {
                     gesture,
+                    track,
                     start_width,
+                    start_scroll: (
+                        self.session_grid.track_start,
+                        self.session_grid.scroll_sub_px,
+                    ),
                     generation: self.project_generation,
                 });
                 cx.notify();
@@ -517,11 +679,17 @@ impl EditorView {
 
     pub(in crate::editor) fn console_column_resize_handle(
         &self,
+        track: TrackId,
         selector: String,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
-        let active = self.session_grid.mixer_resize.column_resize_active();
+        let active = self
+            .session_grid
+            .mixer_resize
+            .column_resize
+            .as_ref()
+            .is_some_and(|r| r.track == track);
         let highlight = theme::color_in(active_theme, theme::PaletteRole::Primary);
         let config = SplitterHandleConfig::new(
             SplitterAxis::Horizontal,
@@ -551,23 +719,27 @@ impl EditorView {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
                     description: theme::text(
-                        "drag to resize console columns · double-click to reset",
+                        "drag to resize this track in steps · double-click to reset",
                     ),
                 })
                 .into()
             })
-            .on_mouse_down(
+            // The child identifies the divider before the press bubbles to
+            // the shared splitter, which owns pointer capture and cancellation.
+            .child(div().absolute().inset_0().on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    let layout = &mut view.session_grid.mixer_resize;
                     if event.click_count >= 2 {
                         cx.stop_propagation();
-                        view.session_grid.mixer_resize.column_resize = None;
-                        view.session_grid.mixer_resize.reset_column_width();
-                        view.clamp_console_horizontal_scroll();
+                        layout.pressed_track = None;
+                        layout.set_width(track, DEFAULT_COLUMN_WIDTH);
                         cx.notify();
+                    } else {
+                        layout.pressed_track = Some(track);
                     }
                 }),
-            )
+            ))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -587,8 +759,7 @@ impl EditorView {
     ) -> Option<Div> {
         let max_scroll = self.console_max_scroll_px();
         let track_width = self.session_grid.mixer_resize.viewport_width;
-        let total_width =
-            self.session_grid.mixer_resize.track_count as f32 * self.console_column_width();
+        let total_width = self.session_grid.mixer_resize.total();
         let scroll_px = self.console_scroll_px();
         let (thumb_left, thumb_width) =
             console_scrollbar_thumb(scroll_px, max_scroll, total_width, track_width)?;
@@ -641,8 +812,7 @@ impl EditorView {
                                     return false;
                                 }
                                 let max_scroll = view.console_max_scroll_px();
-                                let total = view.session_grid.mixer_resize.track_count as f32
-                                    * view.console_column_width();
+                                let total = view.session_grid.mixer_resize.total();
                                 let Some((cur_left, cur_width)) = console_scrollbar_thumb(
                                     view.console_scroll_px(),
                                     max_scroll,
@@ -718,7 +888,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
-        let active = self.session_grid.mixer_resize.is_active();
+        let active = self.session_grid.mixer_resize.resize.is_some();
         let border = theme::color_in(active_theme, theme::PaletteRole::Border);
         let grip = if active {
             theme::color_in(active_theme, theme::PaletteRole::Primary)
@@ -866,5 +1036,28 @@ impl EditorView {
                 .absolute()
                 .inset_0(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn launcher_track_widths_snap_and_scroll_across_mixed_edges() {
+        for width in STEPS {
+            assert_eq!(stepped_width(width - 5.), width);
+            assert_eq!(stepped_width(width + 5.), width);
+        }
+        let layout = State {
+            edges: vec![0., 24., 172., 244., 504.],
+            track_count: 4,
+            viewport_width: 180.,
+            ..Default::default()
+        };
+        assert_eq!(layout.position(24.), (1, 0.));
+        assert_eq!(layout.position(200.), (2, 28.));
+        assert_eq!(layout.position(600.), (3, 80.));
+        assert_eq!(layout.page_counts(0, 0.), (2, 3));
+        assert_eq!(layout.previous_page(3), 2);
     }
 }

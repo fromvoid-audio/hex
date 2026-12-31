@@ -18,6 +18,7 @@ use std::sync::{
     },
 };
 
+pub use console::ConsoleFinish;
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 

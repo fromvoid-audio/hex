@@ -52,22 +52,46 @@ pub type ProjectSignalObserver<'observer> =
 pub type ProjectTimingObserver<'observer> =
     dyn FnMut(usize, u64, usize, &crate::PreparedTempoMap) + 'observer;
 
+/// A live take borrows the silent route reserved for recording until a clip
+/// takes it over. The callback provides dry audio or the isolated generator,
+/// never a post-fader mix. Use the performance clock across nested render splits.
+/// Implementations must be bounded and nonblocking. Rendering may be retried
+/// at the same clock position after a rejected speculative block.
+pub trait RecordedTrackSource {
+    fn track(&self) -> u64;
+    fn is_instrument(&self) -> bool;
+    fn render(&self, performance_frame: u64, dry: &mut [Frame]);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TapPurpose {
+    Capture,
+    Timing,
+    MonitorObservation,
+}
+
 /// Borrowed, bounded live selection. Unlike the offline capture plan, this does
 /// not change scheduling or restrict loops/Session launches. Each owner list
 /// must be sorted by ascending ID with no duplicates. Callers validate owners
 /// against the active source. Track and Return spans can overlap within an
 /// owner (for example a detached effect tail) and must be summed.
 pub struct ProjectOutputTap<'a, 'observer> {
+    recorded: Option<&'a dyn RecordedTrackSource>,
     tracks: &'a [u64],
     returns: &'a [ReturnId],
     observer: &'a mut ProjectSignalObserver<'observer>,
     timing: Option<&'a mut ProjectTimingObserver<'observer>>,
-    timing_only: bool,
+    purpose: TapPurpose,
     // Callback-relative start of the current render part. Nested playback
     // splits add their offsets and restore the enclosing part afterward.
     part_offset: usize,
 }
 impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
+    /// Attach the take to the same render transaction as its capture clock.
+    pub fn with_recorded_source(mut self, source: &'a dyn RecordedTrackSource) -> Self {
+        self.recorded = Some(source);
+        self
+    }
     pub fn tracks(&self) -> &'a [u64] {
         self.tracks
     }
@@ -78,18 +102,19 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
     /// signal and its timeline must use the same callback-relative offset.
     pub fn shifted(&mut self, offset: usize) -> ProjectOutputTap<'_, 'observer> {
         ProjectOutputTap {
+            recorded: self.recorded,
             tracks: self.tracks,
             returns: self.returns,
             observer: &mut *self.observer,
             timing: self.timing.as_deref_mut(),
-            timing_only: self.timing_only,
+            purpose: self.purpose,
             part_offset: self.part_offset.saturating_add(offset),
         }
     }
 
     /// Forward a speculative borrowed span through a chunk-offset adapter.
     pub fn observe(&mut self, signal: ProjectSignal, offset: usize, frames: &[Frame]) {
-        if !self.timing_only || signal == ProjectSignal::Unavailable {
+        if !self.is_timing_only() || signal == ProjectSignal::Unavailable {
             (self.observer)(signal, self.part_offset.saturating_add(offset), frames);
         }
     }
@@ -112,11 +137,12 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
             && returns.len() <= hex_project::MAX_RETURN_TRACKS
             && returns.windows(2).all(|pair| pair[0] < pair[1]))
         .then_some(Self {
+            recorded: None,
             tracks,
             returns,
             observer,
             timing: None,
-            timing_only: false,
+            purpose: TapPurpose::Capture,
             part_offset: 0,
         })
     }
@@ -127,17 +153,29 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
         observer: &'a mut ProjectSignalObserver<'observer>,
     ) -> Self {
         Self {
+            recorded: None,
             tracks: &[],
             returns: &[],
             observer,
             timing: Some(timing),
-            timing_only: true,
+            purpose: TapPurpose::Timing,
             part_offset: 0,
         }
     }
     /// Whether this tap is structurally unable to publish project PCM.
     pub fn is_timing_only(&self) -> bool {
-        self.timing_only
+        self.purpose == TapPurpose::Timing
+    }
+    /// The caller observes the monitored mix for display only. Recording
+    /// that mix is a separate admission decision to avoid input feedback.
+    pub fn with_monitor_observation(mut self) -> Self {
+        if self.purpose == TapPurpose::Capture {
+            self.purpose = TapPurpose::MonitorObservation;
+        }
+        self
+    }
+    pub(crate) fn captures_pcm(&self) -> bool {
+        self.purpose == TapPurpose::Capture
     }
     /// Observe the playing transport alongside PCM. Stopped output has no clock.
     pub fn with_timing(mut self, timing: &'a mut ProjectTimingObserver<'observer>) -> Self {
@@ -151,7 +189,7 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
         self.part_offset
     }
     pub(crate) fn main(&mut self, frames: &[Frame]) {
-        if !self.timing_only {
+        if !self.is_timing_only() {
             (self.observer)(ProjectSignal::Master, self.part_offset, frames);
         }
     }
@@ -161,6 +199,10 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
 }
 
 pub(super) trait CaptureSink {
+    fn recorded_source(&self) -> Option<&dyn RecordedTrackSource> {
+        None
+    }
+
     /// Only peak meters may omit identical repetitions of a complete track
     /// mix. Recording and observation sinks need every frame by default.
     fn peaks_only(&self) -> bool {
@@ -203,6 +245,10 @@ pub(super) trait CaptureSink {
     fn invalidate(&mut self) {}
 }
 impl CaptureSink for ProjectOutputTap<'_, '_> {
+    fn recorded_source(&self) -> Option<&dyn RecordedTrackSource> {
+        self.recorded
+    }
+
     fn observes_timing(&self) -> bool {
         self.timing.is_some()
     }
@@ -233,7 +279,7 @@ impl CaptureSink for ProjectOutputTap<'_, '_> {
         Ok(())
     }
     fn pre_main(&mut self, offset: usize, frames: &[Frame], main_latency_frames: u32) {
-        if !self.timing_only {
+        if !self.is_timing_only() {
             (self.observer)(
                 ProjectSignal::PreMain {
                     main_latency_frames,

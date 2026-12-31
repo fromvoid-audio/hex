@@ -20,48 +20,31 @@ impl Callback {
                     .set_metronome_settings(self.scene_metronome.settings);
                 !click.is_empty() && active.playback.begin_monitor_click(click.len())
             });
-        let start = self
+        if let Some(active) = self
             .custody
             .active()
             .filter(|_| self.capture.sample_recording().console_active())
             .and_then(ActivePublication::current)
-            .map(|active| {
-                let playback = &active.playback;
-                let frame = playback.performance_frame();
-                self.capture.sample_recording_mut().begin_console(
-                    active.control_context_generation,
-                    self.transport.status().transport_epoch.load(Acquire),
-                    frame,
-                    playback.playing(),
-                    |grid| playback.launch_boundary(grid),
-                    |track| {
-                        (0..playback.session_route_count()).any(|i| {
-                            playback.session_route_status(i).is_some_and(|route| {
-                                route.track.value() == track
-                                    && matches!(
-                                        route.owner,
-                                        hex_engine::SessionPlaybackOwner::Session { .. }
-                                    )
-                            })
-                        })
-                    },
-                );
-                frame
-            });
-        let result = self.render_project_span(output, capture_offset);
-        if result.is_ok()
-            && let Some(frame) = start
-            && let Some(take) = self.capture.sample_recording().console_take()
-            && let Some(active) = self.custody.active().and_then(ActivePublication::current)
-            && active.playback.playing()
         {
-            let rendered = active
-                .playback
-                .performance_frame()
-                .saturating_sub(frame)
-                .min(output.len() as u64);
-            take.mix(frame, &mut output[..rendered as usize]);
+            let playback = &active.playback;
+            let frame = playback.performance_frame();
+            self.capture.sample_recording_mut().begin_console(
+                active.control_context_generation,
+                self.transport.status().transport_epoch.load(Acquire),
+                frame,
+                playback.playing(),
+                |grid| playback.launch_boundary(grid),
+                |track| {
+                    (0..playback.session_route_count()).any(|i| {
+                        playback.session_route_status(i).is_some_and(|route| {
+                            route.track.value() == track
+                                && route.owner == hex_engine::SessionPlaybackOwner::Silence
+                        })
+                    })
+                },
+            );
         }
+        let result = self.render_project_span(output, capture_offset);
         if separate
             && let Some(mut active) = self
                 .custody
@@ -231,10 +214,6 @@ impl Callback {
             }
         }
         let active = self.custody.active().and_then(ActivePublication::current);
-        let resident = self
-            .custody
-            .active()
-            .is_some_and(|active| !active.streaming_enabled());
         let CaptureRenderParts {
             sample_recording,
             input_monitor,
@@ -244,12 +223,6 @@ impl Callback {
             spectrum_capture,
         } = self.capture.render_parts_mut();
         let (console, mut recording) = sample_recording.console_observation();
-        let frame = active
-            .as_ref()
-            .map_or(0, |a| a.playback.performance_frame());
-        let instrument = console
-            .and_then(|take| take.instrument_track(frame))
-            .map(|id| [id]);
         if input_monitor.has_paused_binding() {
             let paused_playback = self
                 .custody
@@ -297,9 +270,9 @@ impl Callback {
             }
         }
         let monitor_track = input_monitor.target();
+        // The stream and resident paths borrow the same pre-effect input.
+        // Only timing or passive taps can accompany a playing monitor.
         let monitor_supported = output.len() <= 256
-            && resident
-            && !project_observed
             && recording
                 .as_ref()
                 .is_none_or(|(layout, _)| layout.timing_only)
@@ -339,7 +312,7 @@ impl Callback {
             && !project_observed
             && recording.is_none()
             && monitor.is_none()
-            && instrument.is_none()
+            && console.is_none()
             && rolling_track.is_none()
         {
             return self.render_unobserved(output, capture_offset);
@@ -376,12 +349,6 @@ impl Callback {
         let mut joined_base = [0; crate::sample_recording::TRACKS];
         let base_tracks =
             crate::sample_recording::merge_tracks(spectrum_tracks, record_tracks, &mut joined_base);
-        let mut with_instrument = [0; crate::sample_recording::TRACKS];
-        let (base_tracks, instrument_observed) = merge_observed_tracks(
-            base_tracks,
-            instrument.as_ref().map(|t| t.as_slice()),
-            &mut with_instrument,
-        );
         let mut joined = [0; crate::sample_recording::TRACKS];
         let (tracks, rolling_observed) = merge_observed_tracks(
             base_tracks,
@@ -424,9 +391,6 @@ impl Callback {
             {
                 stage.observe(layout, signal, capture_offset + offset, frames);
             }
-            if instrument_observed && let Some(take) = console {
-                take.observe(frame, signal, offset, frames);
-            }
             if rolling_observed {
                 rolling_recorder.observe_track(signal, capture_offset + offset, frames);
             }
@@ -438,10 +402,9 @@ impl Callback {
                 stage.observe_timing(capture_offset + offset, start, frames, map);
             }
         };
-        let mut project = if timing_only_recording
+        let project = if (timing_only_recording || (console.is_some() && !recording_observed))
             && !project_observed
             && !rolling_observed
-            && !instrument_observed
         {
             Some(hex_engine::ProjectOutputTap::timing_only(
                 &mut observe_timing,
@@ -449,18 +412,18 @@ impl Callback {
             ))
         } else {
             tracks
-                .filter(|_| {
-                    project_observed
-                        || recording_observed
-                        || rolling_observed
-                        || instrument_observed
-                })
+                .filter(|_| project_observed || recording_observed || rolling_observed)
                 .and_then(|tracks| {
                     let tap = hex_engine::ProjectOutputTap::with_returns(
                         tracks,
                         returns,
                         &mut observe_project,
                     )?;
+                    let tap = if monitor.is_some() && project_observed {
+                        tap.with_monitor_observation()
+                    } else {
+                        tap
+                    };
                     Some(if recording_observed {
                         tap.with_timing(&mut observe_timing)
                     } else {
@@ -468,6 +431,10 @@ impl Callback {
                     })
                 })
         };
+        let mut project = project.map(|tap| match console {
+            Some(take) => tap.with_recorded_source(take),
+            None => tap,
+        });
         let node: Option<&mut hex_engine::NodeSignalObserver<'_>> = if node_observed {
             Some(&mut observe)
         } else {
@@ -496,6 +463,15 @@ impl Callback {
                 },
                 output,
                 StreamedBlockTaps {
+                    live: match (monitor, live_input.as_ref()) {
+                        (Some(hex_engine::OutputCaptureId::Track(track)), Some(input)) => {
+                            Some(hex_engine::LiveTrackAudioInput {
+                                track,
+                                input: &input[..live_len],
+                            })
+                        }
+                        _ => None,
+                    },
                     node,
                     project: project.as_mut(),
                     foreign,
@@ -569,6 +545,7 @@ impl Callback {
             context.stream_prefix,
             output,
             crate::candidate_custody::StreamRenderLanes {
+                live: taps.live,
                 observer: taps.node,
                 project: taps.project,
                 foreign: taps.foreign,
@@ -705,6 +682,7 @@ impl Callback {
                 },
                 output,
                 StreamedBlockTaps {
+                    live: None,
                     node: None,
                     project: None,
                     foreign,

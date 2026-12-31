@@ -13,6 +13,7 @@ struct StreamedBlockContext<'a> {
 }
 
 struct StreamedBlockTaps<'a, 'b, 'c> {
+    live: Option<hex_engine::LiveTrackAudioInput<'a>>,
     node: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
     project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
     foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,

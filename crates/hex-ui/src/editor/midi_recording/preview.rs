@@ -69,12 +69,29 @@ impl LiveMidiRecordingPreview<'_> {
     /// (start, end, pitch, held) in capture frames. Keep the held
     /// cursor independent of completed notes from earlier loop passes.
     pub(in crate::editor) fn notes(&self) -> impl Iterator<Item = (u64, u64, u8, bool)> + '_ {
-        self.completed
+        self.display_notes(None)
+    }
+
+    pub(in crate::editor) fn cell_notes(&self) -> impl Iterator<Item = (u64, u64, u8, bool)> + '_ {
+        self.display_notes(self.overview)
+    }
+
+    fn display_notes<'a>(
+        &'a self,
+        summary: Option<&'a super::overview::CellOverview>,
+    ) -> impl Iterator<Item = (u64, u64, u8, bool)> + 'a {
+        let exact = if summary.is_none() {
+            self.completed
+        } else {
+            &[]
+        };
+        exact
             .iter()
             .map(|note| {
                 let end = note.end_frame.max(note.start_frame.saturating_add(1));
                 (note.start_frame, end, note.pitch, false)
             })
+            .chain(summary.into_iter().flat_map(|cache| cache.spans()))
             .chain(
                 self.take
                     .into_iter()
@@ -132,6 +149,7 @@ impl EditorView {
             start_frame,
             end_frame: live_end,
             completed,
+            overview: recorder.overview.as_deref(),
             take,
             cursor: live_end,
             performance,

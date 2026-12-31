@@ -358,39 +358,40 @@ impl EditorView {
             .flex()
             .child(
                 div()
-                    .id("midi-loop-ruler-toggle")
-                    .debug_selector(|| "midi-loop-ruler-toggle".into())
                     .w(px(key_width))
                     .h_full()
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_xs()
-                    .cursor_pointer()
-                    .text_color(rgb(color))
-                    .child(theme::text(if values.looping { "↻" } else { "○" }))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| super::super::transport::MiniTooltip {
-                            kind: crate::tooltips::Kind::control(identification.clone()),
-                            description: description.clone().into(),
-                        })
-                        .into()
-                    })
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.cancel_midi_note_gesture();
-                        if let Some(context) = rendered {
-                            view.edit_midi_source(
-                                context.clip,
-                                context.revision,
-                                context.generation,
-                                midi_source_controls::SourceField::Looping,
-                                1,
-                            );
-                            view.midi_editor.focus.focus(window);
-                            cx.notify();
-                        }
-                    })),
+                    .child(
+                        crate::editor::clip_chrome::loop_toggle(
+                            "midi-loop-ruler-toggle",
+                            values.looping,
+                            rendered.is_none(),
+                            cx.listener(move |view, _, window, cx| {
+                                if let Some(context) = rendered {
+                                    view.cancel_midi_note_gesture();
+                                    view.edit_midi_source(
+                                        context.clip,
+                                        context.revision,
+                                        context.generation,
+                                        midi_source_controls::SourceField::Looping,
+                                        1,
+                                    );
+                                    view.midi_editor.focus.focus(window);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| super::super::transport::MiniTooltip {
+                                kind: crate::tooltips::Kind::control(identification.clone()),
+                                description: description.clone().into(),
+                            })
+                            .into()
+                        }),
+                    ),
             )
             .children([brace])
     }

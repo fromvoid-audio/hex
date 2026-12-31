@@ -471,7 +471,7 @@ mod tests {
         let mut reader = control.start(2, &[], true).unwrap();
         reader.input_gains = Box::new([0.5]);
         control
-            .arm_console(1, 2, 3, None, Some(&mut reader))
+            .arm_console(1, 1, 2, 3, None, Some(&mut reader))
             .unwrap();
         assert!(reader.ready());
         for level in [0.25, 0.75] {

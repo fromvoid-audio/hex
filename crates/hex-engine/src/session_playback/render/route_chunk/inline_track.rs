@@ -103,6 +103,10 @@ impl SessionPlayback {
 
         // Phase 0: Check whether this flat track wave qualifies for parallel native DSP execution.
         let parallel_ctx = ParallelWaveContext {
+            recorded_track: capture
+                .as_deref()
+                .and_then(|sink| sink.recorded_source())
+                .map(|source| source.track()),
             revision,
             chunk_timing,
             frame_count: output.len(),
@@ -289,6 +293,7 @@ impl SessionPlayback {
             })
             || self.source_input_receiver() == Some(index)
             || !audition.is_empty()
+            || recorded_source(io.capture.as_deref(), &self.scratch.routes[index]).is_some()
             || ctx
                 .live_audio
                 .is_some_and(|input| input.track == self.scratch.routes[index].id)

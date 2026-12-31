@@ -310,10 +310,17 @@ impl SessionPlayback {
                 let owner = if let SessionPlaybackCommand::JoinRecordedClip {
                     launch_frame,
                     launch_beat,
+                    cell,
                     ..
                 } = command
                 {
-                    if !self.clocks.playing
+                    if cell.track != track.value()
+                        || self
+                            .revision
+                            .session()
+                            .clip_scene(clip)
+                            .is_none_or(|scene| scene.value() != cell.scene)
+                        || !self.clocks.playing
                         || launch_frame > moment.performance_frame
                         || self.timing_view().beat_to_frame(launch_beat).ok() != Some(launch_frame)
                         || self.route_state.routes[index].owner != RouteOwner::Silence
