@@ -7,6 +7,8 @@ use hex_live_input::ComputerKeyboardInput;
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{collections::BTreeMap, sync::atomic::Ordering::Acquire};
 
+#[path = "device_console_set_tests.rs"]
+mod console_set;
 #[path = "device_midi_insert_tests.rs"]
 mod device_insert;
 #[path = "device_midi_seven_frame_fixture.rs"]
@@ -39,8 +41,8 @@ fn counted<T>(action: impl FnOnce() -> T) -> T {
     action()
 }
 fn deliver(callback: &mut prepared::Callback, frames: &mut [Frame], valid_channels: usize) -> bool {
-    assert!(frames.len() <= 64);
-    let mut host = [0.0_f32; 128];
+    assert!(frames.len() <= 128);
+    let mut host = [0.0_f32; 256];
     counted(|| {
         callback.begin_block();
         let start = 0;
@@ -115,6 +117,26 @@ fn fixture_with_master_gain(
     u64,
     Editor,
 ) {
+    fixture_with_setup(end, latency, gain, |_, _, _| {})
+}
+
+fn fixture_with_setup(
+    end: u64,
+    latency: TestLatency,
+    gain: f32,
+    setup: impl FnOnce(
+        &mut Editor,
+        hex_project::TrackId,
+        &mut BTreeMap<hex_project::AssetId, hex_engine::Audio>,
+    ),
+) -> (
+    prepared::Control,
+    prepared::Callback,
+    Arc<ComputerKeyboardInput>,
+    Target,
+    u64,
+    Editor,
+) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -142,6 +164,7 @@ fn fixture_with_master_gain(
         }))
         .unwrap();
     let mut media = BTreeMap::new();
+    setup(&mut editor, track, &mut media);
     if let TestLatency::SevenFrames = latency {
         let Created::Imported { asset, .. } = editor
             .execute(Command::from(
