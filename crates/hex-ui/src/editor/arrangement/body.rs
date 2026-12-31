@@ -608,6 +608,11 @@ impl EditorView {
                     self.displayed_clip_drag()
                         .and_then(|drag| drag.insertion_line_y.get())
                 })
+                .or_else(|| {
+                    self.displayed_console_clip_drop()?
+                        .insertion
+                        .map(|(y, _)| y)
+                })
                 .or_else(|| self.time_range_move_insertion_line_y())
                 .or_else(|| self.browser.saved_line.upgrade()?.get())
         };
@@ -615,6 +620,22 @@ impl EditorView {
             && let Some(bounds) = self.timeline_caches.arrangement_bounds
         {
             let relative_y = line_y - bounds.top;
+            if let Some((_, x)) = self.displayed_console_clip_drop().and_then(|p| p.insertion) {
+                body = body.child(
+                    div()
+                        .id("console-insert-time")
+                        .debug_selector(|| "console-insert-time".to_owned())
+                        .absolute()
+                        .top(px((relative_y - 6.).max(0.)))
+                        .left(px(x - bounds.left - 1.))
+                        .h(px(12.))
+                        .w(px(2.))
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Primary,
+                        ))),
+                );
+            }
             if relative_y.is_finite() && relative_y >= 0.0 && relative_y < bounds.height {
                 body = body.child(
                     div()
