@@ -426,6 +426,7 @@ impl Control {
     }
 
     pub fn reclaim(&mut self) {
+        self.console.reclaim();
         if self.retired.pop().is_ok() {
             self.active = None;
             if let Some(wake) = self.active_wake.take() {
@@ -844,6 +845,9 @@ impl Callback {
     }
 
     pub(crate) fn end(&mut self, reason: End) {
+        if matches!(reason, End::OutputFailed) {
+            self.revoke_console_output();
+        }
         if self.active.is_none() {
             self.active = self.incoming.pop().ok();
         }

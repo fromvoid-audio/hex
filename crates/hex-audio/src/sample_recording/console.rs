@@ -2,7 +2,10 @@
 //! edit has reached the playback graph. Control owns admission and reclamation.
 //! MIDI owns confirmed events. Audio owns PCM. The callback alone resolves
 //! the launch grid and reads the take while it belongs to its track.
+mod owners;
 pub(crate) mod punch;
+#[cfg(test)]
+mod retention_tests;
 use super::*;
 use crate::native_callback_owner::ChannelStorage;
 use hex_engine::midi_capture::replay::{Replay, Scheduled};
@@ -48,6 +51,7 @@ pub(crate) struct Take {
     end: AtomicU64,
     beat: AtomicU64,
     cancelled: AtomicBool,
+    sealed: AtomicBool,
     samples: Box<[AtomicU64]>,
     published: AtomicU64,
     limit_reached: AtomicBool,
@@ -101,6 +105,7 @@ impl Take {
             end: AtomicU64::new(UNSET),
             beat: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
+            sealed: AtomicBool::new(false),
             samples: samples.into_boxed_slice(),
             published: AtomicU64::new(0),
             limit_reached: AtomicBool::new(false),
@@ -468,31 +473,36 @@ pub(super) struct Sender {
     incoming: Producer<Source>,
     retired: Consumer<Source>,
     active: Option<Arc<Take>>,
+    sealed: Vec<Arc<Take>>,
 }
 pub(super) struct Receiver {
     incoming: Consumer<Source>,
     retired: Producer<Source>,
     pub(super) active: Option<Source>,
+    sealed: [Option<Source>; owners::PREVIOUS],
 }
 
 pub(super) fn channel() -> (Sender, Receiver) {
     let (incoming, commands) = RingBuffer::new(1);
-    let (returns, retired) = RingBuffer::new(1);
+    let (returns, retired) = RingBuffer::new(owners::RETURNS);
     (
         Sender {
             incoming,
             retired,
             active: None,
+            sealed: Vec::with_capacity(owners::PREVIOUS),
         },
         Receiver {
             incoming: commands,
             retired: returns,
             active: None,
+            sealed: std::array::from_fn(|_| None),
         },
     )
 }
 pub(super) fn quote() -> Option<usize> {
-    ChannelStorage::ring_bytes::<Source>(1)?.checked_mul(2)
+    ChannelStorage::ring_bytes::<Source>(1)?
+        .checked_add(ChannelStorage::ring_bytes::<Source>(owners::RETURNS)?)
 }
 
 impl Control {
@@ -516,10 +526,7 @@ impl Control {
         reader: Option<&mut Reader>,
         replay: Option<Box<Replay>>,
     ) -> Result<(), Invalid> {
-        let _ = self.console.retired.pop();
-        if self.console.incoming.is_full() {
-            return Err(Invalid("previous clip recording is still pending"));
-        }
+        self.console.admit(&take)?;
         if let Some(reader) = reader.as_ref() {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
@@ -535,8 +542,10 @@ impl Control {
         if let Some(reader) = reader {
             reader.console = Some(Arc::clone(&take));
         }
-        if let Some(old) = self.console.active.replace(take) {
-            old.cancel();
+        if let Some(old) = self.console.active.replace(take)
+            && !old.cancelled.load(Acquire)
+        {
+            self.console.sealed.push(old);
         }
         Ok(())
     }
@@ -557,11 +566,20 @@ impl Control {
         }
     }
     pub(crate) fn console_period(&self, cell: RecordedCell) -> Option<u64> {
+        self.console.live().find(|t| t.cell == cell)?.period_raw()
+    }
+
+    pub(crate) fn console_boundary_for(&self, cell: RecordedCell) -> Option<(u64, u64)> {
         self.console
-            .active
-            .as_ref()
-            .filter(|take| take.cell == cell)?
-            .period_raw()
+            .live()
+            .find(|t| t.cell == cell && !t.stopping())?
+            .boundary()
+    }
+
+    pub(crate) fn cancel_console_cell(&self, cell: RecordedCell) {
+        if let Some(take) = self.console.live().find(|t| t.cell == cell) {
+            take.cancel();
+        }
     }
 
     pub(crate) fn console_boundary(&self) -> Option<(u64, u64)> {
@@ -573,10 +591,11 @@ impl Control {
     }
 
     pub(crate) fn console_action(&self, command: hex_engine::SessionPlaybackCommand) -> bool {
-        self.console
-            .active
-            .as_ref()
-            .is_some_and(|t| t.request_action(command))
+        let mut accepted = false;
+        for take in self.console.live() {
+            accepted |= take.request_action(command);
+        }
+        accepted
     }
 
     pub(crate) fn limit_finish(&self) -> Option<RecordedCell> {
@@ -585,12 +604,7 @@ impl Control {
     }
 
     pub(crate) fn console_finish(&self, cell: RecordedCell) -> ConsoleFinish {
-        let Some(take) = self
-            .console
-            .active
-            .as_ref()
-            .filter(|t| t.cell == cell && !t.cancelled.load(Acquire))
-        else {
+        let Some(take) = self.console.live().find(|t| t.cell == cell) else {
             return ConsoleFinish::Stopped;
         };
         if take.stopping() {
@@ -609,14 +623,29 @@ impl Callback {
             .plus(ChannelStorage::ring(self.console.retired.buffer())?)
     }
     pub(crate) fn console_active(&self) -> bool {
-        self.console.active.is_some() || !self.console.incoming.is_empty()
+        self.console.active.is_some()
+            || !self.console.incoming.is_empty()
+            || self.console.sealed.iter().any(Option::is_some)
     }
 
     pub(crate) fn apply_console_action(&self, action: hex_engine::PlaybackAction) {
-        if let hex_engine::PlaybackAction::Session(command) = action
-            && let Some(take) = self.console_take()
-        {
-            take.request_action(command);
+        if let hex_engine::PlaybackAction::Session(command) = action {
+            for take in self.console.takes() {
+                take.request_action(command);
+            }
+        }
+    }
+
+    /// The output can fail before the first block or after a finish has
+    /// been scheduled. In either case revoke all visible owners without
+    /// waiting for another render or dropping their storage in the callback.
+    pub(super) fn revoke_console_output(&mut self) {
+        self.console.poll();
+        for take in self.console.takes() {
+            take.cancel();
+        }
+        if let Ok(queued) = self.console.incoming.peek() {
+            queued.take.cancel();
         }
     }
 
@@ -627,23 +656,20 @@ impl Callback {
         frame: u64,
         playing: bool,
         resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
-        reserved: impl FnOnce(u64) -> bool,
+        reserved: impl Fn(u64) -> bool,
     ) {
-        let state = &mut self.console;
-        if (state
-            .active
-            .as_ref()
-            .is_some_and(|source| source.take.cancelled.load(Acquire))
-            || !state.incoming.is_empty())
-            && (state.active.is_none() || !state.retired.is_full())
-        {
-            if let Some(old) = state.active.take()
-                && let Err(PushError::Full(old)) = state.retired.push(old)
+        self.console.poll();
+        let state = &self.console;
+        for old in state.sealed.iter().flatten().map(|s| s.take.as_ref()) {
+            if old.generation != generation
+                || old.epoch != epoch
+                || !playing
+                || !reserved(old.cell.track)
             {
-                state.active = Some(old);
-                return;
+                old.cancel();
+            } else {
+                old.apply_action(frame, &resolve);
             }
-            state.active = state.incoming.pop().ok();
         }
         let Some(take) = state
             .active
@@ -680,6 +706,12 @@ impl Callback {
         }
         take.apply_action(frame, &resolve);
         take.close_at_limit(frame, resolve);
+        if frame >= take.end.load(Relaxed) {
+            take.sealed.store(true, Release);
+        }
+    }
+    pub(crate) fn console_take_for(&self, cell: RecordedCell) -> Option<&Take> {
+        self.console.takes().find(|t| t.cell == cell)
     }
     pub(crate) fn console_take(&self) -> Option<&Take> {
         self.console
@@ -719,12 +751,8 @@ impl Callback {
 
     pub(crate) fn console_observation(
         &mut self,
-    ) -> (Option<&Source>, Option<(&Layout, &mut Stage)>) {
-        let take = self
-            .console
-            .active
-            .as_ref()
-            .filter(|s| !s.take.cancelled.load(Acquire));
+    ) -> (Option<owners::Loops<'_>>, Option<(&Layout, &mut Stage)>) {
+        let take = self.console.loops();
         let recording = self.active.as_mut().and_then(|capture| {
             capture.stage.packet.as_ref()?;
             Some((&capture.layout, &mut capture.stage))
@@ -793,6 +821,30 @@ mod tests {
         let mut out = [[0.; 2]; 1];
         take.mix_clocked(start * 2, &mut out, &time);
         assert_eq!(out[0], source[0]);
+    }
+
+    #[test]
+    fn output_loss_revokes_both_kinds_of_queued_take_before_render() {
+        let (mut control, mut callback) = super::super::channel(48_000);
+        for first in [Some(UNSET), None, Some(23)] {
+            control.arm_console(4, 5, 6, 7, first, None).unwrap();
+            let cell = control.queue_console(LaunchQuantization::Quarter).unwrap();
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Queued
+            ));
+            callback.end(End::OutputFailed);
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Stopped
+            ));
+            assert!(
+                control
+                    .queue_console(LaunchQuantization::Immediate)
+                    .is_err()
+            );
+            assert!(callback.console_take().is_none());
+        }
     }
 
     #[test]
