@@ -604,6 +604,10 @@ actions!(
 
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = hex_editor, no_json)]
+pub(super) struct SelectedConsoleAction(hex_project::ConsolePadAction);
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = hex_editor, no_json)]
 pub(super) struct Stop {
     return_to_beginning: bool,
 }

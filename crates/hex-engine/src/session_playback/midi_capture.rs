@@ -46,6 +46,23 @@ impl SessionPlayback {
             MidiCaptureRoute::SessionCell { clock_anchor } => self.clock_anchor() == clock_anchor,
         }
     }
+    // A Session pass never projects events through Arrangement loop bounds.
+    // Repeating a tempo map with changes would require a periodic edit clock.
+    fn capture_loop_matches(
+        &self,
+        binding: MidiCaptureBinding,
+        active_loop: Option<(u64, u64)>,
+    ) -> bool {
+        match binding.route {
+            MidiCaptureRoute::Arrangement => binding.loop_region == active_loop,
+            MidiCaptureRoute::SessionMidi { .. } | MidiCaptureRoute::SessionCell { .. } => {
+                binding.loop_region.is_none()
+                    && (active_loop.is_none()
+                        || self.revision.session().timing().point_count() == 1)
+            }
+        }
+    }
+
     pub(crate) fn arm_midi_capture(
         &mut self,
         binding: MidiCaptureBinding,
@@ -54,28 +71,16 @@ impl SessionPlayback {
         let active_loop = self
             .loop_region()
             .map(|region| (region.start(), region.end()));
-        let (loop_valid, position_valid) = match binding.route {
-            MidiCaptureRoute::Arrangement => {
-                let pos = match active_loop {
-                    Some((loop_start, loop_end)) => {
-                        loop_start < loop_end && self.clocks.arrangement_frame < loop_end
-                    }
-                    None => {
-                        self.clocks.arrangement_frame >= binding.first_frame
-                            && self.clocks.arrangement_frame < binding.end_frame
-                    }
-                };
-                (binding.loop_region == active_loop, pos)
+        let loop_valid = self.capture_loop_matches(binding, active_loop);
+        let window = binding.first_frame..binding.end_frame;
+        let position_valid = match binding.route {
+            MidiCaptureRoute::Arrangement => match active_loop {
+                Some((start, end)) => start < end && self.clocks.arrangement_frame < end,
+                None => window.contains(&self.clocks.arrangement_frame),
+            },
+            MidiCaptureRoute::SessionMidi { .. } | MidiCaptureRoute::SessionCell { .. } => {
+                window.contains(&self.clocks.performance_frame)
             }
-            MidiCaptureRoute::SessionMidi { .. } => (
-                binding.loop_region.is_none() && active_loop.is_none(),
-                self.clocks.performance_frame >= binding.first_frame
-                    && self.clocks.performance_frame < binding.end_frame,
-            ),
-            MidiCaptureRoute::SessionCell { .. } => (
-                binding.loop_region.is_none(),
-                (binding.first_frame..binding.end_frame).contains(&self.clocks.performance_frame),
-            ),
         };
         if binding.take_id == 0
             || binding.output_epoch == 0
@@ -158,13 +163,7 @@ impl SessionPlayback {
                     .fail_capture(MidiCaptureFault::InputChanged);
                 return;
             };
-            let loop_matches = match binding.route {
-                MidiCaptureRoute::Arrangement => binding.loop_region == active_loop,
-                MidiCaptureRoute::SessionMidi { .. } => {
-                    binding.loop_region.is_none() && active_loop.is_none()
-                }
-                MidiCaptureRoute::SessionCell { .. } => binding.loop_region.is_none(),
-            };
+            let loop_matches = self.capture_loop_matches(binding, active_loop);
             let route_supported = self
                 .route_state
                 .routes
@@ -207,18 +206,12 @@ impl SessionPlayback {
         else {
             return;
         };
-        let Some(binding) = capture.binding else {
+        let Some(binding) = capture.route_binding() else {
             keyboard.fail_capture(MidiCaptureFault::InputChanged);
             return;
         };
         let route_index = capture.route;
-        let loop_matches = match binding.route {
-            MidiCaptureRoute::Arrangement => binding.loop_region == active_loop,
-            MidiCaptureRoute::SessionMidi { .. } => {
-                binding.loop_region.is_none() && active_loop.is_none()
-            }
-            MidiCaptureRoute::SessionCell { .. } => binding.loop_region.is_none(),
-        };
+        let loop_matches = self.capture_loop_matches(binding, active_loop);
         let route_supported = self
             .route_state
             .routes
@@ -407,7 +400,13 @@ impl SessionPlayback {
                 .same_map(previous.revision.session().timing())
             && previous
                 .active_capture_binding()
-                .is_some_and(|binding| matches!(binding.route, MidiCaptureRoute::Arrangement))
+                .is_some_and(|binding| match binding.route {
+                    MidiCaptureRoute::Arrangement => true,
+                    MidiCaptureRoute::SessionMidi { .. } => {
+                        self.revision.session().timing().point_count() == 1
+                    }
+                    MidiCaptureRoute::SessionCell { .. } => false,
+                })
     }
 
     /// Keep a running take on the same input, instrument and latency.
@@ -465,6 +464,14 @@ impl SessionPlayback {
             capture.fail(MidiCaptureFault::RouteChanged);
             return;
         };
+        // A saved region switch re-anchors the clock at the cut, even at
+        // constant tempo. Only the already validated same-scope transfer can
+        // adopt that anchor. Leave the delivery identity and origin intact.
+        if self.revision.arrangement().loop_region()
+            != previous.revision.arrangement().loop_region()
+        {
+            capture.route_anchor = self.clocks.anchor;
+        }
         // The next render still verifies the route's owner and the input.
         capture.route = route;
     }

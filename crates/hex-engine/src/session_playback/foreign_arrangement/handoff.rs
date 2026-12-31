@@ -232,6 +232,7 @@ impl ForeignArrangement {
                     // arrangement clock restarts. Preserve them to release safely.
                     candidate.committed.live = donor.committed.live;
                     candidate.committed.hardware = donor.committed.hardware;
+                    candidate.committed.replay = donor.committed.replay;
                     if !same_keyboard {
                         candidate.committed.live.disconnect();
                         candidate.committed.hardware.disconnect();

@@ -655,6 +655,7 @@ pub(in crate::service) fn import_file(
             let mut accepted = None;
             let (_, prepared) = session.import_verified_batch_with(
                 crate::verified_import::VerifiedBatchImport {
+                    recording: None,
                     sources: vec![source],
                     destination,
                     expected: &expected,
@@ -680,6 +681,7 @@ pub(in crate::service) fn import_file(
     let mut accepted = None;
     let (_, prepared) = session.import_prepared_batch_with(
         crate::import_batch::PreparedBatchImport {
+            recording: None,
             prepared: vec![prepared],
             destination,
             expected_project: &expected,

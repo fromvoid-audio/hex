@@ -98,6 +98,7 @@ impl LiveMidiRecordingPreview<'_> {
                     .flat_map(|take| take.held_notes_at(self.cursor, self.performance))
                     .map(|held| (held.start_frame, held.end_frame, held.pitch, true)),
             )
+            .filter(|note| self.cell_start.is_none_or(|start| note.0 >= start))
     }
 }
 
@@ -129,6 +130,7 @@ impl EditorView {
             .take
             .as_ref()
             .map_or_else(|| binding.first_frame(), MidiTake::first_frame);
+        let start_frame = recorder.cell_start.unwrap_or(start_frame);
         let mut live_end = recorder
             .stop_frame
             .or(position)
@@ -152,6 +154,7 @@ impl EditorView {
             overview: recorder.overview.as_deref(),
             take,
             cursor: live_end,
+            cell_start: recorder.cell_start,
             performance,
         }
     }

@@ -118,6 +118,11 @@ impl CaptureAndPreview {
         &mut self.gain_recording
     }
 
+    pub fn deliver_midi(&mut self, render: hex_engine::midi_capture::MidiCaptureRender<'_>) {
+        self.sample_recording
+            .deliver_midi(&mut self.midi_recording, render);
+    }
+
     #[inline]
     pub fn midi_recording(&self) -> &crate::midi_recording::Callback {
         &self.midi_recording
