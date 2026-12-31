@@ -1,11 +1,8 @@
 //! Saved playback-start input uses the event editor's existing Window lease and
 //! the clip-loop owner's ordinary edit receipt. It never seeks transport.
 use super::*;
-use crate::theme;
-use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, PathBuilder, Window, canvas, div, point, prelude::*,
-    px, relative, rgb,
-};
+use crate::editor::timeline_strip::ClipMarker;
+use gpui::{Context, Div, MouseButton, MouseDownEvent, Window, div, prelude::*, px};
 
 impl EditorView {
     pub(in crate::editor) fn audio_start_cursor(&self) -> Option<u64> {
@@ -477,31 +474,25 @@ impl EditorView {
             .as_ref()
             .is_some_and(|g| matches!(g.kind, Kind::PlayStart { .. }));
         let selection_mode = self.interaction.time_selection_key_held;
-        let inward = self
-            .audio_detail
-            .event
-            .bounds
-            .is_some_and(|bounds| f32::from(bounds.size.width) * (1.0 - fraction) < 10.0);
-        let handle_left = if inward { -10.0 } else { -3.0 };
+        let marker = ClipMarker::Start;
+        let handle_left = self.audio_detail.event.bounds.map_or(-3.0, |bounds| {
+            let width = f32::from(bounds.size.width);
+            marker.grip_left(width * fraction, width)
+        });
         let hovered = editable
             && !selection_mode
             && !window.is_pointer_dragging()
             && self.audio_detail.event.bounds.is_some_and(|bounds| {
-                let x = bounds.left() + bounds.size.width * fraction;
+                let width = f32::from(bounds.size.width);
                 let pointer = window.mouse_position();
-                pointer.x >= x + px(handle_left)
-                    && pointer.x <= x + px(handle_left + 13.0)
-                    && pointer.y >= bounds.top()
-                    && pointer.y <= bounds.top() + px(12.0)
+                marker.contains_x(
+                    width * fraction,
+                    width,
+                    f32::from(pointer.x - bounds.left()),
+                ) && pointer.y >= bounds.top()
+                    && pointer.y <= bounds.top() + px(ClipMarker::GRIP_HEIGHT)
             });
-        let color = theme::color_in(
-            cx,
-            if active || hovered {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Text
-            },
-        );
+        let color = ClipMarker::color(&**cx, editable, active || hovered);
         let selector = if editable {
             "audio-play-start-handle"
         } else {
@@ -513,8 +504,8 @@ impl EditorView {
             .absolute()
             .left(px(handle_left))
             .top_0()
-            .w(px(13.0))
-            .h(px(12.0))
+            .w(px(ClipMarker::GRIP_WIDTH))
+            .h(px(ClipMarker::GRIP_HEIGHT))
             .cursor(if selection_mode {
                 gpui::CursorStyle::IBeam
             } else if editable {
@@ -551,37 +542,11 @@ impl EditorView {
                     cx.stop_propagation();
                 }),
             );
-        let arrow = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let x = bounds.left();
-                let y = bounds.top();
-                let mut arrow = PathBuilder::fill();
-                arrow.move_to(point(x, y));
-                arrow.line_to(point(x + px(7.0), y + px(4.0)));
-                arrow.line_to(point(x, y + px(8.0)));
-                arrow.close();
-                if let Ok(path) = arrow.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            },
-        )
-        .absolute()
-        .top(px(2.0))
-        .left(px(if inward { -7.0 } else { 0.0 }))
-        .w(px(7.0))
-        .h(px(8.0));
         Some(
-            div()
+            marker
+                .stem(fraction, handle_left, color)
                 .debug_selector(|| "audio-play-start-marker".into())
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(relative(fraction))
-                .w(px(1.0))
-                .bg(rgb(color))
-                .children([handle])
-                .children([arrow]),
+                .children([handle]),
         )
     }
 
@@ -614,33 +579,25 @@ impl EditorView {
             .as_ref()
             .is_some_and(|g| matches!(g.kind, Kind::ClipEnd { .. }));
         let selection_mode = self.interaction.time_selection_key_held;
-        let outward = self
-            .audio_detail
-            .event
-            .bounds
-            .is_some_and(|bounds| f32::from(bounds.size.width) * fraction < 10.0);
-        let handle_left = if outward { -3.0 } else { -10.0 };
+        let marker = ClipMarker::End;
+        let handle_left = self.audio_detail.event.bounds.map_or(-10.0, |bounds| {
+            let width = f32::from(bounds.size.width);
+            marker.grip_left(width * fraction, width)
+        });
         let hovered = editable
             && !selection_mode
             && !window.is_pointer_dragging()
             && self.audio_detail.event.bounds.is_some_and(|bounds| {
-                let x = bounds.left() + bounds.size.width * fraction;
+                let width = f32::from(bounds.size.width);
                 let pointer = window.mouse_position();
-                pointer.x >= x + px(handle_left)
-                    && pointer.x <= x + px(handle_left + 13.0)
-                    && pointer.y >= bounds.top()
-                    && pointer.y <= bounds.top() + px(12.0)
+                marker.contains_x(
+                    width * fraction,
+                    width,
+                    f32::from(pointer.x - bounds.left()),
+                ) && pointer.y >= bounds.top()
+                    && pointer.y <= bounds.top() + px(ClipMarker::GRIP_HEIGHT)
             });
-        let color = theme::color_in(
-            cx,
-            if !editable {
-                theme::PaletteRole::Muted
-            } else if active || hovered {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Text
-            },
-        );
+        let color = ClipMarker::color(&**cx, editable, active || hovered);
         let selector = if editable {
             "audio-clip-end-handle"
         } else {
@@ -652,8 +609,8 @@ impl EditorView {
             .absolute()
             .left(px(handle_left))
             .top_0()
-            .w(px(13.0))
-            .h(px(12.0))
+            .w(px(ClipMarker::GRIP_WIDTH))
+            .h(px(ClipMarker::GRIP_HEIGHT))
             .cursor(if selection_mode {
                 gpui::CursorStyle::IBeam
             } else if editable {
@@ -690,37 +647,11 @@ impl EditorView {
                     cx.stop_propagation();
                 }),
             );
-        let arrow = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let x = bounds.left();
-                let y = bounds.top();
-                let mut arrow = PathBuilder::fill();
-                arrow.move_to(point(x + px(7.0), y));
-                arrow.line_to(point(x, y + px(4.0)));
-                arrow.line_to(point(x + px(7.0), y + px(8.0)));
-                arrow.close();
-                if let Ok(path) = arrow.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            },
-        )
-        .absolute()
-        .top(px(2.0))
-        .left(px(if outward { 0.0 } else { -7.0 }))
-        .w(px(7.0))
-        .h(px(8.0));
         Some(
-            div()
+            marker
+                .stem(fraction, handle_left, color)
                 .debug_selector(|| "audio-clip-end-marker".into())
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(relative(fraction))
-                .w(px(1.0))
-                .bg(rgb(color))
-                .children([handle])
-                .children([arrow]),
+                .children([handle]),
         )
     }
 }

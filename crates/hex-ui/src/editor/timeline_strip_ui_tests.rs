@@ -127,6 +127,18 @@ fn arrangement_elapsed_row_tracks_frames_above_beats_under_pan_and_zoom(cx: &mut
     });
 }
 
+fn clip_arrows(visual: &mut VisualTestContext, ruler: &'static str) {
+    let rail = visual.debug_bounds(ruler).unwrap();
+    for selector in ["clip-start-arrow", "clip-end-arrow"] {
+        let arrow = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector} on {ruler}"));
+        assert_eq!(arrow.size, size(px(7.), px(8.)));
+        assert_eq!(arrow.top(), rail.top() + px(2.));
+        assert!(arrow.left() >= rail.left() && arrow.right() <= rail.right());
+    }
+}
+
 #[gpui::test]
 fn arrangement_audio_and_midi_share_timeline_surface_styling(cx: &mut TestAppContext) {
     {
@@ -144,6 +156,7 @@ fn arrangement_audio_and_midi_share_timeline_surface_styling(cx: &mut TestAppCon
             surface(&mut visual, "arrangement-loop-rail-row", 18.0);
             surface(&mut visual, "midi-source-ruler", 24.0);
             surface(&mut visual, "midi-loop-ruler", 18.0);
+            clip_arrows(&mut visual, "midi-source-ruler");
         }
         assert!(visual.debug_bounds("midi-loop-start-marker").is_some());
         assert!(visual.debug_bounds("midi-loop-end-marker").is_some());
@@ -176,6 +189,7 @@ fn arrangement_audio_and_midi_share_timeline_surface_styling(cx: &mut TestAppCon
         let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
         surface(&mut visual, "audio-events-time-ruler", 24.0);
         surface(&mut visual, "audio-loop-ruler", 18.0);
+        clip_arrows(&mut visual, "audio-events-time-ruler");
         editor.update(&mut visual, |v, cx| {
             v.audio_detail.event.source_view = true;
             cx.notify();
