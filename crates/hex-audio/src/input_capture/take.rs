@@ -4,7 +4,7 @@
 use super::{Block, FRAMES, InputCapture, InputConfig, InputEnd};
 use crate::input_devices::InputDeviceId;
 use crate::sample_recording::takes::{
-    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header,
+    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header, write_open_header,
 };
 #[cfg(test)]
 use std::thread;
@@ -186,7 +186,7 @@ impl Source for InputCapture {
     }
 }
 
-trait Output: Write + Seek {
+trait Output: Write + Seek + Send + 'static {
     fn truncate(&mut self, bytes: u64) -> io::Result<()>;
     fn sync(&mut self) -> io::Result<()>;
 }
@@ -233,10 +233,16 @@ fn run_from<S: Source, W: Output>(
             "invalid input sample rate",
         ));
     }
-    if let Err(error) = write_header(&mut file, rate, 0) {
+    if let Err(error) = write_open_header(&mut file, rate) {
         source.stop();
         return Err(error);
     }
+    let live = match &preview {
+        Some(PreviewSender::Console { take, .. }) => Some(take),
+        _ => None,
+    };
+    let mut sink = crate::sample_recording::live_writer::Sink::new(file, live)
+        .inspect_err(|_| source.stop())?;
     source.start();
     let mut prior = None;
     let mut skipped = 0_u64;
@@ -336,7 +342,9 @@ fn run_from<S: Source, W: Output>(
             source.stop();
             break InputTakeEnd::Storage(io::Error::other("could not reserve input timing index"));
         }
-        if let Err(error) = file.write_all(encode_frames(&block.pcm[..count], &mut encoded)) {
+        if let Err(error) = sink.submit(frames, &block.pcm[..count], |file| {
+            file.write_all(encode_frames(&block.pcm[..count], &mut encoded))
+        }) {
             source.stop();
             break InputTakeEnd::Storage(error);
         }
@@ -350,10 +358,9 @@ fn run_from<S: Source, W: Output>(
         } else if let Some(last) = timing.last_mut() {
             last.frames += count as u32;
         }
-        // The committed WAV prefix is authoritative. Never wait for display space.
+        // The Console waveform follows live coverage, independently of disk.
         match &mut preview {
-            Some(PreviewSender::Console { take, wave, .. }) => {
-                take.write(frames, &block.pcm[..count]);
+            Some(PreviewSender::Console { wave, .. }) => {
                 wave.append(&block.pcm[..count]);
             }
             Some(PreviewSender::Arrangement(queue)) => {
@@ -367,6 +374,17 @@ fn run_from<S: Source, W: Output>(
             break InputTakeEnd::Stopped;
         }
         sequence += 1;
+    };
+    let (mut file, saved, result) = sink.finish(frames)?;
+    let end = if let Err(error) = result {
+        frames = saved;
+        timing.retain(|span| span.take_start < saved);
+        if let Some(last) = timing.last_mut() {
+            last.frames = last.frames.min((saved - last.take_start) as u32);
+        }
+        InputTakeEnd::Storage(error)
+    } else {
+        end
     };
     file.truncate(HEADER + frames * FRAME_BYTES)?;
     file.seek(SeekFrom::Start(0))?;
@@ -449,6 +467,84 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn clocked_impulses_keep_the_first_and_last_sample_on_every_repeat() {
+        use crate::sample_recording::OutputClock;
+        use cpal::StreamInstant;
+        const LEN: usize = 279;
+        const PRE: usize = 99;
+        for rate in [44_100, 48_000, 96_000] {
+            let temp = Temp::new();
+            let start = 50_000;
+            let latency = 71;
+            // Output callback starts 13 samples before this packet. Input
+            // capture starts 99 samples before the audible grid line.
+            let stamp = |at: u64| {
+                StreamInstant::new(
+                    1,
+                    ((at * 1_000_000_000 + u64::from(rate) / 2) / u64::from(rate)) as u32,
+                )
+            };
+            let clock = OutputClock {
+                playback: stamp(0),
+                offset_frames: 13,
+                graph_latency_frames: Some(latency),
+                origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+            };
+            let first = crate::input_capture::coordinated::console_clock::first_performance(
+                rate,
+                stamp(13 + u64::from(latency) + 201 - 5),
+                5,
+                clock,
+                start - 300,
+            )
+            .unwrap();
+            assert_eq!(first, start - PRE as u64);
+            let mut input_frames = vec![[0.0; 2]; PRE + LEN + 64];
+            input_frames[PRE - 1] = [0.75; 2];
+            input_frames[PRE] = [1.0; 2];
+            input_frames[PRE + LEN - 1] = [-1.0; 2];
+            input_frames[PRE + LEN] = [-0.75; 2];
+            let mut input = source(
+                input_frames
+                    .chunks(73)
+                    .enumerate()
+                    .map(|(i, data)| block(i as u64, i as u64, if i == 0 { 5 } else { 0 }, data))
+                    .collect(),
+                InputEnd::Stopped,
+            );
+            let console = crate::sample_recording::console::scheduled_input_at(start, LEN as u64);
+            let preview = PreviewSender::Console {
+                first_performance: Some(first),
+                take: console.clone(),
+                wave: crate::sample_recording::LiveWaveform::default(),
+            };
+            let take = run_from(
+                &mut input,
+                temp.file(),
+                rate,
+                32,
+                MAX_FRAMES,
+                (0, 5),
+                Some(preview),
+            )
+            .unwrap();
+            assert!(matches!(take.end, InputTakeEnd::Stopped));
+            assert_eq!((take.frames, take.skipped), (LEN as u64, PRE as u64));
+            assert_eq!(
+                take.timing.last().unwrap().frames,
+                ((PRE + LEN) % 73) as u32
+            );
+            let mut out = vec![[0.0; 2]; 16 * LEN];
+            for (i, dst) in out.chunks_mut(127).enumerate() {
+                console.mix(start + LEN as u64 + (i * 127) as u64, dst);
+            }
+            for pass in out.chunks_exact(LEN) {
+                assert_eq!(pass, &input_frames[PRE..PRE + LEN]);
+            }
         }
     }
 

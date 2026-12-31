@@ -311,6 +311,9 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         assert!(clip.source().looping());
         assert_eq!(clip.source().source_start(), hex_project::BeatTime::ZERO);
         assert!(!view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none());
+        // The direct endpoint has no action ledger. A consumed join must
+        // reconcile against the newly published route, not a stale silence.
+        assert_eq!(view.status.as_str(), "recorded clip playing");
     });
 
     assert!(visual.debug_bounds("console-recording-clip").is_none());
@@ -535,6 +538,9 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     assert!(visual.debug_bounds(selector("stop", 0)).is_none());
 
     // Pressing record starts the stopped transport first.
+    editor.update(&mut visual, |view, _| {
+        view.session_grid.quantization = hex_engine::LaunchQuantization::Quarter;
+    });
     let pre_roll = visual.debug_bounds("pre-roll-toggle").unwrap().center();
     visual.simulate_click(pre_roll, gpui::Modifiers::default());
     visual.run_until_parked();
@@ -599,6 +605,10 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
             .entry_for_track(view.current_route_snapshot().unwrap(), true, track.value())
             .unwrap();
         assert_eq!(route.audio_launch_frame, Some(48_000));
+        assert_eq!(
+            cycle.period(),
+            Some(hex_project::BeatTime::from_quarters(2).unwrap())
+        );
         assert!(clip.source_end() >= 48_000 - started);
         assert_eq!((cycle.start(), cycle.end()), (0, clip.source_end()));
         let project = &view.state.as_ref().unwrap().project;

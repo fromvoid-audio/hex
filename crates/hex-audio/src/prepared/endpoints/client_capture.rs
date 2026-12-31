@@ -32,6 +32,7 @@ impl Client {
         target: crate::midi_recording::Target,
         scene: u64,
         grid: hex_engine::LaunchQuantization,
+        replay: hex_engine::midi_capture::replay::Replay,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
@@ -43,7 +44,7 @@ impl Client {
             generation: target.project_generation,
             epoch: target.transport_epoch,
             grid,
-            input: PunchInput::Midi(target.capture.take_id),
+            input: PunchInput::Midi(target.capture.take_id, Box::new(replay)),
         })
     }
 
@@ -69,6 +70,14 @@ impl Client {
             grid,
             input: PunchInput::Audio(reader),
         })
+    }
+
+    /// Exact beat duration in project ticks for a grid-bound audio cell.
+    pub fn console_period(&self, cell: hex_engine::session_playback::RecordedCell) -> Option<u64> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_period(cell)
     }
 
     /// The first frame and exact beat acknowledged on the device.
@@ -104,6 +113,19 @@ impl Client {
         self.endpoints
             .owner_ref()
             .is_some_and(|control| control.sample_recording.console_action(command))
+    }
+
+    /// The callback has closed an unattended audio take at its reserved limit.
+    pub fn console_limit_finish(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.limit_finish()
+    }
+
+    /// A replay burst exceeded its voice budget. All confirmed notes are
+    /// still available for the committed clip.
+    pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|owner| owner.sample_recording.console_voice_pressure(cell))
     }
 
     pub fn console_finish(

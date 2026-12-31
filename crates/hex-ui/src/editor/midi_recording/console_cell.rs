@@ -35,6 +35,26 @@ impl Step {
 
 impl EditorView {
     /// Whether an empty cell of this track shows a record button.
+    pub(in crate::editor) fn cell_audio_period(
+        &self,
+        track: TrackId,
+        scene: SceneId,
+    ) -> Option<hex_project::BeatTime> {
+        let take = self.session_grid.cell_recording?;
+        let Step::Launch(cell) = take.step else {
+            return None;
+        };
+        if (take.track, take.scene) != (track, scene) || take.generation != self.project_generation
+        {
+            return None;
+        }
+        self.audio
+            .as_ref()?
+            .control
+            .console_period(cell)
+            .map(hex_project::BeatTime::from_raw)
+    }
+
     pub(in crate::editor) fn cell_records(&self, track: &hex_project::Track) -> bool {
         self.cell_records_midi(track) || self.cell_records_audio(track.id())
     }
@@ -254,6 +274,18 @@ impl EditorView {
             && !self.cell_take_prepares()
         {
             self.release_cell_start();
+        }
+        if self.session_grid.cell_recording.is_none()
+            && let Some((track, scene)) = self.recording.audio.cell()
+            && let Some(cell) = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.console_limit_finish())
+            && (cell.track, cell.scene) == (track.value(), scene.value())
+        {
+            self.session_grid.cell_recording =
+                Some(self.cell_step((track, scene), Step::Launch(cell)));
+            self.status = "recording limit reached · playing loop".into();
         }
         let Some(take) = self.session_grid.cell_recording else {
             return false;
