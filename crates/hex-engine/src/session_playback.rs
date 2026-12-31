@@ -46,6 +46,7 @@ mod midi_capture;
 mod multi_output;
 mod mutable_checkpoint;
 mod processor_midi;
+pub mod recording_clock;
 mod render_work;
 pub mod route_transitions;
 #[cfg(test)]
