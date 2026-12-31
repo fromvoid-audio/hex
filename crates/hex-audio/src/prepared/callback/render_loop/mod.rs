@@ -6,6 +6,7 @@ use crate::prepared::*;
 use hex_engine::playback::METRONOME_BLOCK_FRAMES;
 
 struct StreamedBlockContext<'a> {
+    protect_clock: bool,
     domain_pages: &'a mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
     wave_pool: &'a mut Option<crate::worker_pool::AudioWorkerPool>,
     pending_play: bool,
@@ -362,6 +363,16 @@ impl Callback {
             self.capture
                 .rolling_recorder_mut()
                 .begin(output.len(), rolling_generation, rate);
+        }
+        if self.hold_recording_start(output.len()) {
+            self.capture.rolling_recorder_mut().discard_stage();
+            self.publish_transport();
+            self.publish_active_routes(false);
+            output.fill([0.0; 2]);
+            return Ok(RenderOutcome {
+                audible_recorded: false,
+                start: None,
+            });
         }
         if !yield_successor {
             self.prewarm_cold_device_fade(output.len());

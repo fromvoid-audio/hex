@@ -42,6 +42,12 @@ impl SessionPlayback {
     ) -> Result<(), SessionPlaybackError> {
         let moment = self.plan_route_command(command)?;
         self.commit_route_scratch();
+        if let SessionPlaybackCommand::JoinRecordedClip { cell, .. } = command
+            && let Some(keyboard) = self.live_input.computer_keyboard.as_mut()
+            && keyboard.track().value() == cell.track
+        {
+            keyboard.join_recorded_clip(cell.serial);
+        }
         self.route_state.pending_scene_follow =
             self.pending_scene_follow_after_route_command(command, moment.target_beat);
         Ok(())
@@ -255,6 +261,48 @@ impl SessionPlayback {
             | SessionPlaybackCommand::StopAllClips { quantization }
             | SessionPlaybackCommand::BackToArrangement { quantization } => {
                 self.scheduled_at(quantization)?
+            }
+            SessionPlaybackCommand::JoinRecordedClip {
+                cell,
+                clip,
+                launch_beat,
+                ..
+            } if self
+                .live_input
+                .computer_keyboard
+                .as_ref()
+                .is_some_and(|k| k.holds_recorded_gate(cell.serial))
+                || self.foreign_arrangement.holds_recorded_gate(cell.serial) =>
+            {
+                let source = self
+                    .revision
+                    .session()
+                    .midi_clip(clip)
+                    .ok_or(SessionPlaybackError::UnknownClip)?
+                    .source_template()
+                    .playback();
+                let (start, end) = source
+                    .loop_range()
+                    .ok_or(SessionPlaybackError::InvalidCommand)?;
+                let period = end
+                    .raw()
+                    .checked_sub(start.raw())
+                    .filter(|p| *p > 0)
+                    .ok_or(SessionPlaybackError::InvalidCommand)?;
+                let timing = self.timing_view();
+                let lower = timing
+                    .beat_lower_bound_for_frame(self.clocks.performance_frame)
+                    .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
+                let elapsed = lower.saturating_sub(u128::from(launch_beat.raw()));
+                let at = u128::from(launch_beat.raw())
+                    + elapsed.div_ceil(u128::from(period)) * u128::from(period);
+                let beat = hex_project::BeatTime::from_raw(
+                    u64::try_from(at).map_err(|_| SessionPlaybackError::ArithmeticOverflow)?,
+                );
+                let frame = timing
+                    .beat_to_frame(beat)
+                    .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
+                (frame, beat)
             }
             SessionPlaybackCommand::JoinRecordedClip { .. }
             | SessionPlaybackCommand::CueMidiClip { .. } => {

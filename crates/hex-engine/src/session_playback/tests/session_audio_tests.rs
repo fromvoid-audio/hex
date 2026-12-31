@@ -977,7 +977,7 @@ fn queued_clip_replaces_the_recording_source_inside_a_render_span() {
         fn is_instrument(&self) -> bool {
             false
         }
-        fn render(&self, frame: u64, dry: &mut [Frame]) {
+        fn render(&self, frame: u64, dry: &mut [Frame], _: &dyn crate::MidiTiming) {
             assert_eq!(frame, 23_997);
             dry.fill([0.75, -0.75]);
         }
@@ -1153,4 +1153,180 @@ fn recorded_clips_join_the_running_take_without_restarting_after_publication() {
     playback.render(&mut next).unwrap();
     reference.render(&mut expected).unwrap();
     assert_eq!(next, expected);
+}
+
+struct PendingTake(u64, Frame, bool);
+impl crate::session_playback::RecordedTrackSource for PendingTake {
+    fn track(&self) -> u64 {
+        self.0
+    }
+    fn is_instrument(&self) -> bool {
+        self.2
+    }
+    fn render(&self, _: u64, dry: &mut [Frame], _: &dyn crate::MidiTiming) {
+        dry.fill(self.1);
+    }
+}
+
+#[test]
+fn pending_audio_loops_stay_on_their_own_tracks_during_another_launch() {
+    use crate::session_playback::RecordedTrackSource;
+    let audio = crate::Audio::new(48_000, vec![[0.125, 0.25]; 32]).unwrap();
+    let mut snapshot = audio_project(5, 18, 4).snapshot();
+    let mut second = snapshot.tracks[0].clone();
+    second.id = snapshot.next_id;
+    snapshot.next_id += 1;
+    second.gain = 0.25;
+    snapshot.tracks[0].gain = 0.5;
+    snapshot.tracks.push(second);
+    snapshot.tracks[0].content = TrackContentSnapshot::Audio(vec![hex_project::ClipSnapshot {
+        active: true,
+        name: "stopped".into(),
+        flavor: Default::default(),
+        id: snapshot.next_id,
+        asset: 4,
+        start: 0,
+        duration: 16,
+        source_offset: 0,
+        source_length: 16,
+        looping: false,
+        source_phase: 0,
+        edit: None,
+        fade: hex_project::ClipFade::new(16, 0, 0, 0).unwrap(),
+        gain: hex_project::ClipGain::UNITY,
+    }]);
+    snapshot.next_id += 1;
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let tracks = [project.tracks()[0].id(), project.tracks()[1].id()];
+    let media = audio_media(&project, &audio, &audio);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            &project,
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let clip = revision.session().audio_clips()[0].id;
+    let a = PendingTake(tracks[0].value(), [0.5, 0.0], false);
+    let b = PendingTake(tracks[1].value(), [0.0, 1.0], false);
+    let sources: [&dyn RecordedTrackSource; 2] = [&b, &a];
+    for quantum in [1, 5, 8] {
+        let mut playback = SessionPlayback::new(revision.clone()).unwrap();
+        playback.set_device_metering(quantum != 1);
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        for track in tracks {
+            playback
+                .apply(SessionPlaybackCommand::StopTrack {
+                    track,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+        }
+        // A selected but stopped track must not fall through to Arrangement.
+        let mut silent = [[0.; 2]; 5];
+        let mut check = |_: crate::ProjectSignal, _: usize, frames: &[Frame]| {
+            assert!(frames.iter().all(|&frame| frame == [0.; 2]));
+        };
+        let selected = [a.0];
+        let mut stopped = crate::ProjectOutputTap::new(&selected, &mut check).unwrap();
+        playback
+            .render_with_signal_observers(&mut silent, None, Some(&mut stopped))
+            .unwrap();
+        assert_eq!(silent, [[0.; 2]; 5]);
+        playback.render(&mut vec![[0.; 2]; 23_992]).unwrap();
+        playback
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Quarter,
+            })
+            .unwrap();
+        let mut observed = [[[0.0; 2]; 8]; 2];
+        let mut observe = |signal, offset: usize, frames: &[Frame]| {
+            if let crate::ProjectSignal::Track(id) = signal {
+                let index = usize::from(id == b.0);
+                // A detached tail can share this span with its replacement.
+                for (dst, src) in observed[index][offset..].iter_mut().zip(frames) {
+                    dst[0] += src[0];
+                    dst[1] += src[1];
+                }
+            }
+        };
+        let ids = [a.0, b.0];
+        let mut tap = crate::ProjectOutputTap::new(&ids, &mut observe)
+            .unwrap()
+            .with_recorded_tracks(&sources)
+            .unwrap();
+        let mut block = [[0.0; 2]; 8];
+        for (i, chunk) in block.chunks_mut(quantum).enumerate() {
+            playback
+                .render_with_signal_observers(chunk, None, Some(&mut tap.shifted(i * quantum)))
+                .unwrap();
+        }
+        assert_eq!(block[..3], [[0.25, 0.25]; 3]);
+        assert_eq!(block[3..], [[0.0625, 0.375]; 5]);
+        assert_eq!(observed[0][..3], [[0.25, 0.0]; 3]);
+        assert_eq!(observed[0][3..], [[0.0625, 0.125]; 5]);
+        assert_eq!(observed[1], [[0.0, 0.25]; 8]);
+    }
+}
+
+#[test]
+fn pending_audio_loops_keep_both_sides_of_a_compensated_render() {
+    use crate::signal_graph::tests::{fixture, prepare};
+    let f = fixture(&[&[7], &[]], 1024);
+    let revision = prepare(&f).unwrap();
+    let left = PendingTake(f.tracks[0].value(), [0.25, 0.], false);
+    let right = PendingTake(f.tracks[1].value(), [0., -0.5], false);
+    let mut observe = |_: crate::ProjectSignal, _: usize, _: &[Frame]| {};
+    let takes: [&dyn crate::session_playback::RecordedTrackSource; 2] = [&left, &right];
+    let mut tap = crate::ProjectOutputTap::new(&[], &mut observe)
+        .unwrap()
+        .with_recorded_tracks(&takes)
+        .unwrap();
+    for quantum in [1, 37, 256] {
+        let mut playback = SessionPlayback::new(revision.clone()).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        for &track in &f.tracks {
+            playback
+                .apply(SessionPlaybackCommand::StopTrack {
+                    track,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+        }
+        let mut block = [[0.; 2]; 512];
+        for chunk in block.chunks_mut(quantum) {
+            playback
+                .render_with_signal_observers(chunk, None, Some(&mut tap))
+                .unwrap();
+        }
+        assert_eq!(&block[..7], &[[0.; 2]; 7]);
+        assert!(
+            block[7..].iter().all(|&frame| frame == [0.25, -0.5]),
+            "quantum {quantum}: {:?}",
+            &block[..10]
+        );
+    }
+}
+
+#[test]
+fn recorded_tracks_admit_only_unambiguous_bounded_sets() {
+    use crate::session_playback::{MAX_RECORDED_TRACKS, RecordedTrackSource};
+    let admitted = |sources: &[&dyn RecordedTrackSource]| {
+        let mut observe = |_: crate::ProjectSignal, _: usize, _: &[Frame]| {};
+        crate::ProjectOutputTap::new(&[], &mut observe)
+            .unwrap()
+            .with_recorded_tracks(sources)
+            .is_some()
+    };
+    let takes: [_; MAX_RECORDED_TRACKS + 1] =
+        std::array::from_fn(|i| PendingTake(i as u64 + 1, [0.; 2], i == 0));
+    let sources = takes.each_ref().map(|t| t as &dyn RecordedTrackSource);
+    assert!(admitted(&sources[..MAX_RECORDED_TRACKS]));
+    assert!(!admitted(&sources));
+    assert!(!admitted(&[]));
+    assert!(!admitted(&[sources[1], sources[1]]));
+    assert!(!admitted(&[sources[0], &PendingTake(77, [0.; 2], true)]));
 }

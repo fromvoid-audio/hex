@@ -14,7 +14,7 @@ pub(crate) enum VerifiedImportDestination {
     Session {
         track: hex_project::TrackId,
         scene: hex_project::SceneId,
-        looping: bool,
+        repeat: hex_project::SessionAudioRepeat,
     },
 }
 impl Session {
@@ -632,7 +632,7 @@ fn verified_import_command(
         VerifiedImportDestination::Session {
             track,
             scene,
-            looping,
+            repeat,
         } => Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
             track,
             scene,
@@ -644,7 +644,7 @@ fn verified_import_command(
             conversion_version: conversion,
             source_start: 0,
             source_end: playback,
-            looping,
+            repeat,
         }),
     }
 }

@@ -81,6 +81,7 @@ fn runtime(settings: OperatorSettings) -> Runtime {
     Runtime {
         source: factory.target,
         filter: factory.filter,
+        edits: LiveEdits::EMPTY,
         last_targets: automation::base_target_values(&factory.settings),
         factory,
         voices: [Voice::default(); VOICES],
@@ -1753,4 +1754,146 @@ fn legato_restarts_note_modulation_but_a_stolen_voice_keeps_its_age() {
     let mut poly = runtime(patch);
     process(&mut poly, &[on(1, 60)], 80);
     assert_eq!(observe(&mut poly, on(2, 60)), [(1, 80), (2, 0)]);
+}
+
+struct LiveControl(ParameterId, Option<f32>);
+impl NativeParameterAutomation for LiveControl {
+    fn parameter_ids(&self) -> &[ParameterId] {
+        std::slice::from_ref(&self.0)
+    }
+    fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+        assert_eq!(id, self.0);
+        self.1.map(ParameterValue::Float)
+    }
+    fn is_live_transient_override(&self, id: ParameterId) -> bool {
+        id == self.0 && self.1.is_some()
+    }
+}
+fn edit(r: &mut Runtime, id: ParameterId, value: Option<f32>, len: usize) -> Vec<StereoFrame> {
+    let mut out = vec![[0.0; 2]; len];
+    InstrumentParameterRuntime::process(
+        r,
+        &[],
+        &mut out,
+        None,
+        &[],
+        &LiveControl(id, value),
+        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+    );
+    out
+}
+
+#[test]
+fn live_edit_reverses_from_sounding_level_and_returns_to_base_without_retrigger() {
+    let mut s = settings();
+    s.global.antialias = false;
+    let mut r = runtime(s);
+    process(&mut r, &[on(1, 60)], 512);
+    let mut baseline = runtime(s);
+    baseline.copy_history_from(&r);
+    let id = parameter::oscillator_level(1);
+    let mut audio = edit(&mut r, id, Some(0.0), 12);
+    audio.extend(edit(&mut r, id, Some(1.0), 37));
+    audio.extend(edit(&mut r, id, Some(1.0), 11));
+    audio.extend(edit(&mut r, id, Some(0.0), 256));
+    audio.extend(edit(&mut r, id, None, 256));
+    let expected = process(&mut baseline, &[], audio.len());
+    for (i, (frame, reference)) in audio.iter().zip(expected).enumerate() {
+        let gain = match i {
+            0..12 => 1.0 - (i + 1) as f32 / 48.0,
+            12..60 => 0.75 + 0.25 * (i - 11) as f32 / 48.0,
+            60..316 => (1.0 - (i - 59) as f32 / 48.0).max(0.0),
+            _ => ((i - 315) as f32 / 48.0).min(1.0),
+        };
+        assert!(
+            (frame[0] - reference[0] * gain).abs() < 1e-5,
+            "sample {i}, {frame:?} vs {reference:?} at {gain}"
+        );
+    }
+}
+
+#[test]
+fn live_edit_filter_depth_can_rise_from_zero_on_an_existing_note() {
+    let mut s = settings();
+    for (id, value) in [
+        (20001, ParameterValue::Bool(true)),
+        (20005, ParameterValue::Float(120.0)),
+    ] {
+        s.filter.patch(ParameterId::from_static(id), value).unwrap();
+    }
+    let mut r = runtime(s);
+    process(&mut r, &[on(1, 60)], 512);
+    let mut baseline = runtime(s);
+    baseline.copy_history_from(&r);
+    let actual = edit(&mut r, parameter::FILTER_ENV_AMOUNT, Some(48.0), 512);
+    let dry = process(&mut baseline, &[], 512);
+    let peak = |audio: &[StereoFrame]| {
+        audio[256..]
+            .iter()
+            .map(|f| f[0].abs())
+            .fold(0.0_f32, f32::max)
+    };
+    assert!(
+        peak(&actual) > 2.0 * peak(&dry),
+        "{} vs {}",
+        peak(&actual),
+        peak(&dry)
+    );
+}
+
+#[test]
+fn live_edit_commit_keeps_the_preview_instead_of_replaying_the_old_level() {
+    for elapsed in [37, 256] {
+        let s = settings();
+        let mut r = runtime(s);
+        process(&mut r, &[on(1, 60)], 512);
+        let id = parameter::oscillator_level(1);
+        edit(&mut r, id, Some(0.25), elapsed);
+        let mut after = s;
+        after.fields[1] = 0.25;
+        let mut target = runtime(after);
+        let InstrumentHistoryRetargetPreparation::Prepared(proof) =
+            target.factory.prepare_history_retarget_target().unwrap()
+        else {
+            panic!("proof")
+        };
+        assert!(target.can_retarget_history_from(&r, proof.as_ref()));
+        target.retarget_history_from(&r, proof.as_ref());
+        let continued = edit(&mut r, id, Some(0.25), 256);
+        let committed = process(&mut target, &[], 256);
+        for (i, (a, b)) in committed.iter().zip(continued).enumerate() {
+            assert!(
+                (a[0] - b[0]).abs() < 1e-5,
+                "commit at {elapsed} sample {i}: {a:?} vs {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_edit_all_continuous_controls_follow_their_own_ramps() {
+    let base = automation::base_target_values(&settings());
+    for desc in &automation::WITH_ENVELOPES {
+        let id = desc.id;
+        let index = automation::target_index(id).unwrap();
+        let ParameterKind::Float { min, max, .. } = desc.kind else {
+            panic!("continuous parameter")
+        };
+        let target = if base[index] == max { min } else { max };
+        let live = LiveControl(id, Some(target));
+        let mut edits = LiveEdits::EMPTY;
+        edits.begin(Some(&live), &base, &base, 48000);
+        let controls = Controls {
+            source: Some(&live),
+            supplied: 1 << index,
+            edits: &edits,
+            base: &base,
+        };
+        let mid = controls.sample(index, 23, None).unwrap();
+        assert!(
+            (mid - (base[index] + target) * 0.5).abs() <= 1.0e-6 * (max - min),
+            "{id:?}"
+        );
+        assert_eq!(controls.sample(index, 47, None), Some(target));
+    }
 }
