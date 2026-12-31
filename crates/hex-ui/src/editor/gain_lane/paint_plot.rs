@@ -8,11 +8,18 @@ use gpui::{
 };
 use std::rc::Rc;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Detail,
+    Preview,
+    Lane,
+}
+
 pub(super) struct PlotTarget {
     pub(super) track_id: TrackId,
     pub(super) viewport: Viewport,
     pub(super) grid: Rc<[GridLine]>,
-    pub(super) inline: bool,
+    pub(super) surface: Surface,
 }
 
 /// Same prepared curve and draft/command owner as the detail editor. Only visible
@@ -27,8 +34,9 @@ pub(super) fn plot(
         track_id,
         viewport,
         grid,
-        inline,
+        surface,
     } = target;
+    let inline = surface != Surface::Detail;
     let track = state.project.track(track_id)?;
     let owned = view.tracks.gain_lane.track == Some(track_id);
     let selected_beats = if owned {
@@ -97,13 +105,11 @@ pub(super) fn plot(
     let entity = cx.entity();
     let visible = first..last;
     let plot = div()
-        .id(("gain-plot", track_id.value()))
-        .debug_selector(move || {
-            if inline {
-                format!("arrangement-automation-plot-{}", track_id.value())
-            } else {
-                "gain-lane-plot".into()
-            }
+        .id((if surface == Surface::Lane { "volume-lane" } else { "gain-plot" }, track_id.value()))
+        .debug_selector(move || match surface {
+            Surface::Preview => format!("arrangement-automation-plot-{}", track_id.value()),
+            Surface::Lane => format!("arrangement-volume-lane-{}", track_id.value()),
+            Surface::Detail => "gain-lane-plot".into(),
         })
         .relative()
         .flex_1()
@@ -464,7 +470,10 @@ pub(super) fn plot(
                     .ml(px(-3.5))
                     .mt(px(-3.5))
                     .size(px(7.0))
-                    .debug_selector(move || format!("gain-point-{}-{beat}", track_id.value()))
+                    .debug_selector(move || match surface {
+                        Surface::Lane => format!("volume-lane-point-{}-{beat}", track_id.value()),
+                        _ => format!("gain-point-{}-{beat}", track_id.value()),
+                    })
                     .border_1()
                     .border_color(rgb(theme::color_in(
                         plot_theme,

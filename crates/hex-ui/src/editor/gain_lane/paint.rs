@@ -6,7 +6,7 @@ use gpui::{Div, div, prelude::*, px, rgb};
 use hex_project::GainInterpolation;
 use std::rc::Rc;
 
-use super::paint_plot::{PlotTarget, plot};
+use super::paint_plot::{PlotTarget, Surface, plot};
 pub(in crate::editor) fn view(
     view: &mut EditorView,
     state: &ViewState,
@@ -246,7 +246,7 @@ pub(in crate::editor) fn view(
             track_id,
             viewport,
             grid,
-            inline: false,
+            surface: Surface::Detail,
         },
         cx,
     )?;
@@ -364,7 +364,7 @@ pub(in crate::editor) fn inline(
                 track_id: track,
                 viewport,
                 grid,
-                inline: true,
+                surface: Surface::Preview,
             },
             cx,
         )?
@@ -385,7 +385,63 @@ pub(in crate::editor) fn inline(
                 .text_size(px(9.0))
                 .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Text)))
                 .truncate()
-                .child(theme::text(label)),
+                .child(theme::text(format!("preview · {label}"))),
         ),
+    )
+}
+
+pub(in crate::editor) fn row(
+    view: &mut EditorView,
+    state: &ViewState,
+    track: TrackId,
+    viewport: Viewport,
+    grid: Rc<[GridLine]>,
+    cx: &mut Context<EditorView>,
+) -> Option<Div> {
+    if !view.volume_lane_visible(track) {
+        return None;
+    }
+    let curve = plot(
+        view,
+        state,
+        PlotTarget {
+            track_id: track,
+            viewport,
+            grid,
+            surface: Surface::Lane,
+        },
+        cx,
+    )?;
+    let border = rgb(theme::color_in(&*cx, theme::PaletteRole::Border));
+    let label = if state.project.track(track)?.gain_lane().spans().is_empty() {
+        "volume"
+    } else {
+        "volume · recorded touch · read-only"
+    };
+    Some(
+        div()
+            .w_full()
+            .h(px(super::super::device_automation::LANE_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .border_t_1()
+            .border_color(border)
+            .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Surface)))
+            .child(
+                curve
+                    .cursor(gpui::CursorStyle::Crosshair)
+                    .block_mouse_except_scroll(),
+            )
+            .child(
+                div()
+                    .w(px(view.track_header_width()))
+                    .flex_shrink_0()
+                    .h_full()
+                    .border_l_1()
+                    .border_color(border)
+                    .px(px(3.0))
+                    .text_xs()
+                    .child(theme::text(label)),
+            ),
     )
 }
