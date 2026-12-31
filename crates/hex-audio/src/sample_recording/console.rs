@@ -2,6 +2,7 @@
 //! edit has reached the playback graph. Control owns admission and reclamation.
 //! A take has one prefix writer (the instrument tap or the file writer). Only
 //! the output callback resolves the captured launch grid and reads the prefix.
+pub(crate) mod punch;
 use super::*;
 use crate::native_callback_owner::ChannelStorage;
 use hex_engine::{LaunchQuantization, session_playback::RecordedCell};
@@ -37,6 +38,7 @@ pub(crate) struct Take {
     midi: bool,
     recording: Option<Arc<AtomicU8>>,
     gains: Box<[f32]>,
+    admission: punch::Admission,
     start: AtomicU64,
     grid: AtomicU8,
     action: AtomicU8,
@@ -81,6 +83,7 @@ impl Take {
             midi: first.is_some(),
             recording: None,
             gains: Box::default(),
+            admission: punch::Admission::default(),
             start: AtomicU64::new(first.unwrap_or(UNSET)),
             grid: AtomicU8::new(0),
             action: AtomicU8::new(0),
@@ -360,6 +363,7 @@ pub(super) fn quote() -> Option<usize> {
 }
 
 impl Control {
+    #[cfg(test)]
     pub(crate) fn arm_console(
         &mut self,
         track: u64,
@@ -369,20 +373,24 @@ impl Control {
         first: Option<u64>,
         reader: Option<&mut Reader>,
     ) -> Result<(), Invalid> {
+        let take = Take::new(self.rate, track, scene, generation, epoch, first)?;
+        self.publish_take(take, reader)
+    }
+
+    fn publish_take(&mut self, mut take: Take, reader: Option<&mut Reader>) -> Result<(), Invalid> {
         let _ = self.console.retired.pop();
-        let mut take = Take::new(self.rate, track, scene, generation, epoch, first)?;
         if let Some(reader) = reader.as_ref() {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
         }
         let take = Arc::new(take);
-        if let Some(reader) = reader {
-            reader.console = Some(Arc::clone(&take));
-        }
         self.console
             .incoming
             .push(Arc::clone(&take))
             .map_err(|_| Invalid("previous clip recording is still pending"))?;
+        if let Some(reader) = reader {
+            reader.console = Some(Arc::clone(&take));
+        }
         if let Some(old) = self.console.active.replace(take) {
             old.cancel();
         }
@@ -455,15 +463,20 @@ impl Callback {
         }
     }
 
-    pub(crate) fn begin_console(
-        &mut self,
-        generation: u64,
-        epoch: u64,
-        frame: u64,
-        playing: bool,
-        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
-        reserved: impl FnOnce(u64) -> bool,
-    ) {
+    /// The output can fail before the first block or after a finish has
+    /// been scheduled. In either case revoke both visible owners without
+    /// waiting for another render or dropping their storage in the callback.
+    pub(super) fn revoke_console_output(&mut self) {
+        self.poll_console_slot();
+        if let Some(take) = self.console_take() {
+            take.cancel();
+        }
+        if let Ok(queued) = self.console.incoming.peek() {
+            queued.cancel();
+        }
+    }
+
+    fn poll_console_slot(&mut self) {
         let state = &mut self.console;
         if (state
             .active
@@ -480,6 +493,19 @@ impl Callback {
             }
             state.active = state.incoming.pop().ok();
         }
+    }
+
+    pub(crate) fn begin_console(
+        &mut self,
+        generation: u64,
+        epoch: u64,
+        frame: u64,
+        playing: bool,
+        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
+        reserved: impl FnOnce(u64) -> bool,
+    ) {
+        self.poll_console_slot();
+        let state = &mut self.console;
         let Some(take) = state.active.as_ref().filter(|t| !t.cancelled.load(Acquire)) else {
             return;
         };
@@ -494,6 +520,7 @@ impl Callback {
             return;
         }
         if !take.midi
+            && take.admission.grid.is_none()
             && take.start.load(Relaxed) == UNSET
             && self
                 .active
@@ -538,8 +565,41 @@ pub(crate) fn scheduled_input(length: u64) -> Arc<Take> {
 }
 
 #[cfg(test)]
+pub(crate) fn scheduled_input_at(start: u64, length: u64) -> Arc<Take> {
+    let mut take = Take::new(48_000, 1, 1, 1, 1, None).unwrap();
+    take.admission.grid = Some(LaunchQuantization::Quarter);
+    take.start.store(start, Release);
+    take.end.store(start + length, Release);
+    Arc::new(take)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn output_loss_revokes_both_kinds_of_queued_take_before_render() {
+        let (mut control, mut callback) = super::super::channel(48_000);
+        for first in [Some(UNSET), None, Some(23)] {
+            control.arm_console(4, 5, 6, 7, first, None).unwrap();
+            let cell = control.queue_console(LaunchQuantization::Quarter).unwrap();
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Queued
+            ));
+            callback.end(End::OutputFailed);
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Stopped
+            ));
+            assert!(
+                control
+                    .queue_console(LaunchQuantization::Immediate)
+                    .is_err()
+            );
+            assert!(callback.console_take().is_none());
+        }
+    }
+
     #[test]
     fn only_the_current_recording_can_join_its_reserved_cell() {
         let (mut control, mut callback) = super::super::channel(48_000);
