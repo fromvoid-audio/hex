@@ -519,6 +519,7 @@ select a note to see its start, pitch, length and velocity. use **−** and **+*
 - drag across the ruler or empty space in the piano roll or velocity lane to select time and all notes that overlap it, at every pitch. hold `2` to start over a note or stem.
 - press `command+c` to copy the whole selected notes, click empty space to place the cursor and press `command+v` to paste. the earliest note starts at the cursor. when pasting notes with expression, extend the source first if they would go past its end.
 - click empty space in the piano roll to place the cursor. right-click the ruler and choose **set start here** to start the clip at that cursor. a regular click on the ruler cues playback.
+- press `e` to split every note that crosses the cursor, including unselected notes. one undo restores them all.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.
 - double-click to add a note, or press `b` for draw mode.
 - drag notes to move them, and drag their edges to change the length.
@@ -614,7 +615,9 @@ hold `shift` to adjust the range without snapping. `option`-drag inside it to mo
 
 ![an automation lane over dimmed clips.](images/automation.png)
 
-press `a` to show automation. `shift+a` shows every lane in use. click a device parameter or a track's volume to see its lane.
+press `a` to show automation. click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
+
+add the first point and a separate lane appears below the track. edit the same curve in either place. choosing another control changes the preview and leaves the lanes below in place. `shift+a` brings hidden lanes back into view.
 
 ## drawing
 
@@ -1927,6 +1930,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | toggle draw mode | `b` |
 | select all notes | `command+a` |
+| split all notes crossing the cursor | `e` |
 | copy / cut / paste notes | `command+c` / `command+x` / `command+v` |
 | select time starting over a note or velocity stem | hold `2` and drag |
 | select notes with a rectangle | `command`-drag from empty space |
