@@ -587,7 +587,7 @@ fn source_bound_seek_preserves_playback_and_rejects_replaced_source() {
             Some(context),
         )
         .unwrap();
-    let barrier = Arc::new(Barrier::new(2));
+    let barrier = initialized_barrier();
     data.owner_mut()
         .unwrap()
         .run(|c, _| c.test_hooks.test_after_fresh_fence_validation = Some(Arc::clone(&barrier)));
@@ -703,7 +703,7 @@ fn document_bound_client_rejects_commands_racing_a_successor_graph() {
             Some(new),
         )
         .unwrap();
-    let barrier = Arc::new(Barrier::new(2));
+    let barrier = initialized_barrier();
     data.owner_mut().unwrap().run(|callback, _| {
         callback.test_hooks.test_after_fresh_fence_validation = Some(Arc::clone(&barrier));
     });

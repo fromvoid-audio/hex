@@ -1207,6 +1207,18 @@ fn assert_consumed_stop_invalidates_fresh_fence(resident: bool) {
     control.reclaim();
 }
 
+/// Some platforms allocate a barrier's lock state on its first wait. Run one
+/// unmeasured round, so a callback that waits first does not count it.
+#[cfg(feature = "allocation-probe")]
+fn initialized_barrier() -> Arc<Barrier> {
+    let barrier = Arc::new(Barrier::new(2));
+    std::thread::scope(|scope| {
+        scope.spawn(|| barrier.wait());
+        barrier.wait();
+    });
+    barrier
+}
+
 #[cfg(feature = "allocation-probe")]
 fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
     use crate::native_callback_owner::{NativeRetirement, reserve_native_worker};
@@ -1325,7 +1337,7 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
             Some(next),
         )
         .unwrap();
-    let barrier = Arc::new(Barrier::new(2));
+    let barrier = initialized_barrier();
     data.owner_mut()
         .unwrap()
         .run(|c, _| c.test_hooks.test_after_fresh_fence_validation = Some(Arc::clone(&barrier)));

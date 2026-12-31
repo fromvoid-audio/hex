@@ -26,6 +26,7 @@ impl SessionPlayback {
             hosted_reorder,
             source_transfer,
             cut_tails,
+            first_compensation,
             ..
         } = input;
         let TailBudgetCounters {
@@ -359,7 +360,14 @@ impl SessionPlayback {
                     )
                 };
             if !can_inherit {
-                return Err(SessionPlaybackError::DeviceRuntime);
+                // An effect whose own delay changed cannot carry its history
+                // into the first delay. Name the layout, so the live owner
+                // restarts instead of leaving audio on the old revision.
+                return Err(if first_compensation {
+                    SessionPlaybackError::LatencyLayoutChanged
+                } else {
+                    SessionPlaybackError::DeviceRuntime
+                });
             }
         }
 
