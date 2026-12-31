@@ -47,8 +47,10 @@ fn source_waveform_is_cropped_to_the_half_open_one_shot_window() {
     .expect("valid waveform fixture");
     let signal = outline(&waveform, 3, 7).unwrap();
     let silence = outline(&waveform, 0, 3).unwrap();
-    assert!(silence.iter().all(|y| *y == gpui::px(25.)));
-    assert_eq!(silence, outline(&waveform, 7, 9).unwrap());
+    let tail = outline(&waveform, 7, 9).unwrap();
+    // Silence draws one point per edge and source frame, so lengths differ.
+    assert_eq!(silence, [gpui::px(25.); 6]);
+    assert_eq!(tail, [gpui::px(25.); 4]);
     assert_eq!(signal.len(), 96);
     let (top, bottom) = signal.split_at(48);
     // Each stereo lane has 50 px, with 47% available on either side of zero.
