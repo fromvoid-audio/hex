@@ -70,7 +70,7 @@ impl Playback {
                     track,
                     input,
                     output.len(),
-                    project.as_ref().is_some_and(|tap| !tap.is_timing_only()),
+                    project.as_ref().is_some_and(|tap| tap.captures_pcm()),
                     source_ref,
                 )
                 .is_ok()

@@ -284,10 +284,7 @@ impl Callback {
             }
         }
         let active = self.custody.active().and_then(ActivePublication::current);
-        let resident = self
-            .custody
-            .active()
-            .is_some_and(|active| !active.streaming_enabled());
+        let midi_capture = self.capture.midi_recording().target().is_some();
         let CaptureRenderParts {
             sample_recording,
             input_monitor,
@@ -344,9 +341,9 @@ impl Callback {
             }
         }
         let monitor_track = input_monitor.target();
+        // The stream and resident paths borrow the same pre-effect input.
+        // Only timing or passive taps can accompany a playing monitor.
         let monitor_supported = output.len() <= 256
-            && resident
-            && !project_observed
             && recording
                 .as_ref()
                 .is_none_or(|(layout, _)| layout.timing_only)
@@ -493,6 +490,11 @@ impl Callback {
                         returns,
                         &mut observe_project,
                     )?;
+                    let tap = if monitor.is_some() && project_observed {
+                        tap.with_monitor_observation()
+                    } else {
+                        tap
+                    };
                     Some(if recording_observed {
                         tap.with_timing(&mut observe_timing)
                     } else {
@@ -525,6 +527,10 @@ impl Callback {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock: recording_observed
+                        || console.is_some()
+                        || monitor.is_some()
+                        || midi_capture,
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -532,6 +538,15 @@ impl Callback {
                 },
                 output,
                 StreamedBlockTaps {
+                    live: match (monitor, live_input.as_ref()) {
+                        (Some(hex_engine::OutputCaptureId::Track(track)), Some(input)) => {
+                            Some(hex_engine::LiveTrackAudioInput {
+                                track,
+                                input: &input[..live_len],
+                            })
+                        }
+                        _ => None,
+                    },
                     node,
                     project: project.as_mut(),
                     foreign,
@@ -605,6 +620,8 @@ impl Callback {
             context.stream_prefix,
             output,
             crate::candidate_custody::StreamRenderLanes {
+                protect_clock: context.protect_clock,
+                live: taps.live,
                 observer: taps.node,
                 project: taps.project,
                 foreign: taps.foreign,
@@ -697,6 +714,7 @@ impl Callback {
                 action_rejection: None,
                 action_applied: None,
                 activated: None,
+                missed_launch: None,
             },
         )
         .fault;
@@ -734,6 +752,7 @@ impl Callback {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock: self.capture.midi_recording().target().is_some(),
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -741,6 +760,7 @@ impl Callback {
                 },
                 output,
                 StreamedBlockTaps {
+                    live: None,
                     node: None,
                     project: None,
                     foreign,

@@ -4,7 +4,7 @@
 use super::{Block, FRAMES, InputCapture, InputConfig, InputEnd};
 use crate::input_devices::InputDeviceId;
 use crate::sample_recording::takes::{
-    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header,
+    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header, write_open_header,
 };
 #[cfg(test)]
 use std::thread;
@@ -233,7 +233,7 @@ fn run_from<S: Source, W: Output>(
             "invalid input sample rate",
         ));
     }
-    if let Err(error) = write_header(&mut file, rate, 0) {
+    if let Err(error) = write_open_header(&mut file, rate) {
         source.stop();
         return Err(error);
     }
