@@ -1498,6 +1498,20 @@ impl Drop for TempStreamWav {
     }
 }
 
+fn reserve_test_graph(control: &mut crate::prepared::Control) {
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 20_000_000,
+                max_construction_peak_bytes: 20_000_000,
+            },
+        )
+        .unwrap();
+}
+
 fn setup_streamed_callback(
     worker_count: usize,
     wav: &TempStreamWav,
@@ -1586,17 +1600,7 @@ fn setup_streamed_callback(
     let mut control = Box::new(control);
     let mut callback = Box::new(callback);
     control.enable_native_custody().unwrap();
-    control
-        .configure_device_resource_publication_on_control(
-            hex_engine::AudioStorageLedgerReservation {
-                data_rows: 512,
-                handle_rows: 256,
-                root_rows: 128,
-                max_retained_bytes: 20_000_000,
-                max_construction_peak_bytes: 20_000_000,
-            },
-        )
-        .unwrap();
+    reserve_test_graph(&mut control);
     control
         .configure_ordinary_streaming_on_control(
             crate::AudioCandidateDomainReservation {
@@ -2117,6 +2121,123 @@ fn light_waves_use_one_helper_but_unknown_and_heavy_waves_keep_the_pool() {
         pool.finish_wave();
         assert_eq!(pool.lpt_cache[0].threads, threads);
     }
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn live_recording_never_waits_for_a_paused_track_worker() {
+    let wav = TempStreamWav::new(16_384, 48_000);
+    let (mut control, mut callback, _domain) = setup_streamed_callback(0, &wav, 8);
+    wait_for_stream_playback(&control, &mut callback);
+    let (reference, mut serial, _serial_domain) = setup_streamed_callback(0, &wav, 8);
+    wait_for_stream_playback(&reference, &mut serial);
+    compare_live_clock(&mut control, &mut callback, &reference, &mut serial);
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn live_resident_mix_keeps_the_same_time_through_a_worker_stall() {
+    let graph = dense_revision_of(16, true, 16_384);
+    let bind = || {
+        let (mut control, mut callback) = crate::prepared::channel(48_000).unwrap();
+        reserve_test_graph(&mut control);
+        control
+            .publish_with_admission_and_source_on_control(
+                Playback::try_from_prepared_with_session(Arc::clone(&graph)).unwrap(),
+                crate::prepared::PublicationPolicy::InheritRuntime,
+                hex_engine::AudioSourceContext {
+                    project_generation: 11,
+                    editor_revision: 1,
+                },
+                |_| Ok::<_, ()>(()),
+            )
+            .unwrap();
+        control.command(PlaybackCommand::Play).unwrap();
+        callback.begin_block();
+        callback.render(&mut [[0.; 2]; 256]).unwrap();
+        (control, callback)
+    };
+    let (mut control, mut callback) = bind();
+    let (reference, mut serial) = bind();
+    compare_live_clock(&mut control, &mut callback, &reference, &mut serial);
+}
+
+#[cfg(feature = "allocation-probe")]
+fn compare_live_clock(
+    control: &mut crate::prepared::Control,
+    callback: &mut crate::prepared::Callback,
+    reference: &crate::prepared::Control,
+    serial: &mut crate::prepared::Callback,
+) {
+    let pool =
+        AudioWorkerPool::with_period(3, 48_000, worker_period(48_000, 48_000, Some(128)), None)
+            .unwrap();
+    let shared = Arc::clone(&pool.shared);
+    callback.attach_worker_pool_on_control(pool);
+    let source = control.status.recording_source().unwrap();
+    let mut clock = control.sample_recording.start_bound(source).unwrap();
+    assert!(clock.ready());
+    let start = control.status.performance_frame.load(Acquire);
+    assert_eq!(start, reference.status.performance_frame.load(Acquire));
+    for n in 0..16 {
+        let mut expected = [[0.; 2]; 128];
+        serial.begin_block();
+        serial.render(&mut expected).unwrap();
+        let mut samples = [[0.; 2]; 128];
+        let mut host = [0.0_f32; 256];
+        let at = start + n * 128;
+        shared.hold_one_task.store(true, Release);
+        let counts = allocation_counter::measure(|| {
+            let time = Instant::now();
+            callback.with_host_callback_entry(time, |cb| {
+                cb.begin_block();
+                let result = cb.render(&mut samples);
+                assert!(crate::device::finish_host_chunk(
+                    cb,
+                    &mut host,
+                    &mut samples,
+                    2,
+                    &result,
+                    at,
+                    time
+                ));
+            });
+        });
+        shared.hold_one_task.store(false, Release);
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.count_current,
+                counts.bytes_total,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(
+            control.status.performance_frame.load(Acquire),
+            at + 128,
+            "capture stalled at {at}"
+        );
+        assert_eq!(samples, expected, "different mix at {at}");
+        let mut confirmed = 0;
+        assert_eq!(
+            clock.drain_with_output_clock(|frames, _, _, timing, _| {
+                for span in timing {
+                    assert_eq!(span.timeline_start, at + confirmed);
+                    confirmed += span.take_end - span.take_start;
+                }
+                assert_eq!(frames, 128);
+            }),
+            None
+        );
+        assert_eq!(confirmed, 128);
+    }
+    assert_eq!(control.status.stream_starved_callbacks.load(Acquire), 0);
+    assert!(!shared.task_held.load(Acquire));
+    assert_eq!(callback.wave_pool_waves_executed(), 0);
+    control.stop();
+    callback.begin_block();
+    assert!(!control.status.playing.load(Acquire));
 }
 
 #[test]

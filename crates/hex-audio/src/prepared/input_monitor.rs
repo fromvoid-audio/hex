@@ -93,6 +93,7 @@ enum Request {
 
 /// One-slot monitor publisher. Rejected publications retain their owner.
 pub struct Control {
+    output: Option<(cpal::DeviceId, u32)>,
     incoming: Producer<Box<Binding>>,
     retired: Consumer<Box<Binding>>,
     request: Arc<AtomicU8>,
@@ -125,6 +126,7 @@ pub(super) fn channel(rate: u32) -> (Control, Callback) {
     let state = Arc::new(AtomicU8::new(MonitorStatus::Idle as u8));
     (
         Control {
+            output: None,
             incoming,
             retired,
             request: Arc::clone(&request),
@@ -149,6 +151,16 @@ pub(super) fn constructor_storage_quote() -> Option<usize> {
 }
 
 impl Control {
+    /// Record the device actually opened. Configuration preferences alone
+    /// do not establish that the input and output share the device clock.
+    pub(crate) fn bind_output_on_control(
+        &mut self,
+        device: Option<cpal::DeviceId>,
+        frames: Option<u32>,
+    ) {
+        self.output = device.zip(frames);
+    }
+
     /// Install one endpoint for an exact applied graph. Call only on control.
     pub fn publish(
         &mut self,
@@ -160,6 +172,8 @@ impl Control {
         {
             return Err(Refusal { stream });
         }
+        let mut stream = stream;
+        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)));
         self.publish_binding(source, stream, |stream| Mode::Playing { track, stream })
             .map_err(|stream| Refusal { stream })
     }
@@ -181,6 +195,8 @@ impl Control {
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let foreign = monitor.foreign_effect_bindings().next().is_some();
+        let mut stream = stream;
+        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)));
         self.publish_binding(source, (stream, monitor), |(stream, monitor)| {
             Mode::Paused {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

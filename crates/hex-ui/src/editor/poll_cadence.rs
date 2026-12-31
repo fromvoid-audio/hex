@@ -267,7 +267,7 @@ impl EditorView {
                 .waveform_overrange_epoch
                 .wrapping_add(1);
         }
-        let changed = self.tick(cx) | overrange_changed;
+        let changed = self.drain_console_pads(window) | self.tick(cx) | overrange_changed;
         // Run VST3 parameter reconciliation after draining session events so a
         // completed gesture commit or deferred result dispatches immediately on
         // the same tick instead of waiting for the next poll interval.

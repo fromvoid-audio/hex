@@ -1,6 +1,8 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
+mod feedback;
 mod join;
 use super::*;
+pub(in crate::editor) use feedback::CellFeedback;
 use hex_engine::SessionPlaybackCommand;
 use hex_project::{SceneId, SessionCellContent, TrackId};
 
@@ -119,6 +121,21 @@ impl EditorView {
             self.status = "recording · loop queued".into();
             return;
         }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        if state.project.session_cell(track, scene).is_some() {
+            self.error = Some("select an empty cell to record".into());
+            return;
+        }
+        if !state
+            .project
+            .track(track)
+            .is_some_and(|t| self.cell_records(t))
+        {
+            self.error = Some("arm the track to record".into());
+            return;
+        }
         if taking || self.recording_cell().is_some() || self.count_remaining().is_some() {
             self.error = Some("finish the current recording first".into());
             return;
@@ -129,6 +146,22 @@ impl EditorView {
         if !self.begin_count(crate::editor::record_mode::AfterCount::Cell) {
             self.tick_cell_recording();
         }
+    }
+
+    /// Cancel a count or pending punch. Once capture starts, only an
+    /// outstanding grid action may be withdrawn, never the take itself.
+    pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
+        if self.recording_cell().is_some_and(|(id, _)| id == track)
+            && self
+                .session_grid
+                .cell_recording
+                .is_none_or(|take| take.step.reservation().is_none())
+            && (!self.cell_take_runs() || self.cell_take_prepares())
+        {
+            self.cancel_cell_recording();
+            return true;
+        }
+        false
     }
 
     /// End a cell recording on this track without launching it.
@@ -269,6 +302,11 @@ impl EditorView {
                     .audio_status()
                     .is_none_or(|status| status.shutdown_complete.load(Acquire))
             {
+                let clip = match take.step {
+                    Step::Join(join) => Some(join.clip),
+                    _ => None,
+                };
+                self.cell_result(take, clip, false);
                 self.cancel_cell_launch();
                 return true;
             }
@@ -337,7 +375,8 @@ impl EditorView {
                 }
                 if self.audio.is_none() {
                     self.cancel_cell_recording();
-                    self.error = Some("recording requires an audio output".into());
+                    self.cell_result(take, None, false);
+                    self.error = Some("select an audio output to record".into());
                     return true;
                 }
                 if self.count_remaining().is_some() {
