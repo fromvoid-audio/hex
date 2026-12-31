@@ -253,6 +253,10 @@ impl Take {
         self.end.store(frame, Release);
     }
 
+    pub(super) fn reserved_audio_frames(&self) -> u64 {
+        self.samples.len() as u64
+    }
+
     pub(crate) fn available(&self) -> u64 {
         self.published.load(Acquire)
     }
