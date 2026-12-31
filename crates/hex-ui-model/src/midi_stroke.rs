@@ -148,7 +148,15 @@ enum Action {
     Insert(MidiNoteInsert),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Brush {
+    Draw,
+    FillSteps,
+    EraseSteps,
+}
+
 pub struct MidiStroke {
+    brush: Brush,
     context: StrokeContext,
     authoring_length: u64,
     source_prefix: u64,
@@ -189,6 +197,37 @@ impl MidiStroke {
         down: StrokePoint,
         down_hit: Option<NoteId>,
     ) -> Result<Self, StrokeError> {
+        Self::start(context, clip_length, baseline, down, down_hit, Brush::Draw)
+    }
+
+    /// The first step sets the operation for the entire row gesture. A note
+    /// that sustains into a later step can only be erased from its onset.
+    pub fn begin_steps(
+        context: StrokeContext,
+        baseline: Arc<[BaselineNote]>,
+        down: StrokePoint,
+    ) -> Result<Self, StrokeError> {
+        if !context.pitch_locked || context.effective_grid.step_raw().is_none() {
+            return Err(StrokeError::InvalidContext);
+        }
+        Self::start(
+            context,
+            context.clip_length,
+            baseline,
+            down,
+            None,
+            Brush::FillSteps,
+        )
+    }
+
+    fn start(
+        context: StrokeContext,
+        clip_length: u64,
+        baseline: Arc<[BaselineNote]>,
+        down: StrokePoint,
+        down_hit: Option<NoteId>,
+        brush: Brush,
+    ) -> Result<Self, StrokeError> {
         if !context.is_valid() || clip_length == 0 || context.clip_length != clip_length {
             return Err(StrokeError::InvalidContext);
         }
@@ -226,6 +265,7 @@ impl MidiStroke {
         };
         let index = build_interval_index(&baseline, context.clip_length, prefix)?;
         let mut stroke = Self {
+            brush,
             context,
             authoring_length: clip_length,
             source_prefix: prefix,
@@ -259,7 +299,11 @@ impl MidiStroke {
             .map_err(|_| StrokeError::Allocation)?;
         // The original down hit is authoritative. An empty grid down inserts
         // even if its snapped cell overlaps an authored short note.
-        stroke.baseline_cache.insert(initial_cell, down_hit);
+        if brush == Brush::Draw {
+            stroke.baseline_cache.insert(initial_cell, down_hit);
+        } else if stroke.step_start(initial_cell, anchor).is_some() {
+            stroke.brush = Brush::EraseSteps;
+        }
         stroke.add_cell(initial_cell)?;
         stroke.refresh_preview()?;
         Ok(stroke)
