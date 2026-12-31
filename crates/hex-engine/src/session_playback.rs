@@ -707,9 +707,9 @@ pub use render::LiveTrackAudio;
 mod stream_actions;
 mod stream_demand;
 pub use capture::{
-    MAX_OUTPUT_CAPTURE_FRAMES, MAX_OUTPUT_CAPTURES, OutputCapture, OutputCaptureError,
-    OutputCaptureId, OutputCapturePlan, ProjectOutputTap, ProjectSignal, ProjectSignalObserver,
-    RecordedTrackSource,
+    MAX_OUTPUT_CAPTURE_FRAMES, MAX_OUTPUT_CAPTURES, MAX_RECORDED_TRACKS, OutputCapture,
+    OutputCaptureError, OutputCaptureId, OutputCapturePlan, ProjectOutputTap, ProjectSignal,
+    ProjectSignalObserver, RecordedTrackSource,
 };
 pub use stream_actions::PreparedStreamAction;
 pub(crate) use stream_demand::HandoffPreviewSpec;
