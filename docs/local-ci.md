@@ -1116,12 +1116,19 @@ Keep visual and listening acceptance distinct from automated evidence.
 ### Cold graph replacement on macOS
 
 Match the desktop startup path before interpreting an optimized headless
-profile. The desktop calls `executable_cache::prefetch` once before opening
-audio. This asks macOS to read ahead up to 64 MiB from the executable.
-A standalone example skips that step by default. Check whether the advisory
-request succeeded and report a no-advice control separately. Use a fresh
+profile. The desktop starts `executable_cache` before opening audio. It reads
+the executable, up to 128 MiB, every two seconds until quit so that its pages
+stay in memory. A single request does not last: during a large build, macOS
+dropped the pages within six seconds. A standalone example skips this by
+default. Read its executable the same way from another process, and report a
+control without those reads separately. Use a fresh
 APFS clone of the same executable for each cold run. Relaunching the same
 file can reuse cached pages.
+
+A fresh clone alone may not be cold by the time it plays. Check residency
+with `mincore` just before Play. To reproduce memory pressure, invalidate the
+clone's pages while it is stopped, using `msync` with `MS_INVALIDATE`. Never
+do this to an installed or running copy of Hex.
 
 Measure initial Play separately from the first and subsequent replacements.
 Compare republishing an unchanged graph with pasting at the playback cursor
@@ -1135,6 +1142,7 @@ For example, on Apple Silicon at 44.1 kHz and 128 frames, a 47-track
 headless run with 32 initial buffers and replacements 112 buffers apart
 gave these median times in milliseconds across four fresh processes per
 condition. Each replacement includes both installation and render.
+They predate the repeated reads and used one request at startup.
 
 | Graph | Executable read-ahead | First Play | First replacement | Second replacement |
 | --- | --- | ---: | ---: | ---: |
