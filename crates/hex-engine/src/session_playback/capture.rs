@@ -64,7 +64,7 @@ pub trait RecordedTrackSource {
     fn midi_loop(&self) -> Option<crate::midi_capture::replay::Scheduled<'_>> {
         None
     }
-    fn render(&self, performance_frame: u64, dry: &mut [Frame]);
+    fn render(&self, performance_frame: u64, dry: &mut [Frame], timing: &dyn crate::MidiTiming);
 }
 
 /// Borrowed, bounded live selection. Unlike the offline capture plan, this does

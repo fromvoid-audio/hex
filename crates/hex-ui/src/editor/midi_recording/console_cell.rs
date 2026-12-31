@@ -22,6 +22,26 @@ enum Step {
 
 impl EditorView {
     /// Whether an empty cell of this track shows a record button.
+    pub(in crate::editor) fn cell_audio_period(
+        &self,
+        track: TrackId,
+        scene: SceneId,
+    ) -> Option<hex_project::BeatTime> {
+        let take = self.session_grid.cell_recording?;
+        let Step::Launch(cell) = take.step else {
+            return None;
+        };
+        if (take.track, take.scene) != (track, scene) || take.generation != self.project_generation
+        {
+            return None;
+        }
+        self.audio
+            .as_ref()?
+            .control
+            .console_period(cell)
+            .map(hex_project::BeatTime::from_raw)
+    }
+
     pub(in crate::editor) fn cell_records(&self, track: &hex_project::Track) -> bool {
         self.cell_records_midi(track) || self.cell_records_audio(track.id())
     }

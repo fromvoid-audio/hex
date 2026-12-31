@@ -19,29 +19,37 @@ pub(crate) struct RecordedWindow {
 
 impl PreparedSessionAudioClip {
     pub(crate) fn recorded_window(&self, launch: u64) -> Option<RecordedWindow> {
-        let range = self.loop_range?;
+        RecordedWindow::new(self.source_start, self.loop_range?, launch)
+    }
+}
+
+impl RecordedWindow {
+    fn new(source_start: u64, range: hex_project::SessionAudioLoop, launch: u64) -> Option<Self> {
         let period = range.period()?;
         // A start within the cycle plays its suffix once, as in a frame loop.
-        let pickup = if self.source_start <= range.start() {
-            range.start() - self.source_start
+        let pickup = if source_start <= range.start() {
+            range.start() - source_start
         } else {
-            range.end() - self.source_start
+            range.end() - source_start
         };
         Some(RecordedWindow {
             launch,
             first: launch.saturating_add(pickup),
             period,
-            source: self.source_start,
+            source: source_start,
             start: range.start(),
             end: range.end(),
         })
     }
-}
 
-impl RecordedWindow {
     fn cycle(self, timing: &dyn MidiTiming, at: u64) -> Result<AudioCycle, Invalid> {
-        let anchor = timing.frame_to_beat(self.first).map_err(|_| INVALID)?;
-        AudioCycle::at(timing, anchor, self.period, self.start..self.end, at)
+        AudioCycle::from_frames(
+            timing,
+            self.first,
+            self.period.raw(),
+            self.start..self.end,
+            at,
+        )
     }
 
     pub(crate) fn render(
@@ -101,5 +109,23 @@ impl RecordedWindow {
             at = cycle.end();
         }
         Ok(())
+    }
+}
+
+impl AudioCycle {
+    /// Source frame heard on a published grid-bound cell. Pickups and the
+    /// cyclic section use exactly the same origin as rendering and demand.
+    pub(crate) fn recorded_frame(
+        timing: &dyn MidiTiming,
+        clip: &hex_project::SessionAudioClip,
+        launch: u64,
+        frame: u64,
+    ) -> Option<u64> {
+        let w = RecordedWindow::new(clip.source_start(), clip.loop_range()?, launch)?;
+        if frame < w.first {
+            w.source.checked_add(frame.checked_sub(launch)?)
+        } else {
+            w.cycle(timing, frame).ok()?.source_frame(frame)
+        }
     }
 }

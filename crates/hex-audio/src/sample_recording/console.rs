@@ -358,6 +358,49 @@ impl Take {
         }
     }
 
+    fn period_raw(&self) -> Option<u64> {
+        let finish = self.grid.load(Acquire);
+        if self.midi
+            || !self.input_on_grid()
+            || self.limit_reached.load(Acquire)
+            || finish == 0
+            || Some(finish) == grid_code(LaunchQuantization::Immediate)
+        {
+            return None;
+        }
+        self.boundary()?
+            .1
+            .checked_sub(self.punch()?.1)
+            .filter(|n| *n > 0)
+    }
+
+    fn mix_clocked(&self, frame: u64, output: &mut [Frame], timing: &dyn hex_engine::MidiTiming) {
+        use hex_engine::session_playback::recording_clock::AudioCycle;
+        let Some(period) = self.period_raw() else {
+            return self.mix(frame, output);
+        };
+        let Some((due, _)) = self.boundary() else {
+            return;
+        };
+        let length = due.saturating_sub(self.start.load(Relaxed));
+        let available = self.available();
+        let until = self.stop_at.load(Acquire).saturating_sub(frame) as usize;
+        let skip = due.saturating_sub(frame) as usize;
+        let mut cycle = None;
+        for (i, dst) in output.iter_mut().enumerate().take(until).skip(skip) {
+            let at = frame + i as u64;
+            if cycle.is_none_or(|c: AudioCycle| at >= c.end()) {
+                cycle = AudioCycle::from_frames(timing, due, period, 0..length, at).ok();
+            }
+            if let Some([l, r]) =
+                cycle.and_then(|c| c.read(at, |n| (n < available).then(|| self.sample(n))))
+            {
+                dst[0] += l;
+                dst[1] += r;
+            }
+        }
+    }
+
     pub(crate) fn mix(&self, frame: u64, output: &mut [Frame]) {
         let Some((due, _)) = self.boundary() else {
             return;
@@ -400,9 +443,9 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
     fn is_instrument(&self) -> bool {
         self.replay.is_some()
     }
-    fn render(&self, frame: u64, dry: &mut [Frame]) {
+    fn render(&self, frame: u64, dry: &mut [Frame], timing: &dyn hex_engine::MidiTiming) {
         if self.replay.is_none() {
-            self.take.mix(frame, dry);
+            self.take.mix_clocked(frame, dry, timing);
         }
     }
 
@@ -513,6 +556,14 @@ impl Control {
             take.cancel();
         }
     }
+    pub(crate) fn console_period(&self, cell: RecordedCell) -> Option<u64> {
+        self.console
+            .active
+            .as_ref()
+            .filter(|take| take.cell == cell)?
+            .period_raw()
+    }
+
     pub(crate) fn console_boundary(&self) -> Option<(u64, u64)> {
         self.console
             .active
@@ -702,6 +753,48 @@ pub(crate) fn scheduled_input_at(start: u64, length: u64) -> Arc<Take> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_recorded_audio_pass_follows_the_grid_until_publication() {
+        use hex_project::{BeatTime, Tempo, TempoMap};
+        let rate = 44_100;
+        let time = hex_engine::PreparedTempoMap::prepare(
+            TempoMap::constant(rate, Tempo::new(127_000_000).unwrap()).unwrap(),
+            rate,
+        )
+        .unwrap();
+        let period = BeatTime::from_quarters(4).unwrap();
+        let start = time.beat_to_frame(period).unwrap();
+        let mut take = Take::new(rate, 1, 1, 1, 1, Some(0)).unwrap();
+        take.admission.grid = Some(LaunchQuantization::Quarter);
+        take.grid
+            .store(grid_code(LaunchQuantization::Quarter).unwrap(), Release);
+        take.schedule(|_| Some((start, period.raw())));
+        let mut source = vec![[0.; 2]; start as usize];
+        source[0] = [0.75, -0.5];
+        assert!(take.write(0, &source));
+        for pass in 1..=1000 {
+            let at = time
+                .beat_to_frame(BeatTime::from_quarters(pass * 4).unwrap())
+                .unwrap();
+            let mut out = [[0.; 2]; 3];
+            take.mix_clocked(at - 1, &mut out, &time);
+            assert_eq!(out[1], source[0], "pass {pass} frame {at}");
+        }
+        take.stop_at.store(start + 1, Release);
+        let mut out = [[0.; 2]; 3];
+        take.mix_clocked(start - 1, &mut out, &time);
+        assert_eq!(out, [[0.; 2], source[0], [0.; 2]]);
+        assert_eq!(take.period_raw(), Some(period.raw()));
+        take.grid
+            .store(grid_code(LaunchQuantization::Immediate).unwrap(), Release);
+        assert_eq!(take.period_raw(), None);
+        take.stop_at.store(UNSET, Release);
+        let mut out = [[0.; 2]; 1];
+        take.mix_clocked(start * 2, &mut out, &time);
+        assert_eq!(out[0], source[0]);
+    }
+
     #[test]
     fn only_the_current_recording_can_join_its_reserved_cell() {
         let (mut control, mut callback) = super::super::channel(48_000);

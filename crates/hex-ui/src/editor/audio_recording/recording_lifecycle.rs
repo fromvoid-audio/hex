@@ -827,9 +827,13 @@ impl EditorView {
             return;
         }
         let request = match binding.cell {
-            Some(scene) => {
-                Request::recorded_console_take(path.clone(), binding.track, scene, binding.context)
-            }
+            Some(scene) => Request::recorded_console_take_with_period(
+                path.clone(),
+                binding.track,
+                scene,
+                binding.context,
+                self.cell_audio_period(binding.track, scene),
+            ),
             None => Request::recorded_audio_take(
                 path.clone(),
                 binding.track,

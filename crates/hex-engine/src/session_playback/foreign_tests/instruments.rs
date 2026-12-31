@@ -7665,7 +7665,7 @@ fn recorded_loop_drives_hosted_gates_with_its_own_expression_and_stop() {
         fn is_instrument(&self) -> bool {
             true
         }
-        fn render(&self, _: u64, _: &mut [Frame]) {}
+        fn render(&self, _: u64, _: &mut [Frame], _: &dyn crate::MidiTiming) {}
         fn midi_loop(&self) -> Option<Scheduled<'_>> {
             Some(Scheduled {
                 serial: 3,

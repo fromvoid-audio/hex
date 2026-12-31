@@ -18,6 +18,28 @@ pub struct AudioCycle {
 }
 
 impl AudioCycle {
+    /// Resolve a recorded source whose launch came from a route snapshot.
+    /// Recover the exact grid beat when it projects to this sample. An
+    /// off-grid launch keeps its unrounded clock position.
+    pub fn from_frames(
+        clock: &dyn MidiTiming,
+        launch: u64,
+        period_raw: u64,
+        source: Range<u64>,
+        frame: u64,
+    ) -> Result<Self, Invalid> {
+        let beat = clock.frame_to_beat(launch).map_err(|_| INVALID)?;
+        let unit = u128::from(BeatTime::ONE.raw());
+        let index = (u128::from(beat.raw()) * 96 + unit / 2) / unit;
+        let line = BeatTime::from_ratio(index as u64, 96).map_err(|_| INVALID)?;
+        let anchor = if clock.beat_to_frame(line) == Ok(launch) {
+            line
+        } else {
+            beat
+        };
+        Self::at(clock, anchor, BeatTime::from_raw(period_raw), source, frame)
+    }
+
     /// Resolve directly, even many hours after launch. The inverse clock
     /// returns the first tick of the following frame. Taking its predecessor
     /// includes all ticks that round to this sample, including a downbeat.

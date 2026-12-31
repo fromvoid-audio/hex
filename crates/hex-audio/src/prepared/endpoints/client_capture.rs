@@ -72,6 +72,14 @@ impl Client {
         })
     }
 
+    /// Exact beat duration in project ticks for a grid-bound audio cell.
+    pub fn console_period(&self, cell: hex_engine::session_playback::RecordedCell) -> Option<u64> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_period(cell)
+    }
+
     /// The first frame and exact beat acknowledged on the device.
     pub fn console_punch(&self) -> Option<(u64, u64)> {
         self.endpoints.owner_ref()?.sample_recording.console_punch()
