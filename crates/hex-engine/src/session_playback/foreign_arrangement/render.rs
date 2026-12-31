@@ -329,6 +329,7 @@ impl ForeignArrangement {
                 .is_some_and(|pad| pad.track == runtime.track)
             || ledger.live.held()
             || ledger.hardware.held()
+            || ledger.replay.held()
             || self.hardware_batch.has_events()
         {
             return Ok(false);
@@ -524,6 +525,14 @@ impl ForeignArrangement {
                 )
                 .map_err(|error| error.render_error())?;
         }
+        let replay = keyboard
+            .filter(|_| context.playing)
+            .and(self.capture.as_deref_mut())
+            .map(|capture| &mut capture.replay);
+        ledger
+            .replay
+            .apply(replay, &mut ledger.next_id, events, context.performance)
+            .map_err(|error| error.render_error())?;
         for &routed in routed_notes {
             if effective_bypassed
                 && !matches!(routed.kind, hex_lattice::foreign::ForeignNoteKind::Off)

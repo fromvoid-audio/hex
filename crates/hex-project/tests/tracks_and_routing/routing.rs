@@ -228,3 +228,44 @@ fn exact_structural_edge_budget_is_checked_without_truncation() {
         Err(Invalid("authored routing edge limit reached"))
     );
 }
+
+#[test]
+fn installed_return_feed_survives_validation_retiming_and_rate_change() {
+    let (editor, _, a, b) = fixture();
+    let (RoutingOwner::Return(from), RoutingOwner::Return(to)) = (a, b) else {
+        panic!("return endpoints")
+    };
+    let snapshot = editor
+        .project()
+        .snapshot()
+        .with_return_feed(from, to, 0.25)
+        .unwrap();
+    let project = Project::from_snapshot(snapshot.clone()).unwrap();
+    assert_eq!(project.validate_in_place(), Ok(()));
+    assert_eq!(
+        project.validate_routing_proposal(&[edge(a, b)]),
+        Err(Invalid("duplicate routing edge"))
+    );
+    assert!(project.validate_routing_proposal(&[edge(b, a)]).is_err());
+    assert!(snapshot.with_return_feed(to, from, 0.5).is_err());
+    let mut missing = snapshot.clone();
+    missing.return_feeds[0].destination = u64::MAX;
+    assert!(Project::from_snapshot(missing).is_err());
+    let mut editor = Editor::new(project.clone(), 8).unwrap();
+    editor
+        .execute(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(127_000_000).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap();
+    let converted = editor.project().at_sample_rate(96_000).unwrap();
+    assert_eq!(converted.return_feeds(), project.return_feeds());
+    assert_eq!(
+        Project::from_snapshot(converted.snapshot()).unwrap(),
+        converted
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &project);
+}

@@ -18,6 +18,7 @@ pub struct Callback {
     pub(in crate::prepared) capture: CaptureAndPreview,
     pub(in crate::prepared) transport: TransportAndDiagnostics,
     pub(in crate::prepared) scene_metronome: scene_metronome::Callback,
+    pub(super) recording_start: super::recording_start::Start,
     pub(super) monitor_ceiling: super::monitor_ceiling::MonitorCeiling,
     pub(in crate::prepared) audition_stop: transport_fade::AuditionStop,
     #[cfg(test)]
@@ -198,6 +199,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             taps: live_taps,
             return_tap,
             scene_metronome: callback_scene,
+            recording_start: Default::default(),
             monitor_ceiling: super::monitor_ceiling::MonitorCeiling::new(rate),
             audition_stop: transport_fade::AuditionStop::default(),
             custody: PublicationCustody::new(incoming, returning, candidate_root),
