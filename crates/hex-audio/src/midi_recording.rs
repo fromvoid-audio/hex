@@ -132,7 +132,13 @@ pub struct Control {
     armed_seen: bool,
     status: Option<Arc<crate::prepared::Status>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct OverdubEnd {
+    pub frame: u64,
+    pub audio_revision: u64,
+}
 pub(crate) struct Callback {
+    overdub_end: Option<OverdubEnd>,
     commands: Consumer<Target>,
     events: Producer<Receipt>,
     terminals: Producer<Receipt>,
@@ -183,6 +189,7 @@ pub(crate) fn channel() -> (Control, Callback) {
             last_delivered: None,
             timeline: None,
             note_ons: 0,
+            overdub_end: None,
             receipt_fault: false,
         },
     )
@@ -294,6 +301,7 @@ impl Callback {
     }
     pub(crate) fn accept(&mut self, target: Target) {
         self.target = Some(target);
+        self.overdub_end = None;
         self.source = Some((target.canonical_revision, target.audio_revision));
         self.staged = None;
         self.latency_frames = None;
@@ -333,10 +341,38 @@ impl Callback {
         self.staged = Some((clock, frames, latency_frames));
         true
     }
+    pub(crate) fn overdub_end(&self) -> Option<OverdubEnd> {
+        self.overdub_end
+    }
+    fn delivered_overdub_end(&self, receipt: Receipt) -> Option<OverdubEnd> {
+        let Receipt::Finished {
+            target,
+            clock: Some(clock),
+        } = receipt
+        else {
+            return None;
+        };
+        if self.receipt_fault
+            || !matches!(target.capture.route, MidiCaptureRoute::SessionMidi { .. })
+        {
+            return None;
+        }
+        let first = target.capture.first_frame;
+        let (frame, _) = self.timeline?.audible_at(
+            clock.performance_frame,
+            u64::from(self.latency_frames?),
+            first,
+        )?;
+        Some(OverdubEnd {
+            frame: frame.clamp(first, target.capture.end_frame),
+            audio_revision: self.source?.1,
+        })
+    }
     fn terminal(&mut self, receipt: Receipt) {
         if self.terminals.push(receipt).is_err() {
             self.receipt_fault = true;
         }
+        self.overdub_end = self.delivered_overdub_end(receipt);
         self.target = None;
         self.staged = None;
     }

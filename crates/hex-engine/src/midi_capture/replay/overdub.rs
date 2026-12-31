@@ -272,3 +272,27 @@ impl Scheduled<'_> {
         )))
     }
 }
+
+impl Replay {
+    /// Seal physically held notes at the same compensated cursor used by
+    /// the editor. Older passes keep their earlier, independent ends.
+    pub fn finish_overdub(&mut self, frame: u64) -> Result<(), Invalid> {
+        let raw = self.beat(frame)?;
+        while let Some(held) = self.held.pop() {
+            let note = &self.notes[held.index];
+            let duration = Some(raw.saturating_sub(note.raw));
+            let (end, _) = self
+                .overdub
+                .as_ref()
+                .ok_or(CLOCK)?
+                .projection(self, note, duration)?;
+            self.overdub
+                .as_mut()
+                .ok_or(CLOCK)?
+                .coverage
+                .close(note.pitch, held.index, end);
+            self.notes[held.index].duration = duration;
+        }
+        Ok(())
+    }
+}

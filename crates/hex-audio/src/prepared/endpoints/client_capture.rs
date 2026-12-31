@@ -267,6 +267,36 @@ impl Client {
             .owner_ref()
             .and_then(|e| e.midi_recording.target())
     }
+    /// Reserve replay before publishing the arm. If the arm is refused,
+    /// only its own reservation is revoked.
+    pub fn midi_begin_overdub(
+        &mut self,
+        target: crate::midi_recording::Target,
+        scene: u64,
+        replay: hex_engine::midi_capture::replay::Replay,
+    ) -> Result<(), &'static str> {
+        let control = self.endpoints.owner_mut().ok_or("audio client is closed")?;
+        if control.midi_recording.target().is_some() {
+            return Err("finish the current midi take first");
+        }
+        control
+            .sample_recording
+            .prepare_overdub(target, scene, replay)
+            .map_err(|e| e.0)?;
+        if let Err(error) = control.midi_recording.begin(target) {
+            control
+                .sample_recording
+                .cancel_overdub(target.capture.take_id);
+            return Err(error);
+        }
+        Ok(())
+    }
+    pub fn cancel_console_overdub(&self, take_id: u64) {
+        if let Some(owner) = self.endpoints.owner_ref() {
+            owner.sample_recording.cancel_overdub(take_id);
+        }
+    }
+
     pub fn midi_begin(
         &mut self,
         target: crate::midi_recording::Target,
