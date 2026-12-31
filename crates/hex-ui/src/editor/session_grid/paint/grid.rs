@@ -1,7 +1,7 @@
 //! Session grid container, track header strip and pinned console layout.
 
 use super::super::*;
-use hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH;
+use crate::editor::track_tags::CORNER_SIZE;
 
 impl EditorView {
     fn console_group_outlines(
@@ -194,6 +194,21 @@ impl EditorView {
             .track_hierarchy_indent
             .console_band_height();
         let separator = rgb(theme::color_in(active_theme, theme::PaletteRole::Border));
+        // Keep selection borders out of the continuous band above each group.
+        let selection_top = |view: &Self, track: &hex_project::Track| {
+            let depth = view
+                .timeline_nav
+                .track_hierarchy_indent
+                .ancestors(track.id())
+                .len();
+            let expanded = track.is_group()
+                && !view
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .folded(track.id());
+            px((depth + usize::from(expanded)) as f32 * band_step)
+        };
         let header = div()
             .relative()
             .w_full()
@@ -249,8 +264,7 @@ impl EditorView {
                             .map(|(depth, &(ancestor, color))| {
                                 div()
                                     .absolute()
-                                    // Cross the column divider so the parent runs continuously.
-                                    .left(px(-1.0))
+                                    .left_0()
                                     .right_0()
                                     .top(px(depth as f32 * band_step))
                                     .h(px(band_step))
@@ -307,6 +321,7 @@ impl EditorView {
                                 div()
                                     .absolute()
                                     .inset_0()
+                                    .top(selection_top(self, track))
                                     .border_1()
                                     .border_color(rgb(theme::color_in(
                                         active_theme,
@@ -353,14 +368,22 @@ impl EditorView {
                                 0.0
                             }))
                             .flex_shrink_0()
-                            .px_2()
+                            .pl(px(1.0 + CORNER_SIZE))
+                            .pr_2()
                             .flex()
                             .items_center()
-                            .border_l_1()
-                            .border_color(rgb(theme::color_in(
-                                active_theme,
-                                theme::PaletteRole::Border,
-                            )))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(band_height))
+                                    .bottom_0()
+                                    .w(px(1.0))
+                                    .bg(separator)
+                                    .debug_selector(move || {
+                                        format!("session-track-divider-{}", track_id.value())
+                                    }),
+                            )
                             .bg(rgb(colors.accent))
                             .text_size(px(11.0))
                             .line_height(px(14.0))
@@ -447,28 +470,18 @@ impl EditorView {
                                             })
                                             .child(theme::text(if folded { "▸" } else { "▾" }))
                                     }))
-                                    // Keep the label in the selectable header. Only the
-                                    // adjacent disclosure arrow should toggle the group.
-                                    .children(track.is_group().then(|| {
-                                        let compact =
-                                            column_width - hierarchy_indent < MIN_COLUMN_WIDTH;
+                                    .child(
                                         div()
                                             .debug_selector(move || {
-                                                format!("console-group-label-{}", track_id.value())
+                                                format!("session-track-name-{}", track_id.value())
                                             })
-                                            .flex_shrink_0()
-                                            .mr(px(4.0))
-                                            .px(px(3.0))
-                                            .rounded(px(2.0))
-                                            .bg(rgb(colors.accent_text))
-                                            .text_color(rgb(colors.accent))
-                                            .text_size(px(9.5))
-                                            .line_height(px(14.0))
-                                            .child(theme::text(if compact { "g" } else { "group" }))
-                                    }))
-                                    .child(div().flex_1().min_w_0().truncate().child(theme::text(
-                                        hex_session::service::text::verbatim(track.name()),
-                                    )))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(theme::text(
+                                                hex_session::service::text::verbatim(track.name()),
+                                            )),
+                                    )
                                     .children(self.track_performance_indicator(
                                         active_theme,
                                         hex_engine::OutputCaptureId::Track(track_id),
@@ -478,7 +491,11 @@ impl EditorView {
                                         crate::editor::track_latency::Owner::Track(track_id),
                                     )),
                             )
-                            .child(self.track_tag_corner(track, cx).top(px(band_height)))
+                            .child(
+                                self.track_tag_corner(track, cx)
+                                    .left(px(1.0))
+                                    .top(px(band_height)),
+                            )
                             .children(self.route_marker_for_track(
                                 track.id().value(),
                                 route_snapshot,
@@ -608,11 +625,13 @@ impl EditorView {
                 page.displayed_columns()
                     .enumerate()
                     .filter_map(|(index, column)| {
-                        let id = column?.id;
+                        let column = column?;
+                        let id = column.id;
+                        let track = tracks.get(column.index)?;
                         self.tracks.selection.contains(id).then(|| {
                             div()
                                 .absolute()
-                                .top_0()
+                                .top(selection_top(self, track))
                                 .bottom_0()
                                 .left(px(index as f32 * column_width - scroll_sub_px))
                                 .w(px(column_width))

@@ -547,12 +547,23 @@ fn tagged_headers_show_only_colored_corners_in_arrangement_and_session(cx: &mut 
                     .debug_bounds(selector("track-tag-corner", *track))
                     .unwrap();
                 assert_eq!(corner.size, gpui::size(px(16.0), px(16.0)));
-                assert!(
-                    visual
-                        .rendered_path_triangles(selector("track-tag-fill", *track))
-                        .iter()
-                        .any(|path| path.color == expected)
-                );
+                let fill = selector("track-tag-fill", *track);
+                let bounds = visual.debug_bounds(fill).unwrap();
+                let vertex = if mode == EditorMode::Session {
+                    let header = visual
+                        .debug_bounds(selector("session-track", *track))
+                        .unwrap();
+                    assert_eq!(corner.left(), header.left() + px(1.));
+                    assert_eq!(bounds.origin, corner.origin);
+                    bounds.bottom_left()
+                } else {
+                    assert_eq!(bounds.top_right(), corner.top_right());
+                    bounds.bottom_right()
+                };
+                let scale = visual.update(|window, _| window.scale_factor());
+                assert!(visual.rendered_path_triangles(fill).iter().any(|path| {
+                    path.color == expected && path.vertices.contains(&vertex.scale(scale))
+                }));
                 for removed in ["track-tags", "track-tag-first", "track-tag-dot"] {
                     assert!(
                         visual.debug_bounds(selector(removed, *track)).is_none(),
