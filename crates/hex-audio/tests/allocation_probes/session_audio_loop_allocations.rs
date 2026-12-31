@@ -12,7 +12,12 @@ use hex_project::{
 use std::{collections::BTreeMap, sync::Arc};
 #[test]
 fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop() {
-    for (first, last, placement) in [(7, 13, false), (7, 8, false), (3, 9, true)] {
+    for (first, last, placement, edited) in [
+        (7, 13, false, false),
+        (7, 8, false, false),
+        (3, 9, true, false),
+        (7, 8, false, true),
+    ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = editor
             .execute(Command::from(hex_project::ClipCommand::AddAsset {
@@ -63,6 +68,17 @@ fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop()
                 },
             ))
             .unwrap();
+        if edited {
+            editor
+                .execute(
+                    ClipCommand::EditAudioEvents {
+                        clip,
+                        operation: hex_project::AudioEventEdit::Split { at: 2 },
+                    }
+                    .into(),
+                )
+                .unwrap();
+        }
         let project = if placement {
             let mut image = editor.project().snapshot();
             image.session.cells[0].content =

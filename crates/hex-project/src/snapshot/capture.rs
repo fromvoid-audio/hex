@@ -596,6 +596,11 @@ impl Project {
                                     },
                                 })
                             }
+                            crate::SessionCellContent::Audio(clip) if clip.launch_repeats() => {
+                                SessionCellContentSnapshot::CyclingAudioPlacement(Box::new(
+                                    clip.body.retained_snapshot(),
+                                ))
+                            }
                             crate::SessionCellContent::Audio(clip) if clip.complete => {
                                 SessionCellContentSnapshot::AudioPlacement(Box::new(
                                     clip.body.retained_snapshot(),

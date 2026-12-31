@@ -1263,57 +1263,87 @@ fn invalid_host_input_gain_refuses_loading() {
 
 #[test]
 fn current_audio_clip_gains_roundtrip_and_refuse_invalid_values() {
-    let mut editor = Editor::new(project(), 8).unwrap();
-    let clip = editor.project().tracks()[0].clips()[0].id();
-    editor
-        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
-            clip,
-            millidb: -6_000,
-        }))
-        .unwrap();
-    let Created::Scene(scene) = editor
-        .execute(Command::from(hex_project::ClipCommand::AddScene {
-            name: "gain".into(),
-        }))
-        .unwrap()
-    else {
-        panic!("scene")
-    };
-    let Created::SessionClip(session) = editor
-        .execute(Command::from(
-            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
-                source: clip,
-                scene,
-            },
-        ))
-        .unwrap()
-    else {
-        panic!("session")
-    };
-    editor
-        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
-            clip: session,
-            millidb: 3_000,
-        }))
-        .unwrap();
-    let bytes = encode(editor.project()).unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["version"], hex_storage::CURRENT_SCHEMA_VERSION);
-    assert_eq!(decode(&bytes).unwrap(), *editor.project());
-    for value in [
-        serde_json::json!(-60_001),
-        serde_json::json!(24_001),
-        serde_json::json!(1.5),
-        serde_json::Value::Null,
-    ] {
-        for session in [false, true] {
-            let mut invalid = json.clone();
-            if session {
-                invalid["audio_clip_state"][1]["gain_millidb"] = value.clone();
-            } else {
-                invalid["audio_clip_state"][0]["gain_millidb"] = value.clone();
+    // A looping copy now retains its complete placement. Check both the
+    // legacy gain table and the gain embedded in the placement manifest.
+    for looping in [false, true] {
+        let mut editor = Editor::new(project(), 8).unwrap();
+        let clip = editor.project().tracks()[0]
+            .clips()
+            .iter()
+            .find(|c| c.looping() == looping)
+            .unwrap()
+            .id();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
+                clip,
+                millidb: -6_000,
+            }))
+            .unwrap();
+        let Created::Scene(scene) = editor
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "gain".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let Created::SessionClip(session) = editor
+            .execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                    source: clip,
+                    scene,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("session")
+        };
+        editor
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
+                clip: session,
+                millidb: 3_000,
+            }))
+            .unwrap();
+        let bytes = encode(editor.project()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        if looping {
+            assert_eq!(json["version"], 197);
+            assert_eq!(
+                json["project"]["session"]["cells"][0]["content"]["gain_millidb"],
+                3000
+            );
+        } else {
+            assert_eq!(json["version"], hex_storage::CURRENT_SCHEMA_VERSION);
+        }
+        assert_eq!(decode(&bytes).unwrap(), *editor.project());
+        for value in [
+            serde_json::json!(-60_001),
+            serde_json::json!(24_001),
+            serde_json::json!(1.5),
+            serde_json::Value::Null,
+        ] {
+            for session in [false, true] {
+                let mut invalid = json.clone();
+                let gain = if session { 3000 } else { -6000 };
+                let entry = match (looping, session) {
+                    (true, true) => &mut invalid["project"]["session"]["cells"][0]["content"],
+                    (true, false) => invalid["project"]["tracks"][0]["audio_clips"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|c| c["id"] == clip.value())
+                        .unwrap(),
+                    (false, _) => invalid["audio_clip_state"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|c| c["gain_millidb"] == gain)
+                        .unwrap(),
+                };
+                assert_eq!(entry["gain_millidb"], gain);
+                entry["gain_millidb"] = value.clone();
+                assert!(decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
             }
-            assert!(decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
         }
     }
 }
@@ -1534,4 +1564,130 @@ fn console_audio_placement_reopens_with_its_source_phase_and_fade() {
     json["project"]["session"]["cells"][0]["content"]["source_phase"] =
         original.source_length().into();
     assert!(decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn cycling_console_edits_reopen_with_their_independent_launch_gate() {
+    use hex_project::{AudioEventEdit, AudioViewResizeOperation, ClipCommand, SessionAudioLoop};
+    let mut editor = Editor::new(project(), 16).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let asset = editor.project().tracks()[0].clips()[0].asset();
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "cycle".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(clip) = editor
+        .execute(
+            ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                asset,
+                name: "intro".into(),
+                source_start: 2,
+                source_end: 14,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("sample")
+    };
+    editor
+        .execute(
+            ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: Some(SessionAudioLoop::new(4, 10).unwrap()),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::Split { at: 4 },
+            }
+            .into(),
+        )
+        .unwrap();
+    let verify = |project: &Project, expected| {
+        let reopened = decode(&encode(project).unwrap()).unwrap();
+        assert_eq!(&reopened, project);
+        let cell = reopened.session_audio_clip(clip).unwrap();
+        assert_eq!(
+            cell.placement_cycle(reopened.tempo_map()).unwrap(),
+            expected
+        );
+        assert!(cell.placement().is_some());
+        let returned = reopened
+            .preview_console_clip_in_arrangement(track, scene, clip, track, BeatTime::ZERO)
+            .unwrap();
+        let hex_project::ClipGroupContent::Audio(body) = returned.content else {
+            panic!("audio")
+        };
+        assert_eq!(
+            body.audio_events(),
+            cell.placement().unwrap().audio_events()
+        );
+    };
+    verify(editor.project(), Some(SessionAudioLoop::new(2, 8).unwrap()));
+    editor
+        .execute(
+            ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::ScopeRange {
+                    start: 1,
+                    end: 10,
+                    looping: true,
+                },
+            }
+            .into(),
+        )
+        .unwrap();
+    verify(
+        editor.project(),
+        Some(SessionAudioLoop::new(1, 10).unwrap()),
+    );
+    editor
+        .execute(
+            ClipCommand::SetClipLooping {
+                clip,
+                looping: false,
+            }
+            .into(),
+        )
+        .unwrap();
+    verify(editor.project(), None);
+    assert!(editor.undo());
+    verify(
+        editor.project(),
+        Some(SessionAudioLoop::new(1, 10).unwrap()),
+    );
+    editor
+        .execute(
+            ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: Some(SessionAudioLoop::new(4, 9).unwrap()),
+            }
+            .into(),
+        )
+        .unwrap();
+    verify(editor.project(), Some(SessionAudioLoop::new(2, 7).unwrap()));
+    editor
+        .execute(
+            ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: None,
+            }
+            .into(),
+        )
+        .unwrap();
+    verify(editor.project(), None);
 }

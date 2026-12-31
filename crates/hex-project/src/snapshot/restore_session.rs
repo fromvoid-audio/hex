@@ -136,6 +136,10 @@ pub(super) fn restore_session(
             return Err(Invalid("session cell keys must be unique"));
         }
         *word |= mask;
+        let cycling = matches!(
+            &cell.content,
+            SessionCellContentSnapshot::CyclingAudioPlacement(_)
+        );
         let content = match cell.content {
             SessionCellContentSnapshot::Stop => crate::SessionCellContent::Stop,
             SessionCellContentSnapshot::Midi(clip) => {
@@ -242,7 +246,8 @@ pub(super) fn restore_session(
                     follow: None,
                 })
             }
-            SessionCellContentSnapshot::AudioPlacement(clip) => {
+            SessionCellContentSnapshot::AudioPlacement(clip)
+            | SessionCellContentSnapshot::CyclingAudioPlacement(clip) => {
                 let body = super::restore_tracks::restore_audio(*clip, ids, max_id, assets)?;
                 *total_clips += 1;
                 if *total_clips > MAX_CLIPS {
@@ -255,7 +260,10 @@ pub(super) fn restore_session(
                         assets[&body.asset].playback_frames(),
                     )?;
                 }
-                crate::SessionCellContent::Audio(crate::SessionAudioClip::from_placement(body))
+                let mut audio = crate::SessionAudioClip::from_placement(body);
+                audio.launch_repeat = cycling;
+                audio.placement_cycle(project.tempo_map())?;
+                crate::SessionCellContent::Audio(audio)
             }
             SessionCellContentSnapshot::Audio(clip) => {
                 let media = assets
