@@ -70,9 +70,75 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let (Some(owner), Some(flavor)) =
-            (state.project.track(track), state.project.clip_flavor(clip))
-        else {
+        let Some(flavor) = state.project.clip_flavor(clip) else {
+            return;
+        };
+        let targets = self.clip_color_targets(clip);
+        // A per-ID project lookup scans every lane. Resolve mixed selections
+        // in one pass so opening the picker stays responsive on large ranges.
+        let uniform = targets.len() == 1
+            || state.project.tracks().iter().all(|track| {
+                track
+                    .clips()
+                    .iter()
+                    .all(|c| c.flavor() == flavor || !targets.contains(&c.id()))
+                    && track
+                        .midi_clips()
+                        .iter()
+                        .all(|c| c.flavor() == flavor || !targets.contains(&c.id()))
+            });
+        self.show_clip_color_picker(track, clip, flavor, targets, uniform, cx);
+    }
+
+    pub(in crate::editor) fn open_group_clip_color_picker(
+        &mut self,
+        position: Point<Pixels>,
+        (track, clip, flavor): (TrackId, ClipId, ClipFlavor),
+        targets: BTreeSet<ClipId>,
+        uniform: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode != crate::editor::EditorMode::Session
+            || !device_panel::finalize_controls(self, cx)
+        {
+            return;
+        }
+        self.cancel_active_time_selection_gesture();
+        let previous_focus = self
+            .interaction
+            .context_menu
+            .take()
+            .and_then(|menu| menu.previous_focus)
+            .or_else(|| window.focused(cx));
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        self.interaction.context_menu = Some(PopupMenu {
+            scroll: gpui::ScrollHandle::new(),
+            icon_grid: None,
+            position,
+            selected: 0,
+            focus,
+            previous_focus,
+            items: Vec::new(),
+        });
+
+        self.show_clip_color_picker(track, clip, flavor, targets, uniform, cx);
+    }
+
+    fn show_clip_color_picker(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+        flavor: ClipFlavor,
+        targets: BTreeSet<ClipId>,
+        uniform: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(owner) = state.project.track(track) else {
             return;
         };
         let theme = crate::theme::ActiveTheme::get(cx);
@@ -109,20 +175,6 @@ impl EditorView {
             }
         })
         .detach();
-        let targets = self.clip_color_targets(clip);
-        // A per-ID project lookup scans every lane. Resolve mixed selections
-        // in one pass so opening the picker stays responsive on large ranges.
-        let uniform = targets.len() == 1
-            || state.project.tracks().iter().all(|track| {
-                track
-                    .clips()
-                    .iter()
-                    .all(|c| c.flavor() == flavor || !targets.contains(&c.id()))
-                    && track
-                        .midi_clips()
-                        .iter()
-                        .all(|c| c.flavor() == flavor || !targets.contains(&c.id()))
-            });
         let common = uniform.then_some(flavor);
         let Some(menu) = self.interaction.context_menu.as_mut() else {
             return;
@@ -227,7 +279,8 @@ impl EditorView {
 }
 
 pub(super) fn header(menu: &PopupMenu<EditorContextAction>, cx: &gpui::App) -> Option<(Div, f32)> {
-    let picker = &draft(menu)?.picker;
+    let draft = draft(menu)?;
+    let picker = &draft.picker;
     let color = picker.read(cx).color().packed();
     let height = 172.0;
     let header = div()
@@ -244,7 +297,11 @@ pub(super) fn header(menu: &PopupMenu<EditorContextAction>, cx: &gpui::App) -> O
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(crate::theme::text("clip color"))
+                .child(crate::theme::text(if draft.targets.len() > 1 {
+                    "clip colors"
+                } else {
+                    "clip color"
+                }))
                 .child(
                     div()
                         .flex()
