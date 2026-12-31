@@ -207,8 +207,8 @@ impl<'a, 'b> MeterCapture<'a, 'b> {
     }
 }
 impl CaptureSink for MeterCapture<'_, '_> {
-    fn recorded_source(&self) -> Option<&dyn super::RecordedTrackSource> {
-        self.downstream.as_deref()?.recorded_source()
+    fn recorded_tracks(&self) -> Option<super::capture::RecordedTracks<'_>> {
+        self.downstream.as_deref()?.recorded_tracks()
     }
 
     fn peaks_only(&self) -> bool {

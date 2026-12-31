@@ -25,6 +25,9 @@ impl CellOverview {
 
     fn append(&mut self, notes: &[RecordedMidiNote]) {
         for note in &notes[self.seen..] {
+            if note.start_frame < self.start {
+                continue;
+            }
             let from = note.start_frame.saturating_sub(self.start);
             let last = note
                 .end_frame
@@ -100,6 +103,7 @@ impl Recorder {
             .take
             .as_ref()
             .map_or_else(|| binding.first_frame(), |t| t.first_frame());
+        let start = self.cell_start.unwrap_or(start);
         let span = if binding.is_open_ended() {
             u64::from(binding.sample_rate()) * 2
         } else {
@@ -138,6 +142,7 @@ mod tests {
         ) -> LiveMidiRecordingPreview<'a> {
             LiveMidiRecordingPreview {
                 start_frame: overview.start,
+                cell_start: None,
                 end_frame: cursor,
                 cursor,
                 performance: Some(cursor),

@@ -26,7 +26,7 @@ impl RecordedTrackSource for Layer {
     fn midi_loop(&self) -> Option<Scheduled<'_>> {
         self.replay.overdub_schedule(65, u64::MAX)
     }
-    fn render(&self, _: u64, _: &mut [Frame]) {}
+    fn render(&self, _: u64, _: &mut [Frame], _: &dyn crate::MidiTiming) {}
 }
 
 #[test]

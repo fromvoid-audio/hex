@@ -65,7 +65,7 @@ impl SessionPlayback {
         );
         let take = recorded_source(io.capture.as_deref(), &self.scratch.routes[index]);
         if let Some(source) = take.filter(|source| !source.is_instrument()) {
-            source.render(performance_frame, render_output);
+            source.render(performance_frame, render_output, ctx.timing);
         }
         if let Some(input) = ctx
             .live_audio
@@ -275,7 +275,7 @@ impl SessionPlayback {
             )?;
         }
         if let Some(source) = instrument_take {
-            source.render(performance_frame, generator);
+            source.render(performance_frame, generator, ctx.timing);
         }
         if let Some(generated) = isolated {
             if flags.has_source_effects {

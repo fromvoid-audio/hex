@@ -63,7 +63,7 @@ pub(super) fn operator_controls(
 
 #[derive(Clone, Copy)]
 pub(super) struct VoiceControls<'a> {
-    pub(super) values: &'a dyn NativeParameterAutomation,
+    pub(super) values: Controls<'a>,
     pub(super) mask: automation::TargetMask,
     pub(super) base: &'a NonUniformBase,
 }
@@ -92,13 +92,7 @@ impl VoiceControls<'_> {
                 if self.mask & (1 << index) == 0 {
                     return None;
                 }
-                match self
-                    .values
-                    .voice_value_at(automation::TARGET_IDS[index], offset, position)
-                {
-                    Some(ParameterValue::Float(value)) if value.is_finite() => Some(value),
-                    _ => None,
-                }
+                self.values.sample(index, offset, Some(position))
             },
         );
         voice.modulation_clock.advance(shared.voice_tempo);

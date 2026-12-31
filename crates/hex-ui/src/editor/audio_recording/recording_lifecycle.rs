@@ -540,10 +540,16 @@ impl EditorView {
                             .is_some_and(|a| a.control.console_punch().is_some()));
                 if became_started {
                     started = true;
-                    self.status = self
-                        .recording
-                        .audio
-                        .input_status("recording audio input · click to stop");
+                    self.status = if binding.cell.is_some() {
+                        self.recording.audio.input_status(&format!(
+                            "recording audio input · {} s loop limit",
+                            hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                        ))
+                    } else {
+                        self.recording
+                            .audio
+                            .input_status("recording audio input · click to stop")
+                    };
                 }
                 let mut monitor_changed = false;
                 if monitoring != Monitoring::Hardware && monitoring != Monitoring::Failed {
@@ -821,9 +827,13 @@ impl EditorView {
             return;
         }
         let request = match binding.cell {
-            Some(scene) => {
-                Request::recorded_console_take(path.clone(), binding.track, scene, binding.context)
-            }
+            Some(scene) => Request::recorded_console_take_with_period(
+                path.clone(),
+                binding.track,
+                scene,
+                binding.context,
+                self.cell_audio_period(binding.track, scene),
+            ),
             None => Request::recorded_audio_take(
                 path.clone(),
                 binding.track,

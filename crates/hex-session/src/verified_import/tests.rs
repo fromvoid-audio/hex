@@ -60,6 +60,7 @@ fn verified_import_names_single_and_stacked_tracks_after_their_files() {
     let (created, _) = session
         .import_verified_batch_with(
             VerifiedBatchImport {
+                recording: None,
                 sources: vec![src_b, src_c],
                 destination: crate::import_batch::AudioBatchDestination::NewTracks {
                     before_track: None,

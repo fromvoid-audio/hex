@@ -61,6 +61,7 @@ pub struct Replay {
     overdub: Option<overdub::Index>,
     pressure: VoicePressure,
     tempo: TempoMap,
+    minimum_gate: u64,
     anchor: Option<SessionClockAnchor>,
     grid: ResolvedInputGrid,
     notes: Vec<Note>,
@@ -86,6 +87,8 @@ pub struct Gate<'a> {
 #[derive(Clone, Copy)]
 pub struct Window<'a> {
     replay: &'a Replay,
+    first_gate: usize,
+    past_last_gate: usize,
     start: u64,
     last: u64,
     end: u64,
@@ -144,6 +147,7 @@ impl Replay {
         Ok(Self {
             overdub: None,
             pressure: VoicePressure::default(),
+            minimum_gate: crate::midi_template::minimum_recorded_gate(&tempo)?,
             tempo,
             anchor,
             grid,
@@ -356,18 +360,35 @@ impl Replay {
         end: BeatTime,
         end_frame: u64,
     ) -> Result<Window<'_>, Invalid> {
+        let first = self.frame(start.raw())?;
         if self.overdub.is_some()
             || end <= start
             || self.frame(end.raw())? != end_frame
-            || self.frame(start.raw())? >= end_frame
+            || first >= end_frame
         {
             return Err(CLOCK);
         }
         let last = self
             .beat(end_frame.checked_sub(1).ok_or(CLOCK)?)?
-            .clamp(start.raw(), end.raw() - 1);
+            .min(end.raw().saturating_sub(self.minimum_gate))
+            .max(start.raw());
+        // Filter by compensated input time before snapping. A held key
+        // belongs only to its attack cell, even across a rounded grid edge.
+        // Leave indices absolute so active voices keep their identities.
+        let first_gate = if self.notes.first().is_some_and(|n| n.frame < first) {
+            self.notes.partition_point(|n| n.frame < first)
+        } else {
+            0
+        };
+        let past_last_gate = if self.notes.last().is_some_and(|n| n.frame >= end_frame) {
+            self.notes.partition_point(|n| n.frame < end_frame)
+        } else {
+            self.notes.len()
+        };
         Ok(Window {
             replay: self,
+            first_gate,
+            past_last_gate,
             start: start.raw(),
             last,
             end: end.raw(),
@@ -375,13 +396,28 @@ impl Replay {
         })
     }
 }
+
+/// Include the confirmed start among input grid landmarks, even if a
+/// shorter launch interval places it between two grid lines. Keep the
+/// later landmark on a tie. With input quantization off, raw equals snapped.
+pub fn cell_onset(raw: u64, snapped: u64, start: u64, latest: u64) -> u64 {
+    if raw.saturating_sub(start) < raw.abs_diff(snapped) {
+        start
+    } else {
+        snapped.min(latest).max(start)
+    }
+}
+
 impl<'a> Window<'a> {
     fn onset(&self, note: &Note) -> u64 {
-        note.snapped.clamp(self.start, self.last) - self.start
+        cell_onset(note.raw, note.snapped, self.start, self.last) - self.start
     }
     pub fn gate(&self, index: usize) -> Option<Gate<'a>> {
         if let Some(layers) = &self.replay.overdub {
             return layers.gate(self.replay, index, self.edge, &mut 0);
+        }
+        if !(self.first_gate..self.past_last_gate).contains(&index) {
+            return None;
         }
         let note = self.replay.notes.get(index)?;
         if note.raw >= self.end || note.duration == Some(0) {
@@ -392,23 +428,10 @@ impl<'a> Window<'a> {
         let raw = note
             .duration
             .unwrap_or_else(|| self.end.saturating_sub(note.raw));
-        let mut end = end.min(start.saturating_add(raw.min(self.end - note.raw)));
-        if end <= start {
-            return None;
-        }
-        // Snapping across a faster tempo seam can collapse a one-frame gate.
-        // Match the editor's one-frame minimum only when both edges coincide.
-        if note.snapped != note.raw {
-            let frame = self.replay.frame(self.start + start).ok()?;
-            if self.replay.frame(self.start + end).ok()? <= frame {
-                end = self
-                    .replay
-                    .beat(frame.checked_add(1)?)
-                    .ok()?
-                    .min(self.end)
-                    .checked_sub(self.start)?;
-            }
-        }
+        // The loop can start at any tempo or sub-frame phase, even when
+        // the input used the final sample of this cell.
+        let duration = raw.min(self.end - note.raw).max(self.replay.minimum_gate);
+        let end = end.min(start.saturating_add(duration));
         self.replay.gate_span(index, start, end)
     }
 
@@ -418,13 +441,18 @@ impl<'a> Window<'a> {
         let ordered = self.replay.overdub.as_ref().map(|o| o.order.as_slice());
         let index = move |n: usize| ordered.map_or(n, |ids| usize::from(ids[n]));
         let find = |at| match ordered {
-            Some(ids) => {
-                ids.partition_point(|&id| self.onset(&self.replay.notes[usize::from(id)]) < at)
+            Some(ids) => ids.partition_point(|&id| {
+                self.replay.notes[usize::from(id)]
+                    .snapped
+                    .clamp(self.start, self.last)
+                    - self.start
+                    < at
+            }),
+            None => {
+                self.first_gate
+                    + self.replay.notes[self.first_gate..self.past_last_gate]
+                        .partition_point(|note| self.onset(note) < at)
             }
-            None => self
-                .replay
-                .notes
-                .partition_point(|note| self.onset(note) < at),
         };
         let mut shadows = [0u16; 128];
         (find(range.start)..find(range.end)).filter_map(move |n| {

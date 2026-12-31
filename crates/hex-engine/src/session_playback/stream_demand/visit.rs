@@ -253,10 +253,11 @@ impl SessionPlayback {
             .session()
             .audio_clip(clip)
             .ok_or(Invalid("stream demand clip missing"))?;
-        Self::visit_audio_pages(clip, launch_frame, performance_frame, frames, visit)
+        self.visit_audio_pages(clip, launch_frame, performance_frame, frames, visit)
     }
 
     fn visit_audio_pages(
+        &self,
         clip: &crate::PreparedSessionAudioClip,
         launch_frame: u64,
         performance_frame: u64,
@@ -275,6 +276,22 @@ impl SessionPlayback {
         let PreparedAudioSource::Streamed(source) = clip.source() else {
             return Ok(());
         };
+        if let Some(window) = clip.recorded_window(launch_frame) {
+            return window.visit(
+                &self.timing_view(),
+                performance_frame..performance_frame.saturating_add(frames as u64),
+                |range| {
+                    crate::stream_demand::visit_page_range(
+                        source,
+                        range.start,
+                        usize::try_from(range.end - range.start).map_err(|_| {
+                            Invalid("recorded audio page range exceeds address space")
+                        })?,
+                        &mut |extent| visit(extent.into()),
+                    )
+                },
+            );
+        }
         let Some(start) = clip.source_frame(elapsed) else {
             return Ok(());
         };
@@ -440,7 +457,7 @@ impl SessionPlayback {
                 return;
             };
             // Speculation never admits a route or replaces exact demand at the cut.
-            let _ = Self::visit_audio_pages(clip, launch_frame, start, frames, &mut |extent| {
+            let _ = self.visit_audio_pages(clip, launch_frame, start, frames, &mut |extent| {
                 if let crate::StreamResourceKey::Audio(source) = extent.source {
                     pages.prefetch_exact_page(source, extent.page_index);
                 }

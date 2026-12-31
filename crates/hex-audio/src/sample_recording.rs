@@ -18,11 +18,12 @@ use std::sync::{
     },
 };
 
-pub use console::ConsoleFinish;
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleCut, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 
 pub(crate) mod console;
+pub(crate) mod live_writer;
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
@@ -425,6 +426,7 @@ impl Control {
     }
 
     pub fn reclaim(&mut self) {
+        self.console.reclaim();
         if self.retired.pop().is_ok() {
             self.active = None;
             if let Some(wake) = self.active_wake.take() {
@@ -843,6 +845,9 @@ impl Callback {
     }
 
     pub(crate) fn end(&mut self, reason: End) {
+        if matches!(reason, End::OutputFailed) {
+            self.revoke_console_output();
+        }
         if self.active.is_none() {
             self.active = self.incoming.pop().ok();
         }

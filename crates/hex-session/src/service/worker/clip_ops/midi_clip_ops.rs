@@ -513,7 +513,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.outcome.error =
                     Some("midi take refused · device edit is still applying".into());
             } else {
-                match crate::midi_recording::finish_ordered_take(
+                match crate::midi_recording::finish_worker_take(
                     ctx.worker.doc.session.project(),
                     &binding,
                     &notes,
@@ -521,11 +521,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     author_order.as_deref(),
                     stop_frame,
                 ) {
-                    Ok(Some(command)) => {
+                    Ok(Some(edit)) => {
                         let before = ctx.worker.doc.session.project_arc();
-                        match resident_audio::execute_command(
+                        match resident_audio::execute_midi_take(
                             &mut ctx.worker.doc.session,
-                            command,
+                            edit,
                             ctx.worker
                                 .media
                                 .compiled
