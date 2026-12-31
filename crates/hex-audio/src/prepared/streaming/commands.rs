@@ -194,10 +194,16 @@ impl Callback {
                 PlaybackAction::Session(SessionPlaybackCommand::CancelPending { track }) => {
                     let (active_slot, domain_pages) = self.custody.active_and_domain_pages_mut();
                     if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
-                        match active.cancel_pending_routes(
+                        let result = active.cancel_pending_routes(
                             SessionPlaybackCommand::CancelPending { track },
                             domain_pages,
-                        ) {
+                        );
+                        if result.is_ok() {
+                            self.capture
+                                .sample_recording()
+                                .apply_console_action(queued.action);
+                        }
+                        match result {
                             Ok(Some(ticket)) => {
                                 if self.transport.recovery_seek_pending() == Some(ticket) {
                                     self.transport.set_recovery_seek_pending(None);
