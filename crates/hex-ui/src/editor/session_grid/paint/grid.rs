@@ -4,62 +4,6 @@ use super::super::*;
 use crate::editor::track_tags::CORNER_SIZE;
 
 impl EditorView {
-    fn console_group_outlines(
-        &self,
-        page: &TrackPage,
-        edges: &[f32],
-        scroll_sub_px: f32,
-        active_theme: theme::ActiveTheme,
-    ) -> impl Iterator<Item = Div> {
-        // Tracks are in preorder. Each expanded group's first child follows
-        // its header. Extend past the clip edge for ancestors already in
-        // progress on the left and for groups continuing onto the next page.
-        let mut spans = std::collections::BTreeMap::new();
-        let mut previous_left = -self.console_column_width();
-        let columns = page.columns.iter().map(|column| column.id);
-        let next = page.next.filter(|_| !page.columns.is_empty());
-        for (index, id) in columns.chain(next).enumerate() {
-            let left = edges[page.display_index(index)] - scroll_sub_px;
-            let column_width = self.console_track_width(id);
-            let ancestors = self.timeline_nav.track_hierarchy_indent.ancestors(id);
-            for (depth, &(group, color)) in ancestors.iter().enumerate() {
-                let (_, _, span) =
-                    spans
-                        .entry(group)
-                        .or_insert((depth, color, previous_left..left));
-                span.end = left + column_width;
-            }
-            previous_left = left;
-        }
-        let band_height = self
-            .timeline_nav
-            .track_hierarchy_indent
-            .console_band_height();
-        spans.into_iter().map(move |(group, (depth, color, span))| {
-            let band = depth as f32 * band_height;
-            // Separate coincident right edges even when parent and child
-            // share the same color. Keep the top aligned with the header bands.
-            let side = depth as f32 * 3.0;
-            let colors = theme::element_colors(active_theme, color);
-            let line = if self.tracks.selection.contains(group) {
-                colors.selected_track
-            } else {
-                colors.accent
-            };
-            div()
-                .absolute()
-                .left(px(span.start + side))
-                .w(px(span.end - span.start - 2.0 * side))
-                .top(px(band))
-                .bottom(px(band))
-                .border_1()
-                .border_l(px(2.0))
-                .border_r(px(2.0))
-                .border_color(rgb(line))
-                .debug_selector(move || format!("console-group-outline-{}", group.value()))
-        })
-    }
-
     pub(in crate::editor) fn session_grid(
         &mut self,
         timeline: &crate::editor::surface_views::TimelineSurfaceState,
@@ -164,7 +108,7 @@ impl EditorView {
         self.session_grid.visible_columns = visible_columns;
         self.session_grid.rendered_columns = page_columns;
         let page = self.session_track_page(&state.project, page_columns);
-        // Include pending tracks in painted coordinates. Reordering, outlines
+        // Include pending tracks in painted coordinates. Reordering, dividers
         // and selection all use this exact snapshot, including the trailing gap.
         let mut edges = Vec::with_capacity(page.columns.len() + 1);
         let mut x = 0.;
@@ -197,7 +141,7 @@ impl EditorView {
             .track_hierarchy_indent
             .console_band_height();
         let separator = rgb(theme::color_in(active_theme, theme::PaletteRole::Border));
-        // Keep selection borders out of the continuous band above each group.
+        // Keep selection feedback out of the continuous band above each group.
         let selection_top = |view: &Self, track: &hex_project::Track| {
             let depth = view
                 .timeline_nav
@@ -380,18 +324,6 @@ impl EditorView {
                             .pr(px(if small { 5. } else { 8. }))
                             .flex()
                             .items_center()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .top(px(band_height))
-                                    .bottom_0()
-                                    .w(px(1.0))
-                                    .bg(separator)
-                                    .debug_selector(move || {
-                                        format!("session-track-divider-{}", track_id.value())
-                                    }),
-                            )
                             .bg(rgb(colors.accent))
                             .text_size(px(11.0))
                             .line_height(px(14.0))
@@ -656,6 +588,16 @@ impl EditorView {
         // Share the scrolled page with the header, virtual rows and mixer. This
         // layer has no input handlers and stops at the pinned banks and scrollbar.
         let selection = gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme)));
+        // Paint each shared edge once, including across empty space below the scenes.
+        let divider = |left: f32| {
+            div()
+                .absolute()
+                .left(px(left - scroll_sub_px))
+                .top_0()
+                .bottom_0()
+                .w(px(2.))
+                .bg(separator)
+        };
         let column_overlay = div()
             .absolute()
             .top_0()
@@ -678,17 +620,31 @@ impl EditorView {
                                 .left(px(edges[index] - scroll_sub_px))
                                 .w(px(edges[index + 1] - edges[index]))
                                 .bg(selection.alpha(theme::TRACK_SELECTION_OPACITY))
-                                .border_l_1()
-                                .border_r_1()
-                                .border_b_1()
-                                .border_color(selection.alpha(0.65))
                                 .debug_selector(move || {
                                     format!("selected-console-column-{}", id.value())
                                 })
                         })
                     }),
             )
-            .children(self.console_group_outlines(&page, &edges, scroll_sub_px, active_theme));
+            .children(
+                page.displayed_columns()
+                    .zip(edges.iter())
+                    .map(|(column, &left)| {
+                        divider(left).when_some(column, |line, column| {
+                            let id = column.id;
+                            // Ancestor bands stay continuous above their member headers.
+                            let depth =
+                                self.timeline_nav.track_hierarchy_indent.ancestors(id).len();
+                            line.top(px(depth as f32 * band_step))
+                                .debug_selector(move || {
+                                    format!("session-track-divider-{}", id.value())
+                                })
+                        })
+                    }),
+            )
+            .children(
+                (x > 0.).then(|| divider(x).debug_selector(|| "console-track-end-divider".into())),
+            );
         let body = div()
             .relative()
             .flex_1()
