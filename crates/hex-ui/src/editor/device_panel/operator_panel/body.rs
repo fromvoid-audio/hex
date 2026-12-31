@@ -63,11 +63,7 @@ pub(in crate::editor::device_panel) fn render_body(
         view,
         cx,
         device,
-        matches!(
-            state.page,
-            OperatorPage::Envelope | OperatorPage::Oscillator
-        )
-        .then_some(state.selected_operator),
+        (state.page == OperatorPage::Envelope).then_some(state.selected_operator),
     );
     harmonics::retire(view, cx, |key| {
         key.0 != device
@@ -80,14 +76,16 @@ pub(in crate::editor::device_panel) fn render_body(
         harmonics::hide_painter(view, cx, device, state.selected_operator);
     }
     let detail = match state.page {
-        OperatorPage::Oscillator | OperatorPage::Envelope => pages::oscillator_envelope_detail(
+        OperatorPage::Oscillator => {
+            waveform_editor::render(view, cx, device, state.selected_operator, parameters)
+        }
+        OperatorPage::Envelope => pages::oscillator_envelope_detail(
             view,
             cx,
             device,
             identity,
             parameters,
             state.selected_operator,
-            state.page,
         ),
         OperatorPage::Pitch => pitch_page::render(view, cx, device, identity, parameters),
         OperatorPage::Routing => pages::routing_detail(view, cx, device, identity, parameters),
@@ -112,12 +110,6 @@ pub(in crate::editor::device_panel) fn render_body(
     ))
     .debug_selector(move || format!("operator-detail-{}", device.value()))
     .track_focus(&detail_focus);
-    let mut detail = div().flex().flex_1().min_w_0().h_full().child(detail);
-    if state.page == OperatorPage::Oscillator {
-        let control =
-            waveform_editor::render(view, cx, device, state.selected_operator, parameters);
-        detail = detail.child(control);
-    }
     let preview = preview::render(view, cx, device, device_view);
     let right =
         div()
