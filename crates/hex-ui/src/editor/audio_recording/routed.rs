@@ -170,10 +170,12 @@ impl EditorView {
             }
         };
         if let Some(scene) = binding.cell
-            && let Err(error) =
-                audio
-                    .control
-                    .arm_console_audio(binding.track.value(), scene.value(), &mut reader)
+            && let Err(error) = audio.control.arm_console_audio(
+                binding.track.value(),
+                scene.value(),
+                &mut reader,
+                self.session_grid.quantization,
+            )
         {
             reader.stop();
             self.error = Some(error.to_string().into());
@@ -240,6 +242,12 @@ impl EditorView {
             .as_mut()
             .filter(|a| a.control.output_identity() == Some(binding.source.output_identity));
         let result = take.job.try_recv();
+        if binding.cell.is_some()
+            && let Ok(Ok(batch)) = &result
+            && let [take] = batch.takes.as_slice()
+        {
+            self.recording.audio.sequence.frames = Some(take.frames);
+        }
         if !take.invalidated
             && let Some(wave) = take.waveform()
         {
@@ -251,9 +259,17 @@ impl EditorView {
                     && !take.stopping
                     && audio.is_some_and(|a| {
                         a.control.sample_recording_phase() == Some(Phase::Capturing)
+                            && (binding.cell.is_none() || a.control.console_punch().is_some())
                     });
                 if began {
-                    self.status = "recording track input · click to stop".into();
+                    self.status = if binding.cell.is_some() {
+                        format!(
+                            "recording track input · {} s loop limit",
+                            hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                        )
+                    } else {
+                        "recording track input · click to stop".into()
+                    };
                     take.started = true;
                 }
                 self.recording.audio.stage = Stage::Routed(take);

@@ -535,8 +535,9 @@ impl Project {
                 conversion_version,
                 source_start,
                 source_end,
-                looping,
+                repeat,
             } => {
+                let cycle = repeat.resolve(source_start, source_end)?;
                 validate_conversion_metadata(
                     source_frames,
                     source_sample_rate,
@@ -559,10 +560,10 @@ impl Project {
                     source_start,
                     source_end,
                 }))?;
-                if let (true, Created::SessionClip(clip)) = (looping, created) {
+                if let (Some(range), Created::SessionClip(clip)) = (cycle, created) {
                     self.apply(Command::from(ClipCommand::SetSessionAudioClipLoop {
                         clip,
-                        loop_range: Some(crate::SessionAudioLoop::new(source_start, source_end)?),
+                        loop_range: Some(range),
                     }))?;
                 }
                 Ok(created)

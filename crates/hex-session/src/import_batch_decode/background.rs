@@ -9,6 +9,7 @@ use std::sync::{atomic::AtomicBool, mpsc};
 #[derive(Debug)]
 pub enum AudioBatchWork {
     Inline,
+    Recording(crate::import_batch::ConsoleRecording),
     Plan(mpsc::SyncSender<BackgroundAudioRead>),
     Install(Box<PreparedAudioRead>),
 }

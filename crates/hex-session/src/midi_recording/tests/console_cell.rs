@@ -140,3 +140,170 @@ fn scheduled_cell_end_keeps_the_subdivision_and_cuts_a_held_note() {
     let (length, notes) = commit(&mut editor, &take, &[note(8_000, 10_000, 60)], 10_000);
     assert_eq!((length, notes), (half, vec![(BeatTime::ZERO, half, 60)]));
 }
+
+#[test]
+fn the_acknowledged_punch_defines_the_saved_loop_not_the_request() {
+    let (mut editor, track, scene) = empty_cell();
+    let mut take = punch(&editor, track, scene, 9000);
+    assert!(take.set_session_start(15990, beat(4)).is_err());
+    take.set_session_start(16000, beat(4)).unwrap();
+    take.set_session_end(beat(8)).unwrap();
+    assert_eq!(take.first_frame(), 16000);
+    let (length, events) = commit(
+        &mut editor,
+        &take,
+        &[note(16000, 20000, 60), note(28000, 32000, 61)],
+        32000,
+    );
+    assert_eq!(length, beat(4));
+    assert_eq!(
+        events,
+        [(BeatTime::ZERO, beat(1), 60), (beat(3), beat(1), 61)]
+    );
+}
+
+const BAR: u64 = 16_000;
+
+fn performance() -> CompletedMidiTake {
+    let mut notes = Vec::new();
+    let mut expressions = Vec::new();
+    for i in 0..16 {
+        if i == 6 {
+            continue;
+        }
+        let start = i * BAR;
+        let edge = start + BAR;
+        notes.push(note(start, start + 800, 48 + i as u8));
+        expressions.push(RecordedNoteExpression::default());
+        let release = (edge + 320).min(BAR * 16);
+        notes.push(note(edge - 301, release, 80));
+        expressions.push(RecordedNoteExpression {
+            initial: Default::default(),
+            points: [edge - 34, release]
+                .into_iter()
+                .map(|frame| RecordedExpressionSample {
+                    frame,
+                    pitch_offset_cents: 0,
+                    timbre: 32,
+                    pressure: i as u8 + 1,
+                })
+                .collect(),
+        });
+    }
+    CompletedMidiTake {
+        notes,
+        expressions,
+        author_order: None,
+        stop_frame: BAR * 16,
+    }
+}
+
+#[test]
+fn consecutive_cells_commit_once_each_with_their_own_gates_and_expression() {
+    let (mut editor, track, _) = empty_cell();
+    let cuts = (1..16).map(|i| i * BAR).collect::<Vec<_>>();
+    let segments = performance()
+        .into_console_segments(0, &cuts)
+        .map_err(|(_, why)| why)
+        .unwrap();
+    assert_eq!(segments.len(), 16);
+    for (i, capture) in segments.iter().enumerate() {
+        let i = i as u64;
+        assert_eq!(capture.stop_frame, (i + 1) * BAR);
+        let Created::Scene(scene) = editor
+            .execute(
+                hex_project::ClipCommand::AddScene {
+                    name: format!("part {i}"),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let mut take = punch(&editor, track, scene, i * BAR);
+        take.set_session_end(beat(4 * (i + 1))).unwrap();
+        let command = finish_take_with_expression(
+            editor.project(),
+            &take,
+            &capture.notes,
+            &capture.expressions,
+            capture.stop_frame,
+        )
+        .unwrap();
+        if i == 6 {
+            assert!(command.is_none());
+            continue;
+        }
+        editor.execute(command.unwrap()).unwrap();
+        let Some(SessionCellContent::Midi(clip)) = editor.project().session_cell(track, scene)
+        else {
+            panic!("recorded clip")
+        };
+        let source = clip.source();
+        assert_eq!(source.loop_end(), beat(4));
+        assert_eq!(source.notes().len(), 2);
+        assert_eq!(source.notes()[0].pitch(), 48 + i as u8);
+        assert_eq!(source.notes()[0].start(), BeatTime::ZERO);
+        assert_eq!(capture.notes[1].end_frame, (i + 1) * BAR);
+        let curve = &capture.expressions[1].points;
+        assert_eq!(curve[0].pressure, i as u8 + 1);
+        assert!(curve.iter().all(|p| p.frame <= capture.stop_frame));
+    }
+}
+
+#[test]
+fn segment_refusal_returns_the_original_notes_and_curves() {
+    fn refused(take: CompletedMidiTake, cuts: &[u64]) {
+        let expected = (
+            take.stop_frame,
+            take.notes.clone(),
+            take.expressions.clone(),
+        );
+        let (retained, _) = take.into_console_segments(0, cuts).err().unwrap();
+        assert_eq!(
+            (retained.stop_frame, retained.notes, retained.expressions),
+            expected
+        );
+    }
+    for cuts in [
+        &[BAR, BAR][..],
+        &[0],
+        &[BAR * 16],
+        &[BAR * 17],
+        &[BAR, BAR - 1],
+    ] {
+        refused(performance(), cuts);
+    }
+    let mut t = performance();
+    t.expressions.pop();
+    refused(t, &[BAR]);
+    let mut t = performance();
+    t.notes.swap(0, 2);
+    refused(t, &[BAR]);
+    let mut t = performance();
+    t.expressions[1].points[1].frame = BAR + 321;
+    refused(t, &[BAR]);
+    let mut t = performance();
+    t.author_order = Some(MidiAuthorOrder(vec![]));
+    refused(t, &[BAR]);
+}
+
+#[test]
+fn plain_takes_keep_empty_cells_and_clip_at_the_last_sample() {
+    let capture = CompletedMidiTake {
+        notes: vec![note(BAR - 1, BAR + 100, 64), note(BAR, BAR + 100, 65)],
+        expressions: Vec::new(),
+        author_order: None,
+        stop_frame: BAR * 3,
+    };
+    let cells = capture
+        .into_console_segments(0, &[BAR, BAR * 2])
+        .map_err(|(_, e)| e)
+        .unwrap();
+    assert_eq!(cells.len(), 3);
+    assert_eq!(cells[0].notes, [note(BAR - 1, BAR, 64)]);
+    assert_eq!(cells[1].notes, [note(BAR, BAR + 100, 65)]);
+    assert!(cells[2].notes.is_empty());
+    assert!(cells.iter().all(|t| t.expressions.is_empty()));
+}
