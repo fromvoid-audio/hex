@@ -241,10 +241,10 @@ impl ConsoleRecording {
             if cell.end_frame <= previous
                 || self.frames.is_none_or(|frames| cell.end_frame >= frames)
                 || cell.period == Some(hex_project::BeatTime::ZERO)
-                || cell.scene == scene
+                || (cell.track, cell.scene) == (track, scene)
                 || self.earlier[..i]
                     .iter()
-                    .any(|other| other.scene == cell.scene)
+                    .any(|other| (other.track, other.scene) == (cell.track, cell.scene))
             {
                 return Err(SessionError::Invalid(
                     "invalid or repeated recording boundary",
@@ -253,7 +253,7 @@ impl ConsoleRecording {
             validate(
                 project,
                 ConsoleDestination::Cell {
-                    track,
+                    track: cell.track,
                     scene: cell.scene,
                 },
                 1,
@@ -263,9 +263,9 @@ impl ConsoleRecording {
         if self
             .earlier
             .iter()
-            .map(|c| c.scene)
-            .chain([scene])
-            .any(|id| project.session_cell(track, id).is_some())
+            .map(|c| (c.track, c.scene))
+            .chain([(track, scene)])
+            .any(|(id, scene)| project.session_cell(id, scene).is_some())
         {
             return Err(SessionError::Invalid(
                 "recording destination is occupied · take retained",

@@ -252,6 +252,81 @@ fn a_one_frame_note_snapped_into_a_faster_region_still_sounds() {
 }
 
 #[test]
+fn quantized_attacks_reserve_held_voices_and_preserve_every_edit_note() {
+    use crate::live_keyboard_runtime::replay::{Change, Held, ReplayFrame};
+    let tempo = clock();
+    let timing = crate::PreparedTempoMap::prepare(tempo.clone(), 48_000).unwrap();
+    let source = source();
+    for burst in [63, 64, 65, 112] {
+        let mut tape = Replay::prepare(tempo.clone(), None, triplet()).unwrap();
+        tape.record(event(source, 1, 0, on()), 0, false).unwrap();
+        for n in 0..burst {
+            let frame = 7700 + n * 2;
+            tape.record(event(source, n + 2, frame, on()), frame, false)
+                .unwrap();
+            tape.record(
+                event(source, n + 2, frame + 1, MidiCaptureEvent::Off),
+                frame + 1,
+                false,
+            )
+            .unwrap();
+        }
+        let plan = Scheduled {
+            serial: 9,
+            replay: &tape,
+            start_beat: 0,
+            launch_frame: 24_000,
+            launch_beat: BeatTime::from_quarters(1).unwrap().raw(),
+            stop_frame: 48_000,
+        };
+        let held = Held {
+            id: 1,
+            token: 9,
+            key: 0,
+            onset: 24_000,
+        };
+        let pressure = tape.voice_pressure();
+        let mut replay = ReplayFrame::default();
+        let due = replay
+            .stage(Some(plan), &timing, 32_000, std::iter::once(held))
+            .unwrap();
+        let (_, events) = replay.drain();
+        assert_eq!(events.len(), 63, "one voice is already held, burst {burst}");
+        assert!(
+            events
+                .iter()
+                .enumerate()
+                .all(|(i, e)| matches!(e, Change::Attack { index, .. } if *index == i + 1))
+        );
+        assert_eq!(
+            plan.window().unwrap().attacks(0..u64::MAX).count() as u64,
+            burst + 1
+        );
+        assert_eq!(due, 32_001);
+        assert_eq!(pressure.exceeded(), burst + 1 > MAX_REPLAY_VOICES as u64);
+        let all = std::iter::once(held).chain((1..64).map(|key| Held {
+            id: key as u64 + 1,
+            token: 9,
+            key,
+            onset: 32_000,
+        }));
+        replay.stage(Some(plan), &timing, due, all).unwrap();
+        let (_, changes) = replay.drain();
+        assert_eq!(changes.len(), 63);
+        assert!(
+            changes
+                .iter()
+                .enumerate()
+                .all(|(i, c)| matches!(c, Change::Release(id) if *id == i as u64 + 2))
+        );
+        replay
+            .stage(None, &timing, due + 1, std::iter::once(held))
+            .unwrap();
+        assert!(matches!(replay.drain().1, [Change::Release(1)]));
+    }
+}
+
+#[test]
 fn consecutive_cells_filter_before_snapping_and_keep_original_gate_indices() {
     let source = source();
     for tempo in [
