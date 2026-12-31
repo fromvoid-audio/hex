@@ -427,6 +427,24 @@ impl EditorView {
                                                 )
                                             })
                                     }))
+                                    .child(
+                                        div()
+                                            .debug_selector(move || {
+                                                format!("session-track-name-{}", track_id.value())
+                                            })
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(if button_only && track.is_group() {
+                                                theme::text("")
+                                            } else if button_only {
+                                                theme::text((track_index + 1).to_string())
+                                            } else {
+                                                theme::text(hex_session::service::text::verbatim(
+                                                    track.name(),
+                                                ))
+                                            }),
+                                    )
                                     .children(track.is_group().then(|| {
                                         let folded = self
                                             .timeline_nav
@@ -438,7 +456,18 @@ impl EditorView {
                                             .debug_selector(move || {
                                                 format!("console-group-fold-{}", track_id.value())
                                             })
-                                            .w(px(14.0))
+                                            .size(px(if small { 14. } else { 16. }))
+                                            .flex()
+                                            .flex_col()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(1.5))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(rgb(colors.accent_text))
+                                            .when(folded, |button| {
+                                                button.bg(rgb(colors.accent_text))
+                                            })
                                             .flex_shrink_0()
                                             .cursor_pointer()
                                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
@@ -476,24 +505,14 @@ impl EditorView {
                                                 })
                                                 .into()
                                             })
-                                            .child(theme::text(if folded { "▸" } else { "▾" }))
+                                            .children([8., 6., 4.].map(|width| {
+                                                div().w(px(width)).h(px(1.)).bg(rgb(if folded {
+                                                    colors.accent
+                                                } else {
+                                                    colors.accent_text
+                                                }))
+                                            }))
                                     }))
-                                    .child(
-                                        div()
-                                            .debug_selector(move || {
-                                                format!("session-track-name-{}", track_id.value())
-                                            })
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(if button_only {
-                                                theme::text((track_index + 1).to_string())
-                                            } else {
-                                                theme::text(hex_session::service::text::verbatim(
-                                                    track.name(),
-                                                ))
-                                            }),
-                                    )
                                     .when(!small, |label| {
                                         label
                                             .children(self.track_performance_indicator(
