@@ -198,7 +198,15 @@ pub(super) fn register_roll_events(
                 }
                 return;
             }
-            if view.midi_editor.draw_mode {
+            let step_select = view.midi_editor.before_steps.is_some() && event.modifiers.shift;
+            if view.midi_editor.draw_mode && !step_select {
+                // Step strokes always use their displayed division and pitch.
+                // Free movement and copying belong to the Edit tool.
+                if view.midi_editor.before_steps.is_some()
+                    && (event.modifiers.secondary() || event.modifiers.alt)
+                {
+                    return;
+                }
                 view.clear_midi_time_selection();
                 if event.click_count != 1 {
                     return;

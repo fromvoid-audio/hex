@@ -212,6 +212,12 @@ fn midi_clip_view_toggle_preserves_selection_and_moves_focus_out_of_hidden_roll(
     let toolbar = visual.debug_bounds("midi-editor-toolbar").unwrap();
     let step = visual.debug_bounds("toggle step entry · enable computer keyboard with m · hold notes and press right · no notes inserts a rest").unwrap();
     assert!(toolbar.contains(&step.center()));
+    for id in ["show step sequencer", "fold notes"] {
+        assert!(
+            toolbar.contains(&visual.debug_bounds(id).unwrap().center()),
+            "{id}"
+        );
+    }
     visual.simulate_mouse_down(step.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(step.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();

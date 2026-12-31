@@ -72,13 +72,18 @@ impl EditorView {
             channel: note.channel(),
             velocity: note.velocity(),
         }));
-        match midi_stroke::MidiStroke::begin_with_hit(
-            context,
-            context.clip_length,
-            Arc::from(baseline),
-            down,
-            hit,
-        ) {
+        let stroke = if self.midi_editor.before_steps.is_some() {
+            midi_stroke::MidiStroke::begin_steps(context, Arc::from(baseline), down)
+        } else {
+            midi_stroke::MidiStroke::begin_with_hit(
+                context,
+                context.clip_length,
+                Arc::from(baseline),
+                down,
+                hit,
+            )
+        };
+        match stroke {
             Ok(mut stroke) => {
                 if !self.capture_midi_draw_pointer(&stroke, window, cx) {
                     return false;
