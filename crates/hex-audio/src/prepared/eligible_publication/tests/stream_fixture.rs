@@ -51,6 +51,15 @@ impl Wav {
         asset: hex_project::AssetId,
         context: u64,
     ) -> hex_stream::SourceDefinition {
+        self.definition_at_rate(asset, context, 48_000)
+    }
+
+    pub(super) fn definition_at_rate(
+        &self,
+        asset: hex_project::AssetId,
+        context: u64,
+        rate: u32,
+    ) -> hex_stream::SourceDefinition {
         let limits = hex_media::VerifiedWavReaderLimits::new(
             hex_media::WavReaderLimits::new(1024 * 1024, self.1, 32, 32768),
             1024 * 1024,
@@ -59,10 +68,10 @@ impl Wav {
         let metadata = StreamedSourceMetadata::new(
             StreamSourceKey::new(context, asset),
             self.2,
-            48000,
+            rate,
             self.1,
-            hex_project::converted_frame_count(self.1, self.2, 48_000).unwrap(),
-            if self.2 == 48_000 {
+            hex_project::converted_frame_count(self.1, self.2, rate).unwrap(),
+            if self.2 == rate {
                 hex_project::IDENTITY_CONVERSION
             } else {
                 hex_project::SINC_CONVERSION_V1
