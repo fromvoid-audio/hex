@@ -98,3 +98,6 @@ mod input_refinement_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "midi_pending_drag_ui_tests.rs"]
 mod pending_drag_tests;
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod sequencer_tests;

@@ -28,8 +28,17 @@ use gpui::{FocusHandle, Subscription};
 use hex_project::{ClipId, SceneId, TrackId};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
+/// Tool choices restored when leaving the step grid.
+pub(super) struct PianoTools {
+    pub draw: bool,
+    pub locked: bool,
+    pub pan: bool,
+    pub grid: midi_drag::MidiGrid,
+}
+
 /// Piano roll and MIDI clip editing state owned by [`super::EditorView`].
 pub(in crate::editor) struct MidiEditorState {
+    pub(super) before_steps: Option<PianoTools>,
     pub(in crate::editor) selection: midi_selection::MidiSelection,
     pub(in crate::editor) copied_notes: Vec<hex_project::MidiNote>,
     pub(in crate::editor) note_gesture: Option<midi_drag::NoteGesture>,
@@ -91,6 +100,7 @@ impl MidiEditorState {
             origin_history: midi_origin_view::State::default(),
             creation: None,
             stroke: None,
+            before_steps: None,
             draw_mode: false,
             draw_pitch_locked: true,
             marker: None,

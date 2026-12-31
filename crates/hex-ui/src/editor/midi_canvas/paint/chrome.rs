@@ -221,11 +221,36 @@ impl EditorView {
         let mode = |enabled| clip_chrome::mode_style(active_theme, enabled);
         let divider = || clip_chrome::divider(active_theme);
         let label = |text| clip_chrome::label(active_theme, text);
+        let steps = self.midi_editor.before_steps.is_some();
+        let draw = self.midi_editor.draw_mode;
+        let (tool, hint) = match (steps, draw) {
+            (true, true) => ("edit", "edit step timing and gate"),
+            (true, false) => ("paint", "paint steps · drag from a note to erase"),
+            (false, true) => (
+                "draw",
+                "draw mode on · click or drag to draw · press b for normal mode",
+            ),
+            (false, false) => (
+                "draw",
+                "normal mode · double-click and drag to add/resize · double-click note to remove · b for draw mode",
+            ),
+        };
         clip_chrome::toolbar("midi-editor-toolbar", MIDI_TOOLBAR_HEIGHT)
             .px(px(3.))
             .gap(px(2.))
             .border_b_1()
             .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .child(self.midi_button_with_id(
+                mode(steps),
+                "midi-sequencer",
+                if steps { "piano roll" } else { "steps" },
+                if steps { "show piano roll" } else { "show step sequencer" },
+                cx.listener(|v, _, window, cx| {
+                    v.toggle_step_grid();
+                    v.midi_editor.focus.focus(window);
+                    cx.notify();
+                }),
+            ))
             .child(self.midi_button(mode(self.midi_editor.fold.is_some()), "fold", "fold notes",
                 cx.listener(|v, _, window, cx| {
                     v.toggle_fold();
@@ -233,7 +258,21 @@ impl EditorView {
                     cx.notify();
                 }),
             ))
-            .children(self.pattern_available().then(|| self.pattern_switch(clip_id, false, cx)))
+            .child(self.midi_button(
+                mode(self.midi_editor.step.enabled),
+                "step input",
+                "toggle step entry · enable computer keyboard with m · hold notes and press right · no notes inserts a rest",
+                cx.listener(|v, _, window, cx| {
+                    v.midi_editor.step.enabled = !v.midi_editor.step.enabled;
+                    v.midi_editor.step.cancel_pending();
+                    v.cancel_midi_note_gesture();
+                    v.reprepare_controller_for_recording();
+                    v.cancel_computer_keyboard();
+                    v.midi_editor.focus.focus(window);
+                    cx.notify();
+                }),
+            ))
+            .children((!steps && self.pattern_available()).then(|| self.pattern_switch(clip_id, false, cx)))
             .children(arrangement.then(|| self.midi_button_with_id(
                 mode(self.midi_editor.references.enabled),
                 "midi-refs",
@@ -249,7 +288,9 @@ impl EditorView {
             .child(self.midi_button(
                 action,
                 grid.label(),
-                if cfg!(target_os = "macos") {
+                if steps {
+                    "cycle step division · 1/4, 1/8, 1/16, 1/32"
+                } else if cfg!(target_os = "macos") {
                     shortcut!("cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold ", cmd, " to invert snapping · note edges drag free until hitting a grid line, then snap to grid")
                 } else {
                     "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold control to invert snapping · note edges drag free until hitting a grid line, then snap to grid"
@@ -260,14 +301,11 @@ impl EditorView {
                 }),
             ))
             .child(divider())
+            .children(steps.then(|| label(if draw { "paint" } else { "edit" })))
             .child(self.midi_button(
-                mode(self.midi_editor.draw_mode),
-                "draw",
-                if self.midi_editor.draw_mode {
-                    "draw mode on · click or drag to draw · press b for normal mode"
-                } else {
-                    "normal mode · double-click and drag to add/resize · double-click note to remove · b for draw mode"
-                },
+                if steps { action } else { mode(draw) },
+                tool,
+                hint,
                 cx.listener(|v, _, _, cx| {
                     v.midi_editor.draw_mode = !v.midi_editor.draw_mode;
                     v.cancel_midi_note_gesture();
@@ -275,7 +313,7 @@ impl EditorView {
                     cx.notify();
                 }),
             ))
-            .child(self.midi_button(
+            .children((!steps).then(|| self.midi_button(
                 mode(self.midi_editor.draw_pitch_locked),
                 "lock pitch",
                 if self.midi_editor.draw_pitch_locked {
@@ -288,22 +326,8 @@ impl EditorView {
                     v.cancel_midi_note_gesture();
                     cx.notify();
                 }),
-            ))
+            )))
             .child(self.midi_audition_button(cx))
-            .child(self.midi_button(
-                mode(self.midi_editor.step.enabled),
-                "step",
-                "toggle step entry · enable computer keyboard with m · hold notes and press right · no notes inserts a rest",
-                cx.listener(|v, _, window, cx| {
-                    v.midi_editor.step.enabled = !v.midi_editor.step.enabled;
-                    v.midi_editor.step.cancel_pending();
-                    v.cancel_midi_note_gesture();
-                    v.reprepare_controller_for_recording();
-                    v.cancel_computer_keyboard();
-                    v.midi_editor.focus.focus(window);
-                    cx.notify();
-                }),
-            ))
             .child(div().flex_1())
             .child(divider())
             .child(self.midi_button(
