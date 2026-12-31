@@ -327,15 +327,7 @@ impl SessionPlayback {
         };
         let (target_frame, target_beat) =
             lead_in.map_or((target_frame, target_beat), |plan| plan.boundary);
-        let immediate = !self.clocks.playing || target_frame == self.clocks.performance_frame;
-        let moment = TransitionMoment {
-            midi_fanout: self.build_midi_fanout_mask()?,
-            target_frame,
-            target_beat,
-            immediate,
-            source_frame: self.clocks.arrangement_frame,
-            performance_frame: self.clocks.performance_frame,
-        };
+        let moment = self.route_moment(target_frame, target_beat)?;
         match command {
             SessionPlaybackCommand::LaunchClip { clip, .. }
             | SessionPlaybackCommand::JoinRecordedClip { clip, .. }
@@ -445,9 +437,33 @@ impl SessionPlayback {
             _ => return Err(SessionPlaybackError::InvalidCommand),
         }
         scene_lead_in::drop_orphans(&mut self.scratch.routes);
-        self.scratch
-            .recall
-            .planned(command, immediate, moment.target_beat, &self.scratch.routes);
+        self.scratch.recall.planned(
+            command,
+            moment.immediate,
+            moment.target_beat,
+            &self.scratch.routes,
+        );
+        self.validate_route_scratch()?;
+        Ok(moment)
+    }
+
+    fn route_moment(
+        &self,
+        target_frame: u64,
+        target_beat: BeatTime,
+    ) -> Result<TransitionMoment, SessionPlaybackError> {
+        let immediate = !self.clocks.playing || target_frame == self.clocks.performance_frame;
+        Ok(TransitionMoment {
+            midi_fanout: self.build_midi_fanout_mask()?,
+            target_frame,
+            target_beat,
+            immediate,
+            source_frame: self.clocks.arrangement_frame,
+            performance_frame: self.clocks.performance_frame,
+        })
+    }
+
+    fn validate_route_scratch(&mut self) -> Result<(), SessionPlaybackError> {
         self.check_release_reservations(&self.scratch.routes, self.scratch.releases.len())?;
         self.scratch.releases.sort_unstable_by_key(|entry| {
             (
@@ -456,7 +472,62 @@ impl SessionPlayback {
                 entry.order,
             )
         });
-        Ok(moment)
+        Ok(())
+    }
+
+    /// The callback has confirmed the entire set of writers and the MIDI
+    /// recorder. Plan all owner changes against one clock and one release
+    /// budget. No earlier route may be cut if the last one refuses.
+    pub(crate) fn transfer_recording_routes(
+        &mut self,
+        tracks: &[u64],
+        quantization: LaunchQuantization,
+    ) -> Result<(), SessionPlaybackError> {
+        if tracks.is_empty()
+            || tracks.len() > MAX_RECORDED_TRACKS
+            || !self.clocks.playing
+            || self.handoff_policy.linear_arrangement_export
+        {
+            return Err(SessionPlaybackError::InvalidCommand);
+        }
+        let (frame, beat) = self.scheduled_at(quantization)?;
+        let moment = self.route_moment(frame, beat)?;
+        self.begin_route_plan_scratch();
+        for (i, &id) in tracks.iter().enumerate() {
+            if tracks[..i].contains(&id) {
+                return Err(SessionPlaybackError::InvalidCommand);
+            }
+            let index = self
+                .route_state
+                .routes
+                .iter()
+                .position(|route| route.id.value() == id)
+                .ok_or(SessionPlaybackError::UnknownTrack)?;
+            let route = &self.route_state.routes[index];
+            self.admits_transport(&SessionPlaybackCommand::StopTrack {
+                track: route.id,
+                quantization,
+            })?;
+            if route.pending.is_some() {
+                return Err(SessionPlaybackError::InvalidCommand);
+            }
+            if route.owner != RouteOwner::Silence {
+                self.set_route(
+                    index,
+                    RouteTarget::Silence,
+                    None,
+                    moment,
+                    None,
+                    crate::NoteChase::On,
+                )?;
+            }
+        }
+        scene_lead_in::drop_orphans(&mut self.scratch.routes);
+        self.scratch.recall.drop_orphan(&self.scratch.routes);
+        self.validate_route_scratch()?;
+        self.handoff_policy.candidate_admission_open = false;
+        self.commit_route_scratch();
+        Ok(())
     }
 
     fn commit_route_scratch(&mut self) {
@@ -526,3 +597,6 @@ impl SessionPlayback {
             .map_err(|_| SessionPlaybackError::TempoConversion)
     }
 }
+
+#[cfg(test)]
+mod tests;
