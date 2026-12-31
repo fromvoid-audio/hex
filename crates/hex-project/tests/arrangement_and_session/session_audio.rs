@@ -1025,3 +1025,135 @@ fn console_drop_moves_mixed_cells_through_occupied_sources_atomically() {
         editor.project().track(new).unwrap().gain()
     );
 }
+
+#[test]
+fn console_selection_to_arrangement_inserts_in_source_order_and_undoes_together() {
+    use hex_project::{
+        BeatTime, ClipCommand as C, ConsolePlacement as P, SessionColumnTarget as T, TrackCommand,
+        TrackSelectionIds,
+    };
+    let (mut editor, a, b, scene, asset) = fixture();
+    let Created::Track(group) = editor
+        .execute(
+            TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[b]).unwrap(),
+                name: "kit".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let Created::SessionClip(audio) = editor
+        .execute(
+            C::CreateSessionAudioClip {
+                track: a,
+                scene,
+                name: "cut".into(),
+                asset,
+                source_start: 1,
+                source_end: 8,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("audio")
+    };
+    let Created::SessionClip(midi) = editor
+        .execute(
+            C::CreateSessionMidiClip {
+                track: b,
+                scene,
+                name: "notes".into(),
+                source_length: BeatTime::ONE,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("midi")
+    };
+    let before = editor.project().clone();
+    let first = P {
+        source_track: a,
+        scene,
+        clip: audio,
+        track: a,
+        start: BeatTime::ZERO,
+    };
+    let last = P {
+        source_track: b,
+        scene,
+        clip: midi,
+        track: b,
+        start: BeatTime::ONE,
+    };
+    let put = |placements, target, group| {
+        Command::from(C::PlaceConsoleSelection {
+            placements,
+            target,
+            group,
+        })
+    };
+    let insert = T::Insert {
+        before: None,
+        initial_gain: Some(0.7),
+    };
+    assert!(
+        editor
+            .execute(put(
+                vec![
+                    first,
+                    P {
+                        clip: audio,
+                        ..last
+                    }
+                ],
+                insert.clone(),
+                Some(group)
+            ))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &before);
+    let result = editor
+        .execute(put(vec![last, first], insert, Some(group)))
+        .unwrap();
+    let rows = editor.project().tracks();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(result, Created::Track(rows[3].id()));
+    assert_eq!(rows[3].parent_group(), Some(group));
+    assert_eq!(rows[4].parent_group(), Some(group));
+    assert_eq!(rows[3].clips()[0].source_offset(), 1);
+    assert_eq!(rows[4].midi_clips()[0].start(), BeatTime::ONE);
+    assert_eq!(editor.project().session_cells(), before.session_cells());
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+    assert_eq!(editor.project().session_cells(), before.session_cells());
+    editor
+        .execute(put(vec![first, last], T::Existing, None))
+        .unwrap();
+    assert_eq!(editor.project().track(a).unwrap().clips().len(), 1);
+    assert_eq!(editor.project().track(b).unwrap().midi_clips().len(), 1);
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+    assert_eq!(editor.project().session_cells(), before.session_cells());
+    editor
+        .execute(put(
+            vec![first],
+            T::WithChain {
+                before: Some(b),
+                setups: None,
+            },
+            None,
+        ))
+        .unwrap();
+    let new = &editor.project().tracks()[2];
+    assert_eq!(new.parent_group(), Some(group));
+    assert_eq!(new.clips().len(), 1);
+    assert!(editor.project().session_cell(a, scene).is_none());
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+    assert_eq!(editor.project().session_cells(), before.session_cells());
+}

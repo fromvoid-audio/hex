@@ -101,6 +101,11 @@ impl Project {
                 crate::clip_group::validate_replacement(self)?;
                 Ok(created)
             }
+            ClipCommand::PlaceConsoleSelection {
+                placements,
+                target,
+                group,
+            } => crate::session::place_in_arrangement(self, placements, target, group),
             ClipCommand::PlaceConsolePerformance(takes) => self.place_console_performance(&takes),
             session_cmd @ (ClipCommand::AddScene { .. }
             | ClipCommand::InsertScene { .. }

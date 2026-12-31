@@ -686,6 +686,12 @@ pub enum ClipCommand {
         track: TrackId,
         start: crate::BeatTime,
     },
+    /// Copy a Console selection, or move it with its devices at a gap.
+    PlaceConsoleSelection {
+        placements: Vec<crate::ConsolePlacement>,
+        target: crate::SessionColumnTarget,
+        group: Option<TrackId>,
+    },
     /// Write a recorded Console performance over the ranges it played.
     PlaceConsolePerformance(std::sync::Arc<[crate::ConsoleTake]>),
     /// Create one normal track and optional scene, then copy through the same
