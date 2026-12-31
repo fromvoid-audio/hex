@@ -176,7 +176,13 @@ pub(super) fn resolve(
                     end: start + length,
                     played: rest,
                 };
-                paint(&mut row, stretch, tempo)?;
+                if capture.start.loop_region.is_none() {
+                    // Monotonic time cannot cover an earlier pass. Avoid
+                    // rebuilding an entire row for every scene change.
+                    row.push(stretch);
+                } else {
+                    paint(&mut row, stretch, tempo)?;
+                }
                 rest = stretch.starting_at(stretch.end, tempo)?.played;
                 at += length;
             }

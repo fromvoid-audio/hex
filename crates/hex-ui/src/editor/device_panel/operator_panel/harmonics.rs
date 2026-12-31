@@ -404,14 +404,13 @@ pub(super) fn ranges(
     let mut rail = div()
         .id("operator-harmonic-ranges")
         .debug_selector(|| "operator-harmonic-ranges".into())
-        .w(px(18.0))
-        .h_full()
+        .w_full()
+        .h(px(16.0))
         .flex_shrink_0()
         .flex()
-        .flex_col()
+        .items_center()
         .justify_end()
-        .pb(px(2.0))
-        .gap(px(1.0));
+        .gap(px(2.0));
     for (choice, label) in ["16", "32", "64"].into_iter().enumerate() {
         let focus =
             view.device_panel.operator_harmonics[&(device, operator)].range_focus[choice].clone();
@@ -428,8 +427,8 @@ pub(super) fn ranges(
                 format!("operator-range-{}-{operator}-{label}", device.value()).into(),
             ))
             .debug_selector(move || format!("operator-range-{}-{operator}-{label}", device.value()))
-            .w(px(18.0))
-            .h(px(12.0))
+            .w(px(26.0))
+            .h(px(14.0))
             .track_focus(&focus)
             .cursor(gpui::CursorStyle::PointingHand)
             .on_click(cx.listener(move |view, _, window, cx| {

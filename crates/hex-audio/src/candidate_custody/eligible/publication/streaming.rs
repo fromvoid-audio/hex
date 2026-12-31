@@ -15,6 +15,7 @@ use view::StateView;
 pub(crate) use view::{ActiveView, QuantumFailure, QuantumPins};
 #[derive(Clone, Copy)]
 struct ScheduledAction {
+    launch: bool,
     ticket: u64,
     due: u64,
     allow_prewarm: bool,

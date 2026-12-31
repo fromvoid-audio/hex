@@ -374,7 +374,7 @@ stop playback, right-click a scene and choose **audition transition to next scen
 
 press `tab` to open the console. each column is a track and each row is a scene. new projects start with five empty scenes.
 
-click a track header to highlight the whole column. a line in the group's color surrounds its column and the tracks inside it. click the round button at the right of the group header to hide or show its members.
+click a track header to highlight the whole column. dark lines separate the columns from the headers through the mixer. a band above the track headers shows which tracks belong to a group. click the round button at the right of the group header to hide or show its members.
 
 stripes in a group cell show up to three clip colors from that scene. fold the group to widen the stripes beside the launch button. right-click the group cell to recolor all its clips in that scene, including clips in nested groups. choose **use track color** to restore each track’s color. undo reverses the whole change in one step.
 
@@ -724,7 +724,11 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 
 ## listening to part of the range
 
-click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands, or drag the edges on the spectrum to change them. **full** returns to everything. recordings and exports are not affected.
+click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands.
+
+drag the short handle at the bottom of a band to sweep it left or right without changing its width. neighboring bands move together. for separate bands, use the outer edges to adjust the range.
+
+drag either edge to resize. the edited buttons change color. click one to restore the preset cutoffs. **full** returns to everything. recordings and exports are not affected.
 
 **mono** sums left and right. it is saved with the project and does affect the main export.
 
@@ -820,6 +824,10 @@ an instrument turns midi notes into sound. a track has one. drag it from the bro
 ![the vector device.](devices/hex.instrument.operator.png){.device}
 
 a four-operator fm synthesizer. each operator is an oscillator that can be heard, or bend the pitch of another one.
+
+click **a**, **b**, **c** or **d** on the right to edit that oscillator. the filled button and matching outline show which oscillator is selected. the strip on the left turns it on or off.
+
+choose **wave** to paint harmonics across the full center panel. choose **16**, **32** or **64** to set the number of bars. drag across the bars to draw, or hold `shift` to adjust one bar. the waveform above follows your edits. click **envelope** to return to the envelope controls.
 
 - **op 1–4**: **coarse** and **fine** set the pitch of an operator against the note, **wave** its shape and **level** its strength. **osc options** has the rest.
 - **routing**: pick a layout, or set how much each operator modulates every other one.

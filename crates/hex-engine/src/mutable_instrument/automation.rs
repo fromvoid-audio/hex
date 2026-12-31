@@ -25,6 +25,10 @@ pub(super) struct OffsetValues<'a> {
     pub(super) offset: usize,
 }
 impl NativeParameterAutomation for OffsetValues<'_> {
+    fn is_live_transient_override(&self, id: ParameterId) -> bool {
+        self.values.is_live_transient_override(id)
+    }
+
     fn parameter_ids(&self) -> &[ParameterId] {
         self.values.parameter_ids()
     }
