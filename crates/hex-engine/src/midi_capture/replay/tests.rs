@@ -241,3 +241,134 @@ fn a_one_frame_note_snapped_into_a_faster_region_still_sounds() {
         48001
     );
 }
+
+#[test]
+fn quantized_attacks_reserve_held_voices_and_preserve_every_edit_note() {
+    use crate::live_keyboard_runtime::replay::{Change, Held, ReplayFrame};
+    let tempo = clock();
+    let timing = crate::PreparedTempoMap::prepare(tempo.clone(), 48_000).unwrap();
+    let source = source();
+    for burst in [63, 64, 65, 112] {
+        let mut tape = Replay::prepare(tempo.clone(), None, triplet()).unwrap();
+        tape.record(event(source, 1, 0, on()), 0, false).unwrap();
+        for n in 0..burst {
+            let frame = 7700 + n * 2;
+            tape.record(event(source, n + 2, frame, on()), frame, false)
+                .unwrap();
+            tape.record(
+                event(source, n + 2, frame + 1, MidiCaptureEvent::Off),
+                frame + 1,
+                false,
+            )
+            .unwrap();
+        }
+        let plan = Scheduled {
+            serial: 9,
+            replay: &tape,
+            start_beat: 0,
+            launch_frame: 24_000,
+            launch_beat: BeatTime::from_quarters(1).unwrap().raw(),
+            stop_frame: 48_000,
+        };
+        let held = Held {
+            id: 1,
+            token: 9,
+            key: 0,
+            onset: 24_000,
+        };
+        let pressure = tape.voice_pressure();
+        let mut replay = ReplayFrame::default();
+        let due = replay
+            .stage(Some(plan), &timing, 32_000, std::iter::once(held))
+            .unwrap();
+        let (_, events) = replay.drain();
+        assert_eq!(events.len(), 63, "one voice is already held, burst {burst}");
+        assert!(
+            events
+                .iter()
+                .enumerate()
+                .all(|(i, e)| matches!(e, Change::Attack { index, .. } if *index == i + 1))
+        );
+        assert_eq!(
+            plan.window().unwrap().attacks(0..u64::MAX).count() as u64,
+            burst + 1
+        );
+        assert_eq!(due, 32_001);
+        assert_eq!(pressure.exceeded(), burst + 1 > MAX_REPLAY_VOICES as u64);
+        let all = std::iter::once(held).chain((1..64).map(|key| Held {
+            id: key as u64 + 1,
+            token: 9,
+            key,
+            onset: 32_000,
+        }));
+        replay.stage(Some(plan), &timing, due, all).unwrap();
+        let (_, changes) = replay.drain();
+        assert_eq!(changes.len(), 63);
+        assert!(
+            changes
+                .iter()
+                .enumerate()
+                .all(|(i, c)| matches!(c, Change::Release(id) if *id == i as u64 + 2))
+        );
+        replay
+            .stage(None, &timing, due + 1, std::iter::once(held))
+            .unwrap();
+        assert!(matches!(replay.drain().1, [Change::Release(1)]));
+    }
+}
+
+#[test]
+fn consecutive_cells_filter_before_snapping_and_keep_original_gate_indices() {
+    let source = source();
+    for tempo in [
+        clock(),
+        TempoMap::constant(44_100, Tempo::new(127_000_000).unwrap()).unwrap(),
+    ] {
+        let line = |bar| BeatTime::from_quarters(4 * bar).unwrap();
+        let at = |bar| tempo.beat_to_frame(line(bar)).unwrap();
+        let mut tape = Replay::prepare(tempo.clone(), None, triplet()).unwrap();
+        for bar in 0..16 {
+            if bar == 6 {
+                continue;
+            }
+            let start = at(bar);
+            let edge = at(bar + 1);
+            let id = bar * 2 + 1;
+            for (key, frame, transition) in [
+                (id, start, on()),
+                (
+                    id,
+                    start + 12,
+                    MidiCaptureEvent::Pressure {
+                        value: bar as u8 + 1,
+                    },
+                ),
+                (id, start + 100, MidiCaptureEvent::Off),
+                (id + 1, edge - 1, on()),
+            ] {
+                tape.record(event(source, key, frame + 32, transition), frame, false)
+                    .unwrap();
+            }
+        }
+        let mut index = 0;
+        for bar in 0..16 {
+            let period = tape.window(line(bar), line(bar + 1), at(bar + 1)).unwrap();
+            let gates = period.attacks(0..line(1).raw()).collect::<Vec<_>>();
+            if bar == 6 {
+                assert!(gates.is_empty());
+                continue;
+            }
+            assert_eq!(gates.len(), 2, "cell {bar}");
+            assert_eq!(gates[0].index, index);
+            assert_eq!(gates[0].start, 0);
+            assert_eq!(gates[0].points[0].pressure, bar as u8 + 1);
+            assert_eq!(gates[1].index, index + 1);
+            assert_eq!(gates[1].end, line(1).raw());
+            assert!(period.gate(index + 2).is_none());
+            if bar > 0 {
+                assert!(period.gate(index - 1).is_none());
+            }
+            index += 2;
+        }
+    }
+}
