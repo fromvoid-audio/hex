@@ -359,6 +359,9 @@ fn arrangement_midi(
 }
 
 pub(crate) fn arrangement_midi_duration(midi: &SessionMidiClip) -> Result<u64, Invalid> {
+    if let Some(length) = midi.return_length() {
+        return Ok(length.raw());
+    }
     let source = midi.source();
     let pass = source.effective_end().raw() - source.source_start().raw();
     let offset = midi.playback_offset().raw();

@@ -166,6 +166,7 @@ fn insert_scene_copy(
         let content = match &cell.content {
             SessionCellContent::Stop => SessionCellContent::Stop,
             SessionCellContent::Midi(clip) => SessionCellContent::Midi(SessionMidiClip {
+                return_length: clip.return_length,
                 active: clip.active,
                 playback_offset: clip.playback_offset,
                 flavor: clip.flavor,
@@ -504,19 +505,26 @@ pub(super) fn insert_arrangement_midi_cell(
     } else {
         project.copy_midi_source(&original.source)?
     };
+    let mut cell = SessionMidiClip {
+        return_length: None,
+        active: original.active,
+        playback_offset: original.playback_offset,
+        flavor: original.flavor,
+        id,
+        name: original.name.clone(),
+        volume: original.volume.clone(),
+        source,
+        follow: None,
+    };
+    if crate::console_to_arrangement::arrangement_midi_duration(&cell)
+        != Ok(original.length().raw())
+    {
+        cell.return_length = Some(original.length());
+    }
     project.session.cells.push(SessionCell {
         track,
         scene,
-        content: SessionCellContent::Midi(SessionMidiClip {
-            active: original.active,
-            playback_offset: original.playback_offset,
-            flavor: original.flavor,
-            id,
-            name: original.name.clone(),
-            volume: original.volume.clone(),
-            source,
-            follow: None,
-        }),
+        content: SessionCellContent::Midi(cell),
     });
     Ok(Created::SessionClip(id))
 }

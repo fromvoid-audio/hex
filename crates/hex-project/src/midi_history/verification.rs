@@ -357,6 +357,7 @@ impl<'a> MidiPlacement<'a> {
             }
             (Self::Console(a), Self::Console(b)) => {
                 let crate::SessionMidiClip {
+                    return_length,
                     active,
                     playback_offset,
                     id,
@@ -368,6 +369,7 @@ impl<'a> MidiPlacement<'a> {
                 } = a;
                 *active == b.active
                     && *playback_offset == b.playback_offset
+                    && *return_length == b.return_length
                     && *id == b.id
                     && *name == b.name
                     && *flavor == b.flavor

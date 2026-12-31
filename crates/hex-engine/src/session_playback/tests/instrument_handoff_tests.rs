@@ -1091,6 +1091,7 @@ fn mutable_handoff_refuses_pre_cut_note_on_new_track_then_allows_cleared_retry()
             track,
             scene: snapshot.session.scenes[0].id,
             content: SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                return_length_raw: None,
                 active: true,
                 playback_offset_raw: 0,
                 volume: hex_project::MidiClipVolume::default(),

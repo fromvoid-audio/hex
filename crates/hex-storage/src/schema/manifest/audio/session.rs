@@ -133,6 +133,8 @@ impl<'a> MidiSourceSer<'a> {
 
 #[derive(Serialize)]
 struct SessionMidiSer<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_length_raw: Option<u64>,
     active: bool,
     playback_offset_raw: u64,
     volume: MidiVolumeDto,
@@ -145,6 +147,7 @@ struct SessionMidiSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionMidiDe {
+    return_length_raw: Option<u64>,
     active: bool,
     playback_offset_raw: u64,
     volume: MidiVolumeDto,
@@ -241,6 +244,9 @@ impl<'a> SessionSer<'a> {
                             SessionCellContent::Midi(clip) => {
                                 let aliased = project.clip_alias(clip.id()).is_some();
                                 SessionCellContentSer::Midi(SessionMidiSer {
+                                    return_length_raw: clip
+                                        .return_length()
+                                        .map(|value| value.raw()),
                                     active: clip.active(),
                                     playback_offset_raw: clip.playback_offset().raw(),
                                     volume: clip.volume().into(),
@@ -308,6 +314,7 @@ impl SessionDe {
                     SessionCellContentDe::Midi(clip) => {
                         let source_length = BeatTime::from_raw(clip.source.source_length_raw);
                         SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                            return_length_raw: clip.return_length_raw,
                             active: clip.active,
                             playback_offset_raw: clip.playback_offset_raw,
                             volume: clip.volume.into_model(source_length)?,

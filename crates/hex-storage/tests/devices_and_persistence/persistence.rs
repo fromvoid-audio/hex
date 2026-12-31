@@ -1691,3 +1691,154 @@ fn cycling_console_edits_reopen_with_their_independent_launch_gate() {
         .unwrap();
     verify(editor.project(), None);
 }
+
+#[test]
+fn console_midi_returns_the_authored_span_with_expression_after_recall() {
+    use hex_project::{ClipCommand as C, ClipGroupContent, MidiCommand as M, NoteExpressionPoint};
+    let beat = |n| BeatTime::from_quarters(n).unwrap();
+    for (length, looping) in [(2, false), (12, true)] {
+        let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = e
+            .execute(
+                M::AddMidiTrack {
+                    name: "keys".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = e
+            .execute(
+                M::PlaceMidiClip {
+                    track,
+                    start: beat(0),
+                    length: beat(length),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        e.execute(
+            M::SetMidiClipSource {
+                clip,
+                source_length: beat(8),
+                source_start: beat(1),
+                loop_start: beat(1),
+                loop_end: beat(5),
+                looping,
+                length: beat(length),
+            }
+            .into(),
+        )
+        .unwrap();
+        let Created::Note(note) = e
+            .execute(
+                M::AddMidiNote {
+                    clip,
+                    start: beat(1),
+                    duration: beat(2),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 95,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("note")
+        };
+        let point = NoteExpressionPoint {
+            offset: beat(1),
+            pitch_offset_cents: 25,
+            pressure: 54,
+            timbre: 70,
+        };
+        e.execute(
+            M::SetMidiNoteExpression {
+                clip,
+                note,
+                expression: Default::default(),
+                points: vec![point],
+            }
+            .into(),
+        )
+        .unwrap();
+
+        let clip = if looping {
+            let Created::Clip(tail) = e
+                .execute(
+                    M::SplitMidiClip {
+                        clip,
+                        beat: beat(2),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("split")
+            };
+            assert_ne!(
+                e.project().midi_clip(tail).unwrap().playback_offset(),
+                BeatTime::ZERO
+            );
+            tail
+        } else {
+            clip
+        };
+        let Created::Scene(scene) = e
+            .execute(C::AddScene { name: "row".into() }.into())
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        e.execute(
+            C::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            }
+            .into(),
+        )
+        .unwrap();
+        let before = e.project().clone();
+        e.execute(C::DuplicateScene(scene).into()).unwrap();
+        assert!(e.undo());
+        assert_eq!(e.project().snapshot().session, before.snapshot().session);
+        assert!(e.redo());
+        let bytes = encode(e.project()).unwrap();
+        let reopened = decode(&bytes).unwrap();
+        assert_eq!(&reopened, e.project());
+        let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(document["version"], 198);
+        document["version"] = 197.into();
+        assert!(decode(&serde_json::to_vec(&document).unwrap()).is_err());
+        document["version"] = 198.into();
+        document["project"]["session"]["cells"][0]["content"]["return_length_raw"] = 0.into();
+        assert!(decode(&serde_json::to_vec(&document).unwrap()).is_err());
+        let original = reopened.midi_clip(clip).unwrap();
+        assert_eq!(reopened.scenes().len(), 2);
+        for row in reopened.scenes() {
+            let id = reopened
+                .session_cell(track, row.id())
+                .unwrap()
+                .clip_id()
+                .unwrap();
+            let preview = reopened
+                .preview_console_clip_in_arrangement(track, row.id(), id, track, beat(20))
+                .unwrap();
+            let ClipGroupContent::Midi(copy) = preview.content else {
+                panic!("midi")
+            };
+            assert_eq!(copy.length(), original.length());
+            assert_eq!(
+                copy.source_playback().unwrap(),
+                original.source_playback().unwrap()
+            );
+            assert_ne!(copy.notes()[0].id(), note);
+            assert_eq!(copy.notes()[0].expression_points(), &[point]);
+        }
+    }
+}
