@@ -78,7 +78,7 @@ impl InputCapture {
         shared: Arc<Shared>,
         monitor: Option<MonitorWriter<cpal::StreamInstant>>,
     ) -> Result<Self, InputCaptureError> {
-        let (output, input) = RingBuffer::new(PACKETS);
+        let (output, input) = recording_queue(config.sample_rate);
         let worker = CaptureWorker::spawn(
             id.clone(),
             config,
