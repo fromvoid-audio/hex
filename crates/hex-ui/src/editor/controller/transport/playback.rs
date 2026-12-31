@@ -437,15 +437,25 @@ impl EditorView {
         self.audio_pub.deferred_metadata_seek = None;
         self.cancel_section_launch_wait();
         self.invalidate_prepared_seek();
+        let starting_cell = !playing && self.starting_cell_transport();
         let Some(ticket) = self.audio.as_mut().and_then(|audio| {
-            audio
-                .control
-                .start_from_source_with_ticket(frame, note_chase, fade, source)
-                .ok()
+            if starting_cell {
+                audio
+                    .control
+                    .start_console_from_source(frame, note_chase, fade, source)
+            } else {
+                audio
+                    .control
+                    .start_from_source_with_ticket(frame, note_chase, fade, source)
+            }
+            .ok()
         }) else {
             self.error = Some("playback unavailable · retry".into());
             return;
         };
+        if starting_cell {
+            self.session_grid.cell_start = Some((source.output_identity, ticket));
+        }
         let command = PlaybackCommand::PlayFromWithNoteChase {
             frame,
             note_chase,

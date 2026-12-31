@@ -212,7 +212,8 @@ fn write_bounded(
             .create_new(true)
             .open(&path)?;
         write_open_header(&mut file, rate)?;
-        files.push((source, path, file));
+        let sink = super::live_writer::Sink::new(file, reader.console.as_ref())?;
+        files.push((source, path, sink));
     }
     reader.ready();
     // A Console clip plays the complete file from zero, across any loop wraps.
@@ -240,16 +241,22 @@ fn write_bounded(
                 ));
                 return;
             }
-            for (layer, (_, _, file)) in files.iter_mut().enumerate() {
+            for (layer, (_, _, sink)) in files.iter_mut().enumerate() {
                 let Some(samples) = Reader::source_frames(pcm, frames, layer) else {
                     write_error = Some(io::Error::other("sample recording packet is incomplete"));
                     return;
                 };
-                let bytes = encode_frames(samples, &mut encoded);
-                #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-                let result = write_fault::packet(file, layer, written, bytes);
-                #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-                let result = file.write_all(bytes);
+                let result = sink.submit(written, samples, |file| {
+                    let bytes = encode_frames(samples, &mut encoded);
+                    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+                    {
+                        write_fault::packet(file, layer, written, bytes)
+                    }
+                    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+                    {
+                        file.write_all(bytes)
+                    }
+                });
                 if let Err(error) = result {
                     write_error = Some(error);
                     return;
@@ -277,7 +284,7 @@ fn write_bounded(
                     return;
                 }
             }
-            // Only publish after every file accepted this packet.
+            // Console previews follow confirmed samples even while disk is behind.
             if let Some(preview) = preview
                 && let Some(layer) = files.len().checked_sub(1)
                 && let Some(samples) = Reader::source_frames(pcm, frames, layer)
@@ -300,10 +307,25 @@ fn write_bounded(
         }
         reader.wait_for_activity(seen, Duration::from_millis(1));
     };
+    let mut finished = Vec::with_capacity(files.len());
+    let mut end = end;
+    for (source, path, sink) in files {
+        let (file, saved, result) = sink.finish(written)?;
+        if let Err(error) = result {
+            written = written.min(saved);
+            write_error = Some(error);
+            end = End::StorageFailed;
+        }
+        finished.push((source, path, file));
+    }
+    timing_index.retain(|span| span.take_start < written);
+    if let Some(last) = timing_index.last_mut() {
+        last.take_end = last.take_end.min(written);
+    }
     let timing: Arc<[TimingSpan]> = timing_index.into();
-    let mut takes = Vec::with_capacity(files.len());
+    let mut takes = Vec::with_capacity(finished.len());
     let mut failure = None;
-    for (source, path, mut file) in files {
+    for (source, path, mut file) in finished {
         // One failed header or sync must not strand sibling PCM behind empty headers.
         if let Err(error) = finalize(&mut file, rate, written) {
             failure.get_or_insert(error);
