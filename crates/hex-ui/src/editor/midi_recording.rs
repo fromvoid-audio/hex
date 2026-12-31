@@ -57,7 +57,7 @@ pub(super) struct Recorder {
     last_live_preview_frame: Option<u64>,
     console_onsets: u64,
     next_cell: Option<(
-        hex_project::SceneId,
+        (hex_project::TrackId, hex_project::SceneId),
         hex_audio::sample_recording::ConsoleCut,
     )>,
     cell_start: Option<u64>,
