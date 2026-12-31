@@ -67,6 +67,39 @@ pub trait RecordedTrackSource {
     fn render(&self, performance_frame: u64, dry: &mut [Frame], timing: &dyn crate::MidiTiming);
 }
 
+/// Maximum simultaneous borrowed loop owners. Control checks the same
+/// limit before reserving independent recording destinations.
+pub const MAX_RECORDED_TRACKS: usize = 16;
+
+#[derive(Clone, Copy)]
+pub(super) enum RecordedTracks<'a> {
+    Single(&'a dyn RecordedTrackSource),
+    Set(&'a [&'a dyn RecordedTrackSource]),
+}
+
+impl<'a> RecordedTracks<'a> {
+    pub(super) fn all(&self) -> &[&'a dyn RecordedTrackSource] {
+        match self {
+            Self::Single(take) => std::slice::from_ref(take),
+            Self::Set(takes) => takes,
+        }
+    }
+
+    pub(super) fn get(self, track: u64) -> Option<&'a dyn RecordedTrackSource> {
+        self.all()
+            .iter()
+            .copied()
+            .find(|take| take.track() == track)
+    }
+
+    pub(super) fn instrument(self) -> Option<u64> {
+        self.all()
+            .iter()
+            .find(|take| take.is_instrument())
+            .map(|take| take.track())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TapPurpose {
     Capture,
@@ -80,7 +113,7 @@ enum TapPurpose {
 /// against the active source. Track and Return spans can overlap within an
 /// owner (for example a detached effect tail) and must be summed.
 pub struct ProjectOutputTap<'a, 'observer> {
-    recorded: Option<&'a dyn RecordedTrackSource>,
+    recorded: Option<RecordedTracks<'a>>,
     tracks: &'a [u64],
     returns: &'a [ReturnId],
     observer: &'a mut ProjectSignalObserver<'observer>,
@@ -93,8 +126,32 @@ pub struct ProjectOutputTap<'a, 'observer> {
 impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
     /// Attach the take to the same render transaction as its capture clock.
     pub fn with_recorded_source(mut self, source: &'a dyn RecordedTrackSource) -> Self {
-        self.recorded = Some(source);
+        self.recorded = Some(RecordedTracks::Single(source));
         self
+    }
+    /// One dry source per track. Only one instrument can own the live
+    /// keyboard, alongside independent audio loops. Reject the entire set
+    /// before rendering if any destination is ambiguous.
+    pub fn with_recorded_tracks(
+        mut self,
+        sources: &'a [&'a dyn RecordedTrackSource],
+    ) -> Option<Self> {
+        if sources.is_empty() || sources.len() > MAX_RECORDED_TRACKS {
+            return None;
+        }
+        let mut instrument = false;
+        for (index, take) in sources.iter().enumerate() {
+            if (instrument && take.is_instrument())
+                || sources[..index]
+                    .iter()
+                    .any(|other| other.track() == take.track())
+            {
+                return None;
+            }
+            instrument |= take.is_instrument();
+        }
+        self.recorded = Some(RecordedTracks::Set(sources));
+        Some(self)
     }
     pub fn tracks(&self) -> &'a [u64] {
         self.tracks
@@ -203,7 +260,7 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
 }
 
 pub(super) trait CaptureSink {
-    fn recorded_source(&self) -> Option<&dyn RecordedTrackSource> {
+    fn recorded_tracks(&self) -> Option<RecordedTracks<'_>> {
         None
     }
 
@@ -249,7 +306,7 @@ pub(super) trait CaptureSink {
     fn invalidate(&mut self) {}
 }
 impl CaptureSink for ProjectOutputTap<'_, '_> {
-    fn recorded_source(&self) -> Option<&dyn RecordedTrackSource> {
+    fn recorded_tracks(&self) -> Option<RecordedTracks<'_>> {
         self.recorded
     }
 
