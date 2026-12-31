@@ -1,5 +1,6 @@
 //! Monitoring, recording, spectrum, gain/MIDI capture, and route transitions on `Client`.
 use super::*;
+use crate::sample_recording::console::punch::{Input as PunchInput, Request as PunchRequest};
 
 impl ClientEndpoints {
     pub(super) fn sync_spectrum_worker_active(&self) {
@@ -66,6 +67,60 @@ impl Client {
             None,
             Some(reader),
         )
+    }
+
+    /// Admit the input and transfer its track on a confirmed render span.
+    pub fn schedule_console_midi(
+        &mut self,
+        target: crate::midi_recording::Target,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<(), Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        control.sample_recording.prepare_console(PunchRequest {
+            track: target.capture.track.value(),
+            scene,
+            generation: target.project_generation,
+            epoch: target.transport_epoch,
+            grid,
+            input: PunchInput::Midi(target.capture.take_id),
+        })
+    }
+
+    pub fn schedule_console_audio(
+        &mut self,
+        track: u64,
+        scene: u64,
+        reader: &mut crate::sample_recording::Reader,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<(), Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        let source = reader
+            .source_binding()
+            .ok_or(Invalid("missing recording source"))?;
+        control.sample_recording.prepare_console(PunchRequest {
+            track,
+            scene,
+            generation: source.context.project_generation,
+            epoch: control.status.transport_epoch.load(Acquire),
+            grid,
+            input: PunchInput::Audio(reader),
+        })
+    }
+
+    /// The first frame and exact beat acknowledged on the device.
+    pub fn console_punch(&self) -> Option<(u64, u64)> {
+        self.endpoints.owner_ref()?.sample_recording.console_punch()
+    }
+    /// Most recent projection while capture and route admission are pending.
+    pub fn pending_console_punch(&self) -> Option<u64> {
+        self.endpoints.owner_ref()?.sample_recording.pending_punch()
     }
 
     pub fn queue_console_finish(

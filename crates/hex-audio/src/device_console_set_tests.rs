@@ -432,3 +432,77 @@ fn console_mixed_set_detects_a_slip_a_duplicate_attack_a_leak_and_a_missing_rele
         Some(Difference::Sample(START + attack as u64))
     );
 }
+
+#[test]
+fn ready_midi_input_does_not_cut_the_track_or_record_until_the_grid() {
+    use crate::sample_recording::console::punch::{Input, Request};
+    for quantum in [37, 64, 128] {
+        let (mut control, mut callback, input, mut target) = fixture(48_000);
+        let track = target.capture.track;
+        target.capture.first_frame = START;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        control
+            .sample_recording
+            .prepare_console(Request {
+                track: track.value(),
+                scene: 1,
+                generation: target.project_generation,
+                epoch: target.transport_epoch,
+                grid: Grid::ThirtySecond,
+                input: Input::Midi(target.capture.take_id),
+            })
+            .unwrap();
+        control.midi_recording.begin(target).unwrap();
+        let mut trace = Trace::default();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        trace.play_to(&mut callback, quantum, 115);
+        input.set_key(0, None).unwrap();
+        trace.play_to(&mut callback, quantum, 2979);
+        assert!(receipts(&mut control).is_empty());
+        assert_eq!(control.sample_recording.pending_punch(), Some(3000));
+        let mut cuts = Vec::new();
+        assert!(
+            !control
+                .drain_session_route_transitions(|e| cuts.push(e.transition.performance_frame))
+                .overflowed
+        );
+        assert!(cuts.is_empty());
+        trace.play_to(&mut callback, quantum, 3100);
+        assert!(
+            !control
+                .drain_session_route_transitions(|e| cuts.push(e.transition.performance_frame))
+                .overflowed
+        );
+        assert_eq!(cuts, [3000]);
+        assert_eq!(control.sample_recording.console_punch().unwrap().0, 3000);
+        input.set_key(0, Some((67, 110, 2))).unwrap();
+        trace.play_to(&mut callback, quantum, 3200);
+        input.set_key(0, None).unwrap();
+        control
+            .sample_recording
+            .queue_console(Grid::ThirtySecond)
+            .unwrap();
+        trace.play_to(&mut callback, quantum, 6070);
+        let events = receipts(&mut control);
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert!(matches!(events[0],Receipt::Armed {clock,..} if clock.performance_frame==3000));
+        assert!(matches!(
+            events[1],
+            Receipt::Note {
+                content_frame: 3100,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[2],
+            Receipt::Note {
+                content_frame: 3200,
+                ..
+            }
+        ));
+        assert!(
+            matches!(events[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
+        );
+    }
+}
