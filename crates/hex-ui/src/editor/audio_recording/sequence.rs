@@ -69,6 +69,7 @@ impl EditorView {
             return true;
         };
         audio.sequence.earlier.push(CapturedAudioCell {
+            track,
             scene: previous,
             end_frame,
             period: period.map(BeatTime::from_raw),
