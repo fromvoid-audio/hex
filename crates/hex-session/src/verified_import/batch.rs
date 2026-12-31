@@ -146,6 +146,7 @@ impl Session {
             self.project(),
             destination,
             sources.len(),
+            recording,
             &track_name,
             options.new_track_gain,
             options.auto_color_group_tracks,
@@ -164,8 +165,8 @@ impl Session {
             let destination = if index == 0 { destination } else { following };
             let target = match destination {
                 AudioBatchDestination::Console(_) => {
-                    let cell = console_cell
-                        .ok_or(SessionError::Invalid("console import target missing"))?;
+                    let cell =
+                        crate::import_batch::console::member(console_cell, recording, index)?;
                     VerifiedImportDestination::Session {
                         track: cell.track,
                         scene: cell.scene,
@@ -221,11 +222,12 @@ impl Session {
             },
             recording,
             |candidate, results| {
-                let created = crate::import_batch::normalize_imports(
+                let created = crate::import_batch::console::batch_results(
                     candidate,
                     results,
                     console_cell,
                     sources.len(),
+                    recording,
                 )?;
                 for (created, source) in created.iter().zip(&sources) {
                     let Created::Imported { asset, .. } = created else {
