@@ -105,28 +105,20 @@ impl EditorView {
         // first on the clip overlay and expose the other in its own row.
         if self.graph_history(device, kind).is_some() {
             let lanes = &self.tracks.automation_view.devices;
-            if lanes.entry(entry.target).is_some() {
-                return true;
-            }
             if lanes.main.iter().any(|lane| {
                 lane.target.owner == owner
                     && self
                         .graph_history(lane.target.device, lane.target.kind)
                         .is_some()
             }) {
-                self.tracks.automation_view.devices.extra.push(entry);
-                self.tracks.scroll.remeasure();
+                if lanes.entry(entry.target).is_none() {
+                    self.tracks.automation_view.devices.extra.push(entry);
+                    self.tracks.scroll.remeasure();
+                }
                 return true;
             }
         }
-        if self
-            .tracks
-            .automation_view
-            .devices
-            .replace_main(owner, Some(entry))
-        {
-            self.tracks.scroll.remeasure();
-        }
+        self.tracks.automation_view.devices.replace_main(entry);
         true
     }
 
@@ -140,13 +132,12 @@ impl EditorView {
             self.tracks.automation_view.gain_preview = None;
             *lanes = Lanes::default();
             self.tracks.scroll.remeasure();
-            return;
         }
         if lanes.stamp == Some(stamp) {
             return;
         }
         lanes.stamp = Some(stamp);
-        let previous_extra_count = lanes.extra.len();
+        let previous_rows: Vec<_> = lanes.extra.iter().map(|entry| entry.target.owner).collect();
         if lanes.draft.as_ref().is_some_and(|draft| {
             draft.revision != state.revision
                 || draft
@@ -196,6 +187,7 @@ impl EditorView {
                 }
             });
         }
+        lanes.sync_authored(&state.project, self.project_generation);
         if lanes
             .range
             .is_some_and(|range| lanes.entry(range.target).is_none())
@@ -225,7 +217,12 @@ impl EditorView {
                 )
             };
         }
-        if lanes.extra.len() != previous_extra_count {
+        if lanes
+            .extra
+            .iter()
+            .map(|entry| entry.target.owner)
+            .ne(previous_rows)
+        {
             self.tracks.scroll.remeasure();
         }
     }
@@ -366,7 +363,7 @@ impl EditorView {
         self.service.retire_arrangement_automation_audition();
         if let Some(pending) = lanes.pending.take()
             && disposition == Disposition::Terminal
-            && (pending.cut_clipboard.is_some() || pending.select_range.is_some() || pending.displaced.is_some())
+            && (pending.cut_clipboard.is_some() || pending.select_range.is_some())
             // Recovery can report a warning on the same terminal as a committed edit.
             && event.state.revision > pending.revision
             && pending
@@ -380,12 +377,6 @@ impl EditorView {
                     points == pending.points
                 })
         {
-            if let Some(entry) = pending.displaced
-                && lanes.entry(entry.target).is_none()
-            {
-                lanes.extra.push(entry);
-                self.tracks.scroll.remeasure();
-            }
             if let Some(copy) = pending.cut_clipboard {
                 lanes.clipboard = Some(copy);
             }
@@ -495,7 +486,6 @@ impl EditorView {
             receipt: Receipt::new(target.generation),
             select_range: None,
             cut_clipboard: None,
-            displaced: None,
         });
         self.service.finish_arrangement_automation_audition();
         if !self.enqueue(Request::DeviceAutomation {
