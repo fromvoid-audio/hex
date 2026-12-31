@@ -724,3 +724,141 @@ fn first_midi_repeats_play_the_quantized_note_with_a_live_key_still_available() 
         );
     }
 }
+
+#[test]
+fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
+    use crate::sample_recording::{End, OutputCaptureId::Track, Reader};
+    for (quantum, cancel) in [(64, true), (37, false), (64, false), (128, false)] {
+        let (mut control, mut callback, input, mut target, _, editor) =
+            fixture_with_setup(48_000, TestLatency::None, 1.0, |editor, _, _| {
+                editor
+                    .execute(Command::from(Mix::AddTrack {
+                        name: "print".into(),
+                    }))
+                    .unwrap();
+            });
+        let keys = target.capture.track;
+        let print = editor.project().tracks()[1].id();
+        target.capture.first_frame = START;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        let source = control.status.recording_source().unwrap();
+        let recorder = &mut control.sample_recording;
+        let mut reader = recorder
+            .start_bound_input(source, Track(print), &[(Track(keys), 1.)])
+            .unwrap();
+        let grid = Grid::ThirtySecond;
+        let replay = hex_engine::midi_capture::replay::Replay::prepare(
+            hex_project::TempoMap::constant(48000, hex_project::Tempo::DEFAULT).unwrap(),
+            None,
+            hex_project::ResolvedInputGrid::off(),
+        )
+        .unwrap();
+        let cells = recorder
+            .prepare_scene(
+                1,
+                grid,
+                target.transport_epoch,
+                Some((target, replay)),
+                &mut reader,
+                &[],
+            )
+            .expect("an instrument and its routed print must share the reservation");
+        let &[midi, audio] = cells.as_slice() else {
+            panic!("expected exactly two scene recordings")
+        };
+        assert!(reader.ready());
+        assert_ne!(midi.serial, audio.serial);
+        assert_eq!((midi.track, audio.track), (keys.value(), print.value()));
+        assert_eq!(recorder.console_capacity(START).free_loops, 14);
+        control.midi_recording.begin(target).unwrap();
+        let mut trace = Trace::default();
+        trace.play_to(&mut callback, quantum, 2979);
+        assert!(receipts(&mut control).is_empty());
+        if cancel {
+            control.midi_recording.cancel();
+            trace.play_to(&mut callback, quantum, 3120);
+            assert!(matches!(
+                receipts(&mut control).last(),
+                Some(Receipt::Aborted { .. })
+            ));
+            assert_eq!(
+                control.sample_recording.console_capacity(3120).free_loops,
+                16
+            );
+            assert!(
+                reader
+                    .drain(|_, _, _| panic!("rejected scene wrote PCM"))
+                    .is_some()
+            );
+            continue;
+        }
+        trace.play_to(&mut callback, quantum, 3100);
+        let mut cuts = Vec::new();
+        assert!(
+            !control
+                .drain_session_route_transitions(|e| cuts.push(e.transition.performance_frame))
+                .overflowed
+        );
+        assert_eq!(cuts, [3000, 3000]);
+        assert_eq!(control.sample_recording.console_punch().unwrap().0, 3000);
+        assert_eq!(reader.console.as_ref().unwrap().punch().unwrap().0, 3000);
+        input.set_key(0, Some((67, 120, 2))).unwrap();
+        trace.play_to(&mut callback, quantum, 3200);
+        input.set_key(0, None).unwrap();
+        assert_eq!(control.sample_recording.queue_console(grid).unwrap(), midi);
+        trace.play_to(&mut callback, quantum, 6256);
+        let boundary = control.sample_recording.console_boundary_for(midi).unwrap();
+        assert_eq!(boundary.0, 6000);
+        assert_eq!(
+            control.sample_recording.console_boundary_for(audio),
+            Some(boundary)
+        );
+        let events = receipts(&mut control);
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert!(matches!(events[0],Receipt::Armed{clock,..} if clock.performance_frame==3000));
+        assert!(
+            matches!(events[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
+        );
+        let mut recorded = Vec::new();
+        assert_eq!(
+            reader.drain(|n, _, packet| recorded
+                .extend_from_slice(Reader::source_frames(packet, n, 0).unwrap())),
+            Some(End::Stopped)
+        );
+        assert_eq!(recorded.len(), 3000);
+        let pos = |n: u64| (n - START) as usize;
+        assert_eq!(recorded, &trace.main[pos(3000)..pos(6000)]);
+        assert!(recorded[100..200].iter().flatten().any(|v| v.abs() > 0.001));
+        for (frame, expected) in recorded[..256].iter().enumerate() {
+            let out = trace.main[pos(6000) + frame];
+            for channel in 0..2 {
+                assert!(
+                    (out[channel] - 2.0 * expected[channel]).abs() < 1e-5,
+                    "quantum {quantum} at {frame} {out:?} vs {expected:?}"
+                );
+            }
+        }
+        control.sample_recording.cancel_console_cell(midi);
+        trace.play_to(&mut callback, quantum, 9210);
+        // A stopped sibling still occupies storage until the final one retires.
+        assert_eq!(
+            control.sample_recording.console_capacity(9210).free_loops,
+            14
+        );
+        assert!(
+            control
+                .sample_recording
+                .console_boundary_for(midi)
+                .is_none()
+        );
+        assert_eq!(
+            control.sample_recording.console_boundary_for(audio),
+            Some(boundary)
+        );
+        assert_eq!(&trace.main[pos(9100)..pos(9200)], &recorded[100..200]);
+        control.sample_recording.cancel_console_cell(audio);
+        trace.play_to(&mut callback, quantum, 9400);
+        assert!(trace.main[pos(9250)..].iter().flatten().all(|v| *v == 0.0));
+    }
+}

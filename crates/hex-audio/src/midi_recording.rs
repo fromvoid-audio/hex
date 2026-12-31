@@ -148,6 +148,7 @@ pub(crate) struct Callback {
     timeline: Option<MidiCaptureTimeline>,
     note_ons: u64,
     pub(crate) receipt_fault: bool,
+    pub(crate) scene_end: Option<u64>,
 }
 pub(crate) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
@@ -185,6 +186,7 @@ pub(crate) fn channel() -> (Control, Callback) {
             timeline: None,
             note_ons: 0,
             receipt_fault: false,
+            scene_end: None,
         },
     )
 }
@@ -298,6 +300,7 @@ impl Callback {
     }
     pub(crate) fn accept(&mut self, target: Target) {
         self.target = Some(target);
+        self.scene_end = None;
         self.source = Some((target.canonical_revision, target.audio_revision));
         self.staged = None;
         self.latency_frames = None;
@@ -341,6 +344,12 @@ impl Callback {
         if self.terminals.push(receipt).is_err() {
             self.receipt_fault = true;
         }
+        self.scene_end = match receipt {
+            Receipt::Finished {
+                clock: Some(clock), ..
+            } if !self.receipt_fault => Some(clock.performance_frame),
+            _ => None,
+        };
         self.target = None;
         self.staged = None;
     }

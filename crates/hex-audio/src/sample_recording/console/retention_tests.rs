@@ -102,7 +102,7 @@ fn closing_a_track_at_the_successor_punch_preserves_the_old_prefix() {
                 None,
                 |_| Some((23, 230)),
                 |t, grid| {
-                    assert_eq!((t, grid), (1, Quarter));
+                    assert_eq!((t, grid), (&[1][..], Quarter));
                     accept
                 }
             ),
@@ -257,7 +257,7 @@ fn failed_writer_releases_its_own_reservation_even_without_an_editor_tick() {
         );
         assert!(
             callback.punch_console(20, 0..4, None, line, |track, grid| (track, grid)
-                == (1, Quarter))
+                == (&[1][..], Quarter))
         );
         assert_eq!(control.console_punch(), Some((20, 200)));
     }
