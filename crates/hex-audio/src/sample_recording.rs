@@ -185,6 +185,7 @@ struct Capture {
 
 pub(crate) struct Stage {
     packet: Option<Packet>,
+    skip: usize,
     seen_main: [bool; FRAMES],
     valid: bool,
 }
@@ -383,6 +384,7 @@ impl Control {
                 full,
                 stage: Stage {
                     packet: None,
+                    skip: 0,
                     seen_main: [false; FRAMES],
                     valid: false,
                 },
@@ -695,13 +697,19 @@ impl Callback {
         }
         if state == STOP {
             self.end(End::Stopped);
-        } else if frames > FRAMES || active.stage.packet.is_some() {
+        } else if frames > FRAMES || active.stage.packet.as_ref().is_some_and(|p| p.frames != 0) {
             self.end(End::InvalidBlock);
         } else if frames != 0 {
-            let Some(mut packet) = active.free.pop().ok() else {
+            let Some(mut packet) = active
+                .stage
+                .packet
+                .take()
+                .or_else(|| active.free.pop().ok())
+            else {
                 self.end(End::Backpressure);
                 return;
             };
+            active.stage.skip = 0;
             packet.frames = frames;
             packet.timing.clear();
             packet.output_clock = None;
@@ -750,6 +758,20 @@ impl Callback {
     }
 
     pub(crate) fn finish(&mut self, valid_output: bool) {
+        if valid_output
+            && let Some(active) = self.active.as_mut()
+            && active.stage.skip != 0
+        {
+            if let Err(end) = active.stage.trim_before_punch() {
+                self.end(end);
+                return;
+            }
+            if active.stage.packet.as_ref().is_some_and(|p| p.frames == 0) {
+                // Reuse a pre-roll packet locally. No writer wakeup or queue
+                // credit is needed while the preceding clip keeps playing.
+                return;
+            }
+        }
         // The last routed packet can straddle the launch. Keep the timing
         // evidence and PCM at exactly the same half-open boundary.
         if valid_output
@@ -837,6 +859,37 @@ impl Callback {
 }
 
 impl Stage {
+    fn trim_before_punch(&mut self) -> Result<(), End> {
+        let packet = self.packet.as_mut().ok_or(End::InvalidBlock)?;
+        let skip = self.skip;
+        let before = packet.frames;
+        packet.frames = before.checked_sub(skip).ok_or(End::InvalidBlock)?;
+        if packet.frames == 0 {
+            return Ok(());
+        }
+        self.seen_main.copy_within(skip..before, 0);
+        for layer in packet.pcm.chunks_exact_mut(FRAMES) {
+            layer.copy_within(skip..before, 0);
+        }
+        let cut = skip as u64;
+        packet.timing.retain(|span| span.take_end > cut);
+        for span in &mut packet.timing {
+            span.timeline_start = span
+                .timeline_start
+                .checked_add(cut.saturating_sub(span.take_start))
+                .ok_or(End::InvalidBlock)?;
+            span.take_start = span.take_start.saturating_sub(cut);
+            span.take_end -= cut;
+        }
+        if let Some(clock) = &mut packet.output_clock {
+            clock.offset_frames = clock
+                .offset_frames
+                .checked_add(skip as u32)
+                .ok_or(End::InvalidBlock)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn observe_timing(
         &mut self,
         offset: usize,

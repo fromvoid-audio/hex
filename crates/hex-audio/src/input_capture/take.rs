@@ -70,6 +70,7 @@ pub fn write_input_take(capture: InputCapture, path: &Path) -> io::Result<InputT
 pub(super) enum PreviewSender<T = cpal::StreamInstant> {
     Arrangement(rtrb::Producer<Block<T>>),
     Console {
+        first_performance: Option<u64>,
         take: std::sync::Arc<crate::sample_recording::console::Take>,
         wave: crate::sample_recording::LiveWaveform,
     },
@@ -104,7 +105,7 @@ pub(super) fn write_input_take_with_preview(
         input_config: config,
         sample_rate: rate,
         frames: result.frames,
-        preroll_frames,
+        preroll_frames: preroll_frames.saturating_add(result.skipped),
         timing: result.timing,
         end: result.end,
         open_error: capture.take_open_error_on_control(),
@@ -199,6 +200,7 @@ impl Output for File {
 }
 
 struct ResultTake<T> {
+    skipped: u64,
     frames: u64,
     timing: Vec<InputTiming<T>>,
     end: InputTakeEnd,
@@ -236,12 +238,14 @@ fn run_from<S: Source, W: Output>(
         return Err(error);
     }
     source.start();
+    let mut prior = None;
+    let mut skipped = 0_u64;
     let mut frames = 0_u64;
     let mut sequence = first.0;
     let mut timing: Vec<InputTiming<S::Stamp>> = Vec::new();
     let mut encoded = [0_u8; FRAMES * FRAME_BYTES as usize];
     let end = loop {
-        let block = match source.read() {
+        let mut block = match source.read() {
             Ok(Some(block)) => block,
             Ok(None) => {
                 source.wait_for_data();
@@ -267,18 +271,45 @@ fn run_from<S: Source, W: Output>(
             && hex_engine::all_finite_frames(&block.pcm[..count]);
         let new_callback = block.offset_frames == 0;
         let first_packet = timing.is_empty();
-        let ordered = match timing.last() {
+        let ordered = match prior {
             None => block.offset_frames == first.1,
-            Some(last) if new_callback => block.stamp >= last.captured_at,
-            Some(last) => {
-                block.stamp == last.captured_at
-                    && last.offset_frames.checked_add(last.frames) == Some(block.offset_frames)
-            }
+            Some((stamp, _)) if new_callback => block.stamp >= stamp,
+            Some((stamp, end)) => block.stamp == stamp && end == block.offset_frames,
         };
         if !valid || !ordered || sequence.checked_add(1).is_none() {
             source.stop();
             break InputTakeEnd::InvalidPacket;
         }
+        prior = Some((block.stamp, block.offset_frames + count as u32));
+        if first_packet
+            && let Some(PreviewSender::Console {
+                take,
+                first_performance,
+                ..
+            }) = &preview
+        {
+            take.input_ready();
+            if let Some(first) = first_performance {
+                let current = first.saturating_add(skipped);
+                let skip = match take.punch() {
+                    Some((start, _)) if start < current => {
+                        source.stop();
+                        break InputTakeEnd::InvalidPacket;
+                    }
+                    Some((start, _)) => (start - current).min(count as u64) as usize,
+                    None => count,
+                };
+                skipped = skipped.saturating_add(skip as u64);
+                if skip == count {
+                    sequence += 1;
+                    continue;
+                }
+                block.pcm.copy_within(skip..count, 0);
+                block.offset_frames += skip as u32;
+                block.frames -= skip;
+            }
+        }
+        let count = block.frames;
         let remaining = match &preview {
             Some(PreviewSender::Console { take, .. }) => {
                 take.length().map(|n| n.saturating_sub(frames))
@@ -321,7 +352,7 @@ fn run_from<S: Source, W: Output>(
         }
         // The committed WAV prefix is authoritative. Never wait for display space.
         match &mut preview {
-            Some(PreviewSender::Console { take, wave }) => {
+            Some(PreviewSender::Console { take, wave, .. }) => {
                 take.write(frames, &block.pcm[..count]);
                 wave.append(&block.pcm[..count]);
             }
@@ -342,6 +373,7 @@ fn run_from<S: Source, W: Output>(
     write_header(&mut file, rate, frames)?;
     file.sync()?;
     Ok(ResultTake {
+        skipped,
         frames,
         timing,
         end,
@@ -421,6 +453,43 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_punch_trims_input_inside_a_split_callback_and_keeps_raw_offsets() {
+        let temp = Temp::new();
+        let samples = [[0.125, -0.25], [0.5, 0.5], [1.0; 2]];
+        let mut input = source(
+            vec![
+                block(0, 10, 0, &samples),
+                block(1, 10, 3, &samples),
+                block(2, 11, 0, &samples),
+            ],
+            InputEnd::Stopped,
+        );
+        let console = crate::sample_recording::console::scheduled_input_at(104, 4);
+        let preview = PreviewSender::Console {
+            first_performance: Some(100),
+            take: console.clone(),
+            wave: crate::sample_recording::LiveWaveform::default(),
+        };
+        let take = run_from(
+            &mut input,
+            temp.file(),
+            48_000,
+            8,
+            MAX_FRAMES,
+            (0, 0),
+            Some(preview),
+        )
+        .unwrap();
+        assert!(matches!(take.end, InputTakeEnd::Stopped));
+        assert_eq!((take.frames, take.skipped), (4, 4));
+        assert_eq!(take.timing[0].offset_frames, 4);
+        assert_eq!(take.timing[0].frames, 2);
+        assert_eq!(take.timing[1].take_start, 2);
+        let mut out = [[0.0; 2]; 4];
+        console.mix(108, &mut out);
+        assert_eq!(out, [samples[1], samples[2], samples[0], samples[1]]);
+    }
+    #[test]
     fn console_input_stops_inside_the_packet_and_replays_the_written_prefix() {
         let temp = Temp::new();
         let samples = [[0.125, -0.25], [0.5, 0.5], [1.0; 2]];
@@ -428,6 +497,7 @@ mod tests {
         let console = crate::sample_recording::console::scheduled_input(2);
         let wave = crate::sample_recording::LiveWaveform::default();
         let preview = PreviewSender::Console {
+            first_performance: None,
             take: console.clone(),
             wave: wave.clone(),
         };

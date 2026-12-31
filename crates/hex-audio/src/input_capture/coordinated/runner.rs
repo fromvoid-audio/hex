@@ -475,10 +475,43 @@ fn run_input_writer(
         stop_timeout,
     } = control;
     input.recording_ready = Some(Arc::clone(ready));
-    // Console clips use the whole input file, even across Arrangement wraps.
+    // Relate the first retained input to the original output packet.
+    // The device callback chooses the actual punch only after the writer
+    // has opened and can consume this input.
     let (sender, mut display) = if let Some(take) = &output.console {
+        let first_performance = if take.input_on_grid() {
+            let Some(((packet, block), first)) = index
+                .packet(0)
+                .zip(input.prefetched.as_ref())
+                .zip(take.input_origin())
+                .filter(|_| origin.is_some())
+            else {
+                output.stop();
+                stop.stop_on_control();
+                return Err(CoordinatedFailure::ConsoleClockUnavailable);
+            };
+            let clock = packet.clock;
+            let latency = clock
+                .graph_latency_frames
+                .ok_or(CoordinatedFailure::OutputLatencyUnavailable)?;
+            let offset = timeline_overlap::frame_offset(
+                input.source().1.sample_rate,
+                block.stamp,
+                u64::from(block.offset_frames),
+                clock.playback,
+                u64::from(clock.offset_frames) + u64::from(latency),
+            )
+            .map_err(CoordinatedFailure::PrerollClock)?;
+            Some(
+                u64::try_from(i128::from(first) + offset)
+                    .map_err(|_| CoordinatedFailure::InvalidPreroll)?,
+            )
+        } else {
+            None
+        };
         (
             Some(PreviewSender::Console {
+                first_performance,
                 take: Arc::clone(take),
                 wave: preview.clone(),
             }),
