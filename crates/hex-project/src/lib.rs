@@ -310,8 +310,8 @@ pub use session::{
     MAX_SCENE_RECALL_VALUES, Scene, SceneFollowAction, SceneFollowActionSnapshot,
     SceneLeadInSnapshot, SceneRecallSnapshot, SceneRecallTarget, SceneRecallValue,
     SceneRecallValueSnapshot, SceneTimeline, SessionAudioClip, SessionAudioLoop, SessionCell,
-    SessionCellContent, SessionGrid, SessionMidiClip, SessionSceneTarget, TrackFollowOrder,
-    session_audio_source_frame,
+    SessionCellContent, SessionClipPlacement, SessionColumnTarget, SessionGrid, SessionMidiClip,
+    SessionSceneTarget, TrackFollowOrder, session_audio_source_frame,
 };
 pub mod timebase;
 pub use edit::{

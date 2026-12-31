@@ -704,6 +704,12 @@ pub enum ClipCommand {
         /// Optional finite linear gain in `0..=2`; `None` retains the normal track default.
         initial_gain: Option<f32>,
     },
+    /// One drag, including moves that overlap other selected cells.
+    TransferSessionClips {
+        placements: Vec<crate::SessionClipPlacement>,
+        target: crate::SessionColumnTarget,
+        copy: bool,
+    },
     MoveSessionCell {
         from_track: TrackId,
         from_scene: crate::SceneId,

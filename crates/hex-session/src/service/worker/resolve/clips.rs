@@ -47,6 +47,20 @@ impl WorkerLoop {
                     Err("clip move canceled · project changed".to_owned())
                 } else if !match command {
                     Command::Clip(cmd) => match cmd.as_ref() {
+                        hex_project::ClipCommand::TransferSessionClips {
+                            placements,
+                            target,
+                            copy,
+                        } => {
+                            !placements.is_empty()
+                                && placements.len() <= hex_project::MAX_SESSION_CELLS
+                                && match target {
+                                    hex_project::SessionColumnTarget::WithChain {
+                                        setups, ..
+                                    } => setups.is_none() && !*copy,
+                                    _ => true,
+                                }
+                        }
                         hex_project::ClipCommand::MoveClipWithOverwrite { .. }
                         | hex_project::ClipCommand::CopyClipTo { .. }
                         | hex_project::ClipCommand::CopyTimeRangeToConsole { .. }
@@ -82,20 +96,14 @@ impl WorkerLoop {
                     || tuning_gesture.snapshot().is_some()
                 {
                     Err("finish or cancel the active gesture before moving clips".into())
-                } else if let Some(hex_project::ClipCommand::MoveClipWithChain {
-                    clip,
-                    source,
-                    before_track,
-                    position,
-                    ..
-                }) = command.as_clip()
-                {
-                    (|| {
-                        let project = session.project();
+                } else {
+                    use hex_project::{ClipCommand, ClipTrackSetup, SessionColumnTarget};
+                    let project = session.project();
+                    let mut capture = |sources: &[hex_project::TrackId], before| {
                         let projected = if let Some(audio) = self.events.sampler_edit_audio() {
                             plugin_state_save::project_with_current_plugins(
                                 project,
-                                &hex_project::TrackSelectionIds::new(&[*source])
+                                &hex_project::TrackSelectionIds::new(sources)
                                     .map_err(|error| error.to_string())?,
                                 hex_engine::AudioSourceContext {
                                     project_generation,
@@ -112,23 +120,59 @@ impl WorkerLoop {
                         } else {
                             None
                         };
-                        let setup = hex_project::ClipTrackSetup::capture(
-                            projected.as_ref().unwrap_or(project),
-                            *source,
-                            *before_track,
-                        )
-                        .map_err(|error| error.to_string())?;
-                        Ok(Command::from(hex_project::ClipCommand::MoveClipWithChain {
-                            clip: *clip,
-                            source: *source,
-                            before_track: *before_track,
-                            position: *position,
-                            setup: Some(Arc::new(setup)),
-                        })
-                        .with_auto_group_color(auto_color))
+
+                        let current = projected.as_ref().unwrap_or(project);
+                        sources
+                            .iter()
+                            .map(|&id| {
+                                ClipTrackSetup::capture(current, id, before)
+                                    .map(|setup| (id, setup))
+                                    .map_err(|e| e.to_string())
+                            })
+                            .collect::<Result<std::collections::BTreeMap<_, _>, String>>()
+                    };
+                    (|| {
+                        let resolved = match command.as_clip() {
+                            Some(ClipCommand::MoveClipWithChain {
+                                clip,
+                                source,
+                                before_track,
+                                position,
+                                ..
+                            }) => {
+                                let setup = capture(&[*source], *before_track)?
+                                    .remove(source)
+                                    .ok_or("missing source setup")?;
+                                Command::from(ClipCommand::MoveClipWithChain {
+                                    clip: *clip,
+                                    source: *source,
+                                    before_track: *before_track,
+                                    position: *position,
+                                    setup: Some(Arc::new(setup)),
+                                })
+                            }
+                            Some(ClipCommand::TransferSessionClips {
+                                placements,
+                                target: SessionColumnTarget::WithChain { before, .. },
+                                ..
+                            }) => {
+                                let ids: std::collections::BTreeSet<_> =
+                                    placements.iter().map(|p| p.track).collect();
+                                let setups =
+                                    capture(&ids.into_iter().collect::<Vec<_>>(), *before)?;
+                                Command::from(ClipCommand::TransferSessionClips {
+                                    placements: placements.clone(),
+                                    target: SessionColumnTarget::WithChain {
+                                        before: *before,
+                                        setups: Some(Arc::new(setups)),
+                                    },
+                                    copy: false,
+                                })
+                            }
+                            _ => command.clone(),
+                        };
+                        Ok(resolved.with_auto_group_color(auto_color))
                     })()
-                } else {
-                    Ok(command.clone().with_auto_group_color(auto_color))
                 },
             ),
             Request::CopyArrangementClipToConsoleTrack {
