@@ -61,6 +61,8 @@ pub struct Gate<'a> {
 #[derive(Clone, Copy)]
 pub struct Window<'a> {
     replay: &'a Replay,
+    first_gate: usize,
+    past_last_gate: usize,
     start: u64,
     last: u64,
     end: u64,
@@ -271,17 +273,30 @@ impl Replay {
         end: BeatTime,
         end_frame: u64,
     ) -> Result<Window<'_>, Invalid> {
-        if end <= start
-            || self.frame(end.raw())? != end_frame
-            || self.frame(start.raw())? >= end_frame
-        {
+        let first = self.frame(start.raw())?;
+        if end <= start || self.frame(end.raw())? != end_frame || first >= end_frame {
             return Err(CLOCK);
         }
         let last = self
             .beat(end_frame.checked_sub(1).ok_or(CLOCK)?)?
             .clamp(start.raw(), end.raw() - 1);
+        // Filter by compensated input time before snapping. A held key
+        // belongs only to its attack cell, even across a rounded grid edge.
+        // Leave indices absolute so active voices keep their identities.
+        let first_gate = if self.notes.first().is_some_and(|n| n.frame < first) {
+            self.notes.partition_point(|n| n.frame < first)
+        } else {
+            0
+        };
+        let past_last_gate = if self.notes.last().is_some_and(|n| n.frame >= end_frame) {
+            self.notes.partition_point(|n| n.frame < end_frame)
+        } else {
+            self.notes.len()
+        };
         Ok(Window {
             replay: self,
+            first_gate,
+            past_last_gate,
             start: start.raw(),
             last,
             end: end.raw(),
@@ -293,6 +308,9 @@ impl<'a> Window<'a> {
         note.snapped.clamp(self.start, self.last) - self.start
     }
     pub fn gate(&self, index: usize) -> Option<Gate<'a>> {
+        if !(self.first_gate..self.past_last_gate).contains(&index) {
+            return None;
+        }
         let note = self.replay.notes.get(index)?;
         if note.raw >= self.end || note.duration == Some(0) {
             return None;
@@ -336,9 +354,9 @@ impl<'a> Window<'a> {
     /// Repeating a query has no effect on future reads or live keyboard input.
     pub fn attacks(self, range: Range<u64>) -> impl Iterator<Item = Gate<'a>> {
         let find = |at| {
-            self.replay
-                .notes
-                .partition_point(|note| self.onset(note) < at)
+            self.first_gate
+                + self.replay.notes[self.first_gate..self.past_last_gate]
+                    .partition_point(|note| self.onset(note) < at)
         };
         (find(range.start)..find(range.end)).filter_map(move |index| self.gate(index))
     }
