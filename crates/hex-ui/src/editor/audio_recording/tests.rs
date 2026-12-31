@@ -193,6 +193,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
 fn monitored_fixture(
     cx: &mut TestAppContext,
     looping: bool,
+    console: bool,
 ) -> (
     super::super::worker_ui_fixture::WorkerUiFixture,
     hex_audio::worker_fixture::InputObserver,
@@ -241,7 +242,14 @@ fn monitored_fixture(
             context.project_generation
         );
         assert_eq!(source.context.editor_revision, context.revision);
-        let reader = audio.control.start_bound_output_recording(source).unwrap();
+        let mut reader = audio.control.start_bound_output_recording(source).unwrap();
+        let cell = console.then(|| view.state.as_ref().unwrap().project.scenes()[0].id());
+        if console {
+            audio
+                .control
+                .arm_console_audio(track.value(), &mut reader)
+                .unwrap();
+        }
         view.recording.audio.clock = super::loop_switch::TakeClock::new(
             &reader,
             view.state.as_ref().unwrap().project.loop_region(),
@@ -250,7 +258,7 @@ fn monitored_fixture(
             Binding {
                 source,
                 track,
-                cell: None,
+                cell,
                 context,
             },
             reader,
@@ -405,7 +413,7 @@ enum InputAction {
 fn check_input_preview(cx: &mut TestAppContext, action: InputAction) {
     let invalidate = matches!(action, InputAction::Replace);
     let switching = matches!(action, InputAction::SwitchOff);
-    let (mut fixture, observer, path) = monitored_fixture(cx, switching);
+    let (mut fixture, observer, path) = monitored_fixture(cx, switching, false);
     let editor = fixture.editor.clone();
     for _ in 0..4 {
         editor.update(cx, |view, _| {
@@ -663,15 +671,11 @@ fn check_input_preview(cx: &mut TestAppContext, action: InputAction) {
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn a_console_cell_keeps_the_whole_input_across_arrangement_loops(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx, true);
+    let (mut fixture, observer, path) = monitored_fixture(cx, true, true);
     let editor = fixture.editor.clone();
     let (track, scene) = editor.update(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         let cell = (project.tracks()[0].id(), project.scenes()[0].id());
-        let Stage::Capturing { binding, .. } = &mut view.recording.audio.stage else {
-            panic!("the fixture is not capturing")
-        };
-        binding.cell = Some(cell.1);
         assert_eq!(view.recording_cell(), Some(cell));
         cell
     });
@@ -686,11 +690,10 @@ fn a_console_cell_keeps_the_whole_input_across_arrangement_loops(cx: &mut TestAp
                 .live_waveform(view.project_generation, track)
                 .is_none()
         );
-        let preview = audio.preview.as_ref();
-        preview.and_then(|preview| preview.peaks.timeline_start()) == Some(0)
-            && preview.is_some_and(|preview| {
-                preview.peaks.frames() == (u64::from(offset - 1536 + 128) + 1024 - 1) % 256 + 1
-            })
+        audio.preview.as_ref().is_some_and(|preview| {
+            assert_eq!(preview.peaks.timeline_start(), None);
+            preview.peaks.frames() == 1024
+        })
     };
     while !editor.update(cx, |view, _| captured(view)) {
         assert!(Instant::now() < deadline, "the input was not captured");
@@ -735,7 +738,7 @@ fn a_console_cell_keeps_the_whole_input_across_arrangement_loops(cx: &mut TestAp
 
 #[gpui::test]
 fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx, false);
+    let (mut fixture, observer, path) = monitored_fixture(cx, false, false);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| view.toggle_audio_recording());
     let deadline = crate::test_wait::hang_deadline();
@@ -768,7 +771,7 @@ fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestA
 
 #[gpui::test]
 fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx, false);
+    let (mut fixture, observer, path) = monitored_fixture(cx, false, false);
     let editor = fixture.editor.clone();
     fixture.backend.report_device_error().unwrap();
     let deadline = crate::test_wait::hang_deadline();
@@ -802,7 +805,7 @@ fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut 
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestAppContext) {
-    let (mut fixture, observer, path) = monitored_fixture(cx, false);
+    let (mut fixture, observer, path) = monitored_fixture(cx, false, false);
     let editor = fixture.editor.clone();
     let deadline = crate::test_wait::hang_deadline();
     let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);

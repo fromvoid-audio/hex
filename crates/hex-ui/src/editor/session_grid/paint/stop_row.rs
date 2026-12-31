@@ -82,7 +82,16 @@ impl EditorView {
                         && view.cell_still_contains(track, scene, CellExpectation::Empty)
                     {
                         view.focus.focus(window);
+                        let starting = view.recording_cell().is_none();
                         view.toggle_cell_recording(track, scene);
+                        if starting
+                            && view.recording_cell() == Some((track, scene))
+                            && view.focus_clip_details(window, cx)
+                        {
+                            view.select_session_cell(track, scene);
+                            view.audio_detail.automation = None;
+                            view.audio_detail.clip_view_open = true;
+                        }
                     }
                     cx.notify();
                 }),
