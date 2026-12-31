@@ -387,3 +387,37 @@ fn monitored_capture_and_overrun_allocate_and_free_nothing_on_callback() {
     );
     assert_eq!(shared.fault.load(Acquire), NO_FAULT);
 }
+
+#[test]
+fn writer_reserve_keeps_mono_and_stereo_separate_from_monitor_pressure() {
+    for (rate, channels) in [(44_100, 1), (48_000, 2), (96_000, 2)] {
+        for quantum in [32, 64, 128, 256] {
+            let (mut writer, _, shared) = channel(channels);
+            let (output, mut input) = recording_queue(rate);
+            writer.output = WriterOutput::Recording {
+                output,
+                monitor: None,
+            };
+            let limit = input.buffer().capacity();
+            assert!(limit * quantum >= (rate as usize).div_ceil(4));
+            for i in 0..=limit {
+                writer.submit(
+                    &[i as f32 / 2048.; FRAMES * 2][..quantum * channels],
+                    i as u64,
+                );
+            }
+            assert_eq!(shared.fault.load(Acquire), BACKPRESSURE);
+            for i in 0..limit {
+                let packet = input.pop().unwrap();
+                assert_eq!((packet.sequence, packet.frames), (i as u64, quantum));
+                assert!(
+                    packet.pcm[..quantum]
+                        .iter()
+                        .all(|v| *v == [i as f32 / 2048.; 2])
+                );
+            }
+            assert!(input.is_empty());
+            assert_eq!(writer.sequence, limit as u64);
+        }
+    }
+}

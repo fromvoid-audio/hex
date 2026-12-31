@@ -1,5 +1,5 @@
 //! Project sample capture is independent of transport record arm. Control
-//! reserves 32 planar stereo packets per take. The callback stages one
+//! budgets the writer queue by rate and layer count. The callback stages one
 //! packet per host chunk, publishes only confirmed PCM, and returns the entire
 //! capture endpoint to control. Stop uses a take-local atomic, independent of
 //! both command and PCM queue pressure. The reader belongs to a non-audio
@@ -37,7 +37,22 @@ pub(crate) use waveform::LiveWaveform;
 pub use waveform::TakeWaveform;
 
 pub(crate) const FRAMES: usize = 256;
-const PACKETS: usize = 32;
+// Cover a quarter second at the smallest qualified processing quantum.
+// Very wide multi-output captures keep their existing support with a shorter
+// reported reserve. Include both queue slots and the per-packet timing array.
+const WRITER_BYTES: usize = 128 * 1024 * 1024;
+const MIN_QUANTUM: usize = 32;
+fn packet_bytes(layers: usize) -> usize {
+    let layers = layers.min(hex_engine::MAX_OUTPUT_CAPTURES + 1);
+    2 * size_of::<Packet>() + FRAMES * (layers * size_of::<Frame>() + size_of::<TimingSpan>())
+}
+
+pub(crate) fn writer_packets(rate: u32, layers: usize) -> usize {
+    let rate = rate.min(hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE) as usize;
+    rate.div_ceil(4 * MIN_QUANTUM)
+        .max(32)
+        .min(WRITER_BYTES / packet_bytes(layers))
+}
 const PENDING: u8 = 0;
 const RUNNING: u8 = 1;
 const CAPTURING: u8 = 2;
@@ -329,9 +344,10 @@ impl Control {
             main,
             timing_only,
         };
-        let (mut recycle, free) = RingBuffer::new(PACKETS);
-        let (full, captured) = RingBuffer::new(PACKETS);
-        for _ in 0..PACKETS {
+        let packets = writer_packets(self.rate, layout.layers());
+        let (mut recycle, free) = RingBuffer::new(packets);
+        let (full, captured) = RingBuffer::new(packets);
+        for _ in 0..packets {
             let mut pcm = Vec::new();
             pcm.try_reserve_exact(layout.layers() * FRAMES)
                 .map_err(|_| Invalid("could not reserve sample recording storage"))?;
@@ -457,6 +473,17 @@ impl Reader {
     pub fn sources(&self) -> &[Source] {
         &self.sources
     }
+    /// Reserved slots, one per output packet. Multiply by the observed
+    /// quantum to get the frame budget at a steady callback size.
+    pub fn writer_packet_capacity(&self) -> usize {
+        self.full.buffer().capacity()
+    }
+
+    /// Minimum writer stall covered by this layout for 32–256 frame packets.
+    pub fn writer_reserve_frames(&self) -> usize {
+        self.writer_packet_capacity() * MIN_QUANTUM
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
@@ -511,7 +538,7 @@ impl Reader {
         // Read the terminal before observing the queue. A terminal release
         // publishes the tail of the producer's confirmed prefix.
         let state = self.state.load(Acquire);
-        for _ in 0..PACKETS {
+        for _ in 0..self.writer_packet_capacity() {
             let Ok(mut packet) = self.full.pop() else {
                 break;
             };

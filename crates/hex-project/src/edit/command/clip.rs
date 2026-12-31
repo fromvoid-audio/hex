@@ -132,6 +132,7 @@ pub enum ClipCommand {
         scope: crate::ClearMutedClipsScope,
     },
     /// Apply one clip-wide value to a frozen Arrangement selection atomically.
+    /// Flavor also accepts a selection composed entirely of Launcher clips.
     EditClips {
         clips: Vec<ClipId>,
         edit: crate::ClipEdit,
