@@ -56,6 +56,11 @@ pub(super) struct Recorder {
     commit_deferred: bool,
     last_live_preview_frame: Option<u64>,
     console_onsets: u64,
+    next_cell: Option<(
+        hex_project::SceneId,
+        hex_audio::sample_recording::ConsoleCut,
+    )>,
+    cell_start: Option<u64>,
     overview: Option<Box<overview::CellOverview>>,
 }
 
@@ -69,6 +74,7 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     take: Option<&'a MidiTake>,
     performance: Option<u64>,
     cursor: u64,
+    cell_start: Option<u64>,
 }
 impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
@@ -150,6 +156,9 @@ impl Recorder {
     }
     fn clear(&mut self) {
         self.seal();
+        if let Some((_, cut)) = self.next_cell.take() {
+            cut.cancel();
+        }
         let serial = self.serial;
         let commit_serial = self.commit_serial;
         *self = Self {
@@ -177,6 +186,8 @@ mod preview;
 
 pub(super) use console_cell::{CellFeedback, CellRecording, PendingJoin};
 
+#[cfg(all(test, feature = "ui-test-support"))]
+mod consecutive_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod console_cell_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
