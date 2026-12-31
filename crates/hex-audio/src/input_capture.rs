@@ -3,7 +3,8 @@
 //! The worker owns the CPAL stream and the paired callback terminals. Dropping
 //! the public handle requests stop without joining; the worker retains the
 //! exclusive input lease until the stream and both callback owners return.
-//! Each 32-packet SPSC feed holds at most 8192 stereo frames. A monitor-only
+//! The independent recording feed reserves 250 ms at 32-frame packets.
+//! The monitor feed remains bounded to 32 packets (8192 frames). A monitor-only
 //! source uses one feed and stops when its consumer abandons it or overruns.
 //! Input callbacks validate and copy at most 8192 frames without allocation, waiting, logging,
 //! file work or final endpoint destruction. A full queue ends the take with
@@ -233,6 +234,11 @@ struct Block<T> {
     sequence: u64,
     frames: usize,
     pcm: [[f32; 2]; FRAMES],
+}
+
+fn recording_queue<T>(sample_rate: u32) -> (Producer<Block<T>>, Consumer<Block<T>>) {
+    // Mono inputs have the same size as stereo after channel conversion.
+    RingBuffer::new(crate::sample_recording::writer_packets(sample_rate, 1))
 }
 
 fn packet(block: Block<cpal::StreamInstant>) -> InputPacket {
