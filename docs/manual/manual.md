@@ -119,6 +119,8 @@ press `command+f` to search. pick a category such as **samples**, **devices** or
 - turn on **s** in the preview bar to hear loops in time with the song. this needs a tempo in the filename, such as `drums_124bpm.wav`.
 - to try other sounds while the song plays, click **r** on an audio clip or **replace** on a [sampler](#sampler). step through samples with `up` and `down`. `enter` keeps the choice and `escape` restores the original.
 
+- click **show selected sample** to find the current sound in the browser. hex opens the folders leading to the file without restarting the preview.
+
 ## save clips and tracks
 
 drag a clip or a track header to a folder under **places**, or drop it on **devices** to keep it in hex’s library (`~/Documents/hex/library`). an editable `.hexclip` keeps the notes or audio, loop settings and device chain. a `.hextrack` keeps the whole track, including its arrangement and console clips. hold `option` while dropping an arrangement audio clip into a folder to bounce a wav instead.
@@ -129,15 +131,15 @@ hex copies referenced audio into a shared **samples** folder beside the saved fi
 
 ## places, collections and tags
 
-- drag a file, selected samples or a folder onto another folder to move them on the same volume. hex keeps the original names and refuses to replace existing items. when you move a saved clip or track, hex copies its samples to the new location and leaves shared samples in place.
-- right-click a file or folder to **rename** it or **move to trash**. this last command uses the system trash. right-click a folder and choose **new folder** to create a subfolder.
-- choose **duplicate** to make a copy alongside the original. to copy elsewhere, choose **copy**, then right-click a folder and choose **paste**. with browser results focused, use `cmd/ctrl-d`, `cmd/ctrl-c` and `cmd/ctrl-v`. the browser keeps its own clipboard and gives each copy an unused name. copy the whole project folder to include its samples.
+- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving a saved clip or track copies its samples and leaves shared samples in place.
+- right-click a folder and choose **new folder** to create a subfolder. right-click a file or folder to **rename** it or **move to trash**.
+- choose **duplicate** (`command+d`) to make a copy alongside the original. to copy elsewhere, choose **copy** (`command+c`), select a destination folder and choose **paste** (`command+v`). the browser has its own clipboard and gives copies unused names. copy a whole project folder to include its samples.
 - drag a folder onto **places** to keep it at hand.
 - drag samples, devices or plug-ins onto a **collection** to gather favorites. hover over the heading to rename or recolor collections.
-- rate an item with `+` and `-`. **loved** shows the best rated ones, and **trash** hides an item without deleting the file.
-- open the tag editor to tag any item. choose tags at the top of the browser to filter by them, and expand **audio & sort** to filter by format, length or sample rate.
+- rate an item with `+` and `-`. **loved** shows the best rated ones. **trash** hides an item without deleting the file.
+- open the tag editor to tag an item. choose tags at the top of the browser to filter by them. expand **audio & sort** to filter by format, length or sample rate.
 
-> **normalize** in a sample's context menu rewrites the original file and cannot be undone. to change the level of a clip only, use **normalize** on the clip.
+> **normalize** in a sample's context menu rewrites the original file and cannot be undone. to keep the original, normalize the clip or event instead.
 
 ## packages
 
@@ -190,6 +192,8 @@ put an instrument on a group and every midi track inside plays it, so several tr
 - older projects in which several tracks shared one instrument open with that instrument on a group and those tracks inside. the file itself changes only when you save.
 - each track inside can automate the group's devices. see [automation inside a group](#automation-inside-a-group).
 
+drop a browser sample or saved track onto a group's arrangement lane to create a track inside the group. hex unfolds the group to show the new track. dropping a sample on the group header instead loads it into a sampler on the group.
+
 ## return tracks
 
 right-click a track header and choose **insert return track** to add a shared effect. each track gets a send knob for every return. see [mixing and routing](#mixing-and-routing).
@@ -209,35 +213,50 @@ tracks run from top to bottom and time runs from left to right.
 ## playback
 
 - `space` plays from the edit cursor or the start of the selection. press it again to pause. when a clip editor has focus, its cursor sets the start.
-- `shift+space` locks the current start and plays from it, even during playback. subsequent starts use the lock. move the cursor and press `shift+space` again to move the lock.
+- `shift+space` locks the current start and plays from it, even during playback. move the cursor and press `shift+space` again to move the lock.
 - `option`-click or `option`-drag in the ruler to set the lock without starting playback. drag the locked marker to move it.
 - `u` or `command+u` releases the lock. use `command+u` while the computer midi keyboard is on.
 - `escape` stops. press it twice to cut off effect tails and return to the beginning.
-- `w` loops the selection. double-click the scope bar or press `command+l` to switch an existing loop on or off. `[` and `]` set its start and end.
-
-click the scope bar above the tracks to select it and place the cursor at its start. a bright outline stays on the bar after you move the pointer away. **←** and **→** move to the previous or next grid line. **↑** moves forward by the full scope length and **↓** moves back by the same amount. press **escape** or click elsewhere to deselect.
-
-right-click the scope bar and choose **follow scope bar**. the bar uses the theme's secondary color and a play arrow marks its start. place the cursor inside the bar to play from that point. if the cursor is before the bar or at or past its end, play starts at the beginning of the bar. a locked start always takes priority, even outside the bar. press **u** to unlock it. with loop off, playback continues past the end of the bar.
-
-move the bar during playback to restart at its new start when you release it. if loop is on and the playhead stays inside the moved bar, playback continues to the new end and wraps to the new start. choose **follow scope bar** again to return to your usual play start.
 
 right-click the play button for **note chase**, which plays notes that began before the start position, and **play with history**, which prepares effects from the music before the cursor.
 
-click the metronome in the toolbar to switch it on or off. right-click it to adjust **volume** or choose a sound. **wood** and **click** mark each beat. **kick + hat** plays a kick on the beat and a hat halfway to the next beat. **low + high** uses the same timing with a short, lower knock and a higher tick.
+### the scope bar
 
-to make a rhythm, right-click the metronome and choose **pattern…**. choose 1–4 bars and 1–16 steps. the steps divide the whole pattern evenly. for example, 16 steps across two bars gives you eight steps per bar. click a cell in the **low** or **high** row to add or remove a hit. use both rows on one step to hear both sounds, or leave both empty for a rest. **clear** empties both rows.
+press `w` to loop the selection. double-click the scope bar or press `command+l` to switch an existing loop on or off. `[` and `]` set its start and end. you can switch looping on or off while recording.
 
-choose **save as…**, type a name and press `enter` or click **save**. use a different name for each variation. saved patterns are available across projects on this computer, even after you restart hex.
+click the scope bar to select it and place the cursor at its start. `left` and `right` move it to the previous or next grid line. `up` moves it forward by its full length and `down` moves it back. press `escape` or click elsewhere to deselect.
 
-choose a name from the **pattern** dropdown to recall both rows, bars and steps. **working pattern** brings back the grid you were editing. choose **use pattern** or press `enter` to hear the grid when the metronome is on. **cancel** or `esc` leaves the active rhythm alone. saving a pattern and switching sounds leave the metronome volume unchanged.
+right-click the bar and choose **follow scope bar**. a play arrow marks its start. playback begins at the cursor if it is inside the bar, or at the start of the bar otherwise. a locked start always takes priority. with loop off, playback continues past the end.
 
-volume ranges from 0% to 400%. 100% is the original level. when you listen to selected frequency bands in insight, the metronome stays full range. during metronome playback, hex limits the combined listening mix to −1 dbfs. the metronome and this ceiling stay out of exports.
+move the bar during playback to restart at its new start when you release it. if looping is on and the playhead stays inside the moved bar, playback continues to the new end before wrapping. choose **follow scope bar** again to return to the usual play start.
 
-to use a scene, right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding a track. save the project to keep the sound, its name and its timing.
+### metronome
 
-right-click the metronome to switch back to **custom** after using another sound. the project keeps the capture even when you select a built-in sound. the capture repeats from the song’s beat grid, changing speed and pitch with the tempo. editing the source leaves the capture alone. choose **set scene as metronome** again to refresh it.
+click the metronome or press `command+k` to switch it on or off. right-click it to adjust **volume** or choose a sound. hex recalls the metronome settings with each saved project.
 
-use a scene with resident audio. hex renders hosted plug-ins in private instances, so they must support offline rendering. the capture holds up to 4,194,304 stereo frames (about 87 seconds at 48 khz). if the scene is silent or cannot be rendered, the previous metronome stays selected.
+- **wood** and **click** mark each beat.
+- **kick + hat** plays a kick on the beat and a hat halfway to the next beat.
+- **low + high** uses the same timing with a lower knock and a higher tick.
+
+volume ranges from 0% to 400%. 100% is the original level. the metronome stays full range when you listen to selected frequency bands in insight. while it plays, hex limits the combined listening mix to −1 dbfs. the metronome and this ceiling stay out of exports.
+
+### metronome patterns
+
+right-click the metronome and choose **pattern…**. choose 1–4 bars and 1–16 steps. the steps divide the whole pattern evenly, so 16 steps across two bars gives eight steps per bar.
+
+click a cell in the **low** or **high** row to add or remove a hit. use both rows on one step to hear both sounds, or leave both empty for a rest. **clear** empties both rows.
+
+choose **save as…**, type a name and press `return`. use a different name for each variation. saved patterns are available across projects on this computer.
+
+choose a name from **pattern** to recall its rows, bars and steps. **working pattern** restores the grid you were editing. choose **use pattern** or press `return` to apply the grid. **cancel** or `escape` leaves the active rhythm alone.
+
+### using a scene as the metronome
+
+right-click a scene header in arrangement or console and choose **set scene as metronome**. hex captures one pass of the arrangement range or just the cells in that console row. it selects **custom** without starting playback, switching on the metronome or adding a track.
+
+save the project to keep the capture, its name and its timing. right-click the metronome and choose **custom** to return to it after using another sound. the capture follows the song's beat grid, changing speed and pitch with the tempo. editing the source leaves it alone. capture the scene again to refresh it.
+
+scenes can include audio streamed from disk. plug-ins must support offline rendering. a capture holds up to 4,194,304 stereo frames, about 87 seconds at 48 khz. if the scene is silent or cannot be rendered, the previous metronome stays selected.
 
 ## selecting and moving clips
 
@@ -262,6 +281,8 @@ to color several clips at once, drag a time selection across the tracks and righ
 tap `e` to split at the cursor. hold `e` and click to cut clips along the line under the pointer. hold `command` to ignore the grid. release `e` to finish.
 
 new arrangement clips and cut pieces must be at least a 1/128 note long. hex removes shorter pieces when you split clips, mute a time selection or unmute it. if every piece would be too short, the original stays whole. imports, recordings and copies keep their original length.
+
+when dragging a clip to another track, move close to its original start to snap back to that time, even if the clip started off the grid. hold `command` to place it freely.
 
 ## time selections
 
@@ -351,48 +372,71 @@ stop playback, right-click a scene and choose **audition transition to next scen
 
 ![the console, with clip cells above the mixer.](images/cells.png)
 
-press `tab` to open the console. each column is a track and each row is a scene. below the cells is the mixer.
+press `tab` to open the console. each column is a track and each row is a scene. new projects start with five empty scenes.
 
-- click a track header to highlight the whole column, from the clip slots to the mixer. each selected track has its own highlight.
-- a line in the group's color surrounds its column and the tracks inside it. nested groups have their own lines. fold a group to hide its members.
-- double-click an empty cell to create a midi clip, or drop a sample into it.
-- drag from an empty cell to select a rectangle across tracks and scenes. hold `command` to start the selection on a clip. `shift`-click extends a block. `command`-click adds or removes individual cells.
-- `d` copies the selection to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears only the selected cells. the clips stay separate.
-- drag a clip onto another cell to move it. hold `option` over an empty cell to copy it. drag any selected clip to move the selection together. an occupied destination keeps the whole selection in place.
-- drop on the vertical line between columns to create a track. hold `option` at the line to move the clip with a copy of its track’s device chain. hold near an edge to scroll.
-- select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
-- launches wait for the launch quantization in the toolbar.
-- click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.
-- arm a track to turn the **■** in its empty cells into **●**. click **●** to record a new clip there for as long as you like. click it again to finish; the clip starts looping from its beginning right away. midi clip lengths round to whole beats, and audio clips keep the exact length you recorded. an audio track records the input chosen for it, from another track or from your audio interface. the **■** above the mixer finishes the recording without playing the clip.
-- while a clip plays, the row above the mixer shows how many times it has repeated and its length in beats. a line moves from left to right to show where you are in the clip.
-- open an audio cell to edit its waveform in the same clip editor as the arrangement. select part of an event and press `delete` to leave a gap. for a sample, you can also set source in and out, gain and loop points on the left. hold `option` while adjusting a source boundary to move by one frame.
-- a new midi clip loops, and audio plays once. right-click a clip and choose **loop** to switch it.
-- right-click a clip and choose **follow with…** to pick the clip on its track that plays next. open the menu again to set how many passes a looping clip plays first. the clip shows ↓ and the number of passes. launching or stopping something on that track cancels the wait.
-- to vary a part, choose **follow with…** and **random clip from the pool** on several clips of one track. these clips form the pool, and only they are picked. choose **another random clip from the pool** to never hear the same clip twice in a row. clips in the pool show ? after the number of passes. muted clips are left out.
-- to build up to a scene, right-click it, choose **lead in with…** and pick a clip, such as a riser. the clip needs **loop** off and a track where the scene has no cell. launch the scene while playing: the clip starts first and ends right where the scene begins. if there is not enough time before the next launch point, both wait for a later one. canceling or replacing the scene cancels the clip too. a scene started from stop, or by a next-scene rule, plays without it.
-- a scene can also set mixer and effect controls, for example a darker filter in the break. right-click an effect control and choose **recall with scene…**, or right-click a track in the console and choose **recall mix with scene…**, to store its current value. name the scene after the variation. the values apply exactly when the scene starts, clips and tracks it does not name keep playing, and automation of these controls waits. launching another scene or clicking **↩** gives them back, and moving a control yourself takes it back until the scene starts again. right-click the scene and choose **recalled values…** to see, update or remove them. the same menu lets the values take 1 to 64 bars to arrive, for example a filter that opens over four bars. they move from where they are and arrive on the same place of the bar, also when the tempo changes, while a line under the scene shows the progress. mutes, switches and choices change when the scene starts. launching another scene, clicking **↩** or moving a control ends its move, and stop or a jump in the song finishes it. a scene holds up to 32 values. instrument and plug-in controls cannot be recalled yet.
-- a playing clip shows its position as a line along the bottom and counts finished repeats, such as ×3. a clip waiting to launch counts down the beats, such as -2.
-- click **+▶** in the console toolbar to save the clips playing now as a new scene. the copies are independent. stopped tracks stop when you launch it, and tracks playing the arrangement keep doing so.
-- click **●** in the console toolbar to record a jam. every launch and stop that you hear while playing is written into the arrangement at that time when you click **●** again or stop playback. click **×** to drop the recording instead. if that would replace arrangement clips, hex shows how many and waits for **✓** to write it or **×** to discard it. stopped tracks clear the arrangement while recording, tracks playing the arrangement stay as they are, and one undo takes everything back.
-- a jam also records the mixer and device controls you move. each one keeps the value you heard until its next move or the end of the jam. if the moves cannot be written, for example because a control was removed, hex says why and offers to write the launches alone. with **automation record** on, moves are recorded [the usual way](#automation) instead, as their own undo steps.
-- each track plays one clip at a time. launched clips replace that track's arrangement until you click **↩** in the console toolbar, which returns every track.
-- click **▶** in a group's column to launch a scene only on the tracks inside that group, including groups within it. every other track keeps playing. as with a whole scene, a stop cell stops its track and a track without a cell plays on. the button shows where the group has something to launch, and `enter` does the same for a selected group cell.
-- right-click a scene and choose **next scene after 4 bars**, or another length, to launch the row below it automatically. the row shows ↓ and the number of bars. launching something else, stopping or turning the rule off cancels it. a new length counts from the scene's next launch.
-- drag a scene's name to move the row, or press `command+option+up` and `command+option+down`.
+click a track header to highlight the whole column. a line in the group's color surrounds its column and the tracks inside it. fold a group to hide its members.
+
+## editing console clips
+
+- double-click an empty cell to create a looping midi clip, or drop in a sample to play it once. right-click a clip and choose **loop** to change this.
+- drag from an empty cell to select a rectangle. hold `command` to begin on a clip. `shift`-click extends the selection. `command`-click adds or removes individual cells.
+- `d` copies the selection to the next rows with room for it, adding scenes if needed. `command+d` makes linked copies. `delete` clears the selected cells.
+- drag a selected clip to move the selection together. hold `option` over empty cells to copy. if a destination is occupied, the selection stays in place.
+- drop on the line between columns to create tracks. hold `option` at the line to move the clips with copies of their device chains. hold near an edge to scroll.
+- open a clip to use the same editor as in the arrangement. for an audio sample, `option`-drag a source boundary to adjust it by one frame.
+
+## launching and stopping
+
+select a clip or scene name and press `return` to launch it. launches and stops follow the launch quantization in the toolbar. a waiting clip counts down the beats. a playing clip shows its position and completed repeats.
+
+- each track plays one clip at a time. click **■** in an empty cell or above the mixer to stop that track. the row above the mixer also shows the playing clip's length and progress when the window has room.
+- click **▶** in a group's column or press `return` on its group cell to launch the row only inside that group, including nested groups. a stop cell stops its track. tracks without a cell play on.
+- click **↩** on an arrangement track header to return just that track to the arrangement. **↩** in the console toolbar returns every track.
+- click **+▶** to save the playing clips as a new scene with independent copies. stopped tracks stop when you launch it. tracks playing the arrangement continue to do so.
+- drag a scene's name to move the row, or press `command+option+up` or `command+option+down`.
+
+## recording into a cell
+
+arm a track to turn **■** in its empty cells into **●**. click **●** to start a take. click again to finish and immediately loop the new clip from its beginning. click **■** above the mixer to finish without launching it.
+
+midi clips round to whole beats. audio clips keep the exact recorded length and use the track's chosen input, from another track or your audio interface. the arrangement loop does not end a cell recording.
+
+## following clips and scenes
+
+- right-click a clip and choose **follow with…** to pick the next clip on its track. open the menu again to set the number of passes. the clip shows ↓ and the pass count. launching or stopping something on that track cancels the wait.
+- choose **random clip from the pool** on several clips of one track to form a pool. **another random clip from the pool** avoids consecutive repeats. pool clips show ? after the pass count. muted clips are left out.
+- right-click a scene and choose **next scene after 4 bars** or another length to launch the next row automatically. launching something else, stopping or turning off the rule cancels it. a changed length takes effect on the next launch.
+- choose **lead in with…** on a scene and pick a non-looping clip on a track where the scene has no cell. launch the scene during playback to hear that clip finish as the scene begins. both wait for a later launch point if necessary. canceling the scene cancels its lead-in. starting from stop or following another scene skips the lead-in.
+
+## recalling controls with a scene
+
+right-click an effect control and choose **recall with scene…**, or right-click a console track and choose **recall mix with scene…**. the scene stores the current values. right-click the scene and choose **recalled values…** to inspect, update or remove them.
+
+values apply when the scene starts and take priority over automation. set a transition of 1–64 bars to move continuous controls gradually. a line under the scene shows progress. switches, mutes and choices change immediately.
+
+move a control yourself to take it back until the next launch. launching another scene or clicking **↩** releases the recalled controls. stopping or jumping finishes a transition. a scene holds up to 32 mixer and native effect values.
+
+## recording a jam
+
+click **●** in the console toolbar to record launches, stops and control moves into the arrangement. click **●** again or stop playback to finish. click **×** to discard the jam.
+
+if the jam would replace arrangement clips, check the count and choose **✓** to write it or **×** to discard it. stopped tracks clear the recorded span. tracks playing the arrangement stay unchanged. one undo restores the previous arrangement.
+
+recorded controls hold each value until the next move or the end of the jam. if a control is no longer available, hex offers to write just the launches. with **automation record** on, moves become separate [automation](#automation) edits.
 
 ## between console and arrangement
 
-press `tab` or click the view switch to find the selected track in the other view. if you've selected several tracks, the last one you focused comes into view.
+press `tab` to find the selected track in the other view. with several tracks selected, the last one you focused comes into view.
 
-drag a clip, press `tab` while holding it and drop it into an empty cell or onto an arrangement track. the copy keeps your edits. for example, you can change the events in a warped sample in the console and drag it back with its fades and gain intact. the original stays where it was.
-
-a reversed midi clip keeps its editable notes. with **loop** on, the console repeats the whole reversed section.
-
-you can also drag a console scene and press `tab` to drop it in the arrangement. for a scene in the arrangement, hold `shift+option` as you start. you can also right-click a scene in the arrangement and choose **add to console**. hold `command` while you choose it for a linked copy.
+- drag an arrangement clip, press `tab` and drop it into an empty console cell to copy it.
+- drag one or more console clips, press `tab` and drop them on arrangement lanes to copy them. clips from successive scenes follow one another in time. the preview shows where they will land.
+- drop between arrangement tracks to create new tracks, or on a group lane to create tracks inside it. hold `option` at a gap to move the clips out of the console with copies of their device chains.
+- audio keeps its events, warp settings, gain and fades. reversed midi keeps its editable notes and repeats the whole reversed section when looping.
+- drag a console scene and press `tab` to place it in the arrangement. to go the other way, hold `shift+option` when you start dragging an arrangement scene. you can also right-click it and choose **add to console**. hold `command` while choosing it for a linked copy.
 
 ## the mixer strip
 
-each strip lists the track's devices, sends, pan, fader and peak level. click a device to show its controls. drag devices to reorder them, or to another track to move them. click the peak level to reset it.
+each strip lists the track's devices, sends, pan, fader and peak level. click a device to show its controls. drag devices to reorder them or move them to another track. click the peak level to reset it.
 
 # audio clips
 
@@ -450,6 +494,18 @@ a link icon marks linked clips. press `shift+i` to make one independent.
 
 right-click a clip and choose **preview silence removal…** to cut out the quiet parts. adjust the padding and fades, then press `enter`. the threshold is under **settings → editing**.
 
+## adding samples to an audio clip
+
+open **events** and drag a sample from the browser onto the waveform. the preview shows where the new event will start. hold `command` to ignore the grid. the new event replaces the audio it covers and leaves the rest in place.
+
+use an unlinked clip with warp off. if the clip is linked, press `shift+i` in the arrangement to make it independent first.
+
+## following the clip loop
+
+in an audio or midi clip editor, right-click the scope bar and choose **follow scope bar**. this turns looping on and puts the clip's play start at the beginning of the loop. move or resize the bar to move the start with it, even past the previous start.
+
+choose **follow scope bar** again to release the start. setting a different play start or turning looping off also releases it. the project keeps the edited positions. the follow setting lasts for the current editing session.
+
 # midi clips
 
 ![the piano roll.](images/midi.png)
@@ -482,7 +538,7 @@ press `m` again to return to single-letter editing shortcuts.
 
 ### step entry
 
-turn on **step** in the piano roll and press `m` to enable the computer keyboard. hold a note or chord and press `right` to enter it and advance one grid step. press `right` without holding notes to enter a rest. `left` moves the cursor back one step.
+turn on **step input** in the midi editor and press `m` to enable the computer keyboard. hold a note or chord and press `right` to enter it and advance one grid step. press `right` without holding notes to enter a rest. `left` moves back one step.
 
 ## groove and variations
 
@@ -498,23 +554,38 @@ for a quick edit without a link, use the clip menu.
 - **apply rhythm gate** turns the copied rhythm into volume automation.
 - **clip variations…** lets you try changes to notes or audio. press `r` for another variation, `space` to play or pause, `return` to keep it or `escape` to cancel.
 
+## step sequencer and fold
+
+click **steps** in an arrangement or console midi clip to switch from the piano roll to the step sequencer. both views edit the same notes and share the selection and undo history.
+
+- click the division to cycle through 1/4, 1/8, 1/16 and 1/32 notes.
+- in **paint**, drag from an empty step to add notes along a row. drag from a note to erase. painting leaves existing notes that cross a step intact.
+- choose **edit** to change timing, length or velocity. choose **paint** to draw again. click **piano roll** to return to your previous tools and grid.
+- click **fold** in either view to show only pitches used in the clip. on a drum rack, fold shows the loaded pads, even in an empty clip. click **fold** again to restore the previous pitch range.
+
 # recording
 
 ## midi
 
-1. arm a track with an instrument by clicking **○** on its header.
-2. connect a midi keyboard or press `m` to play from the computer keyboard. choose **all ports** under **settings → midi & plug-ins** to record from any connected keyboard.
+1. click **○** on an instrument track and turn on **midi record** in the toolbar.
+2. connect a midi keyboard or press `m` to use the computer keyboard. you can switch the computer keyboard on during a take.
 3. turn **midi overdub** on to add notes to existing clips, or leave it off to replace them.
-4. press `` ` `` or click **●** to record. play your notes and adjust device controls as needed.
-5. press the record button again to finish. playback continues. start recording again for another take.
+4. press `` ` `` or click **●** to record. if **start playback on record** is off in **settings → playback**, press `space` to start playback.
+5. press record again to finish the take and keep playing. turn on **automation record** to capture control moves too.
 
-to record the control moves too, turn on **automation record**.
+stopping the transport disarms tracks. `shift`-click an arm button to lock it through stops. `shift`-click again to unlock it, or click normally to disarm.
 
 ## audio
 
-1. choose an input in **settings → audio**. set monitoring to **software** to hear it through hex, or **hardware** if your interface does that.
-2. arm the track.
-3. press `space`, then click the record button. click it again to finish.
+1. choose an input in **settings → audio**. use **software** monitoring to hear it through hex, or **hardware** if your interface handles monitoring.
+2. to record another track instead, choose it in the destination track's input menu. you can play a live instrument while its audio records on the destination.
+3. arm the destination, start playback and click **●**. the clip and waveform grow on the arrangement lane as sound arrives. click record again to finish.
+
+`command`-click the second arm button to record one midi track and one audio track together. turn on **midi record** to keep the notes as well as the sound.
+
+during a take you can select other tracks and clips, browse, mix, mute, solo and switch the arrangement loop on or off. the take stays on its original track. you can also insert, bypass or remove effects while recording when hex can keep the take aligned.
+
+when recording across a loop, the last pass occupies the recorded part of the arrangement. earlier audio stays in the source file. extend the clip's left edge to reveal it.
 
 ## input quantization
 
@@ -529,9 +600,13 @@ to record the control moves too, turn on **automation record**.
 ## capturing what you just played
 
 - `command+option+c` turns the notes you just played into a clip.
-- `command+option+a` writes the parameter moves you just made as automation.
-- `command+shift+k` keeps the last 60 seconds of audio from the rolling recorder. click **recorder** beside the spectrum to see it, then drag out the part you want.
-- `option`-click a track's arm button to sample its output. the button shows **◉**.
+- `command+option+a` writes recent parameter moves as automation.
+- click **recorder** beside the spectrum to see the rolling audio recorder. `command+shift+i` switches between the main mix and the selected track for capture. `command+shift+k` keeps up to the last 60 seconds.
+- `option`-click a track's arm button to arm its output for sampling. it shows **◉**. start and stop sample recording in the recorder panel. the waveform grows while you record.
+
+click a recorded waveform to listen from that position. drag to select a range, drag either edge to resize it or drag the lower grip to move it. **loop** repeats the range. scroll to zoom at the pointer and `shift`-scroll or middle-drag to pan.
+
+hold `shift` to adjust the range without snapping. `option`-drag inside it to move by whole range lengths, or `option`-drag an edge to resize in those steps. choose **prepare drag** if shown, then drag **drag range** to the arrangement or a console cell.
 
 # automation
 
@@ -575,6 +650,8 @@ native devices, plug-ins, the mixer, mute and device bypass can all be recorded.
 
 moving an automated control by hand pauses its automation. right-click the control and choose **re-enable automation**, or click the button in the transport to bring everything back. **lock automation** keeps curves in place while you move clips.
 
+you can change devices and parameters during an automation pass. in **latch**, the last value continues after you release the control. switching the arrangement loop on or off keeps the pass running. later passes replace only the parts you record over.
+
 # mixing and routing
 
 ![mixer strips with sends.](images/sends.png){.half}
@@ -611,7 +688,7 @@ the strip across the top shows what you hear. drag the divider to resize its par
 
 ## waveform and meters
 
-the scrolling waveform is colored by frequency. beside it are the stereo field, correlation, balance and level.
+the scrolling waveform is colored by frequency. click **highlight** to show the selected track's contribution. this starts off. beside the waveform are the stereo field, correlation, balance and level.
 
 ## spectrum
 
@@ -652,12 +729,14 @@ click **sub**, **low**, **mid**, **presence** or **high** to hear only that band
 ## reference track
 
 1. click **reference** and drop an audio file onto the player.
-2. click the reference waveform to listen from that position, or click **play** to listen from the current position. both switch monitoring to the reference.
+2. click the waveform to listen from that position, or click **play** to continue from the current position. both switch monitoring to the reference.
 3. press `shift+r` to switch between your mix and the reference.
 4. click **match** to bring the reference to the loudness of your mix.
-5. click **cmp** to draw both spectrums together.
+5. click **cmp** to draw both spectra together.
 
-drag across the reference waveform to loop a part of it. slots **1** to **4** store loops: click an empty slot to save and a filled one to recall. the reference is saved with the project.
+drag across the waveform to loop a passage. drag either edge to resize it. `shift`-drag inside the loop or drag its lower grip to move it. scroll to zoom at the pointer and `shift`-scroll or middle-drag to pan.
+
+click an empty slot from **1** to **4** to store the loop. click a filled slot to recall it. the reference is saved with the project.
 
 # bouncing
 
@@ -674,6 +753,8 @@ bouncing renders clips to audio, including their devices.
 
 reverb and delay tails are kept beyond the end of the clip. drag its right edge to reveal them.
 
+a clip bounce includes audio the track receives from other tracks. if an audio rate modulator uses another track, hex also uses that signal when rendering the modulation.
+
 # working with devices
 
 ![a device chain on a track.](images/chain.png)
@@ -689,6 +770,8 @@ select a track to see its devices along the bottom. sound runs from left to righ
 - `/` bypasses the selected device. `d` duplicates it and `x` deletes it.
 - `-` and `+` collapse and expand selected devices.
 - right-click selected effects and choose **group in container** to blend them with the dry sound.
+
+click the nested chain button on a device to open or close its inner chain. you can also hold a dragged device over the button to open the chain, then drop it where you want it. switching off the parent bypasses its children and preserves their individual settings.
 
 ## adjusting controls
 
@@ -1148,6 +1231,8 @@ put **alloy** after a short sound and turn up **mix** to hear the body ring. sta
 - **motion** sets how far the pitch swings. choose a wave and a free rate or turn on **sync** and select a division. **offset** shifts both channels and **phase** shifts the right channel. **spin** separates their rates in free mode.
 - turn on **filter** to isolate a band with **center** and **band**. add **bleed** for more of the original attack. **gain** trims the wet sound and **limit** lights when the stereo limiter catches a peak. turning **mix** down stops new excitation while the existing tail rings out.
 
+drag across the body drawing to set **hit** horizontally and **listen** vertically. drag along the bottom to change only the strike position or along the left edge to change only the pickup position. double-click to reset the positions or press `escape` to cancel a drag. the drawing previews how the bodies ring.
+
 ## bond
 
 ![the bond device.](devices/hex.bond.png){.device}
@@ -1362,168 +1447,179 @@ splits notes into two parallel branches. you cannot add effects to a branch yet.
 
 # modulators
 
-modulators move controls for you. every device has a strip of slots for them.
+modulators move device and mixer controls. each device holds up to 32 modulators.
 
-1. click the wave button on a device for modulators, or the dial button for macros.
-2. click an empty **+** slot and choose one.
-3. click **map**, then drag up or down on the control you want to move. this sets the depth.
-4. click **done**, press **escape**, or close the modulator strip. your assignments stay in place.
+1. click the wave button for modulators or the dial button for macros. click an empty **+** slot and choose a source.
+2. click a slot to open its controls and see its targets. the slot and mapping icon show the live output.
+3. click the **map** button for the output you want. drag a target control up or down to set the depth and direction. repeat for other targets.
+4. click the mapping button again, press `escape` or close the strip to finish. the assignments stay in place.
 
-selecting a modulator marks everything it moves in one color. while it plays, the knobs, curves and envelopes follow it, while your own setting stays visible.
+adjust the target's own setting to change the base value. **depth** sets how far one assignment moves from that base. **scale** changes the strength of every assignment from the source. gain depths in db keep the same amount of movement as you change the base level.
 
-one modulator can move several controls, and it can move other modulators. sources that need neither notes nor sound, such as lfos and macros, can also reach other devices and the mixer. each route has its own **depth** and can be switched off.
+switch individual routes off or remove them with **×**. one modulator can move another. sources that need neither notes nor audio can also reach other devices and the mixer. open **project → modulators** in the browser to find routes.
 
-to see every route in a device, open **project → modulators** in the browser. a device holds up to 32 modulators.
-
-some modulators need notes: ramp, adsr, ahd on release, note counter and note snapshots. you find them on instruments and midi effects. follower and audio rate need sound, so you find them on audio effects.
+note-triggered sources need a device that receives notes. follower and audio rate need an audio effect. on compatible controls in sampler, vector, wavetable and dyadra, lfo and random can run **shared** across the instrument or **per note** for independent movement on overlapping notes.
 
 ## lfo
 
-![the lfo modulator.](devices/hex.modulator.lfo.png){.device}
+![the lfo device.](devices/hex.modulator.lfo.png){.device}
 
-a repeating wave.
+a repeating wave that moves one or more controls.
 
-- **waveform**: sine, triangle, ramp or square.
-- **rate**: in hertz when **free**, in beats when on **sync**.
+- choose sine, triangle, ramp or square. **phase** moves the starting point and **skew** changes the shape.
+- set the rate in **hz** or **beats**. **free** runs continuously and **song** follows the arrangement position.
+- where notes are available, **note** restarts the wave on each note and **random note** starts at a different phase.
+- choose **bipolar** for movement around the base or **positive** for movement in one direction. **fade** brings the movement in gradually.
+- switch between **shared** and **per note** on supported instruments.
 
 ## curve
 
-![the curve modulator.](devices/hex.modulator.curve.png){.device}
+![the curve device.](devices/hex.modulator.curve.png){.device}
 
-a shape you draw, repeated in time with the song.
+draw a repeating modulation shape.
 
-- **edit curve**: opens the drawing. the center line is zero.
-- **cycle**: from 1/16 to four bars.
-- **flat**, **invert**, **smooth** and **duck** change the drawing. duck is a ready-made pumping shape.
+- click **edit curve** and drag to paint. the center is zero in **bipolar** mode and 0.5 in **positive** mode. choose **apply** or press `return` to keep the drawing.
+- **cycle** runs from 1/16 to four bars. **duck**, **flat**, **invert** and **smooth** reshape the drawing.
+- choose **beats**, **hz** or **khz** for timing, **pitch** to follow a note where available, or **hold** to stay at one position.
+- set **phase** and choose free running, song alignment or an available note restart mode. use **swing** for uneven beat timing and **slew** to soften changes.
 
 ## steps
 
-![the steps modulator.](devices/hex.modulator.steps.png){.device}
+![the steps device.](devices/hex.modulator.steps.png){.device}
 
-a row of values played in order.
+a sequence of values. drag the bars to set them.
 
-- **steps**: how many. drag a bar to set its value.
-- **direction**: forward, backward or ping pong.
-- **step time**: on audio effects, free or tied to the arrangement.
+- **steps** sets the length. choose forward, backward or ping pong for the direction.
+- use **free** for a step time or **arrangement** for a beat division with **swing**.
+- in free mode on a device that receives notes, choose **run**, **note restart**, **note random** or **note advance**. note advance moves one step per note.
+- **phase** shifts the starting position. choose **positive** or **bipolar** for the output range.
 
 ## random
 
-![the random modulator.](devices/hex.modulator.random-hold.png){.device}
+![the random device.](devices/hex.modulator.random-hold.png){.device}
 
-jumps to a new value at a steady rate.
+picks a new value at regular intervals.
 
-- **rate**: how often.
-- **new seed**: gives a new sequence. the same seed always plays the same one.
+- set the rate in **hz** or **beats**. choose **free**, **song** or a note restart where available.
+- raise **slew** to glide between values. choose **positive** or **bipolar** for the output range.
+- **new seed** creates another sequence. the same seed repeats the same sequence.
+- switch between **shared** and **per note** on supported instruments.
 
 ## ramp
 
-![the ramp modulator.](devices/hex.modulator.ramp.png){.device}
+![the ramp device.](devices/hex.modulator.ramp.png){.device}
 
 starts a rising or falling movement when a note begins.
 
-- **duration** sets how long the ramp takes. **curve** shapes the movement.
-- **direction** selects rising or falling.
-- **one shot** runs once. **loop** repeats the ramp.
+- **duration** sets the time and **curve** shapes the movement.
+- choose **rising** or **falling**, then **one shot** or **loop**.
 
 ## adsr
 
-![the adsr modulator.](devices/hex.modulator.adsr.png){.device}
+![the adsr device.](devices/hex.modulator.adsr.png){.device}
 
 an envelope that follows a held note.
 
-- **attack**, **decay**, **sustain** and **release**.
-- **single trigger** or **retrigger**: whether overlapping notes start it again.
+- **pre-delay** waits before the attack. choose **ms** or **beats**.
+- **attack** and **decay** lead to the **sustain** level. **release** sets how long the envelope takes to fall when you lift the key.
+- choose **single trigger** to continue across overlapping notes or **retrigger** to start again.
 
 ## ahd on release
 
-![the ahd on release modulator.](devices/hex.modulator.ahd-release.png){.device}
+![the ahd on release device.](devices/hex.modulator.ahd-release.png){.device}
 
-an envelope that starts when you let go of a note.
+an envelope that starts when you release a note.
 
-- **attack**, **hold** and **decay**.
-- **single trigger** or **retrigger**.
+- **attack**, **hold** and **decay** set the three stages. adjust the attack and decay curves to change their shape.
+- choose **single trigger** or **retrigger** for overlapping notes.
 
 ## follower
 
-![the follower modulator.](devices/hex.modulator.envelope-follower.png){.device}
+![the follower device.](devices/hex.modulator.envelope-follower.png){.device}
 
-follows the level of the sound going into the device.
+moves controls with the level of the sound entering the effect.
 
-- **attack** and **release**: how closely it follows.
+- **gain** adjusts the signal used for detection. choose **peak**, **mean** or **rms** to measure its level.
+- **attack** sets how quickly the follower rises. **release** sets how quickly it falls.
 
 ## audio rate
 
-![the audio rate modulator.](devices/hex.modulator.audio-rate.png){.device}
+![the audio rate device.](devices/hex.modulator.audio-rate.png){.device}
 
-uses the sound going into the device as the modulation itself, fast enough to add new tones. it has no settings.
+uses an audio waveform to move controls fast enough to create new tones.
+
+- under **input**, choose **device input** or a track's post-fader signal. each audio rate slot can use a different track.
+- **gain** adjusts the modulation signal. turn on **low-pass** and set the cutoff to remove high frequencies.
+- **rectify** turns negative parts of the waveform positive.
 
 ## macro
 
-![the macro modulator.](devices/hex.modulator.macro.png){.device}
+![the macro device.](devices/hex.modulator.macro.png){.device}
 
-one dial moves several mapped controls together.
+one dial moves several controls together.
 
-- **value** sets the dial position. each mapping has its own depth.
+- set **value** to position the dial. set a different **depth** for each target.
 
 ## macro 4
 
-![the macro 4 modulator.](devices/hex.modulator.macro-four.png){.device}
+![the macro 4 device.](devices/hex.modulator.macro-four.png){.device}
 
-four dials in one slot, each with its own output.
+four independent dials share one slot.
+
+- adjust each numbered value and use its own mapping button to assign targets.
 
 ## button
 
-![the button modulator.](devices/hex.modulator.button.png){.device}
+![the button device.](devices/hex.modulator.button.png){.device}
 
-a switch between two values.
+a switch that moves its targets between two settings.
 
-- **output on** and **output off**: the two values.
+- click **output on** or **output off** to change state. raise **smooth** to make the transition gradual.
 
 ## buttons
 
-![the buttons modulator.](devices/hex.modulator.buttons.png){.device}
+![the buttons device.](devices/hex.modulator.buttons.png){.device}
 
-two switches in one slot, each with its own output.
+two independent switches share one slot.
+
+- click a numbered switch to change its state. map each output separately. **smooth** sets the transition time for both.
 
 ## note counter
 
-![the note counter modulator.](devices/hex.modulator.note-counter.png){.device}
+![the note counter device.](devices/hex.modulator.note-counter.png){.device}
 
-moves one step with every note and then starts over.
+moves through a sequence of positions as notes arrive.
 
-- **steps**: how many positions it has.
-- **increment**: how far each note moves it.
-- **unipolar** or **bipolar**: from zero up, or around zero.
+- **steps** sets the number of positions and **increment** sets how far each note moves.
+- **unipolar** moves up from zero. **bipolar** moves around zero.
 
 ## note snapshots
 
-![the note snapshots modulator.](devices/hex.modulator.note-snapshots.png){.device}
+![the note snapshots device.](devices/hex.modulator.note-snapshots.png){.device}
 
-give different keys their own sound. one slot can store all 128 midi keys and shares up to eight controls across them.
+give different keys their own sound. one slot stores all 128 midi keys and shares up to eight controls across them.
 
-1. click a key, then move one or more controls that accept modulation. hex stores each change as an offset from the base sound. to use the computer keyboard, click **map notes** and hold a note while you move a control.
-2. use **−** and **+** to switch octaves. a mark on a key means it has a snapshot. click a marked key to adjust its offsets or **copy** them. select a different key and click **paste**. **clear** removes just the selected snapshot.
-3. click **done mapping** or press escape. play the notes to hear the changes. the latest mapped note sets the sound until you play another mapped note. use **glide** for a smoother transition.
+1. click a key, then move controls that accept modulation. hex stores offsets from the base sound. to use the computer keyboard, click **map notes** and hold a note while moving a control.
+2. use **−** and **+** to switch octaves. click a marked key to adjust or **copy** its offsets. select another key and click **paste**. **clear** removes just the selected snapshot.
+3. click **done mapping** or press `escape`. the latest mapped note sets the sound until you play another mapped note. use **glide** for smoother transitions.
 
-the value beside a note name changes just that note. **depth** scales that control for all notes in this slot.
+the value beside a note name changes just that note. **depth** scales that control for all notes in the slot.
 
 ## math
 
-![the math modulator.](devices/hex.modulator.math.png){.device}
+![the math device.](devices/hex.modulator.math.png){.device}
 
-combines two modulators.
+combines two modulation signals.
 
-- **operation**: multiply, add, subtract, min or max.
-- **a** and **b**: use **map** on other modulators to feed them.
+- map other modulators to **a** and **b**. choose multiply, add, subtract, min or max under **operation**.
 
 ## mix
 
-![the mix modulator.](devices/hex.modulator.mix.png){.device}
+![the mix device.](devices/hex.modulator.mix.png){.device}
 
-fades between two modulators.
+fades between two modulation signals.
 
-- **a** and **b**: feed them from other modulators.
-- **blend**: the balance between the two.
+- map other modulators to **a** and **b**. **blend** sets the balance between them.
 
 # tuning
 
@@ -1606,20 +1702,32 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | stop or cancel a drag | `escape` |
 | cut off tails and return to the beginning | press `escape` twice |
 | record | backtick (`` ` ``) |
+| arm another track | `command`-click its arm button |
+| lock or unlock a record arm | `shift`-click its arm button |
 | metronome | `command+k` or `§` |
+| apply a metronome pattern / cancel | `return` / `escape` |
 | loop on or off | `command+l` |
 | loop the selection | `w` |
 | set the start / end of the loop | `[` / `]` |
+| move the selected scope bar one grid line earlier / later | `left` / `right` |
+| move the selected scope bar forward / back by its length | `up` / `down` |
+| deselect the scope bar | `escape` |
 | lock the play start and play | `shift+space` |
 | set the lock without playing | `option`-click or `option`-drag in the ruler |
 | unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
+| play consecutive semitones | `a w s e d f t g y h u j k o l p ;` |
 | octave down / up while playing keys | `z` / `x` |
 | velocity down / up while playing keys | `c` / `v` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
-| listen to the rolling recorder / keep it | `command+shift+i` / `command+shift+k` |
-| sample a track's output | `option`-click its arm button |
+| isolate the selected track for rolling capture | `command+shift+i` |
+| keep the rolling audio capture | `command+shift+k` |
+| arm a track for sampling | `option`-click its arm button |
 | switch between mix and reference | `shift+r` |
+| pan a recorder or reference waveform | `shift`-scroll or middle-drag |
+| move a reference loop | `shift`-drag inside it |
+| adjust a recorded range without snapping | `shift`-drag |
+| move or resize a recorded range in whole range lengths | `option`-drag inside it or on an edge |
 
 ## zoom and view
 
@@ -1714,8 +1822,10 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | split a scene on main | `e` |
 | create or merge scenes from a main selection | `g` |
-| cut, copy, paste, duplicate, delete or split a main selection | the clip shortcuts |
-| move / copy a main selection | drag / `option`-drag its top edge |
+| duplicate a main selection with its music | `command+d` |
+| delete a main selection with its music | `backspace` or `delete` |
+| cut / copy / paste scene markers in a main selection | `command+x` / `command+c` / `command+v` |
+| move / copy a main selection without its music | drag / `option`-drag its top edge |
 | rename a scene | `command+r` |
 | copy / cut / paste arrangement scenes | `command+c` / `command+x` / `command+v` |
 | duplicate selected arrangement scenes | `command+d` |
@@ -1724,13 +1834,19 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | move only the scene marker | `command+option`-drag its header |
 | remove a marker and keep the music | `command+option+backspace` or `command+option+delete` |
 | move between console cells | arrow keys |
-| select a block of console cells | click one, then `shift`-click another |
-| launch the selected console clip or scene | `return` |
+| extend a console selection | `shift`-click |
+| add or remove a console cell | `command`-click |
+| select a rectangle starting on a clip | `command`-drag |
+| duplicate console clips / make linked copies | `d` / `command+d` |
+| clear selected console cells | `backspace` or `delete` |
+| copy console clips to empty cells | `option`-drag |
+| move clips with their device chains to new tracks | `option`-drag to a gap |
+| launch the selected console clip, scene or group cell | `return` |
 | move a console scene earlier / later | `command+option+up` / `command+option+down` |
 | previous / next console return header | `left` / `right` |
 | mute the focused return | `\` |
 | rename the focused return | `command+r` |
-| change views while dragging a clip or console scene | `tab` |
+| change views while dragging clips or a console scene | `tab` |
 | start dragging an arrangement scene to the console | `shift+option`-drag, then press `tab` |
 
 ## bounce shortcuts
@@ -1774,11 +1890,14 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | adjust a dial in fine steps | `shift`-drag |
 | previous / next item in the device picker | `up` / `down` |
 | insert the chosen device / close the picker | `return` / `escape` |
-| start or finish mapping a focused modulator | `return` |
+| select a focused modulator for editing | `return` |
+| next / previous modulator focus target | `tab` / `shift+tab` |
+| start or stop assigning a focused mapping button | `return` or `space` |
 | leave modulation mapping | `escape` |
 | raise / lower a focused macro | `up` or `right` / `down` or `left` |
 | toggle a focused button modulator | an arrow key |
 | remove a focused modulator | `backspace` or `delete` |
+| apply / cancel a curve drawing | `return` / `escape` |
 | activate the focused vector section, power switch, options or routing | `return` |
 | open vector routing settings | `option+return` on routing |
 | previous / next vector routing | `up` or `left` / `down` or `right` |
@@ -1788,7 +1907,9 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | change an eq cut slope | `shift`-scroll |
 | audition the mix bass cutoff with the headphones focused | hold `space` or `return` |
 | adjust the cutoff while auditioning | arrow keys, with `shift` for fine steps |
-| cancel the cutoff adjustment | `escape` |
+| cancel the cutoff adjustment or an alloy body drag | `escape` |
+| copy a drum rack pad to an empty key | `option`-drag |
+| previous / next focused kiln tab | `left` / `right` |
 
 ## midi editor
 
@@ -1796,6 +1917,11 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | toggle draw mode | `b` |
 | select all notes | `command+a` |
+| copy / cut / paste notes | `command+c` / `command+x` / `command+v` |
+| select time starting over a note or velocity stem | hold `2` and drag |
+| select notes with a rectangle | `command`-drag from empty space |
+| add a rectangle to the selection | `command+shift`-drag from empty space |
+| cancel a selection drag | `escape` |
 | move selected notes or the cursor earlier / later | `left` / `right` |
 | shorten / lengthen selected notes | `shift+left` / `shift+right` |
 | move up / down a semitone | `up` / `down` |
@@ -1804,38 +1930,47 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | duplicate notes or a time selection | `d` |
 | move a note off the grid and see its timing | `command`-drag |
 | copy notes while dragging | `option`-drag |
+| temporarily switch between melodic and pitch-locked drawing | hold `option` while drawing |
 | mute or unmute notes | `c` or `/` |
 | delete | `x`, `backspace` or `delete` |
-| enter held notes or a rest in step entry | `right` |
-| move back one step in step entry | `left` |
+| enter held notes or a rest in step input | `right` |
+| move back one step in step input | `left` |
 
 ## audio event editor
 
-click an event header to select it. use `command` to add or remove one event, `shift` to extend from the anchor, or `command+shift` to add that span. drag any selected header or use the arrow keys to move the events together. only their occupied destinations replace audio. drag below the headers to select time instead. press `y` to switch between events and the time they span.
+click an event header to select it. drag selected headers to move events together. only their occupied destinations replace audio. drag below the headers to select time instead.
 
-copy, cut, paste and delete work on the selected events only. paste a set of events into the same clip to keep the audio between them intact. select time to include the gaps. `command+y` starts the copied pattern again at each selected event and trims the last repeat at its edge.
+copy, cut, paste and delete affect selected events only. paste into the same clip to preserve the audio between them. select time to include the gaps. `command+y` restarts the copied pattern at each selected event and trims the last repeat at its edge.
 
-right-click a selected header to edit all the selected events. right-click inside a time selection to edit that interval, or outside it to target the event under the pointer. **split** uses the grid at the pointer or both ends of the selected time.
+right-click a selected header to edit all selected events. right-click inside a time selection to edit that interval, or outside it to target the event under the pointer. **split** uses the grid at the pointer or both ends of the selected time.
 
-press `g` to group the selected events, including the silence between them. if another event lies in the way, select it too or select the full interval to include it. the outer clip stays in place. undo restores the separate events.
+`g` groups events with the silence between them. if another event lies in the way, select it too or select the full interval. the outer clip stays in place.
 
 | action | shortcut |
 | --- | --- |
 | select the whole event range | `command+a` |
+| add or remove an event | `command`-click |
+| extend the selection / add a span | `shift`-click / `command+shift`-click |
+| switch between events and the time they span | `y` |
 | group the selected events or time | `g` |
 | split into events | `e` |
-| reverse each selected event in place, or mirror the selected time including gaps | `r` |
+| reverse each event in place or mirror the selected time including gaps | `r` |
 | move the selected events earlier / later | `left` / `right` |
 | shorten / lengthen the selected event | `shift+left` / `shift+right` |
+| loop / stretch from a header edge | `option`-drag / `shift`-drag |
+| slide the sound inside the events | `command+option`-drag |
+| adjust selected gains / adjust in fine steps | `option`-drag the gain strip / `shift+option`-drag |
+| ignore the grid when dropping a sample | hold `command` |
+| adjust a console sample boundary by one frame | hold `option` while adjusting |
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |
 | insert copied events | `command+shift+v` |
-| duplicate selected events with their spacing, or duplicate the selected time | `d` or `command+d` |
-| repeat copied material inside each selected event or throughout the selected time | `command+y` |
-| extend each selected event or selected time as a loop | `shift+d` |
+| duplicate events with their spacing or duplicate time | `d` or `command+d` |
+| repeat copied material inside each event or throughout the selected time | `command+y` |
+| extend each event or selected time as a loop | `shift+d` |
 | delete | `x`, `backspace` or `delete` |
 | mute an event or selected time | `/` |
-| add missing fades to the selected events | `option+f` |
-| fit fades to the selected time | `command+option+f` |
+| add missing fades or fit fades to selected time | `option+f` |
+| fit fades only to selected time | `command+option+f` |
 | toggle snapping | `command+4` |
 | zoom in / out | `command+=` or `command++` / `command+-` |
 | fit the whole clip | `command+0` |
@@ -1853,9 +1988,12 @@ press `g` to group the selected events, including the silence between them. if a
 | activate a search result or insert a sample during playback | `return` |
 | random visible sample / include subfolders | `r` / `command+option+r` |
 | rename | `command+r` |
+| duplicate a file or folder | `command+d` |
+| copy / paste files and folders | `command+c` / `command+v` |
 | mark a sample / place it on the selected track | `c` / `v` |
 | raise / lower the rating | `+` / `-` |
 | keep / cancel a sample replacement | `return` / `escape` |
+| save an arrangement audio clip as a wav | `option`-drag to a folder |
 
 ## clip variations
 
@@ -1886,46 +2024,88 @@ press `g` to group the selected events, including the silence between them. if a
 
 # what's new in hex
 
-## what's new in 0.1.13
+## what's new in 0.1.14
 
 ### highlights
 
-- put an instrument on a group and play it from the midi tracks inside. keep a bass line and its fills on separate tracks while you shape their sound together.
-- click **terrain** beside the spectrum to compare a reference passage with your live mix. hover over a peak to read its time, frequency and level.
-- click **+▶** in the console to save the playing clips as a new, independent scene.
-- select track headers and press `shift+b` to replace the tracks with one audio track. find the originals in **bounced tracks** in the project folder.
+- record a console jam into editable arrangement clips. launches, stops and control moves follow the timing you heard.
+- arm a track and click **●** in an empty console cell to record audio or midi. click again to loop the new clip immediately.
+- switch between **steps** and **piano roll** to paint a rhythm and edit its individual notes.
+- capture a groove from a clip and link other midi clips and audio events to it. edit the shared timing and accents or commit them to the clips.
+- save editable clips and whole tracks in the browser, audition their previews and drag them into another song.
+- use an arrangement or console scene as the metronome. save the project to keep the captured sound and timing.
 
-### changes to older projects
+### instruments and effects
 
-- projects open without multisample, subtractive, fm4, sine and channel eq. hex lists affected tracks and asks before overwriting. choose **save as** to keep the original file.
-- eq8 opens as eq. check moving shelves and modulated filter types, which can sound different.
-- tracks that shared an instrument now open together in a group with that instrument.
+- **alloy** makes incoming sounds ring through two coupled resonators. drag the body drawing to change where you strike and listen.
+- **bond** compresses a stereo bus with linked channels, a gain-reduction needle, sidechain filtering and tempo-synced release.
+- **grain echo** breaks repeats into pitched grains. use scatter, drift and spread for variation or anchor to keep the beat clear.
+- **wave bank** moves a pattern across 16 frequency bands per stereo channel. watch the applied gains as curves or bars.
+- drop samples, native instruments or vst3 instruments onto drum rack pads. each loaded pad gets its own console channel and device chain.
+- move, swap or copy drum rack pad channels with their nested effects. change the note a pad plays without moving its key.
+- edit sampler envelopes against the actual playback region. the waveform shows playback time, loop duration and crossfade length.
 
-### console and arrangement
+### modulation
 
-- right-click a clip to toggle **loop**. see its position, repeats and launch countdown.
-- choose **follow with…** to play another clip on the same track after a set number of passes.
-- choose **random clip from the pool** in that menu on several clips to vary a part.
-- right-click a console scene to launch the next row after a set number of bars.
-- select time below scene headers on **main** and press `command+d` or `delete` to duplicate or delete the scenes with their music. cut, copy, paste, split and move change the scenes alone.
-- `command`-drag a piano roll note off the grid to see how early or late it starts.
+- select a modulator to open its controls and watch its output. use the separate mapping button to assign targets.
+- adjust **scale** to change all assignments from one modulator while keeping their individual depths.
+- switch lfo and random between shared and per-note movement on compatible sampler, vector, wavetable and dyadra controls.
+- shape lfo movement with phase, skew, polarity and fade. restart it from notes or align it with the song.
+- choose a separate post-fader track input for each audio rate modulator. shape the signal with gain, low-pass filtering and rectification.
+- store offsets for all 128 midi keys in one note snapshots slot. copy settings between keys and glide between sounds.
 
-### devices and mixing
+### console and scenes
 
-- draw automation for a group device on individual tracks inside the group. the group lane shows how the offsets add up.
-- open terrain beside the spectrum with **pop out**. switch between **crest** and **shaded**.
-- see the frequencies selected for listening in insight highlighted on the eq graph.
-- switch **three band eq** between gentle tone adjustments and split bands with kill switches.
-- set multiband dynamics thresholds against recent levels and read the gain change for each band. solo, mute or bypass bands independently.
-- drag a track header onto **sidechain** in compressor to make it respond to that track.
-- hold the headphones in mix to hear the bass while you adjust the cutoff. full mono suspends bass mono and its preview.
-- preview the bass tuning in drum bus and follow recent peaks on its display.
-- find the bitcrusher under **crush** and the modulated delay under **fray**.
+- select a block of console cells, add individual clips and move, duplicate or delete the selection together.
+- drag console clips between columns or press `tab` to place them on arrangement tracks. drop in a gap to create tracks.
+- edit console audio in the full clip editor. keep event edits, fades, gain and warp settings when moving between views.
+- click **↩** on an arrangement track header to return just that track from the console.
+- launch a scene inside one group while other tracks keep playing.
+- choose **random clip from the pool** under **follow with…** on several clips to vary a part.
+- recall mixer and effect values with a scene. move continuous controls to their stored settings over 1–64 bars.
+- duplicate or delete a scene range on main together with its clips, automation and tempo. copied scenes stay separate.
+- switch views with `tab` to bring the selected track into view. group outlines show which tracks belong together.
+
+### arrangement and clip editing
+
+- double-click the arrangement ruler during playback to queue a jump at the next launch boundary.
+- use **detect bpm** to review a recording's tempo and first beat before applying warp.
+- drag a browser sample directly into the audio event editor to add a new event.
+- select separated audio events and move, reverse, duplicate or edit their gain together without changing the gaps.
+- normalize selected clips or events into separate project samples in one undoable edit. the original files stay untouched.
+- click **fold** to show only the pitches in the clip or the loaded pads of a drum rack.
+- choose **set start here** in a clip ruler menu to start at the cursor. use **follow scope bar** to keep the start with the clip loop.
+- move a clip between tracks and snap it back to its original start, even if it was off the grid.
+- `option`-drag a clip into a gap to move it onto a new track with a copy of its devices.
+
+### recording and playback
+
+- record one midi track and one audio track together. `command`-click the second arm button to add it.
+- record audio from another track, including an instrument you play live.
+- watch the waveform grow on the arrangement lane or in the sample recorder as you record.
+- record through loop boundaries and keep earlier audio passes in the source file.
+- switch an existing arrangement loop on or off during audio, midi or automation recording.
+- stop the transport to release record arms. `shift`-click an arm button to keep it armed through stops.
+- select tracks, browse, mix, mute and solo during a take without changing its destination.
+- insert, bypass or remove effects during recording while keeping the take aligned.
+- continue an automation pass across device and parameter changes. latch keeps writing the last value after release.
+- zoom, pan, audition and adjust loops directly on recorded and reference waveforms.
+
+### browser, mixing and insight
+
+- create, rename, move, duplicate, copy and paste files and folders in the browser.
+- drop a sample or saved track onto an arrangement group lane to create a track inside it.
+- keep completed exports in the project's **exports** folder and audition the latest main mix from the projects browser.
+- watch the last ten seconds of the mix in **spectrogram**. pop it out into a separate window.
+- turn on **highlight** in the insight waveform to see the selected track's contribution.
+- use `s` to solo selected tracks from other panels. `option`-click **s** or click its left strip to lock the solo.
+- bounce selected clips with the audio they receive from other tracks.
 
 ### fixes and stability
 
-- change the pitch of long warped clips more reliably.
-- keep recorded automation while the audio engine applies the previous edit.
-- recover playback when a render worker stalls or a group effect tail holds up an edit.
-- keep bounced originals recoverable if **save as** cannot finish transferring them.
-- prevent a merged bounce from silently losing return sends on tracks inside a group.
+- keep playback moving while editing notes, changing sampler sounds or adjusting clip fades and gain.
+- delete a clip after stopping without waiting for a plug-in to finish preparing for monitoring.
+- keep waveforms visible while sliding or panning edited audio and show every repeated copy.
+- retain earlier automation outside the last recorded loop pass.
+- keep plug-ins playing more reliably when opening their editors, removing tracks or restoring an audio output.
+- retain tuning pitch changes after releasing the pointer.
