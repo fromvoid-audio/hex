@@ -376,6 +376,7 @@ impl PreparedSessionMidiClip {
             && self.active == other.active
             && self.playback_offset == other.playback_offset
             && self.source_identity == other.source_identity
+            && self.source.playback() == other.source.playback()
     }
 
     /// Edited notes in an otherwise unchanged clip. Loop, start and direction
@@ -392,7 +393,8 @@ impl PreparedSessionMidiClip {
             && self.source_identity != old.source_identity
             && new_source.loop_range() == old_source.loop_range()
             && new_source.source_start() == old_source.source_start()
-            && new_source.playback_reversed() == old_source.playback_reversed()
+            // Projected occurrence keys are local to one directed pass.
+            && !new_source.playback_reversed() && !old_source.playback_reversed()
     }
 
     pub(crate) fn instrument_config_matches(&self, other: &Self) -> bool {

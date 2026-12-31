@@ -135,7 +135,10 @@ impl AudioCandidateReservationQuote {
                     .ok_or(AudioStorageError::Overflow)?;
                 counts.session_notes = counts
                     .session_notes
-                    .checked_add(clip.source().notes().len())
+                    .checked_add(
+                        clip.launch_note_count()
+                            .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                    )
                     .ok_or(AudioStorageError::Overflow)?;
             }
         }

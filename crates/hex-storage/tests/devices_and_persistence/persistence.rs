@@ -1696,7 +1696,12 @@ fn cycling_console_edits_reopen_with_their_independent_launch_gate() {
 fn console_midi_returns_the_authored_span_with_expression_after_recall() {
     use hex_project::{ClipCommand as C, ClipGroupContent, MidiCommand as M, NoteExpressionPoint};
     let beat = |n| BeatTime::from_quarters(n).unwrap();
-    for (length, looping) in [(2, false), (12, true)] {
+    for (length, looping, reverse) in [
+        (2, false, false),
+        (12, true, false),
+        (2, false, true),
+        (12, true, true),
+    ] {
         let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = e
             .execute(
@@ -1789,6 +1794,9 @@ fn console_midi_returns_the_authored_span_with_expression_after_recall() {
         } else {
             clip
         };
+        if reverse {
+            e.execute(C::ReverseClips(vec![clip]).into()).unwrap();
+        }
         let Created::Scene(scene) = e
             .execute(C::AddScene { name: "row".into() }.into())
             .unwrap()
@@ -1812,10 +1820,11 @@ fn console_midi_returns_the_authored_span_with_expression_after_recall() {
         let reopened = decode(&bytes).unwrap();
         assert_eq!(&reopened, e.project());
         let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(document["version"], 198);
-        document["version"] = 197.into();
+        let version = if reverse { 199 } else { 198 };
+        assert_eq!(document["version"], version);
+        document["version"] = (version - 1).into();
         assert!(decode(&serde_json::to_vec(&document).unwrap()).is_err());
-        document["version"] = 198.into();
+        document["version"] = version.into();
         document["project"]["session"]["cells"][0]["content"]["return_length_raw"] = 0.into();
         assert!(decode(&serde_json::to_vec(&document).unwrap()).is_err());
         let original = reopened.midi_clip(clip).unwrap();

@@ -576,6 +576,7 @@ impl Project {
                                 let (notes, expression_lanes) =
                                     self.snapshot_midi_events(clip.id, &clip.source);
                                 SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                                    content_view: clip.content_view(),
                                     return_length_raw: clip.return_length().map(|b| b.raw()),
                                     active: clip.active,
                                     playback_offset_raw: clip.playback_offset.raw(),

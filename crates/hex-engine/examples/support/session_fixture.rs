@@ -106,6 +106,7 @@ pub fn project_with_tracks(
                 track,
                 scene: 1,
                 content: SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                    content_view: None,
                     return_length_raw: None,
                     active: true,
                     playback_offset_raw: 0,

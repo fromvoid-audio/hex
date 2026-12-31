@@ -173,24 +173,10 @@ impl EditorView {
         let snapshot = self.accepted_session_routes()?;
         let track = state.project.track(self.selected_track?)?;
         let placement = track.midi_clips().iter().find(|item| item.id() == clip);
-        let (source, offset) = if let Some(placement) = placement {
+        let phase = if let Some(placement) = placement {
             if !placement.active() {
                 return None;
             }
-            (placement.source(), placement.playback_offset())
-        } else {
-            let (selected_track, scene) = self.session_grid.selected_cell?;
-            if selected_track != track.id() {
-                return None;
-            }
-            match state.project.session_cell(selected_track, scene)? {
-                SessionCellContent::Midi(item) if item.id() == clip && item.active() => {
-                    (item.source(), item.playback_offset())
-                }
-                _ => return None,
-            }
-        };
-        let phase = if let Some(placement) = placement {
             let route =
                 self.session_grid
                     .routes
@@ -220,11 +206,16 @@ impl EditorView {
             let elapsed = route
                 .active_origin?
                 .elapsed_at(self.performance_position()?.beat)?;
-            let playback = source
-                .playback_for_duration(BeatTime::from_raw(1))
-                .and_then(|playback| playback.with_playback_offset(offset))
-                .ok()?;
-            playback.source_phase_at_elapsed(elapsed)?
+            let (selected_track, scene) = self.session_grid.selected_cell?;
+            if selected_track != track.id() {
+                return None;
+            }
+            match state.project.session_cell(selected_track, scene)? {
+                SessionCellContent::Midi(item) if item.id() == clip && item.active() => {
+                    item.launch_source_phase(elapsed)?
+                }
+                _ => return None,
+            }
         };
         // A publication can change during scalar reads; never paint it against
         // another compiled revision's mapping.

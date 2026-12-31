@@ -225,7 +225,15 @@ pub(super) fn restore_session(
                         length,
                     )?;
                 }
+                if let Some(window) = clip.content_view
+                    && Some(window.length()?) != clip.return_length_raw
+                {
+                    return Err(Invalid(
+                        "console midi content window differs from placement",
+                    ));
+                }
                 crate::SessionCellContent::Midi(crate::SessionMidiClip {
+                    content_view: clip.content_view,
                     return_length,
                     active: clip.active,
                     playback_offset: crate::BeatTime::from_raw(clip.playback_offset_raw),

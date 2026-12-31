@@ -673,7 +673,10 @@ impl PreparedSessionInventory {
             for note in clip.source().notes() {
                 if !crate::midi_template::session_source_note_has_occurrence(
                     clip.source(),
-                    clip.playback_offset(),
+                    clip.content_view().map_or_else(
+                        || clip.playback_offset(),
+                        |window| hex_project::BeatTime::from_raw(window.start),
+                    ),
                     note,
                 ) {
                     continue;
@@ -710,7 +713,10 @@ impl PreparedSessionInventory {
                     .ok_or(crate::Invalid("routed Session MIDI note key limit reached"))?;
                 if crate::midi_template::session_source_note_has_occurrence(
                     clip.source(),
-                    clip.playback_offset(),
+                    clip.content_view().map_or_else(
+                        || clip.playback_offset(),
+                        |window| hex_project::BeatTime::from_raw(window.start),
+                    ),
                     note,
                 ) {
                     crate::midi_note_bank::PreparedMidiNoteBank::add_key(
