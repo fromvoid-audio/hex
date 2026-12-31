@@ -4,6 +4,7 @@ mod commands;
 mod custody;
 mod monitor_ceiling;
 mod publication_output;
+mod recording_start;
 mod render_loop;
 mod subowners;
 mod telemetry_recording;
