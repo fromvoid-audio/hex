@@ -827,6 +827,8 @@ a four-operator fm synthesizer. each operator is an oscillator that can be heard
 
 click **a**, **b**, **c** or **d** on the right to edit that oscillator. the filled button and matching outline show which oscillator is selected. the strip on the left turns it on or off.
 
+choose **wave** to paint harmonics across the full center panel. choose **16**, **32** or **64** to set the number of bars. drag across the bars to draw, or hold `shift` to adjust one bar. the waveform above follows your edits. click **envelope** to return to the envelope controls.
+
 - **op 1–4**: **coarse** and **fine** set the pitch of an operator against the note, **wave** its shape and **level** its strength. **osc options** has the rest.
 - **routing**: pick a layout, or set how much each operator modulates every other one.
 - **envelopes**: every operator has its own. on a modulating operator, the envelope shapes brightness instead of volume.
