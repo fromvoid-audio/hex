@@ -86,7 +86,7 @@ impl Recorder {
             && self.take.is_some()
             && self
                 .binding
-                .as_ref()
+                .as_deref()
                 .is_some_and(MidiTakeBinding::permits_loop_toggle)
     }
     /// True while the audio endpoint may still hold the `MIDI` recording bit in
