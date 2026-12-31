@@ -28,9 +28,10 @@ impl Callback {
         {
             let playback = &active.playback;
             let frame = playback.performance_frame();
+            let epoch = self.transport.status().transport_epoch.load(Acquire);
             self.capture.sample_recording_mut().begin_console(
                 active.control_context_generation,
-                self.transport.status().transport_epoch.load(Acquire),
+                epoch,
                 frame,
                 playback.playing(),
                 |grid| playback.launch_boundary(grid),
@@ -43,6 +44,96 @@ impl Callback {
                     })
                 },
             );
+            let midi_id = self
+                .capture
+                .midi_recording()
+                .target()
+                .filter(|target| {
+                    matches!(
+                        target.capture.route,
+                        hex_engine::midi_capture::MidiCaptureRoute::SessionCell { .. }
+                    )
+                })
+                .map(|target| target.capture.take_id);
+            let successor = self
+                .capture
+                .sample_recording()
+                .console_take()
+                .and_then(|take| take.successor())
+                .map(|next| {
+                    let projection = playback
+                        .recording_start(next.grid, epoch)
+                        .map(|at| (at.frame, at.beat.raw()));
+                    let source = next.source_track();
+                    let ready = (0..playback.session_route_count()).any(|i| {
+                        playback.session_route_status(i).is_some_and(|route| {
+                            route.track.value() == source
+                                && route.pending.is_none()
+                                && route.owner == hex_engine::SessionPlaybackOwner::Silence
+                        })
+                    });
+                    (next, projection, ready)
+                });
+            let plan = self
+                .capture
+                .sample_recording()
+                .console_take()
+                .and_then(|take| take.pending_grid())
+                .map(|grid| playback.recording_start(grid, epoch));
+            let mut transfer = |tracks: &[u64], grid| {
+                self.custody
+                    .active_mut()
+                    .and_then(ActivePublication::current_mut)
+                    .is_some_and(|mut active| {
+                        active
+                            .playback
+                            .transfer_recording_routes(tracks, grid)
+                            .is_ok()
+                    })
+            };
+            if let Some((next, projection, ready)) = successor
+                && let Some((track, at)) = next.advance(
+                    frame,
+                    output.len(),
+                    midi_id,
+                    projection,
+                    ready,
+                    |track, grid| transfer(&[track], grid),
+                )
+            {
+                self.capture
+                    .sample_recording()
+                    .replace_console_at(track, at);
+            }
+            if let Some(projection) = plan {
+                let captures_audio = self
+                    .capture
+                    .sample_recording()
+                    .console_take()
+                    .is_some_and(|t| t.has_audio());
+                let ready = self.capture.sample_recording_mut().punch_console(
+                    frame,
+                    capture_offset..capture_offset + output.len(),
+                    midi_id,
+                    |_| projection.map(|at| (at.frame, at.beat.raw())),
+                    transfer,
+                );
+                if !ready {
+                    if midi_id.is_some() {
+                        self.invalidate_midi_recording(
+                            crate::midi_recording::AbortReason::RouteChanged,
+                        );
+                    }
+                    if captures_audio {
+                        self.capture
+                            .sample_recording_mut()
+                            .end(crate::sample_recording::End::SourceChanged);
+                    }
+                }
+            }
+            self.capture
+                .sample_recording_mut()
+                .stage_scene_monitors(frame, output.len());
         }
         let result = self.render_project_span(output, capture_offset);
         if separate
@@ -432,10 +523,14 @@ impl Callback {
                     })
                 })
         };
-        let mut project = project.map(|tap| match console {
-            Some(take) => tap.with_recorded_source(take),
-            None => tap,
-        });
+        let tracks = console.as_ref().map(|loops| loops.tracks());
+        let mut project = match (project, tracks.as_deref()) {
+            (Some(tap), Some(loops)) => Some(
+                tap.with_recorded_tracks(loops)
+                    .ok_or(Invalid("invalid live loop destinations"))?,
+            ),
+            (tap, _) => tap,
+        };
         let node: Option<&mut hex_engine::NodeSignalObserver<'_>> = if node_observed {
             Some(&mut observe)
         } else {

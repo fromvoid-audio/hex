@@ -40,7 +40,6 @@ const CUT: u64 = 6000;
 const LENGTH: u64 = CUT - START;
 const HOLD: u64 = 64;
 const END: u64 = CUT + LENGTH + 256;
-const FINAL: u64 = CUT + 2 * LENGTH + 256;
 
 #[derive(Default)]
 struct Trace {
@@ -91,7 +90,11 @@ impl Trace {
 }
 
 fn performance(block: usize, record: bool, gain: f32) -> Trace {
-    run_set(block, record, gain, None)
+    performance_with_hold(block, record, gain, HOLD)
+}
+
+fn performance_with_hold(block: usize, record: bool, gain: f32, hold: u64) -> Trace {
+    run_set(block, record, gain, hold, None)
 }
 
 #[derive(Clone, Copy)]
@@ -100,7 +103,8 @@ enum Fault {
     Render,
 }
 
-fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace {
+fn run_set(block: usize, record: bool, gain: f32, hold: u64, fault: Option<Fault>) -> Trace {
+    let finish = CUT + 2 * LENGTH + hold + 192;
     let mut scene_backing = None;
     let (mut control, mut callback, input, mut target, _, mut editor) =
         fixture_with_setup(48000, TestLatency::None, gain, |editor, track, media| {
@@ -210,17 +214,7 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
         target.capture.first_frame = START;
         target.capture.route =
             hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
-        control
-            .sample_recording
-            .arm_console(
-                track.value(),
-                scene.value(),
-                target.project_generation,
-                target.transport_epoch,
-                Some(START),
-                None,
-            )
-            .unwrap();
+        reserve_midi_loop(&mut control, target, scene.value());
         control.midi_recording.begin(target).unwrap();
     } else {
         // The shared fixture reserves ordered capture. Release its pending
@@ -231,7 +225,7 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
     }
     let mut trace = Trace::default();
     input.set_key(0, Some((60, 100, 1))).unwrap();
-    trace.play_to(&mut callback, block, START + HOLD);
+    trace.play_to(&mut callback, block, START + hold);
     input.set_key(0, None).unwrap();
     let cell = if record {
         Some(
@@ -244,7 +238,7 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
         for (at, token) in [(CUT, 2), (CUT + LENGTH, 3)] {
             trace.play_to(&mut callback, block, at);
             input.set_key(0, Some((60, 100, token))).unwrap();
-            trace.play_to(&mut callback, block, at + HOLD);
+            trace.play_to(&mut callback, block, at + hold);
             input.set_key(0, None).unwrap();
         }
         None
@@ -308,9 +302,14 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
         assert!(!control.status.playing.load(Acquire));
         return trace;
     }
-    trace.play_to(&mut callback, block, END);
+    let observed = if record {
+        END
+    } else {
+        END.max(CUT + LENGTH + hold)
+    };
+    trace.play_to(&mut callback, block, observed);
     // No status, receipt or editor polling during the performance.
-    assert_eq!(control.status.performance_frame.load(Acquire), END);
+    assert_eq!(control.status.performance_frame.load(Acquire), observed);
     assert_eq!(control.status.consumed_command.load(Acquire), ticket);
     assert_eq!(control.status.rejected_action(), None);
     let drain = control.drain_session_route_transitions(|e| {
@@ -352,7 +351,7 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
                     velocity: 100,
                 },
             ),
-            (START + HOLD, MidiCaptureEvent::Off),
+            (START + hold, MidiCaptureEvent::Off),
         ];
         trace.finish = Some(CUT);
     }
@@ -379,7 +378,7 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
                 hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
-                    duration: beat(HOLD),
+                    duration: beat(hold),
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
@@ -420,7 +419,7 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
                 launch_beat: BeatTime::from_raw(raw),
             })
             .unwrap();
-        trace.play_to(&mut callback, block, FINAL);
+        trace.play_to(&mut callback, block, finish);
         assert_eq!(control.status.consumed_command.load(Acquire), ticket);
         assert_eq!(control.status.rejected_action(), None);
         let mut joined = Vec::new();
@@ -440,11 +439,20 @@ fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace
         let next = CUT + 2 * LENGTH;
         trace.play_to(&mut callback, block, next);
         input.set_key(0, Some((60, 100, 4))).unwrap();
-        trace.play_to(&mut callback, block, next + HOLD);
+        trace.play_to(&mut callback, block, next + hold);
         input.set_key(0, None).unwrap();
-        trace.play_to(&mut callback, block, FINAL);
+        trace.play_to(&mut callback, block, finish);
     }
     trace
+}
+
+#[test]
+fn console_mixed_set_joins_during_a_held_gate_without_retrigger_or_double_tail() {
+    let expected = performance_with_hold(64, false, 0.25, 768);
+    for block in [37, 64, 128] {
+        let actual = performance_with_hold(block, true, 0.25, 768);
+        assert_eq!(actual.difference(&expected), None, "block {block}");
+    }
 }
 
 #[test]
@@ -526,12 +534,350 @@ fn console_mixed_set_output_loss_ends_once_at_the_confirmed_prefix() {
     let reference = performance(64, false, 0.25);
     for block in [37, 64, 128] {
         for fault in [Fault::Render, Fault::Device] {
-            let prefix = run_set(block, true, 0.25, Some(fault));
+            let prefix = run_set(block, true, 0.25, HOLD, Some(fault));
             assert_eq!(prefix.main.len(), (SCENE + 137 - START) as usize);
             assert_eq!(
                 mismatch(&prefix.main, &reference.main[..prefix.main.len()]),
                 None
             );
         }
+    }
+}
+
+#[test]
+fn ready_midi_input_does_not_cut_the_track_or_record_until_the_grid() {
+    use crate::sample_recording::console::punch::{Input, Request};
+    for quantum in [37, 64, 128] {
+        let (mut control, mut callback, input, mut target) = fixture(48_000);
+        let track = target.capture.track;
+        target.capture.first_frame = START;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        control
+            .sample_recording
+            .prepare_console(Request {
+                track: track.value(),
+                scene: 1,
+                generation: target.project_generation,
+                epoch: target.transport_epoch,
+                grid: Grid::ThirtySecond,
+                input: Input::Midi(
+                    target.capture.take_id,
+                    Box::new(
+                        hex_engine::midi_capture::replay::Replay::prepare(
+                            hex_project::TempoMap::constant(48_000, hex_project::Tempo::DEFAULT)
+                                .unwrap(),
+                            None,
+                            hex_project::ResolvedInputGrid::off(),
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            })
+            .unwrap();
+        control.midi_recording.begin(target).unwrap();
+        let mut trace = Trace::default();
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        trace.play_to(&mut callback, quantum, 115);
+        input.set_key(0, None).unwrap();
+        trace.play_to(&mut callback, quantum, 2979);
+        assert!(receipts(&mut control).is_empty());
+        assert_eq!(control.sample_recording.pending_punch(), Some(3000));
+        let mut cuts = Vec::new();
+        assert!(
+            !control
+                .drain_session_route_transitions(|e| cuts.push(e.transition.performance_frame))
+                .overflowed
+        );
+        assert!(cuts.is_empty());
+        trace.play_to(&mut callback, quantum, 3100);
+        assert!(
+            !control
+                .drain_session_route_transitions(|e| cuts.push(e.transition.performance_frame))
+                .overflowed
+        );
+        assert_eq!(cuts, [3000]);
+        assert_eq!(control.sample_recording.console_punch().unwrap().0, 3000);
+        input.set_key(0, Some((67, 120, 2))).unwrap();
+        trace.play_to(&mut callback, quantum, 3200);
+        input.set_key(0, None).unwrap();
+        control
+            .sample_recording
+            .queue_console(Grid::ThirtySecond)
+            .unwrap();
+        trace.play_to(&mut callback, quantum, 6070);
+        let events = receipts(&mut control);
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert!(matches!(events[0],Receipt::Armed {clock,..} if clock.performance_frame==3000));
+        assert!(matches!(
+            events[1],
+            Receipt::Note {
+                content_frame: 3100,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[2],
+            Receipt::Note {
+                content_frame: 3200,
+                ..
+            }
+        ));
+        assert!(
+            matches!(events[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
+        );
+    }
+}
+
+/// The performer plays 100 frames after the subdivision. The ongoing input
+/// sounds immediately, but the first and later repeats use the saved grid.
+#[test]
+fn first_midi_repeats_play_the_quantized_note_with_a_live_key_still_available() {
+    use crate::sample_recording::console::punch::{Input, Request};
+    use hex_project::{MusicalGridSegment, ResolvedInputGrid, Tempo, TempoMap};
+    let play = |record, quantum| {
+        let (mut control, mut callback, input, mut target) = fixture(48_000);
+        if record {
+            target.capture.first_frame = START;
+            target.capture.route =
+                hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+            let grid = ResolvedInputGrid::new(vec![
+                MusicalGridSegment::new(BeatTime::ZERO, None, BeatTime::from_ratio(1, 8).unwrap())
+                    .unwrap(),
+            ])
+            .unwrap();
+            let replay = hex_engine::midi_capture::replay::Replay::prepare(
+                TempoMap::constant(48_000, Tempo::DEFAULT).unwrap(),
+                None,
+                grid,
+            )
+            .unwrap();
+            control
+                .sample_recording
+                .prepare_console(Request {
+                    track: target.capture.track.value(),
+                    scene: 1,
+                    generation: target.project_generation,
+                    epoch: target.transport_epoch,
+                    grid: Grid::ThirtySecond,
+                    input: Input::Midi(target.capture.take_id, Box::new(replay)),
+                })
+                .unwrap();
+            control.midi_recording.begin(target).unwrap();
+        } else {
+            input
+                .seal_ordered_keys_on_control(target.capture.keys)
+                .unwrap();
+        }
+        let mut trace = Trace::default();
+        trace.play_to(&mut callback, quantum, 3100);
+        input.set_key(0, Some((60, 100, 1))).unwrap();
+        trace.play_to(&mut callback, quantum, 3200);
+        input.set_key(0, None).unwrap();
+        if record {
+            control
+                .sample_recording
+                .queue_console(Grid::ThirtySecond)
+                .unwrap();
+        }
+        trace.play_to(&mut callback, quantum, 5900);
+        // Keep another live gate open across the wrap. It must not be
+        // sampled into the next cycle, so play it only after the boundary.
+        for (frame, token) in [(6000, 2), (9000, 3)] {
+            if !record {
+                trace.play_to(&mut callback, quantum, frame);
+                input.set_key(0, Some((60, 100, token))).unwrap();
+            }
+            if frame == 6000 {
+                trace.play_to(&mut callback, quantum, 6034);
+                input.set_key(1, Some((67, 80, 4))).unwrap();
+            }
+            if !record {
+                trace.play_to(&mut callback, quantum, frame + 100);
+                input.set_key(0, None).unwrap();
+            }
+        }
+        trace.play_to(&mut callback, quantum, 9150);
+        input.set_key(1, None).unwrap();
+        trace.play_to(&mut callback, quantum, 9450);
+        if record {
+            let got = receipts(&mut control);
+            assert_eq!(got.len(), 4, "{got:?}");
+            assert!(
+                matches!(got[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
+            );
+        }
+        trace.main
+    };
+    let expected = play(false, 64);
+    assert!(
+        expected[(6000 - START) as usize..(6034 - START) as usize]
+            .iter()
+            .any(|f| f[0] != 0.0)
+    );
+    for size in [37, 64, 128] {
+        let actual = play(true, size);
+        assert_eq!(
+            mismatch(&actual, &expected).map(|i| i as u64 + START),
+            None,
+            "first different output sample, quantum {size}"
+        );
+    }
+}
+
+#[test]
+fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
+    use crate::sample_recording::{End, OutputCaptureId::Track, Reader};
+    for (quantum, cancel) in [(64, true), (37, false), (64, false), (128, false)] {
+        let (mut control, mut callback, input, mut target, _, editor) =
+            fixture_with_setup(48_000, TestLatency::None, 1.0, |editor, _, _| {
+                editor
+                    .execute(Command::from(Mix::AddTrack {
+                        name: "print".into(),
+                    }))
+                    .unwrap();
+            });
+        let keys = target.capture.track;
+        let print = editor.project().tracks()[1].id();
+        target.capture.first_frame = START;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        let source = control.status.recording_source().unwrap();
+        let recorder = &mut control.sample_recording;
+        let mut reader = recorder
+            .start_bound_input(source, Track(print), &[(Track(keys), 1.)])
+            .unwrap();
+        let grid = Grid::ThirtySecond;
+        let replay = hex_engine::midi_capture::replay::Replay::prepare(
+            hex_project::TempoMap::constant(48000, hex_project::Tempo::DEFAULT).unwrap(),
+            None,
+            hex_project::ResolvedInputGrid::off(),
+        )
+        .unwrap();
+        let cells = recorder
+            .prepare_scene(
+                1,
+                grid,
+                target.transport_epoch,
+                Some((target, replay)),
+                &mut reader,
+                &[],
+            )
+            .expect("an instrument and its routed print must share the reservation");
+        let &[midi, audio] = cells.as_slice() else {
+            panic!("expected exactly two scene recordings")
+        };
+        assert!(reader.ready());
+        assert_ne!(midi.serial, audio.serial);
+        assert_eq!((midi.track, audio.track), (keys.value(), print.value()));
+        assert_eq!(recorder.console_capacity(START).free_loops, 14);
+        control.midi_recording.begin(target).unwrap();
+        let mut trace = Trace::default();
+        trace.play_to(&mut callback, quantum, 2979);
+        assert!(receipts(&mut control).is_empty());
+        if cancel {
+            control.midi_recording.cancel();
+            trace.play_to(&mut callback, quantum, 3120);
+            assert!(matches!(
+                receipts(&mut control).last(),
+                Some(Receipt::Aborted { .. })
+            ));
+            assert_eq!(
+                control.sample_recording.console_capacity(3120).free_loops,
+                16
+            );
+            assert!(
+                reader
+                    .drain(|_, _, _| panic!("rejected scene wrote PCM"))
+                    .is_some()
+            );
+            continue;
+        }
+        trace.play_to(&mut callback, quantum, 3100);
+        let mut cuts = Vec::new();
+        assert!(
+            !control
+                .drain_session_route_transitions(|e| cuts.push(e.transition.performance_frame))
+                .overflowed
+        );
+        assert_eq!(cuts, [3000, 3000]);
+        assert_eq!(control.sample_recording.console_punch().unwrap().0, 3000);
+        assert_eq!(reader.console.as_ref().unwrap().punch().unwrap().0, 3000);
+        input.set_key(0, Some((67, 120, 2))).unwrap();
+        trace.play_to(&mut callback, quantum, 3200);
+        input.set_key(0, None).unwrap();
+        assert_eq!(control.sample_recording.queue_console(grid).unwrap(), midi);
+        trace.play_to(&mut callback, quantum, 6256);
+        let boundary = control.sample_recording.console_boundary_for(midi).unwrap();
+        assert_eq!(boundary.0, 6000);
+        assert_eq!(
+            control.sample_recording.console_boundary_for(audio),
+            Some(boundary)
+        );
+        let events = receipts(&mut control);
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert!(matches!(events[0],Receipt::Armed{clock,..} if clock.performance_frame==3000));
+        assert!(
+            matches!(events[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
+        );
+        let recorded = if quantum == 128 {
+            let folder = crate::test_temp::TestTempDir::uncreated("hex-keys-and-print");
+            let takes = crate::sample_recording::write_takes(reader, folder.path()).unwrap();
+            assert!(takes.write_error.is_none());
+            assert_eq!(takes.end, End::Stopped);
+            assert_eq!(takes.takes.len(), 1);
+            let take = &takes.takes[0];
+            assert_eq!(
+                take.source,
+                crate::sample_recording::Source::Track(print.value())
+            );
+            assert_eq!(take.frames, 3000);
+            let decoded =
+                hex_media::decode_wav_file(&take.path, hex_media::Limits::new(32768, 4096))
+                    .unwrap();
+            decoded.audio().frames().to_vec()
+        } else {
+            let mut recorded = Vec::new();
+            assert_eq!(
+                reader.drain(|n, _, packet| recorded
+                    .extend_from_slice(Reader::source_frames(packet, n, 0).unwrap())),
+                Some(End::Stopped)
+            );
+            recorded
+        };
+        assert_eq!(recorded.len(), 3000);
+        let pos = |n: u64| (n - START) as usize;
+        assert_eq!(recorded, &trace.main[pos(3000)..pos(6000)]);
+        assert!(recorded[100..200].iter().flatten().any(|v| v.abs() > 0.001));
+        for (frame, expected) in recorded[..256].iter().enumerate() {
+            let out = trace.main[pos(6000) + frame];
+            for channel in 0..2 {
+                assert!(
+                    (out[channel] - 2.0 * expected[channel]).abs() < 1e-5,
+                    "quantum {quantum} at {frame} {out:?} vs {expected:?}"
+                );
+            }
+        }
+        control.sample_recording.cancel_console_cell(midi);
+        trace.play_to(&mut callback, quantum, 9210);
+        // A stopped sibling still occupies storage until the final one retires.
+        assert_eq!(
+            control.sample_recording.console_capacity(9210).free_loops,
+            14
+        );
+        assert!(
+            control
+                .sample_recording
+                .console_boundary_for(midi)
+                .is_none()
+        );
+        assert_eq!(
+            control.sample_recording.console_boundary_for(audio),
+            Some(boundary)
+        );
+        assert_eq!(&trace.main[pos(9100)..pos(9200)], &recorded[100..200]);
+        control.sample_recording.cancel_console_cell(audio);
+        trace.play_to(&mut callback, quantum, 9400);
+        assert!(trace.main[pos(9250)..].iter().flatten().all(|v| *v == 0.0));
     }
 }
