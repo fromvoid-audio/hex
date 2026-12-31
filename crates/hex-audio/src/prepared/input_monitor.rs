@@ -1,14 +1,14 @@
-//! Bounded exact-source monitors for resident playback.
+//! Bounded exact-source monitors for playing and paused tracks.
 //!
 //! Control publishes at most one owner; a callback reads at most 256 frames
 //! and returns the owner through a one-slot queue. A full or abandoned return
 //! queue retains it until control-side callback destruction. Stop bypasses the
 //! queue; a block already being rendered may finish. Priming and terminal
 //! errors leave ordinary playback intact. The playing mode borrows the active
-//! renderer. The paused mode carries separate processor history and is bound
+//! resident or streamed renderer. The paused mode carries separate processor history and is bound
 //! to a transport epoch as well as an exact resident source. A release stops
-//! reading input and renders retained PCM through that private history. A
-//! an inheriting edit may carry the release across one installed source at a
+//! reading input and renders retained PCM through that private history. An
+//! inheriting edit may carry the release across one installed source at a
 //! time. Priority Stop or an invalid binding revokes it. Input and output
 //! rates must match; independent device-clock drift is not corrected. The
 //! worker's separate note-monitor slot carries an engine graph without input.
@@ -93,6 +93,7 @@ enum Request {
 
 /// One-slot monitor publisher. Rejected publications retain their owner.
 pub struct Control {
+    output: Option<(cpal::DeviceId, u32)>,
     incoming: Producer<Box<Binding>>,
     retired: Consumer<Box<Binding>>,
     request: Arc<AtomicU8>,
@@ -125,6 +126,7 @@ pub(super) fn channel(rate: u32) -> (Control, Callback) {
     let state = Arc::new(AtomicU8::new(MonitorStatus::Idle as u8));
     (
         Control {
+            output: None,
             incoming,
             retired,
             request: Arc::clone(&request),
@@ -149,6 +151,16 @@ pub(super) fn constructor_storage_quote() -> Option<usize> {
 }
 
 impl Control {
+    /// Record the device actually opened. Configuration preferences alone
+    /// do not establish that the input and output share the device clock.
+    pub(crate) fn bind_output_on_control(
+        &mut self,
+        device: Option<cpal::DeviceId>,
+        frames: Option<u32>,
+    ) {
+        self.output = device.zip(frames);
+    }
+
     /// Install one endpoint for an exact applied graph. Call only on control.
     pub fn publish(
         &mut self,
@@ -160,6 +172,8 @@ impl Control {
         {
             return Err(Refusal { stream });
         }
+        let mut stream = stream;
+        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)));
         self.publish_binding(source, stream, |stream| Mode::Playing { track, stream })
             .map_err(|stream| Refusal { stream })
     }
@@ -181,6 +195,8 @@ impl Control {
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let foreign = monitor.foreign_effect_bindings().next().is_some();
+        let mut stream = stream;
+        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)));
         self.publish_binding(source, (stream, monitor), |(stream, monitor)| {
             Mode::Paused {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

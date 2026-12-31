@@ -1,5 +1,5 @@
 //! Project sample capture is independent of transport record arm. Control
-//! reserves 32 planar stereo packets per take. The callback stages one
+//! budgets the writer queue by rate and layer count. The callback stages one
 //! packet per host chunk, publishes only confirmed PCM, and returns the entire
 //! capture endpoint to control. Stop uses a take-local atomic, independent of
 //! both command and PCM queue pressure. The reader belongs to a non-audio
@@ -18,11 +18,12 @@ use std::sync::{
     },
 };
 
-pub use console::ConsoleFinish;
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 
 pub(crate) mod console;
+pub(crate) mod live_writer;
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
@@ -36,7 +37,22 @@ pub(crate) use waveform::LiveWaveform;
 pub use waveform::TakeWaveform;
 
 pub(crate) const FRAMES: usize = 256;
-const PACKETS: usize = 32;
+// Cover a quarter second at the smallest qualified processing quantum.
+// Very wide multi-output captures keep their existing support with a shorter
+// reported reserve. Include both queue slots and the per-packet timing array.
+const WRITER_BYTES: usize = 128 * 1024 * 1024;
+const MIN_QUANTUM: usize = 32;
+fn packet_bytes(layers: usize) -> usize {
+    let layers = layers.min(hex_engine::MAX_OUTPUT_CAPTURES + 1);
+    2 * size_of::<Packet>() + FRAMES * (layers * size_of::<Frame>() + size_of::<TimingSpan>())
+}
+
+pub(crate) fn writer_packets(rate: u32, layers: usize) -> usize {
+    let rate = rate.min(hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE) as usize;
+    rate.div_ceil(4 * MIN_QUANTUM)
+        .max(32)
+        .min(WRITER_BYTES / packet_bytes(layers))
+}
 const PENDING: u8 = 0;
 const RUNNING: u8 = 1;
 const CAPTURING: u8 = 2;
@@ -170,6 +186,7 @@ struct Capture {
 
 pub(crate) struct Stage {
     packet: Option<Packet>,
+    skip: usize,
     seen_main: [bool; FRAMES],
     valid: bool,
 }
@@ -328,9 +345,10 @@ impl Control {
             main,
             timing_only,
         };
-        let (mut recycle, free) = RingBuffer::new(PACKETS);
-        let (full, captured) = RingBuffer::new(PACKETS);
-        for _ in 0..PACKETS {
+        let packets = writer_packets(self.rate, layout.layers());
+        let (mut recycle, free) = RingBuffer::new(packets);
+        let (full, captured) = RingBuffer::new(packets);
+        for _ in 0..packets {
             let mut pcm = Vec::new();
             pcm.try_reserve_exact(layout.layers() * FRAMES)
                 .map_err(|_| Invalid("could not reserve sample recording storage"))?;
@@ -367,6 +385,7 @@ impl Control {
                 full,
                 stage: Stage {
                     packet: None,
+                    skip: 0,
                     seen_main: [false; FRAMES],
                     valid: false,
                 },
@@ -456,6 +475,17 @@ impl Reader {
     pub fn sources(&self) -> &[Source] {
         &self.sources
     }
+    /// Reserved slots, one per output packet. Multiply by the observed
+    /// quantum to get the frame budget at a steady callback size.
+    pub fn writer_packet_capacity(&self) -> usize {
+        self.full.buffer().capacity()
+    }
+
+    /// Minimum writer stall covered by this layout for 32–256 frame packets.
+    pub fn writer_reserve_frames(&self) -> usize {
+        self.writer_packet_capacity() * MIN_QUANTUM
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
@@ -510,7 +540,7 @@ impl Reader {
         // Read the terminal before observing the queue. A terminal release
         // publishes the tail of the producer's confirmed prefix.
         let state = self.state.load(Acquire);
-        for _ in 0..PACKETS {
+        for _ in 0..self.writer_packet_capacity() {
             let Ok(mut packet) = self.full.pop() else {
                 break;
             };
@@ -668,13 +698,19 @@ impl Callback {
         }
         if state == STOP {
             self.end(End::Stopped);
-        } else if frames > FRAMES || active.stage.packet.is_some() {
+        } else if frames > FRAMES || active.stage.packet.as_ref().is_some_and(|p| p.frames != 0) {
             self.end(End::InvalidBlock);
         } else if frames != 0 {
-            let Some(mut packet) = active.free.pop().ok() else {
+            let Some(mut packet) = active
+                .stage
+                .packet
+                .take()
+                .or_else(|| active.free.pop().ok())
+            else {
                 self.end(End::Backpressure);
                 return;
             };
+            active.stage.skip = 0;
             packet.frames = frames;
             packet.timing.clear();
             packet.output_clock = None;
@@ -723,10 +759,24 @@ impl Callback {
     }
 
     pub(crate) fn finish(&mut self, valid_output: bool) {
+        if valid_output
+            && let Some(active) = self.active.as_mut()
+            && active.stage.skip != 0
+        {
+            if let Err(end) = active.stage.trim_before_punch() {
+                self.end(end);
+                return;
+            }
+            if active.stage.packet.as_ref().is_some_and(|p| p.frames == 0) {
+                // Reuse a pre-roll packet locally. No writer wakeup or queue
+                // credit is needed while the preceding clip keeps playing.
+                return;
+            }
+        }
         // The last routed packet can straddle the launch. Keep the timing
         // evidence and PCM at exactly the same half-open boundary.
         if valid_output
-            && let Some(take) = self.console.active.as_deref()
+            && let Some(take) = self.console.active.as_ref().map(|s| s.take.as_ref())
             && let Some(length) = take.length()
             && let Some(active) = self.active.as_mut()
             && take.records(active)
@@ -772,7 +822,8 @@ impl Callback {
             if let Some(take) = self
                 .console
                 .active
-                .as_deref()
+                .as_ref()
+                .map(|s| s.take.as_ref())
                 .filter(|t| !active.layout.timing_only && t.records(active))
             {
                 take.write_routed(active.captured, &packet);
@@ -793,6 +844,9 @@ impl Callback {
     }
 
     pub(crate) fn end(&mut self, reason: End) {
+        if matches!(reason, End::OutputFailed) {
+            self.revoke_console_output();
+        }
         if self.active.is_none() {
             self.active = self.incoming.pop().ok();
         }
@@ -807,6 +861,37 @@ impl Callback {
 }
 
 impl Stage {
+    fn trim_before_punch(&mut self) -> Result<(), End> {
+        let packet = self.packet.as_mut().ok_or(End::InvalidBlock)?;
+        let skip = self.skip;
+        let before = packet.frames;
+        packet.frames = before.checked_sub(skip).ok_or(End::InvalidBlock)?;
+        if packet.frames == 0 {
+            return Ok(());
+        }
+        self.seen_main.copy_within(skip..before, 0);
+        for layer in packet.pcm.chunks_exact_mut(FRAMES) {
+            layer.copy_within(skip..before, 0);
+        }
+        let cut = skip as u64;
+        packet.timing.retain(|span| span.take_end > cut);
+        for span in &mut packet.timing {
+            span.timeline_start = span
+                .timeline_start
+                .checked_add(cut.saturating_sub(span.take_start))
+                .ok_or(End::InvalidBlock)?;
+            span.take_start = span.take_start.saturating_sub(cut);
+            span.take_end -= cut;
+        }
+        if let Some(clock) = &mut packet.output_clock {
+            clock.offset_frames = clock
+                .offset_frames
+                .checked_add(skip as u32)
+                .ok_or(End::InvalidBlock)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn observe_timing(
         &mut self,
         offset: usize,
