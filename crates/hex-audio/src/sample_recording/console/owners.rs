@@ -42,7 +42,7 @@ impl Sender {
             if !take.sealed.load(Acquire) {
                 return Err(Invalid("finish the current clip recording first"));
             }
-            if (next.cell.track, next.cell.scene) == (take.cell.track, take.cell.scene) {
+            if take.owns(next.cell.track, next.cell.scene) {
                 return Err(Invalid("this clip is still saving"));
             }
             if take.midi && next.midi && take.cell.track != next.cell.track {
