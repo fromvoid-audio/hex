@@ -11,10 +11,13 @@ use hex_project::{
 use hex_session::service::Request;
 
 /// Actions that need no scene or clip, so they are always listed.
-const GENERAL: [ConsolePadAction; 3] = [
+const GENERAL: [ConsolePadAction; 6] = [
     ConsolePadAction::LaunchSelected,
     ConsolePadAction::StopAll,
     ConsolePadAction::CancelQueued,
+    ConsolePadAction::RecordSelected,
+    ConsolePadAction::StopSelected,
+    ConsolePadAction::CancelSelected,
 ];
 
 #[derive(Default)]
@@ -98,6 +101,9 @@ fn action_label(project: &Project, action: ConsolePadAction) -> String {
             }
         }
         ConsolePadAction::LaunchSelected => "launch the selection".into(),
+        ConsolePadAction::RecordSelected => "record or finish the selected cell".into(),
+        ConsolePadAction::StopSelected => "stop the selected track".into(),
+        ConsolePadAction::CancelSelected => "cancel the selected track’s queue".into(),
         ConsolePadAction::StopAll => "stop all clips".into(),
         ConsolePadAction::CancelQueued => "cancel queued launches".into(),
     }
@@ -189,12 +195,16 @@ impl EditorView {
         }
     }
 
-    /// Follow the project and the ports, then act on what was pressed.
+    /// Consume presses during text entry as well, so they cannot fire on blur.
+    pub(in crate::editor) fn drain_console_pads(&mut self, window: &gpui::Window) -> bool {
+        let handle = self.recording.controller_input.handle.as_ref();
+        let pressed = handle.map_or_else(Vec::new, hex_midi::Handle::take_pressed_pads);
+        self.trigger_console_pads(&pressed, window);
+        !pressed.is_empty()
+    }
+
     pub(in crate::editor) fn tick_console_pads(&mut self) -> bool {
-        let pressed = self.recording.controller_input.handle.as_ref();
-        let pressed = pressed.map_or_else(Vec::new, hex_midi::Handle::take_pressed_pads);
-        let mut changed = !pressed.is_empty();
-        self.trigger_console_pads(&pressed);
+        let mut changed = false;
 
         let input = &self.recording.controller_input;
         if let Some((generation, action)) = input.pads.learning {
@@ -267,8 +277,15 @@ impl EditorView {
     }
 
     /// Do what the pressed pads are mapped to, in the order they were pressed.
-    fn trigger_console_pads(&mut self, pressed: &[Pad]) {
-        if pressed.is_empty() || self.has_strict_blocking_modal() {
+    fn trigger_console_pads(&mut self, pressed: &[Pad], window: &gpui::Window) {
+        if pressed.is_empty()
+            || self.has_strict_blocking_modal()
+            || window.context_stack().iter().any(|context| {
+                context.contains("hex_text_input")
+                    || context.contains("hex_text_editing")
+                    || context.contains("hex_numeric_control")
+            })
+        {
             return;
         }
         let active = &self.recording.controller_input.pads.active;
@@ -482,8 +499,8 @@ mod tests {
         });
 
         click(&mut visual, "controller-input-menu");
-        // The scene comes after the three general actions.
-        click(&mut visual, "console-pad-remove-3");
+        // The scene comes after the six general actions.
+        click(&mut visual, "console-pad-remove-6");
         pump(&editor, &mut visual);
         editor.update(&mut visual, |view, _| {
             let project = &view.state.as_ref().unwrap().project;
@@ -499,6 +516,115 @@ mod tests {
                 assert_eq!(learning.is_some(), waiting);
             });
         }
+    }
+
+    #[gpui::test]
+    fn selected_cell_actions_share_the_count_and_respect_text_entry(cx: &mut TestAppContext) {
+        use crate::editor::{track_name::Target, worker_ui_fixture};
+        cx.update(crate::editor::bind_editor_keys);
+        let instrument = hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::test_instrument_state().unwrap(),
+        };
+        let fixture = worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![
+                Command::from(instrument),
+                Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "room".into(),
+                }),
+            ],
+            false,
+            true,
+        );
+        let editor = fixture.editor.clone();
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let record = note(7, 36);
+        let cancel = Pad {
+            control: PadControl::Controller(20),
+            ..record
+        };
+        let track = visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                let project = &view.state.as_ref().unwrap().project;
+                let track = project.tracks()[0].id();
+                let scene = project.scenes()[0].id();
+                view.select_session_cell(track, scene);
+                view.focus.focus(window);
+                view.toggle_track_arm(track, view.project_generation, false);
+                if !view.pre_roll_enabled() {
+                    view.toggle_pre_roll();
+                }
+                cx.notify();
+                track
+            })
+        });
+        visual.run_until_parked();
+        let press = |visual: &mut VisualTestContext, pad| {
+            visual.update(|window, cx| {
+                editor.update(cx, |view, cx| {
+                    view.recording.controller_input.pads.active = vec![
+                        (record, ConsolePadAction::RecordSelected),
+                        (cancel, ConsolePadAction::CancelSelected),
+                    ];
+                    view.trigger_console_pads(&[pad], window);
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+        };
+        let counting = |visual: &VisualTestContext| {
+            editor.read_with(visual, |view, _| {
+                view.count_remaining().is_some()
+                    && view.recording_cell().is_some_and(|(id, _)| id == track)
+            })
+        };
+        press(
+            &mut visual,
+            Pad {
+                channel: 8,
+                ..record
+            },
+        );
+        assert!(!counting(&visual));
+        press(&mut visual, record);
+        assert!(counting(&visual));
+        visual.simulate_keystrokes("alt-shift-enter");
+        assert!(!counting(&visual));
+        visual.simulate_keystrokes("shift-enter");
+        assert!(counting(&visual));
+        press(&mut visual, cancel);
+        assert!(!counting(&visual));
+        press(&mut visual, record);
+        assert!(counting(&visual));
+        visual.simulate_keystrokes("alt-enter");
+        assert!(!counting(&visual));
+
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.begin_captured_name(
+                    Target::Return(view.state.as_ref().unwrap().project.return_tracks()[0].id()),
+                    view.project_generation,
+                    view.state.as_ref().unwrap().revision,
+                    window,
+                    cx,
+                );
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        assert!(visual.update(|window, _| {
+            window
+                .context_stack()
+                .iter()
+                .any(|c| c.contains("hex_text_input") || c.contains("hex_text_editing"))
+        }));
+        press(&mut visual, record);
+        assert!(!counting(&visual));
+        visual.simulate_keystrokes("shift-enter");
+        assert!(!counting(&visual));
     }
 
     #[gpui::test]
