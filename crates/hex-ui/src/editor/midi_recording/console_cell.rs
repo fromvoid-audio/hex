@@ -86,14 +86,16 @@ impl EditorView {
             self.status = "recording · loop queued".into();
             return;
         }
-        if taking || self.recording_cell().is_some() {
+        if taking || self.recording_cell().is_some() || self.count_remaining().is_some() {
             self.error = Some("finish the current recording first".into());
             return;
         }
         self.error = None;
         self.session_grid.cell_recording =
             Some(self.cell_step(cell, Step::Begin { playing: false }));
-        self.tick_cell_recording();
+        if !self.begin_count(crate::editor::record_mode::AfterCount::Cell) {
+            self.tick_cell_recording();
+        }
     }
 
     /// End a cell recording on this track without launching it.
@@ -138,6 +140,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn cancel_cell_launch(&mut self) {
+        if self.session_grid.cell_recording.is_some() {
+            self.cancel_pre_roll();
+        }
         self.session_grid.cell_recording = None;
         if let Some(audio) = &self.audio {
             audio.control.cancel_console_loop();
@@ -225,6 +230,9 @@ impl EditorView {
                     self.cancel_cell_recording();
                     self.error = Some("recording requires an audio output".into());
                     return true;
+                }
+                if self.count_remaining().is_some() {
+                    return false;
                 }
                 // A faulted output restarts through the play request below.
                 if self.normal_start_source().is_none()

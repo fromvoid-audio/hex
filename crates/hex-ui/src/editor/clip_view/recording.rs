@@ -96,7 +96,10 @@ impl EditorView {
                     .child(
                         div()
                             .text_color(rgb(palette.color(PaletteRole::Recording)))
-                            .child(theme::text("● recording")),
+                            .child(match self.count_remaining() {
+                                Some(n) => theme::text(format!("pre-roll · {n}")),
+                                None => theme::text("● recording"),
+                            }),
                     )
                     .child(theme::text(format!(
                         "{:.1} s",
