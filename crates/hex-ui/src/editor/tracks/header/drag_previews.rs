@@ -299,6 +299,8 @@ impl EditorView {
             .filter(|preview| preview.target_track == track_id);
         let console_preview = self
             .displayed_console_clip_drop()
+            .filter(|p| p.insertion.is_none())
+            .map(|p| p.clip)
             .filter(|preview| preview.target_track == track_id);
         if let Some(preview) = clip_preview.or(browser_preview).or(console_preview) {
             let visible_start = preview.start_frame.max(viewport.start);

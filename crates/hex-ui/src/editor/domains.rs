@@ -186,7 +186,7 @@ pub(in crate::editor) struct SessionGridState {
     pub(super) active_clip_drag: Option<super::console_clip_drag::ConsoleClipDrag>,
     pub(super) console_scroll_scheduled: bool,
     pub(super) drag_members: std::collections::BTreeSet<hex_project::ClipId>,
-    pub(super) clip_drag_preview: Option<super::drag::DropPreview>,
+    pub(super) clip_drag_preview: Option<super::console_clip_drag::ConsolePreview>,
     pub(super) pending_clip_drop: Option<super::console_clip_drag::PendingConsoleClipDrop>,
     pub(super) pending_cell_transfer: Option<super::console_clip_drag::CellTransfer>,
     pub(in crate::editor) selected_scene: Option<SceneId>,

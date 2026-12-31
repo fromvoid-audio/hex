@@ -236,6 +236,13 @@ impl EditorView {
                 None
             };
         if console_drop_complete {
+            if self.session_grid.pending_clip_drop.is_some()
+                && !event.project_replaced
+                && event.error.is_none()
+                && let Some(hex_project::Created::Track(first)) = event.created
+            {
+                self.reveal_console_placement(&event.state.project, first);
+            }
             self.retire_console_clip_drop();
         }
         if event.project_replaced {
