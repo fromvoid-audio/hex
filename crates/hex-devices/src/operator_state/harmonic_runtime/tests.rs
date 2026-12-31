@@ -676,6 +676,7 @@ fn quality_phase_advance_preserves_odd_steps_and_wrap_across_partitions() {
         expression: [0.0; 3],
         channel_pitch_bend: 0,
         cc_timbre: 0,
+        edits: LiveEdits::EMPTY,
         last_targets: automation::base_target_values(&factory.settings),
         tone_filter: performance::ToneFilter::default(),
         last_note_pitch: None,

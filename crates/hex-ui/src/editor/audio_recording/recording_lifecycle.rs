@@ -173,10 +173,12 @@ impl EditorView {
             }
         };
         if let Some(scene) = binding.cell
-            && let Err(error) =
-                audio
-                    .control
-                    .arm_console_audio(binding.track.value(), scene.value(), &mut reader)
+            && let Err(error) = audio.control.arm_console_audio(
+                binding.track.value(),
+                scene.value(),
+                &mut reader,
+                self.session_grid.quantization,
+            )
         {
             reader.stop();
             self.error = Some(error.to_string().into());
@@ -528,13 +530,26 @@ impl EditorView {
                     stopping = true;
                     invalidated = true;
                 }
-                let became_started = !started && !stopping && job.input_capturing_on_control();
+                let became_started = !started
+                    && !stopping
+                    && job.input_capturing_on_control()
+                    && (binding.cell.is_none()
+                        || self
+                            .audio
+                            .as_ref()
+                            .is_some_and(|a| a.control.console_punch().is_some()));
                 if became_started {
                     started = true;
-                    self.status = self
-                        .recording
-                        .audio
-                        .input_status("recording audio input · click to stop");
+                    self.status = if binding.cell.is_some() {
+                        self.recording.audio.input_status(&format!(
+                            "recording audio input · {} s loop limit",
+                            hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                        ))
+                    } else {
+                        self.recording
+                            .audio
+                            .input_status("recording audio input · click to stop")
+                    };
                 }
                 let mut monitor_changed = false;
                 if monitoring != Monitoring::Hardware && monitoring != Monitoring::Failed {

@@ -730,6 +730,18 @@ impl Playback {
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 
+    /// Project a pending recording against this graph's performance clock.
+    pub fn recording_start(
+        &self,
+        grid: crate::LaunchQuantization,
+        epoch: u64,
+    ) -> Option<crate::session_playback::recording_clock::Boundary> {
+        self.runtime
+            .session()?
+            .recording_start(grid, epoch, self.performance_frame())
+            .ok()
+    }
+
     /// Mark a DeviceInsert publication for a direct effect insert, power change
     /// or removal on the installed project.
     /// The output must still verify the predecessor, taps and actual delay.

@@ -28,9 +28,10 @@ impl Callback {
         {
             let playback = &active.playback;
             let frame = playback.performance_frame();
+            let epoch = self.transport.status().transport_epoch.load(Acquire);
             self.capture.sample_recording_mut().begin_console(
                 active.control_context_generation,
-                self.transport.status().transport_epoch.load(Acquire),
+                epoch,
                 frame,
                 playback.playing(),
                 |grid| playback.launch_boundary(grid),
@@ -43,6 +44,75 @@ impl Callback {
                     })
                 },
             );
+            let midi_id = self
+                .capture
+                .midi_recording()
+                .target()
+                .filter(|target| {
+                    matches!(
+                        target.capture.route,
+                        hex_engine::midi_capture::MidiCaptureRoute::SessionCell { .. }
+                    )
+                })
+                .map(|target| target.capture.take_id);
+            let plan = self
+                .capture
+                .sample_recording()
+                .console_take()
+                .and_then(|take| take.pending_grid())
+                .map(|grid| playback.recording_start(grid, epoch));
+            if let Some(projection) = plan {
+                let ready = self.capture.sample_recording_mut().punch_console(
+                    frame,
+                    capture_offset..capture_offset + output.len(),
+                    midi_id,
+                    |_| projection.map(|at| (at.frame, at.beat.raw())),
+                    |track, grid| {
+                        // Re-read the route at the cut. A launch queued by the
+                        // performer takes priority over an older reservation.
+                        let Some(mut active) = self
+                            .custody
+                            .active_mut()
+                            .and_then(ActivePublication::current_mut)
+                        else {
+                            return false;
+                        };
+                        let playback = active.playback.read();
+                        let Some(route) = (0..playback.session_route_count())
+                            .filter_map(|i| playback.session_route_status(i))
+                            .find(|route| route.track.value() == track)
+                        else {
+                            return false;
+                        };
+                        if route.pending.is_some() {
+                            return false;
+                        }
+                        if route.owner == hex_engine::SessionPlaybackOwner::Silence {
+                            return true;
+                        }
+                        active
+                            .playback
+                            .try_apply_declicked_action(hex_engine::PlaybackAction::Session(
+                                hex_engine::SessionPlaybackCommand::StopTrack {
+                                    track: route.track,
+                                    quantization: grid,
+                                },
+                            ))
+                            .is_ok()
+                    },
+                );
+                if !ready {
+                    if midi_id.is_some() {
+                        self.invalidate_midi_recording(
+                            crate::midi_recording::AbortReason::RouteChanged,
+                        );
+                    } else {
+                        self.capture
+                            .sample_recording_mut()
+                            .end(crate::sample_recording::End::SourceChanged);
+                    }
+                }
+            }
         }
         let result = self.render_project_span(output, capture_offset);
         if separate
@@ -214,10 +284,7 @@ impl Callback {
             }
         }
         let active = self.custody.active().and_then(ActivePublication::current);
-        let resident = self
-            .custody
-            .active()
-            .is_some_and(|active| !active.streaming_enabled());
+        let midi_capture = self.capture.midi_recording().target().is_some();
         let CaptureRenderParts {
             sample_recording,
             input_monitor,
@@ -274,9 +341,9 @@ impl Callback {
             }
         }
         let monitor_track = input_monitor.target();
+        // The stream and resident paths borrow the same pre-effect input.
+        // Only timing or passive taps can accompany a playing monitor.
         let monitor_supported = output.len() <= 256
-            && resident
-            && !project_observed
             && recording
                 .as_ref()
                 .is_none_or(|(layout, _)| layout.timing_only)
@@ -423,6 +490,11 @@ impl Callback {
                         returns,
                         &mut observe_project,
                     )?;
+                    let tap = if monitor.is_some() && project_observed {
+                        tap.with_monitor_observation()
+                    } else {
+                        tap
+                    };
                     Some(if recording_observed {
                         tap.with_timing(&mut observe_timing)
                     } else {
@@ -449,12 +521,18 @@ impl Callback {
             has_endpoints.then_some(&mut foreign_window);
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let foreign = None;
+        // A live input cannot be delivered twice if a worker retains a
+        // mutable chain. Own the complete live render on this callback,
+        // just as when a hosted endpoint has already consumed its input.
+        let protect_clock =
+            recording_observed || console.is_some() || monitor.is_some() || midi_capture;
         let (active_slot, domain_pages, pending_play, stream_prefix) =
             self.custody.stream_render_parts_mut();
         if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock,
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -462,6 +540,15 @@ impl Callback {
                 },
                 output,
                 StreamedBlockTaps {
+                    live: match (monitor, live_input.as_ref()) {
+                        (Some(hex_engine::OutputCaptureId::Track(track)), Some(input)) => {
+                            Some(hex_engine::LiveTrackAudioInput {
+                                track,
+                                input: &input[..live_len],
+                            })
+                        }
+                        _ => None,
+                    },
                     node,
                     project: project.as_mut(),
                     foreign,
@@ -502,6 +589,7 @@ impl Callback {
                     .transport
                     .wave_pool_mut()
                     .as_mut()
+                    .filter(|_| !protect_clock)
                     .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
                 active.playback.render_with_signal_observers(
                     output,
@@ -528,6 +616,7 @@ impl Callback {
         let wave = context
             .wave_pool
             .as_mut()
+            .filter(|_| !context.protect_clock)
             .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
         let outcome = active.render_streamed_with_foreign(
             context.domain_pages,
@@ -535,6 +624,8 @@ impl Callback {
             context.stream_prefix,
             output,
             crate::candidate_custody::StreamRenderLanes {
+                protect_clock: context.protect_clock,
+                live: taps.live,
                 observer: taps.node,
                 project: taps.project,
                 foreign: taps.foreign,
@@ -627,6 +718,7 @@ impl Callback {
                 action_rejection: None,
                 action_applied: None,
                 activated: None,
+                missed_launch: None,
             },
         )
         .fault;
@@ -658,12 +750,14 @@ impl Callback {
             let _ = capture_offset;
             None
         };
+        let protect_clock = self.capture.midi_recording().target().is_some();
         let (active_slot, domain_pages, pending_play, stream_prefix) =
             self.custody.stream_render_parts_mut();
         if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock,
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -671,6 +765,7 @@ impl Callback {
                 },
                 output,
                 StreamedBlockTaps {
+                    live: None,
                     node: None,
                     project: None,
                     foreign,
@@ -701,6 +796,7 @@ impl Callback {
                 .transport
                 .wave_pool_mut()
                 .as_mut()
+                .filter(|_| !protect_clock)
                 .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
             active
                 .playback
