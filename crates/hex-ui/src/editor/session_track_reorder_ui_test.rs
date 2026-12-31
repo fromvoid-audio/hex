@@ -14,11 +14,26 @@ fn header(visual: &mut VisualTestContext, id: TrackId) -> gpui::Bounds<gpui::Pix
         ))
         .unwrap()
 }
-fn enclosure(visual: &mut VisualTestContext, id: TrackId) -> Option<gpui::Bounds<gpui::Pixels>> {
-    visual.debug_bounds(Box::leak(
-        format!("console-group-outline-{}", id.value()).into_boxed_str(),
-    ))
+fn divider(id: TrackId) -> &'static str {
+    Box::leak(format!("session-track-divider-{}", id.value()).into_boxed_str())
 }
+
+fn check_divider(visual: &mut VisualTestContext, id: TrackId) {
+    let line = visual.debug_bounds(divider(id)).expect("visible divider");
+    let track = header(visual, id);
+    assert_eq!(line.left(), track.left());
+    assert_eq!(line.size.width, px(2.));
+    assert_eq!(
+        line.bottom(),
+        visual.debug_bounds("console-mixer-row").unwrap().bottom()
+    );
+    let border = super::theme::color_in(&*visual, super::theme::PaletteRole::Border);
+    assert_eq!(
+        visual.rendered_background(divider(id)),
+        Some(gpui::rgb(border).into())
+    );
+}
+
 fn switch(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
@@ -77,18 +92,19 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     };
     let outer_band = band(&mut visual, ids[0], outer).expect("outer band");
     let inner_band = band(&mut visual, ids[0], inner).expect("inner band");
-    let outer_box = enclosure(&mut visual, outer).expect("expanded outer group");
-    let inner_box = enclosure(&mut visual, inner).expect("expanded inner group");
-    assert_eq!(outer_box.left(), header(&mut visual, outer).left());
-    assert_eq!(outer_box.right(), header(&mut visual, ids[1]).right());
+    for track in [outer, inner, ids[0], ids[1], ids[2]] {
+        check_divider(&mut visual, track);
+    }
+    for group in [outer, inner] {
+        let frame = Box::leak(format!("console-group-outline-{}", group.value()).into_boxed_str());
+        assert!(visual.debug_bounds(frame).is_none());
+    }
+    let end = visual.debug_bounds("console-track-end-divider").unwrap();
+    assert_eq!(end.left(), header(&mut visual, ids[2]).right());
     assert_eq!(
-        outer_box.bottom(),
+        end.bottom(),
         visual.debug_bounds("console-mixer-row").unwrap().bottom()
     );
-    assert!(inner_box.top() > outer_box.top() && inner_box.bottom() < outer_box.bottom());
-    assert!(inner_box.left() >= header(&mut visual, inner).left());
-    assert!(inner_box.right() > header(&mut visual, ids[0]).center().x);
-    assert!(inner_box.right() <= header(&mut visual, ids[1]).left());
     let h = header(&mut visual, ids[0]);
     let name = |track: TrackId| -> &'static str {
         Box::leak(format!("session-track-name-{}", track.value()).into_boxed_str())
@@ -121,13 +137,13 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
         assert_eq!(tag.top(), visual.debug_bounds(strip).unwrap().top());
         assert_eq!(tag.left(), header(&mut visual, track).left() + px(1.));
         if track != ids[0] {
-            let arrow = Box::leak(format!("console-group-fold-{}", track.value()).into_boxed_str());
-            let arrow = visual.debug_bounds(arrow).unwrap();
-            assert!(arrow.left() >= tag.right());
-            assert_eq!(
-                visual.debug_bounds(name(track)).unwrap().left(),
-                arrow.right()
-            );
+            let fold = Box::leak(format!("console-group-fold-{}", track.value()).into_boxed_str());
+            let button = visual.debug_bounds(fold).unwrap();
+            let title = visual.debug_bounds(name(track)).unwrap();
+            assert!(title.left() >= tag.right());
+            assert_eq!(title.right(), button.left());
+            assert_eq!(button.size.width, button.size.height);
+            assert!(button.right() <= header(&mut visual, track).right() - px(6.));
         }
         assert_eq!(header(&mut visual, track).size.height, px(27.0));
         assert_eq!(
@@ -136,9 +152,8 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
         );
     }
 
-    let divider = Box::leak(format!("session-track-divider-{}", ids[0].value()).into_boxed_str());
     assert_eq!(
-        visual.debug_bounds(divider).unwrap().top(),
+        visual.debug_bounds(divider(ids[0])).unwrap().top(),
         inner_band.bottom()
     );
     assert!(f32::from(outer_band.size.width) >= f32::from(h.size.width) - 2.0);
@@ -161,7 +176,10 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
         assert_eq!(widths.bottom, px(1.).scale(scale));
         assert_eq!(color, separator);
     }
-    assert_eq!(inner_box.top(), inner_band.top());
+    assert_eq!(
+        visual.debug_bounds(divider(inner)).unwrap().top(),
+        inner_band.top()
+    );
     assert_eq!(
         outer_band.right(),
         band(&mut visual, ids[1], outer).unwrap().left()
@@ -197,22 +215,21 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     visual.simulate_click(arrow, Modifiers::default());
     visual.run_until_parked();
     assert!(band(&mut visual, ids[0], outer).is_none());
-    assert!(enclosure(&mut visual, outer).is_none());
-    assert!(enclosure(&mut visual, inner).is_none());
+    check_divider(&mut visual, outer);
+    check_divider(&mut visual, ids[2]);
+    assert!(visual.debug_bounds(divider(inner)).is_none());
+    assert_eq!(
+        visual.debug_bounds(divider(ids[2])).unwrap().left(),
+        header(&mut visual, outer).right()
+    );
     assert_eq!(visual.debug_bounds(name(outer)), Some(label));
     visual.simulate_click(arrow, Modifiers::default());
     visual.run_until_parked();
     assert!(band(&mut visual, ids[0], outer).is_some());
 
     // Selecting the group can change the height available above the detail panel.
-    let restored = enclosure(&mut visual, inner).unwrap();
-    assert_eq!(restored.origin, inner_box.origin);
-    assert_eq!(restored.size.width, inner_box.size.width);
-    assert_eq!(
-        restored.bottom(),
-        visual.debug_bounds("console-mixer-row").unwrap().bottom()
-            - (outer_box.bottom() - inner_box.bottom())
-    );
+    check_divider(&mut visual, inner);
+    check_divider(&mut visual, ids[0]);
 
     // At minimum width, nested groups need room for indentation and the name.
     let resize = Box::leak(format!("console-column-resize-{}", inner.value()).into_boxed_str());
@@ -222,6 +239,11 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
+    check_divider(&mut visual, ids[0]);
+    assert_eq!(
+        visual.debug_bounds(divider(ids[0])).unwrap().left(),
+        header(&mut visual, inner).right()
+    );
     let compact = visual.debug_bounds(name(inner)).unwrap();
     assert!(compact.size.width >= px(25.0) && compact.size.width < label.size.width);
     assert!(compact.right() < header(&mut visual, inner).right());
@@ -279,15 +301,20 @@ fn session_group_band_survives_paging_past_its_parent(cx: &mut TestAppContext) {
         format!("session-group-band-{}-{}", ids[7].value(), parent.value()).into_boxed_str(),
     );
     assert!(visual.debug_bounds(next).is_none());
-    let scale = visual.update(|window, _| window.scale_factor());
-    let outline = Box::leak(format!("console-group-outline-{}", parent.value()).into_boxed_str());
-    let (_, widths, _) = visual.rendered_border(outline).unwrap();
-    assert_eq!(widths.right, px(2.).scale(scale));
     let parent_header = Box::leak(format!("session-track-{}", parent.value()).into_boxed_str());
     assert!(visual.debug_bounds(parent_header).is_none());
-    let outline = enclosure(&mut visual, parent).expect("group continues from the left");
-    assert!(outline.left() < header(&mut visual, ids[5]).left());
-    assert_eq!(outline.right(), header(&mut visual, ids[6]).right());
+    assert!(visual.debug_bounds(divider(parent)).is_none());
+    for id in &ids[5..8] {
+        check_divider(&mut visual, *id);
+    }
+    assert_eq!(
+        visual.debug_bounds(divider(ids[5])).unwrap().top(),
+        ribbon.bottom()
+    );
+    assert_eq!(
+        visual.debug_bounds(divider(ids[7])).unwrap().left(),
+        header(&mut visual, ids[6]).right()
+    );
 }
 
 #[gpui::test]

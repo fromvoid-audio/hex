@@ -10,7 +10,8 @@
 //! There is one pending Arm, 1024 ordered note or loop receipts and two critical receipts
 //! (Armed plus terminal). One callback consumes at most one Arm and the engine
 //! bounds a delivered batch to 576 transitions. A take admits at most 16384 On
-//! events; control must consume the terminal before admission can be reused.
+//! events. Console control additionally drains to a bounded 32,768-event
+//! backlog. Control must consume the terminal before admission can be reused.
 use hex_engine::midi_capture::{
     AcceptedMidiNote, MidiCaptureBinding, MidiCaptureClock, MidiCaptureEvent, MidiCaptureRender,
     MidiCaptureRoute, MidiCaptureTimeline,
@@ -23,6 +24,8 @@ use std::sync::{
         Ordering::{AcqRel, Acquire, Release},
     },
 };
+
+mod inbox;
 
 const EVENT_CAPACITY: usize = 1024;
 const TERMINAL_CAPACITY: usize = 2; // one Armed plus one Finished/Aborted per take
@@ -121,7 +124,7 @@ impl Receipt {
 
 pub struct Control {
     commands: Producer<Target>,
-    events: Consumer<Receipt>,
+    events: inbox::Inbox,
     terminals: Consumer<Receipt>,
     finish_intent: Arc<AtomicU64>,
     target: Option<Target>,
@@ -160,7 +163,7 @@ pub(crate) fn channel() -> (Control, Callback) {
     (
         Control {
             commands,
-            events: outgoing,
+            events: inbox::Inbox::new(outgoing),
             terminals: returned,
             finish_intent: Arc::clone(&finish_intent),
             target: None,
@@ -198,6 +201,10 @@ impl Control {
         if !target.valid() || target.capture.take_id <= self.last_take {
             return Err("midi recording target is invalid or stale");
         }
+        let console = !matches!(target.capture.route, MidiCaptureRoute::Arrangement);
+        if console {
+            self.events.prepare()?;
+        }
         if let Some(status) = &self.status {
             status.reserve_midi_begin()?;
         }
@@ -208,6 +215,7 @@ impl Control {
             }
             return Err("midi recording arm is still pending");
         }
+        self.events.set_recording(console);
         self.last_take = target.capture.take_id;
         self.armed_seen = false;
         self.target = Some(target);
@@ -241,20 +249,18 @@ impl Control {
             let receipt = self.terminals.pop().ok()?;
             self.armed_seen = matches!(receipt, Receipt::Armed { .. });
             receipt
-        } else if let Ok(event) = self.events.pop() {
+        } else if let Some(event) = self.events.pop() {
             event
         } else {
             // Acquire the terminal, then RECHECK events. Its release follows all
             // event pushes, including those racing the earlier empty-ring read.
             self.terminals.peek().ok()?;
-            self.events
-                .pop()
-                .ok()
-                .or_else(|| self.terminals.pop().ok())?
+            self.events.pop().or_else(|| self.terminals.pop().ok())?
         };
         if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. })
             && Some(receipt.target()) == self.target
         {
+            self.events.set_recording(false);
             self.target = None;
             if let Some(status) = &self.status {
                 status.midi_end();
@@ -754,6 +760,174 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn console_limits_keep_ordered_prefix_and_one_terminal_before_rearm() {
+        use std::time::{Duration, Instant};
+        for expression in [false, true] {
+            let (mut control, mut callback) = channel();
+            let (mut target, source) = hardware_cell();
+            control.begin(target).unwrap();
+            let requested = callback.next_arm().unwrap();
+            callback.accept(requested);
+            let accepted = MAX_TAKE_NOTES * 2 + if expression { EVENT_CAPACITY as u64 } else { 0 };
+            let event_at = |frame| AcceptedMidiNote {
+                source,
+                occurrence_id: if expression { 1 } else { frame / 2 + 1 },
+                performance_frame: frame,
+                event: if expression && frame > 0 {
+                    MidiCaptureEvent::Timbre {
+                        value: (frame % 128) as u8,
+                    }
+                } else {
+                    note(target, frame).event
+                },
+            };
+            let deadline = Instant::now() + Duration::from_millis(750);
+            for start in (0..=accepted).step_by(512) {
+                let count = if start == accepted { 1 } else { 512 };
+                let events: Vec<_> = (start..start + count).map(event_at).collect();
+                // Offline producer pacing only, never drain from the editor.
+                while start < accepted
+                    && callback.events.slots() < events.len()
+                    && Instant::now() < deadline
+                {
+                    std::thread::yield_now();
+                }
+                let clock = MidiCaptureClock {
+                    performance_frame: start,
+                    content_frame: start,
+                    loop_pass: 0,
+                };
+                callback.stage(clock, count as usize, 0);
+                callback.delivered(MidiCaptureRender {
+                    binding: target.capture,
+                    clock,
+                    frames: count as usize,
+                    events: &events,
+                });
+            }
+            assert!(callback.target().is_none());
+            assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
+            for frame in 0..accepted {
+                assert_eq!(
+                    control.try_receipt(),
+                    Some(Receipt::Note {
+                        target,
+                        note: event_at(frame),
+                        content_frame: frame
+                    })
+                );
+            }
+            let expected = if expression {
+                AbortReason::ReceiptPressure
+            } else {
+                AbortReason::TakeFull
+            };
+            assert!(
+                matches!(control.try_receipt(),Some(Receipt::Aborted {reason,last_delivered:Some(clock),..}) if reason == expected && clock.performance_frame == accepted + 1)
+            );
+            assert!(control.try_receipt().is_none());
+            target.capture.take_id += 1;
+            control.begin(target).unwrap();
+        }
+    }
+
+    fn hardware_cell() -> (Target, MidiCaptureSource) {
+        let input = ComputerKeyboardInput::default()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap();
+        let activation = input
+            .live_notes()
+            .unwrap()
+            .current_activation_on_control()
+            .unwrap();
+        let mut target = target();
+        target.capture.hardware = Some(activation);
+        target.capture.route = MidiCaptureRoute::SessionCell { clock_anchor: None };
+        target.capture.end_frame = 192_000;
+        (
+            target,
+            MidiCaptureSource::Hardware {
+                activation,
+                channel: 2,
+            },
+        )
+    }
+
+    #[test]
+    fn console_recording_keeps_two_seconds_of_expression_without_editor_polling() {
+        use std::time::{Duration, Instant};
+        let (mut control, mut callback) = channel();
+        let (mut target, source) = hardware_cell();
+        control.begin(target).unwrap();
+        let requested = callback.next_arm().unwrap();
+        callback.accept(requested);
+        let mut expected = Vec::new();
+        // 768 direct, confirmed 125-frame packets at 48 kHz. Let the independent
+        // reader run when the offline producer gets a whole queue ahead. No
+        // receipt is read on control until all two seconds have been delivered.
+        let deadline = Instant::now() + Duration::from_millis(750);
+        for packet in 0..768 {
+            let frame = packet * 125;
+            let clock = MidiCaptureClock {
+                performance_frame: frame,
+                content_frame: frame,
+                loop_pass: 0,
+            };
+            let on = AcceptedMidiNote {
+                source,
+                performance_frame: frame,
+                ..note(target, packet * 2)
+            };
+            let expression = AcceptedMidiNote {
+                performance_frame: frame + 17,
+                event: MidiCaptureEvent::Timbre {
+                    value: (packet % 128) as u8,
+                },
+                ..on
+            };
+            let off = AcceptedMidiNote {
+                source,
+                performance_frame: frame + 93,
+                ..note(target, packet * 2 + 1)
+            };
+            let events = [on, expression, off];
+            while callback.events.slots() < events.len() && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            callback.stage(clock, 125, 0);
+            callback.delivered(MidiCaptureRender {
+                binding: target.capture,
+                clock,
+                frames: 125,
+                events: &events,
+            });
+            expected.extend(events);
+        }
+        control.finish();
+        callback.finish();
+        assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
+        for (i, note) in expected.into_iter().enumerate() {
+            assert_eq!(
+                control.try_receipt(),
+                Some(Receipt::Note {
+                    target,
+                    note,
+                    content_frame: note.performance_frame
+                }),
+                "event {i}"
+            );
+        }
+        assert!(
+            matches!(control.try_receipt(),Some(Receipt::Finished{clock:Some(c),..}) if c.performance_frame==96_000)
+        );
+        assert!(control.try_receipt().is_none());
+        target.capture.take_id += 1;
+        control.begin(target).unwrap();
+    }
+
     #[test]
     fn event_pressure_preserves_prefix_and_reserved_aborted_terminal_before_rearm() {
         let (mut control, mut callback) = channel();

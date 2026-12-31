@@ -61,6 +61,7 @@ impl EditorView {
                 else {
                     continue;
                 };
+                let column_width = self.console_track_width(track.id());
                 if track.is_drum_pad() {
                     row = row.child(pending_device_column(active_theme, column_width));
                     continue;

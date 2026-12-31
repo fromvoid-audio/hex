@@ -27,7 +27,7 @@ pub(in crate::editor) struct ProjectSpectrumCanvas {
     style: ControlStyle,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     hover_pos: Option<Point<Pixels>>,
-    edge_drag: EdgeDrag,
+    listening_drag: ListeningDrag,
     crosshair_cache: std::cell::RefCell<CrosshairLabelCache>,
 }
 
@@ -45,7 +45,7 @@ impl ProjectSpectrumCanvas {
             style,
             bounds: Rc::new(Cell::new(None)),
             hover_pos: None,
-            edge_drag: Default::default(),
+            listening_drag: Default::default(),
             crosshair_cache: std::cell::RefCell::new(CrosshairLabelCache::default()),
         }
     }
@@ -169,28 +169,57 @@ impl ProjectSpectrumCanvas {
     }
 }
 
-/// Keep the grabbed edge through repaints and pointer excursions outside the plot.
+/// Keep the grab through repaints and pointer excursions outside the plot.
 #[derive(Clone, Default)]
-pub(super) struct EdgeDrag(Rc<Cell<Option<Edge>>>);
+pub(super) struct ListeningDrag(Rc<Cell<Option<Grip>>>);
 
 #[derive(Clone, Copy)]
-enum Edge {
+enum Grip {
     Lower,
     Upper,
+    Sweep {
+        origin: Pixels,
+        width: Pixels,
+        edges: [f32; 2],
+    },
 }
 
-impl Edge {
-    fn moved(self, current: MonitorSelection, hz: u16, max: u16) -> Option<MonitorSelection> {
+impl Grip {
+    fn moved(
+        self,
+        current: MonitorSelection,
+        pointer: Pixels,
+        plot: Bounds<Pixels>,
+        max_hz: f32,
+    ) -> Option<MonitorSelection> {
         let (mut low, mut high) = current.cutoffs_hz();
         let min = MIN_PLOT_HZ as u16;
+        let max = max_hz as u16;
+        let hz = |x: f32| (MIN_PLOT_HZ * (max_hz / MIN_PLOT_HZ).powf(x)).round() as u16;
+        let at_pointer =
+            || hz((f32::from(pointer - plot.left()) / f32::from(plot.size.width)).clamp(0., 1.));
         match self {
             Self::Lower => {
-                let value = hz.min(high.unwrap_or(max).min(max).saturating_sub(1));
+                let value = at_pointer().min(high.unwrap_or(max).min(max).saturating_sub(1));
                 low = (value > min).then_some(value);
             }
             Self::Upper => {
-                let value = hz.max(low.unwrap_or(min) + 1);
+                let value = at_pointer().max(low.unwrap_or(min) + 1);
                 high = (value < max).then_some(value);
+            }
+            Self::Sweep {
+                origin,
+                width,
+                edges: [left, right],
+            } => {
+                // Translate the original log-frequency span as a unit. Rounding each
+                // incremental move instead would gradually change the bandwidth.
+                let shift =
+                    (f32::from(pointer - origin) / f32::from(width)).clamp(-left, 1. - right);
+                let lower = hz(left + shift).min(max - 1);
+                let upper = hz(right + shift).max(lower + 1);
+                low = (lower > min).then_some(lower);
+                high = (upper < max).then_some(upper);
             }
         }
         current.with_cutoffs(low, high).ok()
@@ -202,7 +231,7 @@ pub(super) fn interactive_plot(
     config: SpectrumPlotConfig,
     style: ControlStyle,
     editor: WeakEntity<EditorView>,
-    drag: EdgeDrag,
+    drag: ListeningDrag,
 ) -> gpui::Div {
     let axes = config.show_axes;
     let max = config.max_hz;
@@ -210,6 +239,11 @@ pub(super) fn interactive_plot(
         .response
         .as_ref()
         .and_then(|response| response.outer_edges());
+    // Only the two outside cutoffs are editable. A gap has fixed inner edges.
+    let contiguous = config
+        .response
+        .as_ref()
+        .is_some_and(|r| r.passbands.len() == 1);
     let plot = layered_spectrum_plot_with_config(layers, config, style);
     let Some(edges) = edges else {
         drag.0.set(None);
@@ -231,35 +265,63 @@ pub(super) fn interactive_plot(
                         gpui::HitboxBehavior::Normal,
                     )
                 };
-                (
-                    plot,
-                    handle(left - px(6.), (left + px(6.)).min(middle)),
-                    handle((right - px(6.)).max(middle), right + px(6.)),
-                )
+                let lower = handle(left - px(6.), (left + px(6.)).min(middle));
+                let upper = handle((right - px(6.)).max(middle), right + px(6.));
+                let sweep = (contiguous && left < right && edges != [0., 1.]).then(|| {
+                    // Reserve the middle row for resizing even on very narrow bands.
+                    let width = px(24.).min(plot.size.width);
+                    let height = px(14.).min(plot.size.height * 0.4);
+                    let x = (middle - width * 0.5)
+                        .max(plot.left())
+                        .min(plot.right() - width);
+                    window.insert_hitbox(
+                        Bounds::new(
+                            gpui::point(x, plot.bottom() - height),
+                            gpui::size(width, height),
+                        ),
+                        gpui::HitboxBehavior::Normal,
+                    )
+                });
+                (plot, lower, upper, sweep)
             },
-            move |_, (plot, left, right), window, _| {
+            move |_, (plot, left, right, sweep), window, _| {
                 if plot.size.width <= px(0.) {
                     return;
                 }
                 for hit in [&left, &right] {
                     window.set_cursor_style(CursorStyle::ResizeLeftRight, hit);
                 }
+                if let Some(hit) = &sweep {
+                    window.set_cursor_style(CursorStyle::OpenHand, hit);
+                    let size = gpui::size(px(16.).min(hit.size.width), px(4.).min(hit.size.height));
+                    let grip = Bounds::centered_at(hit.center(), size);
+                    window.paint_quad(gpui::fill(grip.dilate(px(1.)), rgb(style.background)));
+                    window.paint_quad(gpui::fill(grip, rgb(style.accent)));
+                }
                 let start = drag.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
+                    if event.button != MouseButton::Left {
+                        return;
+                    }
+                    if phase.capture() {
                         start.0.set(None);
+                        return;
                     }
-                    if phase.bubble()
-                        && event.button == MouseButton::Left
-                        && (left.is_hovered(window) || right.is_hovered(window))
-                    {
-                        start.0.set(Some(if left.is_hovered(window) {
-                            Edge::Lower
-                        } else {
-                            Edge::Upper
-                        }));
-                        cx.stop_propagation();
-                    }
+                    let grip = if sweep.as_ref().is_some_and(|hit| hit.is_hovered(window)) {
+                        Grip::Sweep {
+                            origin: event.position.x,
+                            width: plot.size.width,
+                            edges,
+                        }
+                    } else if left.is_hovered(window) {
+                        Grip::Lower
+                    } else if right.is_hovered(window) {
+                        Grip::Upper
+                    } else {
+                        return;
+                    };
+                    start.0.set(Some(grip));
+                    cx.stop_propagation();
                 });
                 let finish = drag.clone();
                 window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, _| {
@@ -271,7 +333,7 @@ pub(super) fn interactive_plot(
                     if !phase.capture() {
                         return;
                     }
-                    let Some(edge) = drag.0.get() else {
+                    let Some(grip) = drag.0.get() else {
                         return;
                     };
                     if event.pressed_button != Some(MouseButton::Left) {
@@ -279,15 +341,11 @@ pub(super) fn interactive_plot(
                         return;
                     }
                     cx.stop_propagation();
-                    let x = (f32::from(event.position.x - plot.left())
-                        / f32::from(plot.size.width))
-                    .clamp(0., 1.);
-                    let hz = (MIN_PLOT_HZ * (max / MIN_PLOT_HZ).powf(x)).round() as u16;
                     let _ = editor.update(cx, |view, cx| {
                         let Some(current) = view.spectrum_monitor_band() else {
                             return;
                         };
-                        if let Some(next) = edge.moved(current, hz, max as u16)
+                        if let Some(next) = grip.moved(current, event.position.x, plot, max)
                             && current != next
                             && let Some(audio) = &view.audio
                             && audio.control.set_monitor_selection(next).is_ok()
@@ -323,7 +381,7 @@ impl Render for ProjectSpectrumCanvas {
             config,
             self.style,
             self.editor.clone(),
-            self.edge_drag.clone(),
+            self.listening_drag.clone(),
         );
         let editor_click = self.editor.clone();
         let editor_right = self.editor.clone();

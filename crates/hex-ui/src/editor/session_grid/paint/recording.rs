@@ -30,7 +30,7 @@ impl EditorView {
                 if width < 1.0 || end <= start {
                     return;
                 }
-                let fit = PitchFit::from_pitches(live.notes().map(|(_, _, pitch, _)| pitch));
+                let fit = PitchFit::from_pitches(live.cell_notes().map(|(_, _, pitch, _)| pitch));
                 let pixel = 1.0 / width;
                 let scale = window.scale_factor();
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
@@ -40,7 +40,7 @@ impl EditorView {
                     line.origin.x += px((width * progress).min(width - 1.0));
                     line.size.width = px(1.0);
                     window.paint_quad(gpui::fill(line, rgb(cursor)));
-                    for (first, last, pitch, _) in live.notes() {
+                    for (first, last, pitch, _) in live.cell_notes() {
                         let Some((x, w, pitch)) = note_shape(first, last, pitch, start, end) else {
                             continue;
                         };

@@ -874,6 +874,7 @@ fn transient_provider_union_preserves_curves_bulk_clear_and_physical_backing() {
         value: ParameterValue::Float(7.0),
     };
     let block = prepared.block_with_input(None, 32, Some(input)).unwrap();
+    assert!(block.is_live_transient_override(desc.id));
     let mut bulk = [None];
     block.values_at(15, &mut bulk).unwrap();
     assert_eq!(bulk, [Some(ParameterValue::Float(7.0))]);
@@ -881,6 +882,7 @@ fn transient_provider_union_preserves_curves_bulk_clear_and_physical_backing() {
     assert!(block.values_at(32, &mut bulk).is_err());
     assert!(block.values_at(0, &mut []).is_err());
     let cleared = prepared.block_with_input(Some(&Clock), 32, None).unwrap();
+    assert!(!cleared.is_live_transient_override(desc.id));
     cleared.values_at(15, &mut bulk).unwrap();
     assert_eq!(
         bulk,
