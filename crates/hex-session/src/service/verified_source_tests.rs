@@ -3198,3 +3198,62 @@ fn unwarped_pitch_publishes_the_stretched_waveform_and_recovers_the_last_hit() {
     check_tail(&opened.state);
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
+
+#[test]
+fn audio_file_drop_into_a_group_commits_one_child_for_either_source_mode() {
+    let files = Files::new();
+    let path = files.wav("01_hat.wav", 48000, 128, 1000);
+    for streaming in [false, true] {
+        let service = Service::new(48000, 16, 8_000_000).unwrap();
+        next(&service);
+        if streaming {
+            run(
+                &service,
+                Request::NewWithAudioMode {
+                    mode: DocumentAudioMode::VerifiedStreaming,
+                    reservation: Some(reservation(2)),
+                },
+            );
+        }
+        let added = run(
+            &service,
+            Request::Edit(
+                hex_project::TrackCommand::AddTrack {
+                    name: "track".into(),
+                }
+                .into(),
+            ),
+        );
+        let track = added.state.project.tracks()[0].id();
+        let grouped = run(
+            &service,
+            Request::Edit(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                    name: "kit".into(),
+                }
+                .into(),
+            ),
+        );
+        let group = grouped.state.project.tracks()[0].id();
+        let imported = run(
+            &service,
+            Request::ImportToTrackWithOverwrite {
+                path: path.clone(),
+                track: group,
+                start: 321,
+            },
+        );
+        let rows = imported.state.project.tracks();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].clips().is_empty());
+        assert_eq!(rows[2].name(), "hat");
+        assert_eq!(rows[2].parent_group(), Some(group));
+        assert_eq!(rows[2].clips()[0].start(), 321);
+        assert_eq!(
+            run(&service, Request::Undo).state.project.tracks(),
+            grouped.state.project.tracks()
+        );
+        assert_eq!(run(&service, Request::Redo).state.project.tracks(), rows);
+    }
+}
