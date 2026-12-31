@@ -474,7 +474,11 @@ fn run_input_writer(
         stop_timeout,
     } = control;
     input.recording_ready = Some(Arc::clone(ready));
-    let (sender, mut display) = origin.map(Preview::channel).unzip();
+    let (display_tx, mut display) = origin.map(Preview::channel).unzip();
+    let sender = (display_tx.is_some() || output.console.is_some()).then(|| PreviewSender {
+        display: display_tx,
+        console: output.console.clone(),
+    });
     let (send_input, input_result) = mpsc::sync_channel(1);
     let writer_path = path.to_path_buf();
     let writer_wake = Arc::clone(wake);

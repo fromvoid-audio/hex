@@ -17,6 +17,7 @@ impl SessionPlayback {
                 command,
                 SessionPlaybackCommand::LaunchClip { .. }
                     | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
+                    | SessionPlaybackCommand::JoinRecordedClip { .. }
                     | SessionPlaybackCommand::CueMidiClip { .. }
                     | SessionPlaybackCommand::LaunchScene { .. }
                     | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }

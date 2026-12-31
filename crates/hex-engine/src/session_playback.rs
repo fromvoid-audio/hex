@@ -73,6 +73,13 @@ pub enum SessionPlaybackCommand {
         clip: ClipId,
         quantization: LaunchQuantization,
     },
+    /// Join the loop already sounding since a confirmed recording boundary.
+    /// This command never starts transport or waits for another grid line.
+    JoinRecordedClip {
+        clip: ClipId,
+        launch_frame: u64,
+        launch_beat: BeatTime,
+    },
     /// Capture an initial-gate choice for this launch, including queued cuts.
     /// Genuine boundary onsets and later source repeats remain eligible.
     LaunchClipWithNoteChase {

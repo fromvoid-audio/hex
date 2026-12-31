@@ -715,11 +715,18 @@ impl Playback {
         &self,
         quantization: crate::LaunchQuantization,
     ) -> Result<u64, Invalid> {
+        self.launch_boundary(quantization).map(|(frame, _)| frame)
+    }
+
+    /// The frame and exact musical position of the next global launch.
+    pub fn launch_boundary(
+        &self,
+        quantization: crate::LaunchQuantization,
+    ) -> Result<(u64, hex_project::BeatTime), Invalid> {
         self.runtime
             .session()
             .ok_or(Invalid("quantized seek requires prepared session timing"))?
             .scheduled_at(quantization)
-            .map(|(frame, _)| frame)
             .map_err(|error| Invalid(error.diagnostic_message()))
     }
 

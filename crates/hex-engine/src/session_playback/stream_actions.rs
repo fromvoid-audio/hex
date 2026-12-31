@@ -137,6 +137,7 @@ impl SessionPlayback {
         };
         Ok(match command {
             SessionPlaybackCommand::LaunchClip { clip, .. }
+            | SessionPlaybackCommand::JoinRecordedClip { clip, .. }
             | SessionPlaybackCommand::LaunchClipWithNoteChase { clip, .. } => {
                 self.revision
                     .session()
@@ -206,6 +207,7 @@ impl SessionPlayback {
             PlaybackAction::Session(
                 command @ (SessionPlaybackCommand::LaunchClip { .. }
                 | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
+                | SessionPlaybackCommand::JoinRecordedClip { .. }
                 | SessionPlaybackCommand::CueMidiClip { .. }
                 | SessionPlaybackCommand::LaunchScene { .. }
                 | SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }

@@ -89,7 +89,14 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
+        if punched.is_some() && audio.control.arm_console_midi(target).is_err() {
+            let _ = input.seal_ordered_keys_on_control(keys);
+            return Err("could not prepare recorded clip playback");
+        }
         if let Err(reason) = audio.control.midi_begin(target) {
+            if punched.is_some() {
+                audio.control.cancel_console_loop();
+            }
             let _ = input.seal_ordered_keys_on_control(keys);
             return Err(reason);
         }
@@ -261,6 +268,23 @@ impl EditorView {
                         self.keep_interrupted_midi_take(None, "its end was not confirmed");
                         continue;
                     };
+                    if let Some((frame, beat)) = self
+                        .audio
+                        .as_ref()
+                        .and_then(|a| a.control.console_boundary())
+                        && frame == clock.performance_frame
+                        && let Some(binding) = recorder
+                            .binding
+                            .as_mut()
+                            .filter(|b| b.new_session_cell().is_some())
+                        && let Err(reason) = Arc::get_mut(binding)
+                            .ok_or("recorded clip binding is still in use")
+                            .and_then(|b| b.set_session_end(hex_project::BeatTime::from_raw(beat)))
+                    {
+                        recorder.take = Some(take);
+                        self.keep_interrupted_midi_take(Some(clock), reason);
+                        continue;
+                    }
                     match take.finish_for_commit(clock) {
                         Ok(payload) => {
                             recorder.complete(payload);

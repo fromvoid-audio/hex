@@ -500,10 +500,29 @@ impl MidiTakeBinding {
             input_grid,
             target: MidiTakeTarget::NewSession {
                 scene,
+                scheduled_end: None,
                 clock_anchor,
                 start,
             },
         })
+    }
+
+    /// Preserve the callback's exact global launch position, including triplets.
+    /// The capture binding itself stays open until the delivery is confirmed.
+    pub fn set_session_end(&mut self, end: BeatTime) -> Result<(), &'static str> {
+        let MidiTakeTarget::NewSession {
+            start,
+            scheduled_end,
+            ..
+        } = &mut self.target
+        else {
+            return Err("midi take does not target an empty console cell");
+        };
+        if end <= *start {
+            return Err("recorded clip must have positive length");
+        }
+        *scheduled_end = Some(end);
+        Ok(())
     }
 
     /// The Console cell a new clip is recorded into.

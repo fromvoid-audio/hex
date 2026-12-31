@@ -295,6 +295,16 @@ impl RuntimeRef<'_> {
             Self::Eligible(p) => p.session_clock_anchor(),
         }
     }
+    pub(super) fn launch_boundary(
+        &self,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Option<(u64, u64)> {
+        let (frame, beat) = match self {
+            Self::Ordinary(p) => p.launch_boundary(grid).ok(),
+            Self::Eligible(p) => p.launch_boundary(grid),
+        }?;
+        Some((frame, beat.raw()))
+    }
     pub(super) fn session_route_status(
         &self,
         index: usize,

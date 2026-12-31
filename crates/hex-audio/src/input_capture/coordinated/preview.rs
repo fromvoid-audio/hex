@@ -21,7 +21,7 @@ pub(super) struct Preview {
 impl Preview {
     pub(super) fn channel(
         origin: OutputClockOrigin,
-    ) -> (crate::input_capture::take::PreviewSender, Self) {
+    ) -> (rtrb::Producer<Block<StreamInstant>>, Self) {
         let (sender, queue) = RingBuffer::new(PACKETS);
         (
             sender,
