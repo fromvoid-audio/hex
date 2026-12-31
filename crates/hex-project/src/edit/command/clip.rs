@@ -300,8 +300,8 @@ pub enum ClipCommand {
         conversion_version: u32,
         source_start: u64,
         source_end: u64,
-        /// Repeat the whole clip, as a recorded take does.
-        looping: bool,
+        /// The repeat clock is independent of decoded sample count.
+        repeat: crate::SessionAudioRepeat,
     },
     /// Place an existing ordinary, online project asset as one import member,
     /// following the same placement law as the new-asset import commands

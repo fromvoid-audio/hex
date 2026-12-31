@@ -267,7 +267,7 @@ impl EditorView {
                 .waveform_overrange_epoch
                 .wrapping_add(1);
         }
-        let changed = self.tick(cx) | overrange_changed;
+        let changed = self.drain_console_pads(window) | self.tick(cx) | overrange_changed;
         // Run VST3 parameter reconciliation after draining session events so a
         // completed gesture commit or deferred result dispatches immediately on
         // the same tick instead of waiting for the next poll interval.
@@ -424,6 +424,7 @@ impl EditorView {
             || self.recording.audio.needs_poll()
             || self.midi_editor.recorder.needs_poll()
             || self.session_grid.cell_recording.is_some()
+            || !self.session_grid.cell_joins.is_empty()
             || self.recording.mode.pending_play_for_record()
             || self.recording.native_automation.has_deferred_or_busy()
             || self.recording.gain.has_deferred_takes()

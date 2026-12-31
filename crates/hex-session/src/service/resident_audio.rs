@@ -31,8 +31,8 @@ pub(super) use documents::{
     relink_files, verify_reference_relinks,
 };
 pub(super) use publish::{
-    execute_command, execute_command_timed, execute_command_with_originals, execute_paste_command,
-    poll_pending,
+    execute_command, execute_command_timed, execute_command_with_originals, execute_midi_take,
+    execute_paste_command, poll_pending,
 };
 use publish::{
     inherited_runtime, playback_with_loop, runtime_allowance, runtime_allowance_with_loop,
@@ -284,6 +284,10 @@ enum RecordingChange {
 
 enum Transition {
     AutomationPass(Vec<Command>),
+    MidiOverdub {
+        clip: hex_project::ClipId,
+        passes: Vec<hex_project::CapturedNoteBatch>,
+    },
     Command(Box<Command>),
     PasteAuditionCommand {
         command: Box<Command>,
