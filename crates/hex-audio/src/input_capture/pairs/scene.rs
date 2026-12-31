@@ -164,6 +164,12 @@ impl SceneInput {
         }
         Ok(scene)
     }
+    /// Number of accepted interface packets, including pre-roll. The writer
+    /// uses changes to distinguish a slow grid from a stalled input.
+    pub(crate) fn packets(&self) -> u64 {
+        self.sequence
+    }
+
     /// The common, gap-free input prefix available for persistence.
     pub fn confirmed_frames(&self) -> u64 {
         self.confirmed

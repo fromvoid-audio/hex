@@ -19,6 +19,10 @@ impl Take {
         self.audio_lane().is_some()
     }
 
+    pub(in crate::sample_recording) fn scene_track(&self) -> u64 {
+        self.cell.track
+    }
+
     pub(in crate::sample_recording) fn has_scene_inputs(&self) -> bool {
         self.additional.iter().any(|s| s.take.gains.is_empty())
     }
