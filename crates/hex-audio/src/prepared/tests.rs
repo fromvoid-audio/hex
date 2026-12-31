@@ -1733,5 +1733,7 @@ mod ordinary_streaming_tests;
 #[path = "publication_receipt_tests.rs"]
 mod publication_receipt_tests;
 mod recording_and_seek_tests;
+#[path = "recording_start_tests.rs"]
+mod recording_start_tests;
 mod route_and_keyboard_tests;
 mod spectrum_and_context_tests;
