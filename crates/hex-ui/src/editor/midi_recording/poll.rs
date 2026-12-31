@@ -296,7 +296,9 @@ impl EditorView {
         }
         if self.midi_editor.recorder.mode == Mode::Capturing
             && self.midi_editor.recorder.take.is_some()
-            && let Some(pos) = self.audio_status().map(|s| s.position.load(Acquire))
+            && let Some(pos) = self
+                .audio_status()
+                .map(|s| s.performance_frame.load(Acquire))
             && self.midi_editor.recorder.last_live_preview_frame != Some(pos)
         {
             self.midi_editor.recorder.last_live_preview_frame = Some(pos);

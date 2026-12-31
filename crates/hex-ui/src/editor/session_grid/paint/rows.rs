@@ -149,7 +149,7 @@ impl EditorView {
                         .px(px(6.0))
                         .child(session_clip_backdrop(
                             active_theme,
-                            clip_id,
+                            Some(clip_id),
                             fill,
                             stroke,
                             clip.active(),
@@ -215,15 +215,26 @@ impl EditorView {
                                 format!("launch-midi-{}-{}", track_id.value(), scene_id.value())
                             }),
                         )
-                        .child(self.clip_name_label(clip_id, &title))
-                        .children(self.clip_follow_badge(clip_id, active_theme))
-                        .children(self.console_loop_display(
-                            route_markers,
-                            (track_id, scene_id),
-                            text,
-                            self.clip_has_alias(clip_id),
-                            column_width,
-                        ))
+                        .map(|cell| {
+                            if let Some(notes) = self.console_recording_notes(
+                                track_id,
+                                scene_id,
+                                Some(clip_id),
+                                fill,
+                                cx,
+                            ) {
+                                return cell.child(notes);
+                            }
+                            cell.child(self.clip_name_label(clip_id, &title))
+                                .children(self.clip_follow_badge(clip_id, active_theme))
+                                .children(self.console_loop_display(
+                                    route_markers,
+                                    (track_id, scene_id),
+                                    text,
+                                    self.clip_has_alias(clip_id),
+                                    column_width,
+                                ))
+                        })
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
                                 marker.glyph,
@@ -288,7 +299,7 @@ impl EditorView {
                         .px(px(6.0))
                         .child(session_clip_backdrop(
                             active_theme,
-                            clip_id,
+                            Some(clip_id),
                             fill,
                             stroke,
                             clip.active(),
@@ -439,6 +450,27 @@ impl EditorView {
                                 },
                             )
                         });
+                    let recording = self.recording_cell() == Some((track_id, scene_id));
+                    let mut notes = None;
+                    if recording {
+                        let fill = theme::clip_activity_fill(
+                            active_theme,
+                            track.color(),
+                            hex_project::ClipFlavor::default(),
+                            selected_cell,
+                            true,
+                        );
+                        notes = self.console_recording_notes(track_id, scene_id, None, fill, cx);
+                        if notes.is_some() {
+                            cell = cell.gap(px(4.0)).px(px(6.0)).child(session_clip_backdrop(
+                                active_theme,
+                                None,
+                                fill,
+                                stroke,
+                                true,
+                            ));
+                        }
+                    }
                     cell = cell
                         .text_color(rgb(theme::color_in(
                             active_theme,
@@ -449,11 +481,15 @@ impl EditorView {
                                 .into_any_element()
                         } else if track.is_group() {
                             theme::text("·").into_any_element()
-                        } else if self.cell_records(track)
-                            || self.recording_cell() == Some((track_id, scene_id))
-                        {
-                            self.console_record_button(track_id, scene_id, generation, cx)
-                                .into_any_element()
+                        } else if self.cell_records(track) || recording {
+                            self.console_record_button(
+                                track_id,
+                                scene_id,
+                                generation,
+                                notes.is_some(),
+                                cx,
+                            )
+                            .into_any_element()
                         } else {
                             self.console_stop_button(
                                 track_id,
@@ -468,6 +504,7 @@ impl EditorView {
                             )
                             .into_any_element()
                         })
+                        .children(notes)
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)

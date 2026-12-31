@@ -58,14 +58,19 @@ pub(super) fn pending_device_column(theme: impl theme::ThemeSource, width: f32) 
 /// so their entire surface uses the header fill without an arrangement divider.
 fn session_clip_backdrop(
     theme: impl theme::ThemeSource,
-    clip: ClipId,
+    clip: Option<ClipId>,
     fill: u32,
     stroke: f32,
     active: bool,
 ) -> Div {
     let outline = theme::clip_activity_outline(theme, active, theme::PaletteRole::ClipOutline);
     div()
-        .debug_selector(move || format!("console-clip-{}", clip.value()))
+        .debug_selector(move || {
+            clip.map_or_else(
+                || "console-recording-clip".to_owned(),
+                |id| format!("console-clip-{}", id.value()),
+            )
+        })
         .absolute()
         .inset(px(2.0))
         .bottom(px(3.0))
@@ -84,7 +89,12 @@ fn session_clip_backdrop(
                 notch: super::clip_boundary::Notch::new(true),
             },
             true,
-            move || format!("console-clip-trailing-{}", clip.value()),
+            move || {
+                clip.map_or_else(
+                    || "console-recording-clip-trailing".to_owned(),
+                    |id| format!("console-clip-trailing-{}", id.value()),
+                )
+            },
         ))
 }
 

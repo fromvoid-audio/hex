@@ -4,7 +4,7 @@
 //! the source-bound edit. Only its exact terminal retires notes.
 //!
 //! Submodules:
-//! - `preview`: realtime Arrangement lane and piano-roll live take preview.
+//! - `preview`: live take preview for Arrangement, piano roll and Console.
 //! - `console_cell`: open-ended takes into empty Console cells and their launch.
 //! - `lifecycle`: recording start/stop/discard/commit commands and disconnect handling.
 //! - `poll`: prepared take arming and bounded callback receipt draining.
@@ -57,8 +57,7 @@ pub(super) struct Recorder {
     last_live_preview_frame: Option<u64>,
 }
 
-/// Live display snapshot of an in-progress (or pending-commit) Arrangement MIDI
-/// recording take, rendered in realtime on the track lane and piano roll.
+/// Borrowed display snapshot of an in-progress or pending-commit MIDI take.
 pub(super) struct LiveMidiRecordingPreview<'a> {
     pub(super) clip: Option<hex_project::ClipId>,
     pub(super) start_frame: u64,
