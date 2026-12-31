@@ -83,6 +83,9 @@ impl RecordedTrackSource for Layer<'_> {
     fn is_instrument(&self) -> bool {
         self.source.is_instrument()
     }
+    fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
+        self.source.audio_playback_window()
+    }
     fn midi_loop(&self) -> Option<Scheduled<'_>> {
         self.source.midi_loop()
     }
