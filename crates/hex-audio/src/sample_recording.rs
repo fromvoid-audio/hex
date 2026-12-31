@@ -843,6 +843,9 @@ impl Callback {
     }
 
     pub(crate) fn end(&mut self, reason: End) {
+        if matches!(reason, End::OutputFailed) {
+            self.revoke_console_output();
+        }
         if self.active.is_none() {
             self.active = self.incoming.pop().ok();
         }

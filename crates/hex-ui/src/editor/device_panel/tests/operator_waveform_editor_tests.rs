@@ -7,9 +7,7 @@ fn bounds(visual: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
 }
 
 #[gpui::test]
-fn waveform_panel_keeps_the_envelope_stable_and_obeys_native_edit_barriers(
-    cx: &mut TestAppContext,
-) {
+fn waveform_panel_uses_both_columns_and_obeys_native_edit_barriers(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     cx.update(crate::editor::bind_editor_keys);
     let (service, state, track, device) = operator_navigation_tests::operator_fixture();
@@ -35,39 +33,35 @@ fn waveform_panel_keeps_the_envelope_stable_and_obeys_native_edit_barriers(
         &mut visual,
         format!("operator-waveform-editor-{}", device.value()),
     );
-    assert_eq!(
-        panel.size.width,
-        px(crate::device_composition::VECTOR_WAVEFORM_WIDTH)
-    );
-    assert_eq!(
-        panel.size.height,
-        bounds(&mut visual, format!("operator-detail-{}", device.value()))
-            .size
-            .height
-    );
+    let expansion = px(crate::device_composition::VECTOR_WAVEFORM_WIDTH);
+    let detail = bounds(&mut visual, format!("operator-detail-{}", device.value()));
+    assert_eq!(panel.size.height, detail.size.height);
     assert!(panel.size.height <= px(crate::device_composition::BODY_HEIGHT));
-    assert_eq!(
-        visual.debug_bounds("operator-envelope-graph").unwrap(),
-        envelope
+    let painter = bounds(
+        &mut visual,
+        format!("operator-harmonics-{}-0", device.value()),
     );
-    assert!(envelope.right() <= panel.left());
+    let cycle = visual.debug_bounds("operator-waveform-cycle").unwrap();
     assert!(
-        visual
-            .debug_bounds(Box::leak(
-                format!("operator-harmonics-{}-0", device.value()).into_boxed_str()
-            ))
-            .is_some()
+        painter.size.width >= px(420.),
+        "64 partials need the full detail width: {painter:?}"
     );
+    assert_eq!(painter.left(), cycle.left());
+    assert_eq!(painter.right(), cycle.right());
+    assert!(painter.left() >= detail.left() && painter.right() <= detail.right());
+    assert!(cycle.bottom() <= wave.top() && painter.top() >= wave.bottom());
+    assert!(visual.debug_bounds("operator-envelope-graph").is_none());
+    assert!(visual.debug_bounds("operator-envelope-fields").is_none());
     let opened = bounds(&mut visual, format!("device-drop-card-{}", device.value()));
-    assert_eq!(opened.size.width - closed.size.width, panel.size.width);
+    assert_eq!(opened.size.width - closed.size.width, expansion);
     assert_eq!(
         bounds(&mut visual, format!("device-drop-card-{}", next.value())).left()
             - next_closed.left(),
-        panel.size.width
+        expansion
     );
     assert_eq!(
         bounds(&mut visual, format!("operator-preview-{}", device.value())).left() - primary.left(),
-        panel.size.width
+        expansion
     );
     assert_eq!(
         bounds(&mut visual, format!("instrument-device-{}", device.value()))
@@ -81,22 +75,23 @@ fn waveform_panel_keeps_the_envelope_stable_and_obeys_native_edit_barriers(
         bounds(&mut visual, format!("device-drop-card-{}", device.value())),
         closed
     );
+    assert_eq!(
+        visual.debug_bounds("operator-envelope-graph"),
+        Some(envelope)
+    );
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
-    let row = operator_context_selection_tests::row_background(&mut visual, device, 3);
-    visual.simulate_click(row, Modifiers::default());
+    let button = bounds(&mut visual, format!("operator-edit-{}-3", device.value()));
+    visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual
-            .debug_bounds(Box::leak(
-                format!("operator-harmonics-{}-3", device.value()).into_boxed_str()
-            ))
-            .is_some()
-    );
     assert_eq!(
-        visual.debug_bounds("operator-envelope-graph").unwrap(),
-        envelope
+        bounds(
+            &mut visual,
+            format!("operator-harmonics-{}-3", device.value())
+        ),
+        painter
     );
+    assert!(visual.debug_bounds("operator-envelope-graph").is_none());
     editor.read_with(cx, |view, _| {
         assert_eq!(
             view.device_panel.operator_pages[&device].page,
@@ -215,7 +210,7 @@ fn waveform_cycle_updates_from_real_partial_edits_and_undo(cx: &mut TestAppConte
         before,
         "Undo restores the original native cycle data"
     );
-    assert!(visual.debug_bounds("operator-envelope-graph").is_some());
+    assert!(visual.debug_bounds("operator-envelope-graph").is_none());
 }
 
 #[gpui::test]
