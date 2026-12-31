@@ -7,6 +7,17 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// One source cell and its beat position on an existing or newly inserted lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsolePlacement {
+    pub source_track: TrackId,
+    pub scene: SceneId,
+    pub clip: ClipId,
+    /// For insertions use the source column. The edit assigns fresh track IDs.
+    pub track: TrackId,
+    pub start: BeatTime,
+}
+
 impl Project {
     /// A Console edit replaces just its projected lane. Untouched lanes retain
     /// individual source placements, and undo retains the previous timeline.

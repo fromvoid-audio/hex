@@ -681,6 +681,45 @@ fn console_gap_transfer_rechecks_revision_and_builds_one_empty_chain_per_source(
             .clip_id()
             .unwrap(),
     });
+    let arrange = |revision| Request::MoveExistingClips {
+        project_generation: 0,
+        revision,
+        command: C::PlaceConsoleSelection {
+            placements: items
+                .iter()
+                .map(|p| hex_project::ConsolePlacement {
+                    source_track: p.track,
+                    track: p.track,
+                    scene: p.scene,
+                    clip: p.clip,
+                    start: BeatTime::ONE,
+                })
+                .collect(),
+            target: T::WithChain {
+                before: Some(right),
+                setups: None,
+            },
+            group: None,
+        }
+        .into(),
+    };
+    service.submit(arrange(before.revision - 1)).unwrap();
+    let refused = next_event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, before.project);
+    let arranged = run(&service, arrange(before.revision)).state;
+    assert!(arranged.project.session_cells().is_empty());
+    assert_eq!(arranged.project.tracks().len(), 4);
+    for track in &arranged.project.tracks()[1..3] {
+        assert_eq!(track.midi_clips()[0].start(), BeatTime::ONE);
+    }
+    let restored = run(&service, Request::Undo).state;
+    assert_eq!(restored.project.tracks(), before.project.tracks());
+    assert_eq!(
+        restored.project.session_cells(),
+        before.project.session_cells()
+    );
+    let before = restored;
     let request = |revision| Request::MoveExistingClips {
         project_generation: 0,
         revision,

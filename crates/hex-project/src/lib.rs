@@ -293,6 +293,7 @@ pub use routing::{
 mod console_performance;
 mod console_to_arrangement;
 pub use console_performance::{ConsoleElapsed, ConsoleTake, ConsoleTakeClip, grid_beat_at_frame};
+pub use console_to_arrangement::ConsolePlacement;
 mod groove;
 pub use groove::{Groove, GrooveEdit, GroovePool, GrooveSettings, MAX_GROOVE_HITS, MAX_GROOVES};
 mod metronome;

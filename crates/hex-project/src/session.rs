@@ -1195,6 +1195,7 @@ pub(crate) fn apply(
 pub(crate) mod clip_follow;
 mod commands;
 mod transfer;
+pub(crate) use transfer::place_in_arrangement;
 pub use transfer::{SessionClipPlacement, SessionColumnTarget};
 pub(crate) mod console_pads;
 pub(crate) mod scene_capture;
