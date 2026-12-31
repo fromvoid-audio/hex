@@ -1,6 +1,6 @@
 //! Recorded clock spans accompany confirmed PCM packets. The worker coalesces
-//! adjacent transport frames at the same tempo. Capacity exhaustion leaves
-//! unknown timing without shortening or interrupting the recorded audio.
+//! adjacent transport frames at the same tempo. Report exhaustion so the writer
+//! can keep PCM and timing at their last common packet boundary.
 use hex_engine::CaptureTempo;
 
 pub(super) const MAX_SPANS: usize = 16_384;
@@ -32,7 +32,7 @@ impl TimingSpan {
     }
 }
 
-pub(super) fn append(spans: &mut Vec<TimingSpan>, span: TimingSpan, limit: usize) {
+pub(super) fn append(spans: &mut Vec<TimingSpan>, span: TimingSpan, limit: usize) -> bool {
     if let Some(last) = spans.last_mut()
         && last.take_end == span.take_start
         && last
@@ -44,5 +44,8 @@ pub(super) fn append(spans: &mut Vec<TimingSpan>, span: TimingSpan, limit: usize
         last.take_end = span.take_end;
     } else if spans.len() < limit {
         spans.push(span);
+    } else {
+        return false;
     }
+    true
 }
