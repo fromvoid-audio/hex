@@ -1510,6 +1510,264 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-31T03:40:47.395857+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "19d92c06af31d82b5b0250ba726466217219cddf",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "8bac83b1f9d7110aa5cb14827466a1e1b21e168388d8ada23bc61ef93583b5aa",
+        "source": "6e874ea74bd5f9c71d55b3824adeabcefedd0e1b",
+        "version": "0.1.14"
+      },
+      "input_sha256": "c77e76d67d22c005711fe3799f6c40b1baa973e1b98ceac596f6b8416e7574a5",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "record a console jam into editable arrangement clips. launches, stops and control moves follow the timing you heard."
+          },
+          {
+            "category": "features",
+            "text": "arm a track and click ● in an empty console cell to record audio or midi. click again to loop the new clip immediately."
+          },
+          {
+            "category": "features",
+            "text": "switch between steps and piano roll to paint a rhythm and edit its individual notes."
+          },
+          {
+            "category": "features",
+            "text": "capture a groove from a clip and link other midi clips and audio events to it. edit the shared timing and accents or commit them to the clips."
+          },
+          {
+            "category": "features",
+            "text": "save editable clips and whole tracks in the browser, audition their previews and drag them into another song."
+          },
+          {
+            "category": "features",
+            "text": "use an arrangement or console scene as the metronome. save the project to keep the captured sound and timing."
+          },
+          {
+            "category": "features",
+            "text": "alloy makes incoming sounds ring through two coupled resonators. drag the body drawing to change where you strike and listen."
+          },
+          {
+            "category": "features",
+            "text": "bond compresses a stereo bus with linked channels, a gain-reduction needle, sidechain filtering and tempo-synced release."
+          },
+          {
+            "category": "features",
+            "text": "grain echo breaks repeats into pitched grains. use scatter, drift and spread for variation or anchor to keep the beat clear."
+          },
+          {
+            "category": "features",
+            "text": "wave bank moves a pattern across 16 frequency bands per stereo channel. watch the applied gains as curves or bars."
+          },
+          {
+            "category": "features",
+            "text": "drop samples, native instruments or vst3 instruments onto drum rack pads. each loaded pad gets its own console channel and device chain."
+          },
+          {
+            "category": "features",
+            "text": "move, swap or copy drum rack pad channels with their nested effects. change the note a pad plays without moving its key."
+          },
+          {
+            "category": "features",
+            "text": "edit sampler envelopes against the actual playback region. the waveform shows playback time, loop duration and crossfade length."
+          },
+          {
+            "category": "features",
+            "text": "select a modulator to open its controls and watch its output. use the separate mapping button to assign targets."
+          },
+          {
+            "category": "features",
+            "text": "adjust scale to change all assignments from one modulator while keeping their individual depths."
+          },
+          {
+            "category": "features",
+            "text": "switch lfo and random between shared and per-note movement on compatible sampler, vector, wavetable and dyadra controls."
+          },
+          {
+            "category": "features",
+            "text": "shape lfo movement with phase, skew, polarity and fade. restart it from notes or align it with the song."
+          },
+          {
+            "category": "features",
+            "text": "choose a separate post-fader track input for each audio rate modulator. shape the signal with gain, low-pass filtering and rectification."
+          },
+          {
+            "category": "features",
+            "text": "store offsets for all 128 midi keys in one note snapshots slot. copy settings between keys and glide between sounds."
+          },
+          {
+            "category": "features",
+            "text": "select a block of console cells, add individual clips and move, duplicate or delete the selection together."
+          },
+          {
+            "category": "features",
+            "text": "drag console clips between columns or press tab to place them on arrangement tracks. drop in a gap to create tracks."
+          },
+          {
+            "category": "features",
+            "text": "edit console audio in the full clip editor. keep event edits, fades, gain and warp settings when moving between views."
+          },
+          {
+            "category": "features",
+            "text": "click ↩ on an arrangement track header to return just that track from the console."
+          },
+          {
+            "category": "features",
+            "text": "launch a scene inside one group while other tracks keep playing."
+          },
+          {
+            "category": "features",
+            "text": "choose random clip from the pool under follow with… on several clips to vary a part."
+          },
+          {
+            "category": "features",
+            "text": "recall mixer and effect values with a scene. move continuous controls to their stored settings over 1–64 bars."
+          },
+          {
+            "category": "features",
+            "text": "duplicate or delete a scene range on main together with its clips, automation and tempo. copied scenes stay separate."
+          },
+          {
+            "category": "features",
+            "text": "switch views with tab to bring the selected track into view. group outlines show which tracks belong together."
+          },
+          {
+            "category": "improvements",
+            "text": "double-click the arrangement ruler during playback to queue a jump at the next launch boundary."
+          },
+          {
+            "category": "improvements",
+            "text": "use detect bpm to review a recording's tempo and first beat before applying warp."
+          },
+          {
+            "category": "improvements",
+            "text": "drag a browser sample directly into the audio event editor to add a new event."
+          },
+          {
+            "category": "improvements",
+            "text": "select separated audio events and move, reverse, duplicate or edit their gain together without changing the gaps."
+          },
+          {
+            "category": "improvements",
+            "text": "normalize selected clips or events into separate project samples in one undoable edit. the original files stay untouched."
+          },
+          {
+            "category": "improvements",
+            "text": "click fold to show only the pitches in the clip or the loaded pads of a drum rack."
+          },
+          {
+            "category": "improvements",
+            "text": "choose set start here in a clip ruler menu to start at the cursor. use follow scope bar to keep the start with the clip loop."
+          },
+          {
+            "category": "improvements",
+            "text": "move a clip between tracks and snap it back to its original start, even if it was off the grid."
+          },
+          {
+            "category": "improvements",
+            "text": "option-drag a clip into a gap to move it onto a new track with a copy of its devices."
+          },
+          {
+            "category": "features",
+            "text": "record one midi track and one audio track together. command-click the second arm button to add it."
+          },
+          {
+            "category": "features",
+            "text": "record audio from another track, including an instrument you play live."
+          },
+          {
+            "category": "features",
+            "text": "watch the waveform grow on the arrangement lane or in the sample recorder as you record."
+          },
+          {
+            "category": "features",
+            "text": "record through loop boundaries and keep earlier audio passes in the source file."
+          },
+          {
+            "category": "features",
+            "text": "switch an existing arrangement loop on or off during audio, midi or automation recording."
+          },
+          {
+            "category": "features",
+            "text": "stop the transport to release record arms. shift-click an arm button to keep it armed through stops."
+          },
+          {
+            "category": "features",
+            "text": "select tracks, browse, mix, mute and solo during a take without changing its destination."
+          },
+          {
+            "category": "features",
+            "text": "insert, bypass or remove effects during recording while keeping the take aligned."
+          },
+          {
+            "category": "features",
+            "text": "continue an automation pass across device and parameter changes. latch keeps writing the last value after release."
+          },
+          {
+            "category": "features",
+            "text": "zoom, pan, audition and adjust loops directly on recorded and reference waveforms."
+          },
+          {
+            "category": "improvements",
+            "text": "create, rename, move, duplicate, copy and paste files and folders in the browser."
+          },
+          {
+            "category": "improvements",
+            "text": "drop a sample or saved track onto an arrangement group lane to create a track inside it."
+          },
+          {
+            "category": "improvements",
+            "text": "keep completed exports in the project's exports folder and audition the latest main mix from the projects browser."
+          },
+          {
+            "category": "improvements",
+            "text": "watch the last ten seconds of the mix in spectrogram. pop it out into a separate window."
+          },
+          {
+            "category": "improvements",
+            "text": "turn on highlight in the insight waveform to see the selected track's contribution."
+          },
+          {
+            "category": "improvements",
+            "text": "use s to solo selected tracks from other panels. option-click s or click its left strip to lock the solo."
+          },
+          {
+            "category": "improvements",
+            "text": "bounce selected clips with the audio they receive from other tracks."
+          },
+          {
+            "category": "fixes",
+            "text": "keep playback moving while editing notes, changing sampler sounds or adjusting clip fades and gain."
+          },
+          {
+            "category": "fixes",
+            "text": "delete a clip after stopping without waiting for a plug-in to finish preparing for monitoring."
+          },
+          {
+            "category": "fixes",
+            "text": "keep waveforms visible while sliding or panning edited audio and show every repeated copy."
+          },
+          {
+            "category": "fixes",
+            "text": "retain earlier automation outside the last recorded loop pass."
+          },
+          {
+            "category": "fixes",
+            "text": "keep plug-ins playing more reliably when opening their editors, removing tracks or restoring an audio output."
+          },
+          {
+            "category": "fixes",
+            "text": "retain tuning pitch changes after releasing the pointer."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
