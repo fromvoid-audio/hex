@@ -214,6 +214,7 @@ impl Callback {
             }
         }
         let active = self.custody.active().and_then(ActivePublication::current);
+        let midi_capture = self.capture.midi_recording().target().is_some();
         let CaptureRenderParts {
             sample_recording,
             input_monitor,
@@ -456,6 +457,10 @@ impl Callback {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock: recording_observed
+                        || console.is_some()
+                        || monitor.is_some()
+                        || midi_capture,
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -545,6 +550,7 @@ impl Callback {
             context.stream_prefix,
             output,
             crate::candidate_custody::StreamRenderLanes {
+                protect_clock: context.protect_clock,
                 live: taps.live,
                 observer: taps.node,
                 project: taps.project,
@@ -638,6 +644,7 @@ impl Callback {
                 action_rejection: None,
                 action_applied: None,
                 activated: None,
+                missed_launch: None,
             },
         )
         .fault;
@@ -675,6 +682,7 @@ impl Callback {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock: self.capture.midi_recording().target().is_some(),
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
