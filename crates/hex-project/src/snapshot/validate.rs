@@ -9,7 +9,7 @@ use super::restore::validate_out_section_boundaries;
 use crate::edit::{interval_valid, name_valid};
 use crate::{
     Invalid, MAX_ASSETS, MAX_CLIPS, MAX_DEVICES, MAX_DEVICES_PER_TRACK, MAX_TRACKS, Project,
-    RoutingEdge, RoutingOwner, RoutingSignal, TrackKind, validate_conversion_metadata,
+    TrackKind, validate_conversion_metadata,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -613,7 +613,6 @@ impl Project {
 
         // Routing IDs, return feed uniqueness/gains, sidechains, and device output routes.
         let mut return_pairs = BTreeSet::new();
-        let mut return_edges = Vec::with_capacity(self.routing.len());
         for feed in self.routing.iter() {
             let id = feed.id.value();
             if id == 0 || id >= self.next_id || !ids.insert(id) {
@@ -634,14 +633,6 @@ impl Project {
             if !return_pairs.insert((feed.source, feed.destination)) {
                 return Err(Invalid("duplicate return feed"));
             }
-            return_edges.push(RoutingEdge {
-                source: RoutingOwner::Return(feed.source),
-                target: RoutingOwner::Return(feed.destination),
-                signal: RoutingSignal::Audio { channels: 2 },
-            });
-        }
-        if !return_edges.is_empty() {
-            self.validate_routing_proposal(&return_edges)?;
         }
         for feed in self.audio_feeds.iter() {
             let id = feed.id().value();
@@ -680,10 +671,11 @@ impl Project {
                 return Err(Invalid("device output bus index exceeds capacity"));
             }
         }
-        if !self.device_output_routes.is_empty() {
+        if !self.device_output_routes.is_empty() || !self.routing.is_empty() {
+            // Installed return feeds already belong to the canonical graph.
+            // Re-check that graph without proposing each edge a second time.
             self.validate_playback_routing()?;
-        } else if !self.routing.is_empty()
-            || !self.audio_feeds.is_empty()
+        } else if !self.audio_feeds.is_empty()
             || !self.midi_routes.is_empty()
             || !self.sidechains.is_empty()
             || self.audio_modulation_inputs().next().is_some()

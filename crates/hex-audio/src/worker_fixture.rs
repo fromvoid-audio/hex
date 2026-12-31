@@ -5,7 +5,9 @@
 use crate::native_callback_owner::{ErrorCallbackOwner, Guard, NativeCallbackOwner};
 use std::time::{Duration, Instant};
 
-pub use crate::input_capture::fixture::{InputObserver, monitor_only_input, monitored_input};
+pub use crate::input_capture::fixture::{
+    InputObserver, monitor_only_input, monitored_input, monitored_scene_input,
+};
 
 /// Sized for a loaded developer machine. Only a stuck writer reaches it.
 const WRITER_HANG_GUARD: Duration = Duration::from_secs(30);

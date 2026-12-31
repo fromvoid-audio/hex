@@ -299,6 +299,7 @@ impl EditorView {
     }
 
     pub(super) fn pause_from_play_toggle(&mut self) {
+        self.cancel_cell_joins();
         self.cancel_pre_roll();
         self.cancel_cell_launch();
         if self.midi_editor.recorder.blocks_edits() || self.recording.audio.blocks_edits() {

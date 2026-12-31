@@ -224,6 +224,7 @@ impl EditorView {
     pub(in crate::editor) fn stop(&mut self) {
         self.cancel_pre_roll();
         self.cancel_cell_launch();
+        self.cancel_cell_joins();
         self.recording.capture_midi.stop_auto_play();
         self.cancel_waiting_play();
         self.recording.mode.end_record_attempt();
@@ -284,6 +285,7 @@ impl EditorView {
     pub(in crate::editor) fn stop_transport(&mut self, stop_output: bool) {
         self.cancel_pre_roll();
         self.cancel_cell_launch();
+        self.cancel_cell_joins();
         self.exit_comparison();
         self.exit_transition();
         self.cancel_waiting_play();

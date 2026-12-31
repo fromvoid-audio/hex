@@ -1,40 +1,101 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
+mod feedback;
 mod join;
+pub(super) mod scene;
+mod sequence;
 use super::*;
-use hex_engine::{LaunchQuantization, SessionPlaybackCommand};
+pub(in crate::editor) use feedback::CellFeedback;
+use hex_engine::SessionPlaybackCommand;
 use hex_project::{SceneId, SessionCellContent, TrackId};
+pub(in crate::editor) use join::PendingJoin;
 
 /// A cell recording step that waits for the transport, an edit or the audio.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::editor) struct CellRecording {
+pub(in crate::editor) struct CellRecording<S = Step> {
     track: TrackId,
     scene: SceneId,
     generation: u64,
-    step: Step,
+    step: S,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Step {
+pub(in crate::editor) enum Step {
     /// Begin the take. `playing` records that this already started playback.
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
     Launch(hex_engine::session_playback::RecordedCell),
-    /// The exact commit was observed. Keep it until audio acknowledges it.
-    Join(join::Join),
+    /// The cut was delivered. Wait for this take's own acceptance.
+    UndoAfterCommit(hex_engine::session_playback::RecordedCell),
+    /// The worker accepted this exact clip. Wait for publication to settle.
+    Undo {
+        revision: u64,
+        clip: hex_project::ClipId,
+    },
 }
 
 impl Step {
     fn reservation(self) -> Option<hex_engine::session_playback::RecordedCell> {
         match self {
-            Self::Begin { .. } => None,
-            Self::Launch(cell) => Some(cell),
-            Self::Join(join) => Some(join.cell),
+            Self::Begin { .. } | Self::Undo { .. } => None,
+            Self::Launch(cell) | Self::UndoAfterCommit(cell) => Some(cell),
         }
     }
 }
 
 impl EditorView {
-    /// Whether an empty cell of this track shows a record button.
+    // An Undo issued after the cut belongs to the new clip. Keep the
+    // reservation until its own reply so the writer can finish and an
+    // empty or refused take can never consume an older history entry.
+    pub(in crate::editor) fn undo_sealed_cell(&mut self) -> bool {
+        let Some(take) = self.session_grid.cell_recording.as_mut() else {
+            return false;
+        };
+        if take.generation != self.project_generation {
+            return false;
+        }
+        let cell = match take.step {
+            Step::Begin { .. } => return false,
+            Step::UndoAfterCommit(_) | Step::Undo { .. } => return true,
+            Step::Launch(cell) => cell,
+        };
+        let Some(audio) = &self.audio else {
+            return false;
+        };
+        let Some((cut, _)) = audio.control.console_boundary_for(cell) else {
+            return false;
+        };
+        if audio
+            .control
+            .status()
+            .is_none_or(|s| s.performance_frame.load(Acquire) < cut)
+        {
+            return false;
+        }
+        take.step = Step::UndoAfterCommit(cell);
+        self.error = None;
+        self.status = "undoing recorded clip".into();
+        self.wake_poll();
+        true
+    }
+
+    pub(in crate::editor) fn cell_audio_period(
+        &self,
+        track: TrackId,
+        scene: SceneId,
+    ) -> Option<hex_project::BeatTime> {
+        let take = self.session_grid.cell_recording?;
+        let cell = take.step.reservation()?;
+        if (take.track, take.scene) != (track, scene) || take.generation != self.project_generation
+        {
+            return None;
+        }
+        self.audio
+            .as_ref()?
+            .control
+            .console_period(cell)
+            .map(hex_project::BeatTime::from_raw)
+    }
+
     pub(in crate::editor) fn cell_records(&self, track: &hex_project::Track) -> bool {
         self.cell_records_midi(track) || self.cell_records_audio(track.id())
     }
@@ -44,21 +105,31 @@ impl EditorView {
     }
 
     fn cell_records_audio(&self, track: TrackId) -> bool {
-        let audio = &self.recording.audio;
-        self.state
-            .as_ref()
-            .and_then(|state| state.project.track(track))
-            .is_some_and(|track| track.instrument().is_none())
-            && audio.is_audio_armed(self.project_generation, track)
+        self.is_track_armed(track)
+            && self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .is_some_and(|track| !track.is_group() && track.instrument().is_none())
     }
 
-    /// The cell that is recording or about to.
+    /// Include the last pending handoff for the selected clip preview.
     pub(in crate::editor) fn recording_cell(&self) -> Option<(TrackId, SceneId)> {
+        self.active_recording_cell().or_else(|| {
+            self.session_grid
+                .cell_joins
+                .last()
+                .map(|j| (j.track, j.scene))
+        })
+    }
+
+    pub(in crate::editor) fn active_recording_cell(&self) -> Option<(TrackId, SceneId)> {
         let waiting = self.session_grid.cell_recording;
         let waiting = waiting.map(|take| (take.track, take.scene));
         let binding = self.midi_editor.recorder.binding.as_ref();
         binding
             .and_then(|binding| binding.new_session_cell())
+            .or_else(|| self.audio_scene_cell())
             .or_else(|| self.recording.audio.cell())
             .or(waiting)
     }
@@ -67,9 +138,16 @@ impl EditorView {
     /// launches the new clip.
     pub(in crate::editor) fn toggle_cell_recording(&mut self, track: TrackId, scene: SceneId) {
         self.wake_poll();
+        self.poll_next_midi_cell();
+        self.poll_next_audio_cell();
+        let track = if self.is_scene_destination(track, scene) {
+            self.active_recording_cell().map_or(track, |cell| cell.0)
+        } else {
+            track
+        };
         let cell = (track, scene);
         let taking = self.cell_take_runs();
-        if self.recording_cell() == Some(cell) {
+        if self.active_recording_cell() == Some(cell) {
             if self
                 .session_grid
                 .cell_recording
@@ -99,8 +177,34 @@ impl EditorView {
             self.status = "recording · loop queued".into();
             return;
         }
-        if taking || self.recording_cell().is_some() || self.count_remaining().is_some() {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        if state.project.session_cell(track, scene).is_some() {
+            self.error = Some("select an empty cell to record".into());
+            return;
+        }
+        if !state
+            .project
+            .track(track)
+            .is_some_and(|t| self.cell_records(t))
+        {
+            self.error = Some("arm the track to record".into());
+            return;
+        }
+        if taking
+            && self.midi_editor.recorder.scene.is_none()
+            && self.queue_next_recording_cell(track, scene)
+        {
+            return;
+        }
+        if taking || self.active_recording_cell().is_some() || self.count_remaining().is_some() {
             self.error = Some("finish the current recording first".into());
+            return;
+        }
+        if self.session_grid.cell_joins.len() >= hex_engine::session_playback::MAX_RECORDED_TRACKS {
+            self.error =
+                Some("all clip recording slots are in use · wait for a save or stop a clip".into());
             return;
         }
         self.error = None;
@@ -111,9 +215,32 @@ impl EditorView {
         }
     }
 
+    /// Cancel a count or pending punch. Once capture starts, only an
+    /// outstanding grid action may be withdrawn, never the take itself.
+    pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
+        let track = self.scene_leader(track);
+        if self
+            .active_recording_cell()
+            .is_some_and(|(id, _)| id == track)
+            && self
+                .session_grid
+                .cell_recording
+                .is_none_or(|take| take.step.reservation().is_none())
+            && (!self.cell_take_runs() || self.cell_take_prepares())
+        {
+            self.cancel_cell_recording();
+            return true;
+        }
+        false
+    }
+
     /// End a cell recording on this track without launching it.
     pub(in crate::editor) fn finish_cell_recording_on(&mut self, track: TrackId) -> bool {
-        if self.recording_cell().is_none_or(|(id, _)| id != track) {
+        let leader = self.scene_leader(track);
+        if self
+            .active_recording_cell()
+            .is_none_or(|(id, _)| id != leader)
+        {
             return false;
         }
         self.wake_poll();
@@ -146,7 +273,22 @@ impl EditorView {
     }
 
     fn cell_take_prepares(&self) -> bool {
-        self.midi_editor.recorder.preparing() || self.recording.audio.preparing()
+        let midi = &self.midi_editor.recorder;
+        midi.preparing()
+            || (self.audio_scene_only()
+                && midi.mode == Mode::Capturing
+                && self
+                    .audio
+                    .as_ref()
+                    .and_then(|a| a.control.console_punch())
+                    .is_none())
+            || self.recording.audio.preparing()
+            || (midi.mode == Mode::Capturing
+                && midi.take.is_none()
+                && midi
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| b.new_session_cell().is_some()))
     }
 
     /// End the running take. One that is already ending keeps going.
@@ -167,13 +309,41 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn starting_cell_transport(&self) -> bool {
+        self.session_grid.cell_recording.is_some_and(|take| {
+            take.generation == self.project_generation
+                && matches!(take.step, Step::Begin { playing: true })
+        })
+    }
+
+    fn release_cell_start(&mut self) {
+        if let Some((output, ticket)) = self.session_grid.cell_start.take()
+            && let Some(audio) = self.audio.as_ref()
+            && audio.control.output_identity() == Some(output)
+        {
+            audio.control.release_console_start(ticket);
+        }
+    }
+
     pub(in crate::editor) fn cancel_cell_launch(&mut self) {
-        if self.session_grid.cell_recording.is_some() {
+        self.release_cell_start();
+        self.cancel_scene_loops();
+        let pending = self.session_grid.cell_recording.take();
+        self.clear_unused_scene();
+        if pending.is_some() {
             self.cancel_pre_roll();
         }
-        self.session_grid.cell_recording = None;
         if let Some(audio) = &self.audio {
-            audio.control.cancel_console_loop();
+            match pending.map(|take| take.step) {
+                Some(Step::Launch(cell) | Step::UndoAfterCommit(cell)) => {
+                    audio.control.cancel_console_cell(cell)
+                }
+                Some(Step::Begin { .. } | Step::Undo { .. }) => {}
+                None if self.active_recording_cell().is_some() => {
+                    audio.control.cancel_console_capture()
+                }
+                None => {}
+            }
         }
     }
 
@@ -181,6 +351,10 @@ impl EditorView {
         self.cancel_cell_launch();
         if self.midi_editor.recorder.preparing() {
             self.midi_editor.recorder.clear();
+        } else if self.midi_editor.recorder.mode == Mode::Capturing
+            && self.midi_editor.recorder.take.is_none()
+        {
+            self.finish_midi_recording();
         }
         if self.recording.audio.preparing() {
             self.toggle_audio_take(None);
@@ -189,8 +363,30 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_cell_recording(&mut self) -> bool {
+        let switched = self.poll_next_audio_cell();
+        if self.session_grid.cell_start.is_some()
+            && !self.starting_cell_transport()
+            && !self.cell_take_prepares()
+        {
+            self.release_cell_start();
+        }
+        if self.session_grid.cell_recording.is_none()
+            && let Some((track, scene)) = self.recording.audio.cell().or_else(|| {
+                self.recording_scene()
+                    .and_then(|_| self.active_recording_cell())
+            })
+            && let Some(cell) = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.console_limit_finish())
+            && (cell.track, cell.scene) == (track.value(), scene.value())
+        {
+            self.session_grid.cell_recording =
+                Some(self.cell_step((track, scene), Step::Launch(cell)));
+            self.status = "recording limit reached · playing loop".into();
+        }
         let Some(take) = self.session_grid.cell_recording else {
-            return false;
+            return switched;
         };
         if take.generation != self.project_generation {
             self.cancel_cell_launch();
@@ -202,13 +398,9 @@ impl EditorView {
                     .audio_status()
                     .is_none_or(|status| status.shutdown_complete.load(Acquire))
             {
+                self.cell_result(take, None, false);
                 self.cancel_cell_launch();
                 return true;
-            }
-            // The render can retire the temporary source on the same callback
-            // that applies the join. Preserve its pending receipt until polled.
-            if matches!(take.step, Step::Join(join) if join.ticket.is_some()) {
-                return false;
             }
             let Some(audio) = self.audio.as_ref() else {
                 return false;
@@ -238,30 +430,33 @@ impl EditorView {
         if self.edit_pending() || self.audio_publication_pending() {
             return false;
         }
-        let Some(state) = self.state.as_ref() else {
+        if self.state.is_none() {
             return false;
-        };
-        let revision = state.revision;
-        let clip = match state.project.session_cell(take.track, take.scene) {
-            Some(SessionCellContent::Midi(clip)) => Some(clip.id()),
-            Some(SessionCellContent::Audio(clip)) => Some(clip.id()),
-            _ => None,
-        };
+        }
         let playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         match take.step {
-            Step::Launch(_) => {
+            Step::Undo { revision, clip } => {
+                self.session_grid.cell_recording = None;
+                if self.state.as_ref().is_some_and(|s| {
+                    s.revision == revision
+                        && s.project
+                            .session_cell(take.track, take.scene)
+                            .and_then(SessionCellContent::clip_id)
+                            == Some(clip)
+                }) {
+                    self.enqueue(Request::Undo);
+                } else {
+                    self.error =
+                        Some("the project changed before the recorded clip could be undone".into());
+                }
+                true
+            }
+            Step::Launch(_) | Step::UndoAfterCommit(_) => {
                 // Capture settled without a matching commit (e.g. no notes).
                 self.cancel_cell_launch();
                 true
-            }
-            Step::Join(join) => {
-                if clip != Some(join.clip) || !self.desired_playing(playing) {
-                    self.cancel_cell_launch();
-                    return true;
-                }
-                self.try_join_cell(take, join, revision)
             }
             Step::Begin { playing: requested } => {
                 if !self.is_track_armed(take.track) {
@@ -270,7 +465,8 @@ impl EditorView {
                 }
                 if self.audio.is_none() {
                     self.cancel_cell_recording();
-                    self.error = Some("recording requires an audio output".into());
+                    self.cell_result(take, None, false);
+                    self.error = Some("select an audio output to record".into());
                     return true;
                 }
                 if self.count_remaining().is_some() {
@@ -288,7 +484,11 @@ impl EditorView {
                             step: Step::Begin { playing: true },
                             ..take
                         });
-                        self.toggle_play();
+                        // A cancelled pending punch can leave its transport
+                        // start in flight. A second toggle would pause it.
+                        if !self.desired_playing(playing) && !self.play_start_waiting() {
+                            self.toggle_play();
+                        }
                     } else if !self.desired_playing(playing) && !self.play_start_waiting() {
                         self.cancel_cell_recording();
                     }
@@ -304,14 +504,26 @@ impl EditorView {
                 {
                     return false;
                 }
+                match self.prepare_scene_inputs() {
+                    Ok(true) => {}
+                    Ok(false) => return false,
+                    Err(why) => {
+                        self.cancel_cell_recording();
+                        self.error = Some(why.into());
+                        return true;
+                    }
+                }
                 self.session_grid.cell_recording = None;
-                if audio {
-                    self.toggle_audio_take(Some(take.scene));
+                if self.audio_scene_only() {
+                    if let Err(why) = self.arm_audio_scene() {
+                        self.clear_unused_scene();
+                        self.error = Some(why.into())
+                    }
+                } else if audio {
+                    self.toggle_audio_take(Some((take.track, take.scene)));
                 } else {
                     self.toggle_midi_take(Some(take.track), Some(take.scene));
-                }
-                if self.cell_take_prepares() {
-                    self.silence_track_for_take(take.track, revision);
+                    self.clear_unused_scene();
                 }
                 true
             }
@@ -332,17 +544,6 @@ impl EditorView {
                     source.context,
                 )
             })
-    }
-
-    /// The new clip takes the track over, like any other launch on it.
-    fn silence_track_for_take(&mut self, track: TrackId, revision: u64) {
-        self.queue_playback_action(
-            hex_engine::PlaybackAction::Session(SessionPlaybackCommand::StopTrack {
-                track,
-                quantization: LaunchQuantization::Immediate,
-            }),
-            Some(revision),
-        );
     }
 
     fn play_start_waiting(&self) -> bool {

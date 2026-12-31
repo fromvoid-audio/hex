@@ -190,6 +190,12 @@ pub fn spawn_monitor_input_setup(
     })
 }
 
+/// Control worker only. Resolve the same identity and format as capture
+/// without opening a device or changing the user's selection.
+pub fn check_selected_input(rate: u32, selected: Option<&InputDeviceId>) -> Result<(), String> {
+    selected_input_config(rate, selected).map(|_| ())
+}
+
 fn selected_input_config(
     rate: u32,
     selected: Option<&InputDeviceId>,
@@ -241,7 +247,7 @@ fn open_selected_take(
             None,
         )
     };
-    let root = resolve_root()?;
+    let root = reader.prepare_recording_root(resolve_root()?)?;
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)

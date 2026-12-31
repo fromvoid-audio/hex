@@ -5866,6 +5866,121 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
 }
 
 #[test]
+fn hosted_session_pass_keeps_one_held_note_across_arrangement_wraps() {
+    use crate::live_keyboard_runtime::{
+        ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent,
+    };
+    use crate::midi_capture::{MidiCaptureBinding, MidiCaptureEvent, MidiCaptureRoute};
+
+    let (mut editor, identity, clip) = session_held_note_project();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 96,
+            enabled: true,
+        }))
+        .unwrap();
+    let track = &editor.project().tracks()[0];
+    let mut playback = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let clock = Arc::new(KeyboardActivationClock::default());
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(Arc::clone(&clock))
+            .unwrap()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    playback
+        .prepare_foreign_keyboard(track.id(), Arc::clone(&input))
+        .unwrap();
+    playback
+        .apply(SessionPlaybackCommand::LaunchClip {
+            clip,
+            quantization: crate::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    endpoint.render(&mut playback, &mut [[0.0; 2]; 64]).unwrap();
+    let route = playback.route_status(0).unwrap();
+    let hardware = input.begin_live_notes_activation_on_control().unwrap();
+    let notes = input.live_notes().unwrap();
+    let binding = MidiCaptureBinding {
+        take_id: 1,
+        track: track.id(),
+        device: track.instrument().unwrap().id(),
+        sample_rate: 48_000,
+        output_epoch: input.output_epoch_on_control().unwrap(),
+        keys: input.begin_ordered_keys_on_control().unwrap(),
+        hardware: Some(hardware),
+        first_frame: 0,
+        end_frame: 750,
+        loop_region: None,
+        route: MidiCaptureRoute::SessionMidi {
+            clip,
+            origin: route.active_origin.unwrap(),
+            clock_anchor: playback.clock_anchor(),
+        },
+    };
+    playback.arm_midi_capture(binding, &clock).unwrap();
+    let mut occurrence = None;
+    for frame in [64, 128, 192, 256] {
+        if frame == 64 {
+            notes
+                .publish(
+                    hardware,
+                    LiveNoteEvent::NoteOn {
+                        channel: 2,
+                        pitch: 72,
+                        velocity: 100,
+                    },
+                )
+                .unwrap();
+        }
+        if frame == 256 {
+            notes
+                .publish(
+                    hardware,
+                    LiveNoteEvent::NoteOff {
+                        channel: 2,
+                        pitch: 72,
+                        velocity: 0,
+                    },
+                )
+                .unwrap();
+        }
+        playback.begin_midi_capture_quantum();
+        endpoint.render(&mut playback, &mut [[0.0; 2]; 64]).unwrap();
+        let render = playback.midi_capture_render(1).unwrap().unwrap();
+        assert_eq!(
+            (
+                render.clock.content_frame,
+                render.clock.performance_frame,
+                render.clock.loop_pass
+            ),
+            (frame, frame, 0)
+        );
+        match frame {
+            64 => {
+                assert_eq!(render.events.len(), 1);
+                assert!(matches!(
+                    render.events[0].event,
+                    MidiCaptureEvent::On { pitch: 72, .. }
+                ));
+                occurrence = Some(render.events[0].occurrence_id);
+            }
+            256 => {
+                assert_eq!(render.events.len(), 1);
+                assert_eq!(render.events[0].event, MidiCaptureEvent::Off);
+                assert_eq!(Some(render.events[0].occurrence_id), occurrence);
+            }
+            _ => assert!(render.events.is_empty()),
+        }
+    }
+}
+
+#[test]
 fn vst3_instrument_records_hardware_and_computer_keyboard_midi_excluding_pre_arm_notes() {
     use crate::live_keyboard_runtime::{
         ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent,
@@ -7643,4 +7758,211 @@ fn duplicate_with_held_instrument(hosted: bool) {
     let &(_, offset, off) = releases[0];
     assert_eq!((off.kind, off.note_id), (Off, onset.note_id));
     assert_eq!(offset + usize::from(off.frame), remaining);
+}
+
+#[test]
+fn recorded_loop_drives_hosted_gates_with_its_own_expression_and_stop() {
+    exercise_recorded_loop(false);
+}
+
+#[test]
+fn crowded_recorded_loop_releases_the_hosted_gates_and_preserves_a_parallel_track() {
+    exercise_recorded_loop(true);
+}
+
+fn exercise_recorded_loop(crowded: bool) {
+    use crate::live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock};
+    use crate::midi_capture::{
+        AcceptedMidiNote, MidiCaptureEvent as Event, MidiCaptureSource,
+        replay::{Replay, Scheduled},
+    };
+    use crate::session_playback::RecordedTrackSource;
+    struct Take {
+        track: u64,
+        replay: Replay,
+        end: u64,
+    }
+    impl RecordedTrackSource for Take {
+        fn track(&self) -> u64 {
+            self.track
+        }
+        fn is_instrument(&self) -> bool {
+            true
+        }
+        fn render(&self, _: u64, _: &mut [Frame], _: &dyn crate::MidiTiming) {}
+        fn midi_loop(&self) -> Option<Scheduled<'_>> {
+            Some(Scheduled {
+                serial: 3,
+                replay: &self.replay,
+                start_beat: 0,
+                launch_frame: 64,
+                launch_beat: self.end,
+                stop_frame: 150,
+            })
+        }
+    }
+    let (mut editor, identity) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let id = identity.device_id();
+    let revision = if crowded {
+        let (_, second) = add_second_synth(&mut editor);
+        prepare_instruments(&editor, identity, Some(second), true, 1)
+    } else {
+        prepare(&editor, identity, true)
+    };
+    let revision = revision.unwrap();
+    let latency = revision.arrangement().main_latency_frames() as usize;
+    assert_eq!(latency, 19);
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    let clock = Arc::new(KeyboardActivationClock::default());
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(clock)
+            .unwrap()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    playback
+        .prepare_foreign_keyboard(track, Arc::clone(&input))
+        .unwrap();
+    let activation = input.begin_live_notes_activation_on_control().unwrap();
+    let tempo = editor.project().tempo_map();
+    let mut replay =
+        Replay::prepare(tempo.clone(), None, hex_project::ResolvedInputGrid::off()).unwrap();
+    for (frame, event) in [
+        (
+            0,
+            Event::On {
+                pitch: 64,
+                velocity: 111,
+            },
+        ),
+        (11, Event::Pressure { value: 91 }),
+    ] {
+        replay
+            .record(
+                AcceptedMidiNote {
+                    source: MidiCaptureSource::Hardware {
+                        activation,
+                        channel: 3,
+                    },
+                    occurrence_id: 7,
+                    performance_frame: frame,
+                    event,
+                },
+                frame,
+                false,
+            )
+            .unwrap();
+    }
+    if crowded {
+        for occurrence_id in 8..73 {
+            replay
+                .record(
+                    AcceptedMidiNote {
+                        source: MidiCaptureSource::Hardware {
+                            activation,
+                            channel: 3,
+                        },
+                        occurrence_id,
+                        performance_frame: 16,
+                        event: Event::On {
+                            pitch: 62,
+                            velocity: 111,
+                        },
+                    },
+                    16,
+                    false,
+                )
+                .unwrap();
+        }
+    }
+    let pressure = replay.voice_pressure();
+    let take = Take {
+        track: track.value(),
+        replay,
+        end: tempo.frame_to_beat(64).unwrap().raw(),
+    };
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback
+        .apply(SessionPlaybackCommand::StopTrack {
+            track,
+            quantization: crate::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    let mut endpoint = MultiEndpoint {
+        left: Some(id),
+        ..Default::default()
+    };
+    let mut events = Vec::new();
+    for at in (0..192).step_by(16) {
+        let mut observe = |_, _, _: &[Frame]| {};
+        let mut tap = crate::ProjectOutputTap::new(&[], &mut observe)
+            .unwrap()
+            .with_recorded_source(&take);
+        let mut block = [[0.; 2]; 16];
+        playback
+            .render_with_foreign_processors(&mut block, None, None, Some(&mut tap), &mut endpoint)
+            .unwrap();
+        if crowded {
+            for (offset, frame) in block.iter().enumerate() {
+                let sample = at + offset;
+                let expected = if sample < latency { 0.0 } else { 0.25 };
+                assert_eq!(frame[1], expected, "peer at {sample}");
+            }
+        }
+        for (device, offset, n) in endpoint.notes.drain(..) {
+            if device != id {
+                continue;
+            }
+            assert_eq!(n.channel, 3);
+            assert!(!n.is_live);
+            if matches!(n.kind, On | Off | PolyPressure) {
+                events.push((
+                    at + offset + usize::from(n.frame),
+                    n.kind,
+                    n.value,
+                    n.note_id.unwrap(),
+                ));
+            }
+        }
+    }
+    assert_eq!(pressure.exceeded(), crowded);
+    if crowded {
+        for (start, stop) in [(64, 128), (128, 150)] {
+            let onsets: Vec<_> = events
+                .iter()
+                .filter(|e| e.1 == On && (start..stop).contains(&e.0))
+                .collect();
+            assert_eq!(onsets.len(), 64);
+            let ends: Vec<_> = events
+                .iter()
+                .filter(|e| e.1 == Off && e.0 == stop)
+                .collect();
+            assert_eq!(ends.len(), 64);
+            for onset in onsets {
+                assert_eq!(ends.iter().filter(|e| e.3 == onset.3).count(), 1);
+            }
+        }
+        assert_eq!(events.iter().filter(|e| e.1 == Off).count(), 128);
+        return;
+    }
+    assert_eq!(
+        events
+            .iter()
+            .map(|&(at, kind, value, _)| (at, kind, value))
+            .collect::<Vec<_>>(),
+        [
+            (64, On, 111),
+            (75, PolyPressure, 91),
+            (128, Off, 0),
+            (128, On, 111),
+            (139, PolyPressure, 91),
+            (150, Off, 0)
+        ]
+    );
+    assert_eq!(events[0].3, events[2].3);
+    assert_eq!(events[3].3, events[5].3);
+    assert_ne!(events[0].3, events[3].3);
 }
