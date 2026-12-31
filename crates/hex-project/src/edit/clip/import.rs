@@ -24,6 +24,37 @@ fn apply_inherited_group_color(
 }
 
 impl Project {
+    /// A group is a drop target but never an audio owner. Allocate the child
+    /// inside the candidate so failed media preparation cannot leave a row.
+    pub(crate) fn audio_import_owner(
+        &mut self,
+        track: TrackId,
+        asset: AssetId,
+        gain: Option<f32>,
+        auto_color: bool,
+    ) -> Result<TrackId, Invalid> {
+        if !self
+            .track(track)
+            .ok_or(Invalid("track no longer exists"))?
+            .is_group()
+        {
+            return Ok(track);
+        }
+        let index = self.track_hierarchy()?.insertion(crate::TrackDestination {
+            parent_group: Some(track),
+            before: None,
+        })?;
+        let name = crate::sample_track_name(self, self.asset(asset).map(|a| a.path()));
+        let mut row = crate::edit::new_track(self, name, crate::TrackKind::Ordinary, Some(track))?;
+        let child = row.id();
+        if let Some(gain) = gain {
+            row.gain = gain;
+        }
+        self.tracks.insert(index, row);
+        apply_inherited_group_color(self, child, auto_color)?;
+        Ok(child)
+    }
+
     pub(super) fn replace_audio_clip_asset(
         &mut self,
         id: ClipId,
@@ -178,6 +209,7 @@ impl Project {
                 }
                 _ => return Err(Invalid("unsupported arrangement audio import command")),
             };
+            let track = self.audio_import_owner(track, asset, new_track_gain, auto_group_color)?;
             let media = self.asset(asset).ok_or(Invalid("imported media missing"))?;
             // Overwrite only the visible pass, never the length of the full recording.
             let duration = playback_frames
@@ -460,6 +492,7 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 )?;
+                let track = self.audio_import_owner(track, asset, None, false)?;
                 let clip = match self.apply(Command::from(ClipCommand::PlaceClip {
                     track,
                     asset,

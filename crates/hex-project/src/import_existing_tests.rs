@@ -978,3 +978,64 @@ fn sample_drop_extends_the_event_timeline_without_moving_a_looped_clip() {
         *editor.project()
     );
 }
+
+#[test]
+fn group_import_creates_an_ordinary_child_in_one_warp_and_history_transaction() {
+    let (mut editor, track, asset) = fixture();
+    let Created::Track(group) = editor
+        .execute(
+            crate::TrackCommand::GroupTracks {
+                tracks: crate::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "kit".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let before = content(editor.project());
+    for command in [
+        new_import(group, 512, "01_hat.wav", 100, true),
+        reuse(
+            asset,
+            ExistingAudioPlacement::Clip {
+                track: group,
+                start: 512,
+                overwrite: true,
+            },
+        ),
+    ] {
+        let (created, ()) = editor
+            .execute_audio_imports_with_track_gain_prepared(
+                vec![command.with_auto_group_color(true)],
+                AudioImportWarp::Beats,
+                Some(0.45),
+                |_, _| Ok::<_, Invalid>(()),
+            )
+            .unwrap();
+        let (child, _, id) = imported(&created[0]);
+        let row = editor.project().track(child).unwrap();
+        assert_eq!(row.parent_group(), Some(group));
+        assert_eq!(row.gain(), 0.45);
+        assert_eq!(row.color(), editor.project().track(group).unwrap().color());
+        assert_eq!(row.clips()[0].id(), id);
+        assert_eq!(row.clips()[0].start(), 512);
+        assert!(editor.project().track(group).unwrap().clips().is_empty());
+        let after = content(editor.project());
+        assert!(editor.undo());
+        assert_eq!(content(editor.project()), before);
+        assert!(editor.redo());
+        assert_eq!(content(editor.project()), after);
+        assert!(editor.undo());
+    }
+    assert!(
+        imports(
+            &mut editor,
+            vec![new_import(group, u64::MAX, "bad.wav", 100, true)],
+            AudioImportWarp::Off
+        )
+        .is_err()
+    );
+    assert_eq!(content(editor.project()), before);
+}

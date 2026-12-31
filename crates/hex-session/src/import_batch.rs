@@ -262,10 +262,10 @@ impl Session {
         let (_, (created, revision)) = self.editor.execute_audio_imports_with_track_gain_prepared(
             commands,
             warp,
-            if matches!(destination, AudioBatchDestination::NewTracks { .. }) {
-                new_track_gain
-            } else {
+            if matches!(destination, AudioBatchDestination::Console(_)) {
                 None
+            } else {
+                new_track_gain
             },
             |candidate, results| {
                 let created = console::normalize(candidate, results, cell, 1)?

@@ -126,7 +126,7 @@ mod clip_length;
 mod clip_split_length;
 pub use clip_length::MIN_CLIP_LENGTH;
 mod clip_name;
-pub use clip_name::{audio_file_stem, imported_clip_name};
+pub use clip_name::{audio_file_stem, imported_clip_name, sample_track_name};
 mod clip_selection_edit;
 mod content_window;
 mod selection_fades;
