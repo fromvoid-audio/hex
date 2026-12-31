@@ -66,6 +66,28 @@ pub struct Window<'a> {
     end: u64,
 }
 
+/// A single, immutable scheduling decision borrowed by a render attempt.
+/// Times are absolute performance positions. A queued Stop may cut a repeat.
+#[derive(Clone, Copy)]
+pub struct Scheduled<'a> {
+    pub serial: u64,
+    pub replay: &'a Replay,
+    pub start_beat: u64,
+    pub launch_frame: u64,
+    pub launch_beat: u64,
+    pub stop_frame: u64,
+}
+
+impl<'a> Scheduled<'a> {
+    pub fn window(self) -> Result<Window<'a>, Invalid> {
+        self.replay.window(
+            BeatTime::from_raw(self.start_beat),
+            BeatTime::from_raw(self.launch_beat),
+            self.launch_frame,
+        )
+    }
+}
+
 impl Replay {
     /// Reserve one fixed slice per note, so simultaneous MPE gestures never
     /// compete for a queue slot needed by an unrelated release.

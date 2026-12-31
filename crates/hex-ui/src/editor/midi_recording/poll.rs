@@ -53,6 +53,10 @@ impl EditorView {
         } else {
             None
         };
+        let replay = punched
+            .as_ref()
+            .map(|binding| binding.prepare_console_replay())
+            .transpose()?;
         let binding = punched.as_ref().unwrap_or(binding);
         let Some(take_id) = self
             .midi_editor
@@ -89,10 +93,15 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
-        if let Some((_, scene)) = binding.new_session_cell()
+        if let (Some((_, scene)), Some(replay)) = (binding.new_session_cell(), replay)
             && audio
                 .control
-                .arm_console_midi(target, scene.value(), self.session_grid.quantization)
+                .arm_console_midi(
+                    target,
+                    scene.value(),
+                    self.session_grid.quantization,
+                    replay,
+                )
                 .is_err()
         {
             let _ = input.seal_ordered_keys_on_control(keys);

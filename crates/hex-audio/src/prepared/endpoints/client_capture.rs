@@ -32,6 +32,7 @@ impl Client {
         target: crate::midi_recording::Target,
         scene: u64,
         grid: hex_engine::LaunchQuantization,
+        replay: hex_engine::midi_capture::replay::Replay,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
@@ -43,7 +44,7 @@ impl Client {
             generation: target.project_generation,
             epoch: target.transport_epoch,
             grid,
-            input: PunchInput::Midi(target.capture.take_id),
+            input: PunchInput::Midi(target.capture.take_id, Box::new(replay)),
         })
     }
 

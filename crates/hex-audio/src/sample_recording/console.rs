@@ -5,6 +5,7 @@
 pub(crate) mod punch;
 use super::*;
 use crate::native_callback_owner::ChannelStorage;
+use hex_engine::midi_capture::replay::{Replay, Scheduled};
 use hex_engine::{LaunchQuantization, session_playback::RecordedCell};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
@@ -331,15 +332,49 @@ impl hex_engine::session_playback::RecordedTrackSource for Take {
     }
 }
 
+/// Only the output callback ever mutates the event index. Its unique
+/// ownership follows the same return queue as the shared take. A full
+/// retirement queue keeps the old owner alive until control drains it.
+pub(crate) struct Source {
+    pub(super) take: Arc<Take>,
+    replay: Option<Box<Replay>>,
+}
+
+impl hex_engine::session_playback::RecordedTrackSource for Source {
+    fn track(&self) -> u64 {
+        self.take.track()
+    }
+    fn is_instrument(&self) -> bool {
+        self.take.is_instrument()
+    }
+    fn render(&self, frame: u64, dry: &mut [Frame]) {
+        self.take.render(frame, dry);
+    }
+
+    fn midi_loop(&self) -> Option<Scheduled<'_>> {
+        let replay = self.replay.as_deref()?;
+        let (_, start_beat) = self.take.punch()?;
+        let (launch_frame, launch_beat) = self.take.boundary()?;
+        Some(Scheduled {
+            serial: self.take.cell.serial,
+            replay,
+            start_beat,
+            launch_frame,
+            launch_beat,
+            stop_frame: self.take.stop_at.load(Acquire),
+        })
+    }
+}
+
 pub(super) struct Sender {
-    incoming: Producer<Arc<Take>>,
-    retired: Consumer<Arc<Take>>,
+    incoming: Producer<Source>,
+    retired: Consumer<Source>,
     active: Option<Arc<Take>>,
 }
 pub(super) struct Receiver {
-    incoming: Consumer<Arc<Take>>,
-    retired: Producer<Arc<Take>>,
-    pub(super) active: Option<Arc<Take>>,
+    incoming: Consumer<Source>,
+    retired: Producer<Source>,
+    pub(super) active: Option<Source>,
 }
 
 pub(super) fn channel() -> (Sender, Receiver) {
@@ -359,7 +394,7 @@ pub(super) fn channel() -> (Sender, Receiver) {
     )
 }
 pub(super) fn quote() -> Option<usize> {
-    ChannelStorage::ring_bytes::<Arc<Take>>(1)?.checked_mul(2)
+    ChannelStorage::ring_bytes::<Source>(1)?.checked_mul(2)
 }
 
 impl Control {
@@ -374,10 +409,15 @@ impl Control {
         reader: Option<&mut Reader>,
     ) -> Result<(), Invalid> {
         let take = Take::new(self.rate, track, scene, generation, epoch, first)?;
-        self.publish_take(take, reader)
+        self.publish_take(take, reader, None)
     }
 
-    fn publish_take(&mut self, mut take: Take, reader: Option<&mut Reader>) -> Result<(), Invalid> {
+    fn publish_take(
+        &mut self,
+        mut take: Take,
+        reader: Option<&mut Reader>,
+        replay: Option<Box<Replay>>,
+    ) -> Result<(), Invalid> {
         let _ = self.console.retired.pop();
         if let Some(reader) = reader.as_ref() {
             take.recording = Some(Arc::clone(&reader.state));
@@ -386,7 +426,10 @@ impl Control {
         let take = Arc::new(take);
         self.console
             .incoming
-            .push(Arc::clone(&take))
+            .push(Source {
+                take: Arc::clone(&take),
+                replay,
+            })
             .map_err(|_| Invalid("previous clip recording is still pending"))?;
         if let Some(reader) = reader {
             reader.console = Some(Arc::clone(&take));
@@ -476,7 +519,7 @@ impl Callback {
         if (state
             .active
             .as_ref()
-            .is_some_and(|t| t.cancelled.load(Acquire))
+            .is_some_and(|source| source.take.cancelled.load(Acquire))
             || !state.incoming.is_empty())
             && (state.active.is_none() || !state.retired.is_full())
         {
@@ -488,7 +531,12 @@ impl Callback {
             }
             state.active = state.incoming.pop().ok();
         }
-        let Some(take) = state.active.as_ref().filter(|t| !t.cancelled.load(Acquire)) else {
+        let Some(take) = state
+            .active
+            .as_ref()
+            .map(|s| s.take.as_ref())
+            .filter(|t| !t.cancelled.load(Acquire))
+        else {
             return;
         };
         if generation != take.generation
@@ -521,15 +569,47 @@ impl Callback {
     pub(crate) fn console_take(&self) -> Option<&Take> {
         self.console
             .active
-            .as_deref()
+            .as_ref()
+            .map(|s| s.take.as_ref())
             .filter(|t| !t.cancelled.load(Acquire))
     }
-    pub(crate) fn console_observation(&mut self) -> (Option<&Take>, Option<(&Layout, &mut Stage)>) {
+
+    pub(crate) fn deliver_midi(
+        &mut self,
+        recorder: &mut crate::midi_recording::Callback,
+        render: hex_engine::midi_capture::MidiCaptureRender<'_>,
+    ) {
+        use hex_engine::midi_capture::MidiCaptureRoute;
+        if !matches!(render.binding.route, MidiCaptureRoute::SessionCell { .. }) {
+            recorder.deliver_window(render, None, None, None);
+            return;
+        }
+        let Some(source) = self.console.active.as_mut() else {
+            // A standalone capture is valid without a playback reservation.
+            recorder.deliver_window(render, None, None, None);
+            return;
+        };
+        if source.take.cancelled.load(Acquire) {
+            recorder.abort(crate::midi_recording::AbortReason::Cancelled);
+            return;
+        }
+        let punch = source.take.midi_punch(render.binding.take_id);
+        if punch.is_none() && source.replay.is_some() {
+            recorder.abort(crate::midi_recording::AbortReason::SourceChanged);
+            return;
+        }
+        let due = source.take.boundary().map(|b| b.0);
+        recorder.deliver_window(render, punch, due, source.replay.as_deref_mut());
+    }
+
+    pub(crate) fn console_observation(
+        &mut self,
+    ) -> (Option<&Source>, Option<(&Layout, &mut Stage)>) {
         let take = self
             .console
             .active
-            .as_deref()
-            .filter(|t| !t.cancelled.load(Acquire));
+            .as_ref()
+            .filter(|s| !s.take.cancelled.load(Acquire));
         let recording = self.active.as_mut().and_then(|capture| {
             capture.stage.packet.as_ref()?;
             Some((&capture.layout, &mut capture.stage))
