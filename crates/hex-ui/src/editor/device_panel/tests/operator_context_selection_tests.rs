@@ -134,3 +134,77 @@ fn row_background_selection_is_explicit_and_refuses_invalid_or_stale_contexts(
         );
     });
 }
+
+#[gpui::test]
+fn right_hand_oscillator_buttons_show_explicit_selection_across_focus_changes(
+    cx: &mut TestAppContext,
+) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, device) = operator_navigation_tests::operator_fixture();
+    let original = state.project.clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    let button = |i: usize| selector(format!("operator-edit-{}-{i}", device.value()));
+    let outline = |i: usize| selector(format!("operator-selection-{}-{i}", device.value()));
+    for operator in [3, 2, 1, 0] {
+        let target = button(operator);
+        let bounds = visual
+            .debug_bounds(target)
+            .expect("right-hand oscillator selector");
+        let row = visual
+            .debug_bounds(selector(format!(
+                "operator-row-{}-{operator}",
+                device.value()
+            )))
+            .unwrap();
+        let keytrack = visual
+            .debug_bounds(selector(format!(
+                "device-{}-parameter-{}-slider",
+                device.value(),
+                613 + operator
+            )))
+            .unwrap();
+        assert!(bounds.left() > keytrack.right() && bounds.right() <= row.right());
+        assert!(bounds.size.width >= px(18.) && bounds.size.height >= px(36.));
+        let idle = visual.rendered_background(target).unwrap();
+        visual.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        assert_ne!(visual.rendered_background(target), Some(idle));
+        assert_eq!(
+            visual.rendered_cursor_style(),
+            Some(gpui::CursorStyle::PointingHand)
+        );
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.simulate_mouse_move(row.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        let other_row = editor.read_with(cx, |view, _| {
+            view.device_panel.operator_section_focus[&(
+                device,
+                operator_panel::Section::Oscillator((operator + 1) % 4),
+            )]
+                .handle
+                .clone()
+        });
+        visual.update(|window, _| other_row.focus(window));
+        visual.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            assert_eq!(
+                view.device_panel.operator_pages[&device].selected_operator,
+                operator
+            );
+            assert_eq!(view.state.as_ref().unwrap().project, original);
+        });
+        let accent = gpui::rgb(theme::oscillator_identity_color(operator).unwrap());
+        assert_eq!(visual.rendered_background(target), Some(accent.into()));
+        assert_eq!(
+            visual.rendered_border(outline(operator)).unwrap().0,
+            accent.into()
+        );
+        for other in (0..4).filter(|i| *i != operator) {
+            assert!(visual.debug_bounds(outline(other)).is_none());
+        }
+    }
+}
