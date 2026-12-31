@@ -904,6 +904,11 @@ pub(crate) fn apply(
             scene,
             initial_gain,
         } => copy_to_new_session_track(project, source, before_track, scene, true, initial_gain),
+        ClipCommand::TransferSessionClips {
+            placements,
+            target,
+            copy,
+        } => transfer::apply(project, placements, target, copy),
         ClipCommand::MoveSessionCell {
             from_track,
             from_scene,
@@ -1189,6 +1194,8 @@ pub(crate) fn apply(
 
 pub(crate) mod clip_follow;
 mod commands;
+mod transfer;
+pub use transfer::{SessionClipPlacement, SessionColumnTarget};
 pub(crate) mod console_pads;
 pub(crate) mod scene_capture;
 pub(crate) mod scene_lead_in;

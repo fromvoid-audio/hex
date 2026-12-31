@@ -883,3 +883,145 @@ fn console_one_shot_edits_match_arrangement_and_return_without_touching_the_sour
         expected
     );
 }
+
+#[test]
+fn console_drop_moves_mixed_cells_through_occupied_sources_atomically() {
+    use hex_project::{BeatTime, ClipCommand as C};
+    let (mut editor, track, _, one, asset) = fixture();
+    let mut scene = |name: &str| {
+        let Created::Scene(id) = editor
+            .execute(C::AddScene { name: name.into() }.into())
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        id
+    };
+    let two = scene("two");
+    let three = scene("three");
+    let Created::SessionClip(audio) = editor
+        .execute(
+            C::CreateSessionAudioClip {
+                track,
+                scene: one,
+                name: "cut".into(),
+                asset,
+                source_start: 1,
+                source_end: 8,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("audio")
+    };
+    let Created::SessionClip(midi) = editor
+        .execute(
+            C::CreateSessionMidiClip {
+                track,
+                scene: two,
+                name: "notes".into(),
+                source_length: BeatTime::ONE,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("notes")
+    };
+    let before = editor.project().clone();
+    use hex_project::{SessionClipPlacement as P, SessionColumnTarget as T};
+    let place = |clip, scene| P { clip, track, scene };
+    let transfer = |placements, target, copy| {
+        Command::from(C::TransferSessionClips {
+            placements,
+            target,
+            copy,
+        })
+    };
+    let slide = vec![place(audio, two), place(midi, three)];
+    assert!(
+        editor
+            .execute(transfer(slide.clone(), T::Existing, true))
+            .is_err()
+    );
+    assert!(
+        editor
+            .execute(transfer(vec![place(audio, two)], T::Existing, false))
+            .is_err()
+    );
+    assert!(
+        editor
+            .execute(transfer(
+                vec![place(audio, three), place(midi, three)],
+                T::Existing,
+                false
+            ))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &before);
+    editor
+        .execute(transfer(slide, T::Existing, false))
+        .expect("slide through the other selected slot");
+    let moved = editor.project().clone();
+    assert_eq!(
+        moved.session_cell(track, two).unwrap().clip_id(),
+        Some(audio)
+    );
+    assert_eq!(
+        moved.session_cell(track, three).unwrap().clip_id(),
+        Some(midi)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &moved);
+
+    let Created::Track(copy) = editor
+        .execute(transfer(
+            vec![place(audio, one), place(midi, two)],
+            T::Insert {
+                before: Some(track),
+                initial_gain: Some(0.5),
+            },
+            true,
+        ))
+        .unwrap()
+    else {
+        panic!("copy")
+    };
+    let p = editor.project();
+    let copied = p.session_cell(copy, one).unwrap().clip_id().unwrap();
+    assert_ne!(copied, audio);
+    assert_eq!(p.session_audio_clip(copied).unwrap().source_start(), 1);
+    assert_eq!(p.track(copy).unwrap().gain(), 0.5);
+    assert_ne!(p.session_cell(copy, two).unwrap().clip_id(), Some(midi));
+    assert_eq!(Project::from_snapshot(p.snapshot()).unwrap(), *p);
+    assert!(editor.undo());
+    let Created::Track(new) = editor
+        .execute(transfer(
+            vec![place(audio, one), place(midi, two)],
+            T::WithChain {
+                before: None,
+                setups: None,
+            },
+            false,
+        ))
+        .unwrap()
+    else {
+        panic!("new")
+    };
+    assert_eq!(
+        editor.project().session_cell(new, one).unwrap().clip_id(),
+        Some(audio)
+    );
+    assert_eq!(
+        editor.project().session_cell(new, two).unwrap().clip_id(),
+        Some(midi)
+    );
+    assert!(editor.project().session_cell(track, two).is_none());
+    assert_eq!(
+        editor.project().track(track).unwrap().gain(),
+        editor.project().track(new).unwrap().gain()
+    );
+}

@@ -126,6 +126,7 @@ impl Project {
             | ClipCommand::CopyArrangementMidiToSession { .. }
             | ClipCommand::CopyArrangementAudioClipToNewSessionTrack { .. }
             | ClipCommand::CopyArrangementMidiToNewSessionTrack { .. }
+            | ClipCommand::TransferSessionClips { .. }
             | ClipCommand::MoveSessionCell { .. }
             | ClipCommand::DuplicateSessionMidiCell { .. }
             | ClipCommand::DuplicateSessionAudioCell { .. }
