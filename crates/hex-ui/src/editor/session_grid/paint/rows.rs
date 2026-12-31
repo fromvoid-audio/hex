@@ -516,6 +516,15 @@ impl EditorView {
                 },
                 cx,
             );
+            let cell = self.console_cell_transfer_surface(
+                cell,
+                ConsoleDestination::Cell {
+                    track: track_id,
+                    scene: scene_id,
+                },
+                frame,
+                cx,
+            );
             let cell = cell.child(self.console_column_edge(
                 Some(track_id),
                 SessionSceneTarget::Existing(scene_id),

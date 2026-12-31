@@ -135,6 +135,10 @@ impl EditorView {
         self.session_grid.mixer_resize.column_width()
     }
 
+    pub(in crate::editor) fn console_viewport_width(&self) -> f32 {
+        self.session_grid.mixer_resize.viewport_width
+    }
+
     pub(in crate::editor) fn console_max_scroll_px(&self) -> f32 {
         console_max_scroll_px(
             self.session_grid.mixer_resize.track_count,

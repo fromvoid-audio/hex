@@ -1,9 +1,12 @@
 //! Console clip drag payloads and stamped Arrangement drop previews.
+#[path = "console_cell_transfer.rs"]
+mod cell_transfer;
 use super::{
     EditorMode, EditorView,
     arrangement_sections::ConsoleSceneDragGhost,
     drag::{ClipPosition, DropPreview, browser_start, preview_for},
 };
+pub(super) use cell_transfer::CellTransfer;
 use gpui::{Context, Div, Modifiers, Pixels, Point, Stateful, prelude::*};
 use hex_project::{
     BeatTime, ClipCommand, ClipGroupContent, ClipId, Command, ElementColor, SceneId, TrackId,
@@ -37,6 +40,13 @@ impl EditorView {
         let entity = cx.entity();
         cell.on_drag(drag, move |drag, _, _, cx| {
             entity.update(cx, |view, cx| {
+                let block = view
+                    .selected_cell_block()
+                    .filter(|b| b.contains(drag.source_track, drag.scene));
+                view.session_grid.drag_members = match (block, view.state.as_ref()) {
+                    (Some(block), Some(state)) => block.clips(&state.project).into_iter().collect(),
+                    _ => std::collections::BTreeSet::from([drag.clip]),
+                };
                 view.session_grid.active_clip_drag = Some(*drag);
                 view.session_grid.clip_drag_preview = None;
                 cx.notify();
@@ -122,6 +132,7 @@ impl EditorView {
     pub(super) fn clear_console_clip_drag(&mut self, drag: ConsoleClipDrag) {
         if self.session_grid.active_clip_drag == Some(drag) {
             self.session_grid.active_clip_drag = None;
+            self.session_grid.drag_members.clear();
             self.session_grid.clip_drag_preview = None;
         }
     }
@@ -159,6 +170,9 @@ impl EditorView {
     }
 
     pub(super) fn console_clip_drop_matches(&self, request: &Request) -> bool {
+        if let Some(transfer) = &self.session_grid.pending_cell_transfer {
+            return transfer.matches(request);
+        }
         let Some(pending) = &self.session_grid.pending_clip_drop else {
             return false;
         };
@@ -180,6 +194,7 @@ impl EditorView {
     }
 
     pub(super) fn cancel_held_console_clip_drag(&mut self) -> bool {
+        self.session_grid.drag_members.clear();
         let had_drag = self.session_grid.active_clip_drag.take().is_some();
         self.session_grid.clip_drag_preview = None;
         self.session_grid.cell_marquee.take().is_some() || had_drag
@@ -201,5 +216,6 @@ impl EditorView {
 
     pub(super) fn retire_console_clip_drop(&mut self) -> bool {
         self.session_grid.pending_clip_drop.take().is_some()
+            | self.session_grid.pending_cell_transfer.take().is_some()
     }
 }

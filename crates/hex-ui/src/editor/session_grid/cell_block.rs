@@ -157,7 +157,11 @@ impl EditorView {
         self.select_sparse_cells(selected, corner);
     }
 
-    fn select_sparse_cells(&mut self, selected: BTreeSet<Cell>, corner: Cell) {
+    pub(in crate::editor) fn select_sparse_cells(
+        &mut self,
+        selected: BTreeSet<Cell>,
+        corner: Cell,
+    ) {
         let Some(state) = self.state.as_ref() else {
             return;
         };

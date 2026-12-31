@@ -790,6 +790,18 @@ impl EditorView {
                     .min_h_0()
                     .overflow_hidden()
                     .flex()
+                    .on_drag_move::<crate::editor::console_clip_drag::ConsoleClipDrag>(cx.listener(
+                        move |view,
+                              event: &gpui::DragMoveEvent<
+                            crate::editor::console_clip_drag::ConsoleClipDrag,
+                        >,
+                              window,
+                              cx| {
+                            if event.bounds.contains(&event.event.position) {
+                                view.scroll_console_drag(event.event.position, window, cx);
+                            }
+                        },
+                    ))
                     .child(scene_rows),
             )
             .children(stop_row)
