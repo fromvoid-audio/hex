@@ -16,16 +16,19 @@ impl EditorView {
             self.error = Some("session playback requires an audio output".into());
             return;
         };
+        // Stop and Cancel also address the take before its project edit is
+        // published. Keep the route command for other clips in the same grid.
+        let take_action = audio.control.request_console_action(command);
         if self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
-            || self.edit_pending()
+            || (!take_action && self.edit_pending())
         {
             self.error = Some("session playback is paused while the project is changing".into());
             return;
         }
-        if self.applied_project_revision() != Some(revision) {
+        if !take_action && self.applied_project_revision() != Some(revision) {
             self.error =
                 Some("session action paused · wait for the current project audio revision".into());
             return;
@@ -48,7 +51,10 @@ impl EditorView {
             );
             return;
         }
-        self.queue_playback_action(PlaybackAction::Session(command), Some(revision));
+        self.queue_playback_action(
+            PlaybackAction::Session(command),
+            (!take_action).then_some(revision),
+        );
     }
 
     pub(in crate::editor) fn queue_session_launch_batch(
@@ -239,6 +245,7 @@ impl EditorView {
         let Some(desired) = self.audio_pub.desired_metronome else {
             return false;
         };
+        let desired = desired || self.counting_on_transport();
         if self.metronome_enabled() == desired
             || self.metronome_pending()
             || self.audio.is_none()

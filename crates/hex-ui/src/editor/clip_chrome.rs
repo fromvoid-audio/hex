@@ -157,3 +157,137 @@ pub(super) fn mode_style(
         hover_text: Some(control.accent_text),
     }
 }
+
+pub(super) const SWITCH_WIDTH: f32 = 44.;
+
+pub(super) fn switch_config(
+    id: &'static str,
+    label: &'static str,
+    checked: bool,
+    palette: theme::ActiveTheme,
+) -> Result<hex_widgets::ToggleConfig, &'static str> {
+    hex_widgets::ToggleConfig::new(
+        id,
+        theme::text(label),
+        checked,
+        theme::control_style(palette),
+    )
+    .map(|config| config.with_appearance(hex_widgets::ToggleAppearance::CompactButton))
+}
+
+/// Audio controls with pending numeric edits retain their own focus and
+/// receipt owner. The other clip switches keep the same widget in the window.
+pub(super) fn loop_toggle(
+    selector: &'static str,
+    checked: bool,
+    busy: bool,
+    change: impl Fn(&hex_widgets::ToggleChanged, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id((selector, 0_u64))
+        .flex_shrink_0()
+        .w(px(SWITCH_WIDTH))
+        .max_w_full()
+        .child(LoopToggle {
+            selector,
+            checked,
+            busy,
+            change: Box::new(change),
+        })
+}
+
+type LoopChange = dyn Fn(&hex_widgets::ToggleChanged, &mut gpui::Window, &mut gpui::App);
+
+#[derive(IntoElement)]
+struct LoopToggle {
+    selector: &'static str,
+    checked: bool,
+    busy: bool,
+    change: Box<LoopChange>,
+}
+
+impl gpui::RenderOnce for LoopToggle {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let palette = theme::ActiveTheme::get(cx);
+        let Ok(config) = switch_config(self.selector, "loop", self.checked, palette) else {
+            return div();
+        };
+        let binding = window.use_keyed_state(self.selector, cx, |_, cx| {
+            let toggle = cx.new(|cx| hex_widgets::Toggle::from_config(cx, config));
+            (toggle, None)
+        });
+        let toggle = binding.read(cx).0.clone();
+        toggle.update(cx, |toggle, cx| {
+            toggle.set_checked(self.checked, cx);
+            toggle.set_availability(
+                hex_widgets::ControlAvailability::for_edit(true, self.busy),
+                cx,
+            );
+            toggle.set_tab_navigation(true, cx);
+            let _ = toggle.set_external_style(theme::control_style(palette), cx);
+        });
+        // The widget survives a redraw. Its edit must always use the current
+        // clip, generation and revision supplied by the owning editor.
+        let sub = window.subscribe(&toggle, cx, move |_, event, window, cx| {
+            (self.change)(event, window, cx);
+        });
+        binding.update(cx, |binding, _| binding.1 = Some(sub));
+        div().child(toggle)
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn clip_loop_switches_share_compact_geometry_and_state_colors(cx: &mut gpui::TestAppContext) {
+    use crate::editor::{clip_view_ui_test, midi_canvas::creation_tests};
+    use gpui::{VisualTestContext, size};
+
+    let check = |visual: &mut VisualTestContext, selector: &'static str, enabled: bool| {
+        let control = theme::control_style(&*visual);
+        let expected = if enabled {
+            control.accent
+        } else {
+            control.surface
+        };
+        let toggle = visual.debug_bounds(selector).expect("loop button");
+        assert_eq!(toggle.size, size(px(44.), px(14.)));
+        assert_eq!(
+            visual.rendered_background(selector),
+            Some(rgb(expected).into())
+        );
+    };
+    {
+        let cx = &mut cx.new_app();
+        let (handle, editor, _, clip) = clip_view_ui_test::audio_detail_fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let enabled = editor.read_with(&visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .looping()
+        });
+        check(&mut visual, "audio-clip-loop-toggle", enabled);
+    }
+    {
+        let cx = &mut cx.new_app();
+        let (mut visual, editor, _environment, clip) = creation_tests::fixture(cx);
+        let enabled = editor.read_with(&visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .midi_source(clip)
+                .unwrap()
+                .looping()
+        });
+        for width in [960., 1280.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            visual.run_until_parked();
+            check(&mut visual, "midi-source-loop-toggle", enabled);
+        }
+    }
+}

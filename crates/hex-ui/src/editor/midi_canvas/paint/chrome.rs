@@ -120,16 +120,16 @@ impl EditorView {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .justify_between()
+            .gap(px(10.))
             .h(px(20.))
-            .child(clip_chrome::label(active_theme, "loop"))
+            .child(clip_chrome::label(active_theme, "clip"))
             .child(
-                self.midi_button_with_id(
-                    clip_chrome::mode_style(active_theme, looping),
+                clip_chrome::loop_toggle(
                     SourceField::Looping.plus_id(),
-                    if looping { "on" } else { "off" },
-                    "toggle source looping · disabled loop markers are retained",
-                    cx.listener(move |view, _, _, cx| {
+                    looping,
+                    self.edit_pending(),
+                    cx.listener(move |view, _, window, cx| {
+                        view.cancel_midi_note_gesture();
                         view.edit_midi_source(
                             clip_id,
                             revision,
@@ -137,11 +137,18 @@ impl EditorView {
                             SourceField::Looping,
                             1,
                         );
+                        view.midi_editor.focus.focus(window);
                         cx.notify();
                     }),
                 )
-                .w(px(46.))
-                .h(px(20.)),
+                .tooltip(|_, cx| {
+                    cx.new(|_| crate::editor::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: "toggle source looping · disabled loop markers are retained"
+                            .into(),
+                    })
+                    .into()
+                }),
             );
         let cycle = column()
             .child(loop_header)
@@ -607,4 +614,53 @@ impl EditorView {
                 ),
             ))
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn midi_inspector_and_ruler_loop_switches_follow_the_same_edit(cx: &mut gpui::TestAppContext) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let looping = |visual: &gpui::VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .midi_source(clip)
+                .unwrap()
+                .looping()
+        })
+    };
+    let initial = looping(&visual);
+    let switches = ["midi-source-loop-toggle", "midi-loop-ruler-toggle"];
+    for (selector, expected) in [(switches[0], !initial), (switches[1], initial)] {
+        let target = visual.debug_bounds(selector).expect("loop button");
+        visual.simulate_click(target.center(), gpui::Modifiers::default());
+        // Compare both resting colors, outside the widget's hover highlight.
+        visual.simulate_mouse_move(
+            gpui::point(px(1.), px(1.)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        pump(&editor, &mut visual);
+        assert_eq!(looping(&visual), expected);
+        let style = theme::control_style(&visual);
+        for id in switches {
+            assert_eq!(
+                visual.rendered_background(id),
+                Some(
+                    rgb(if expected {
+                        style.accent
+                    } else {
+                        style.surface
+                    })
+                    .into()
+                )
+            );
+        }
+    }
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    assert_eq!(looping(&visual), !initial);
 }

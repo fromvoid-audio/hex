@@ -10,7 +10,7 @@ use hex_session::service::{Event, Request};
 use hex_widgets::{
     NumericControl, NumericControlConfig, NumericControlEvent, NumericControlKind,
     NumericControlPresentation, NumericEventPhase, NumericScale, NumericSpec, Toggle,
-    ToggleAppearance, ToggleChanged, ToggleConfig,
+    ToggleChanged,
 };
 use std::collections::BTreeMap;
 pub(super) use widgets::{number, toggle};

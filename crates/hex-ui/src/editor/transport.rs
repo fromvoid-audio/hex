@@ -80,6 +80,31 @@ impl TransportIcon {
 }
 
 impl EditorView {
+    fn pre_roll_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let control = theme::control_style(&*cx);
+        let mut style = theme::action_style(&*cx);
+        let remaining = self.count_remaining();
+        if self.pre_roll_enabled() {
+            style = style.with_state_colors(control.accent, control.accent_text);
+        }
+        self.control_icon_description(
+            if remaining.is_none() { "1b" } else { "" },
+            "pre-roll-toggle",
+            "pre-roll · count one bar before recording".into(),
+            style,
+            |view, _, _| view.toggle_pre_roll(),
+            cx,
+        )
+        .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+        .when_some(remaining, |button, beats| {
+            button.child(
+                div()
+                    .debug_selector(move || format!("pre-roll-{beats}"))
+                    .child(theme::text(beats.to_string())),
+            )
+        })
+    }
+
     fn automation_toggle_style(
         &self,
         active_theme: theme::ActiveTheme,
@@ -154,6 +179,7 @@ impl EditorView {
             .flex_shrink_0()
             .child(field)
             .child(self.transport_metronome_element(cx))
+            .child(self.pre_roll_button(cx))
             .children([self.launch_quantization_control(cx)])
             .children([self.input_quantization_control(cx)])
             .child(self.control_icon_description(
@@ -533,3 +559,6 @@ impl Render for MiniTooltip {
         crate::tooltips::view(&self.kind, &self.description, cx)
     }
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod pre_roll_tests;

@@ -58,10 +58,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &timing,
     )?;
     let table = hex_devices::SineTable::new();
+    let instrument = hex_devices::prepare_test_instrument(timing.sample_rate())?;
     let mut templates = Vec::new();
     templates.try_reserve_exact(100)?;
     for _ in 0..100 {
-        templates.push(PreparedMidiInstrumentTemplate::prepare(&source, &table)?);
+        templates.push(PreparedMidiInstrumentTemplate::prepare_with_instrument(
+            &source,
+            instrument.as_ref(),
+        )?);
     }
     let mut buffer = MidiSpanBuffer::default();
     let mut output = [[0.0_f32; 2]; 64];

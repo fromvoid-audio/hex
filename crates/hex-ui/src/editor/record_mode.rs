@@ -1,7 +1,9 @@
 //! Transport recording orchestration (normal record + persistent MIDI,
 //! automation, and overdub flags) and unified track arming.
+mod pre_roll;
 use super::{EditorMode, EditorView};
 use hex_project::{Project, Track, TrackId};
+pub(super) use pre_roll::AfterCount;
 use std::sync::{Arc, Weak, atomic::Ordering::Acquire};
 
 /// A take keeps the exact applied source. Only an audio-equivalent comparison
@@ -56,6 +58,8 @@ impl TrackArm {
 }
 
 pub(super) struct RecordMode {
+    pre_roll: bool,
+    count_in: Option<pre_roll::CountIn>,
     /// Persistent normal record toggle: can be enabled even when zero tracks are
     /// armed; capture starts automatically once playback is running and a track
     /// is armed.
@@ -84,6 +88,8 @@ pub(super) struct RecordMode {
 impl Default for RecordMode {
     fn default() -> Self {
         Self {
+            pre_roll: false,
+            count_in: None,
             normal_record: false,
             midi_record: true,
             automation_record: false,
@@ -103,7 +109,7 @@ impl RecordMode {
     }
 
     pub(super) fn pending_play_for_record(&self) -> bool {
-        self.pending_play_for_record
+        self.pending_play_for_record || self.count_in.is_some()
     }
 
     pub(super) fn set_normal_record(&mut self, enabled: bool) {
@@ -286,7 +292,9 @@ impl EditorView {
     }
 
     pub(super) fn automation_record_armed(&self) -> bool {
-        self.recording.mode.normal_record_enabled() && self.automation_record_enabled()
+        self.recording.mode.normal_record_enabled()
+            && self.automation_record_enabled()
+            && self.count_remaining().is_none()
     }
 
     pub(super) fn automation_record_active(&self) -> bool {
@@ -543,6 +551,9 @@ impl EditorView {
     }
 
     pub(super) fn disarm_normal_record(&mut self) {
+        if self.session_grid.cell_recording.is_none() {
+            self.cancel_pre_roll();
+        }
         if self.automation_record_armed() {
             self.finish_automation_pass_before_stop();
         }
@@ -574,6 +585,11 @@ impl EditorView {
             return;
         }
 
+        if self.count_remaining().is_some() {
+            self.error = Some("finish the current pre-roll first".into());
+            return;
+        }
+
         // Normal record mode can always be armed, even when zero tracks are armed;
         // automation alone can record without an armed track.
         // Neither MIDI record nor automation record is auto-enabled here.
@@ -587,6 +603,9 @@ impl EditorView {
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         if playing {
+            if has_target && self.begin_count(AfterCount::Punch) {
+                return;
+            }
             self.try_begin_normal_record_capture();
             if !self.recording.audio.blocks_edits()
                 && !self.midi_editor.recorder.blocks_edits()
@@ -637,6 +656,7 @@ impl EditorView {
     fn try_begin_normal_record_capture(&mut self) -> bool {
         // A console cell keeps the inputs until its own take is done.
         if !self.recording.mode.normal_record_enabled()
+            || self.count_remaining().is_some()
             || self.session_grid.cell_recording.is_some()
             || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
@@ -878,8 +898,9 @@ impl EditorView {
     }
 
     pub(super) fn tick_record_mode(&mut self) -> bool {
+        let changed = self.tick_count();
         let started_play = self.try_start_pending_record_playback();
-        self.try_begin_normal_record_capture() || started_play
+        self.try_begin_normal_record_capture() || started_play || changed
     }
 }
 
@@ -1084,6 +1105,9 @@ mod tests {
         let position_group = visual
             .debug_bounds("transport-position-group")
             .expect("position group");
+        visual
+            .debug_bounds("pre-roll-toggle")
+            .expect("pre-roll button");
         let record_bounds = visual.debug_bounds("record-toggle").expect("record button");
         let midi_flag_bounds = visual
             .debug_bounds("midi-record-toggle")
