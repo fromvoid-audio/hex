@@ -73,7 +73,19 @@ impl ActiveView<'_> {
             if !pending {
                 return StageAction::Applied;
             }
+            use hex_engine::SessionPlaybackCommand as Command;
             workspace.scheduled = Some(ScheduledAction {
+                launch: matches!(
+                    action,
+                    PlaybackAction::LaunchAndPlay(_)
+                        | PlaybackAction::Session(
+                            Command::LaunchClip { .. }
+                                | Command::LaunchClipWithNoteChase { .. }
+                                | Command::LaunchScene { .. }
+                                | Command::LaunchSceneWithNoteChase { .. }
+                                | Command::LaunchGroupScene { .. }
+                        )
+                ),
                 ticket,
                 due,
                 allow_prewarm: true,
