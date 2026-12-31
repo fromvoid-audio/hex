@@ -374,7 +374,9 @@ stop playback, right-click a scene and choose **audition transition to next scen
 
 press `tab` to open the console. each column is a track and each row is a scene. new projects start with five empty scenes.
 
-click a track header to highlight the whole column. a line in the group's color surrounds its column and the tracks inside it. fold a group to hide its members.
+click a track header to highlight the whole column. a line in the group's color surrounds its column and the tracks inside it. click the round button at the right of the group header to hide or show its members.
+
+stripes in a group cell show up to three clip colors from that scene. fold the group to widen the stripes beside the launch button. right-click the group cell to recolor all its clips in that scene, including clips in nested groups. choose **use track color** to restore each track’s color. undo reverses the whole change in one step.
 
 ## editing console clips
 

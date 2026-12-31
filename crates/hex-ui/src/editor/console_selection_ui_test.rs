@@ -435,6 +435,14 @@ fn a_group_cell_launches_the_scene_inside_the_group(cx: &mut TestAppContext) {
         let name = format!("console-launch-group-{}-{}", group.value(), scene.value());
         Box::leak(name.into_boxed_str())
     };
+    for scene in scenes {
+        let preview = format!("console-group-preview-{}-{}", group.value(), scene.value());
+        assert!(
+            visual
+                .debug_bounds(Box::leak(preview.into_boxed_str()))
+                .is_none()
+        );
+    }
     assert!(visual.debug_bounds(button(scenes[1])).is_none());
     let at = visual.debug_bounds(button(scenes[0])).unwrap().center();
     visual.simulate_click(at, Modifiers::default());
@@ -1062,4 +1070,157 @@ fn console_tab_drop_into_folded_group_reveals_child_and_retains_source(cx: &mut 
         assert!(p.session_cell(tracks[0], scene).is_some());
         assert!(v.arrangement_track_visible(t.id()), "show inserted child");
     });
+}
+
+#[gpui::test]
+fn launcher_group_preview_expands_when_children_fold(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) = live_tracks(cx, 3, false);
+    visual.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1200.)));
+    let inner = group(&mut visual, &editor, &tracks[..1]);
+    let group = group(&mut visual, &editor, &[inner, tracks[1]]);
+    let edit = |visual: &mut VisualTestContext, command: hex_project::ClipCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        receive(visual, &editor);
+    };
+    for name in ["verse", "chorus"] {
+        edit(
+            &mut visual,
+            hex_project::ClipCommand::AddScene { name: name.into() },
+        );
+    }
+    let [scene, other] = editor.read_with(&visual, |view, _| {
+        let scenes = view.state.as_ref().unwrap().project.scenes();
+        [scenes[0].id(), scenes[1].id()]
+    });
+    for (track, scene) in [
+        (tracks[0], scene),
+        (tracks[1], scene),
+        (tracks[2], scene),
+        (tracks[0], other),
+    ] {
+        edit(
+            &mut visual,
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "pulse".into(),
+                source_length: hex_project::BeatTime::ONE,
+            },
+        );
+    }
+    session(&mut visual, &editor);
+    let selector = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
+    let preview = selector(format!(
+        "console-group-preview-{}-{}",
+        group.value(),
+        scene.value()
+    ));
+    let launch = selector(format!(
+        "console-launch-group-{}-{}",
+        group.value(),
+        scene.value()
+    ));
+    let fold = selector(format!("console-group-fold-{}", group.value()));
+    let child = selector(format!("session-track-{}", tracks[0].value()));
+    assert_ne!(group, inner);
+    assert!(visual.debug_bounds(fold).is_some(), "visible group header");
+    let cell = selector(format!("console-cell-{}-{}", group.value(), scene.value()));
+    assert!(visual.debug_bounds(cell).is_some(), "group cell is in view");
+    assert!(
+        visual.debug_bounds(launch).is_some(),
+        "populated group launch button"
+    );
+    let narrow = visual
+        .debug_bounds(preview)
+        .expect("group shows child content");
+    assert!(narrow.size.width <= gpui::px(16.));
+    assert!(visual.debug_bounds(child).is_some());
+    let toggle = |visual: &mut VisualTestContext| {
+        let button = visual.debug_bounds(fold).unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    toggle(&mut visual);
+    assert!(visual.debug_bounds(child).is_none());
+    let wide = visual.debug_bounds(preview).unwrap();
+    assert!(wide.size.width >= header(&mut visual, group).size.width - gpui::px(38.));
+    assert!(wide.left() >= visual.debug_bounds(launch).unwrap().right());
+    let flavors = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            project
+                .session_cells()
+                .iter()
+                .map(|cell| {
+                    (
+                        cell.track(),
+                        cell.scene(),
+                        project.clip_flavor(cell.clip_id().unwrap()).unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = flavors(&visual);
+    visual.simulate_mouse_down(wide.center(), MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(wide.center(), MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    let at = visual
+        .debug_bounds("clip-color-field")
+        .expect("group clip picker")
+        .center();
+    visual.simulate_click(at, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(flavors(&visual), before);
+    visual.simulate_keystrokes("enter");
+    receive(&mut visual, &editor);
+    let after = flavors(&visual);
+    let hex_project::ClipFlavor::Rgb(rgb) = after
+        .iter()
+        .find(|(t, s, _)| *t == tracks[0] && *s == scene)
+        .unwrap()
+        .2
+    else {
+        panic!("expected a custom color")
+    };
+    for (track, row, color) in after {
+        if row == scene && track != tracks[2] {
+            assert_eq!(color, hex_project::ClipFlavor::Rgb(rgb));
+        } else {
+            assert!(before.contains(&(track, row, color)));
+        }
+    }
+    let ink = gpui::rgb(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]])).into();
+    let pattern = gpui::pattern_slash(ink, 2.5, 2.5);
+    assert_eq!(visual.rendered_background(preview), Some(pattern));
+    toggle(&mut visual);
+    assert_eq!(visual.rendered_background(preview), Some(pattern));
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    receive(&mut visual, &editor);
+    assert_eq!(flavors(&visual), before);
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Redo)));
+    receive(&mut visual, &editor);
+    visual.simulate_mouse_down(narrow.center(), MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(narrow.center(), MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("down enter");
+    receive(&mut visual, &editor);
+    assert_eq!(flavors(&visual), before);
+    assert_eq!(visual.debug_bounds(preview), Some(narrow));
+    assert!(visual.debug_bounds(child).is_some());
+
+    let resize = selector(format!("console-column-resize-{}", group.value()));
+    let start = visual.debug_bounds(resize).unwrap().center();
+    let end = gpui::point(start.x - gpui::px(135.), start.y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(header(&mut visual, group).size.width, gpui::px(24.));
+    toggle(&mut visual);
+    assert!(visual.debug_bounds(child).is_none());
+    assert!(visual.debug_bounds(preview).is_none());
+    assert!(visual.debug_bounds(launch).is_some());
 }
