@@ -89,6 +89,10 @@ impl Control {
         let generation = source.context.project_generation;
         if scene == 0
             || physical.len() > crate::input_capture::MAX_INPUT_PAIRS
+            || reader
+                .scene_monitors
+                .iter()
+                .any(|(t, _)| !physical.contains(t))
             || reader.rate != self.rate
             || reader.console.is_some()
             || !self
@@ -166,7 +170,8 @@ impl Control {
         }
         leader.additional = others.into_boxed_slice();
         let cells = leader.lanes().map(|t| t.cell).collect();
-        let root = self.publish_source(leader, replay)?;
+        let root =
+            self.publish_monitored(leader, replay, std::mem::take(&mut reader.scene_monitors))?;
         let mut audio = std::iter::once(&root)
             .chain(root.additional.iter().map(|s| &s.take))
             .filter(|t| !t.midi);
@@ -189,7 +194,7 @@ impl Callback {
             .console
             .active
             .as_ref()
-            .map(|s| &s.take)
+            .map(|s| &s.source.take)
             .filter(|t| !t.additional.is_empty() && t.admission.midi_id == Some(id))
         else {
             return;
@@ -301,5 +306,129 @@ mod tests {
         assert!(reader.console.is_none());
         assert_eq!(control.console_capacity(32).free_loops, 1);
         assert_eq!(callback.console_observation().0.unwrap().tracks().len(), 15);
+    }
+    #[test]
+    fn scene_monitors_follow_their_own_punch_and_cut_without_feeding_the_print() {
+        use hex_project::{Command, Created, Editor, Project, TrackCommand};
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+        let mut track = || {
+            let Created::Track(id) = editor
+                .execute(Command::from(TrackCommand::AddTrack {
+                    name: "input".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("missing track")
+            };
+            OutputCaptureId::Track(id)
+        };
+        let print = track();
+        let (mut control, mut callback) = crate::sample_recording::channel(48000);
+        let mut reader = control
+            .start_bound_input(source(), print, &[(track(), 1.0)])
+            .unwrap();
+        let grid = LaunchQuantization::Quarter;
+        let (mut a, feed_a) = crate::input_capture::test_monitor_source();
+        let (mut b, feed_b) = crate::input_capture::test_monitor_source();
+        a.submit(&[0.25; 768]);
+        let mut signal = [-0.5; 768];
+        signal[64..].fill(-0.25);
+        b.submit(&signal);
+        reader.monitor_scene_input(21, feed_a).unwrap();
+        reader.monitor_scene_input(22, feed_b).unwrap();
+        assert!(
+            reader
+                .monitor_scene_input(22, crate::input_capture::test_monitor_source().1)
+                .is_err()
+        );
+        assert!(
+            control
+                .prepare_scene(4, grid, 8, None, &mut reader, &[21, 23])
+                .is_err()
+        );
+        assert_eq!(control.console_capacity(0).free_loops, 16);
+        let cells = control
+            .prepare_scene(4, grid, 8, None, &mut reader, &[21, 22, 23])
+            .unwrap();
+        assert!(reader.ready());
+        for lane in &reader.scene_inputs {
+            lane.input_ready();
+        }
+        let clock = hex_engine::PreparedTempoMap::prepare(
+            hex_project::TempoMap::constant(48000, hex_project::Tempo::DEFAULT).unwrap(),
+            48000,
+        )
+        .unwrap();
+        callback.begin(64);
+        callback.begin_console(1, 8, 0, true, |_| Some((8, 0)), |_| true);
+        assert!(callback.punch_console(0, 0..64, None, |_| Some((8, 0)), |_, _| true));
+        let mut exercise = || {
+            callback.stage_scene_monitors(0, 17);
+            callback.stage_scene_monitors(17, 47);
+            for _ in 0..2 {
+                callback.stage_scene_monitors(0, 64);
+                let loops = callback.console_observation().0.unwrap();
+                assert_eq!(loops.tracks().len(), 4);
+                for channel in loops.tracks().iter() {
+                    let mut dry = [[0.0; 2]; 64];
+                    channel.render(0, &mut dry, &clock);
+                    let value = match channel.track() {
+                        21 => 0.25,
+                        22 => -0.5,
+                        _ => 0.0,
+                    };
+                    assert_eq!(dry[..8], [[0.0; 2]; 8]);
+                    assert_eq!(
+                        dry[8],
+                        [value; 2],
+                        "monitor at punch on {}",
+                        channel.track()
+                    );
+                    assert_eq!(dry[8..], [[value; 2]; 56]);
+                }
+            }
+            for lane in &reader.scene_inputs {
+                assert!(lane.write(0, &[[0.125; 2]; 88]));
+            }
+            #[cfg(feature = "allocation-probe")]
+            a.disconnect();
+            control
+                .queue_console(LaunchQuantization::Immediate)
+                .unwrap();
+            callback.begin_console(1, 8, 64, true, |_| Some((96, 0)), |_| true);
+            callback.stage_scene_monitors(64, 64);
+            assert_eq!(
+                control.scene_monitor_failed(cells[1]),
+                cfg!(feature = "allocation-probe")
+            );
+            assert!(!control.scene_monitor_failed(cells[2]));
+            let loops = callback.console_observation().0.unwrap();
+            for channel in loops.tracks().iter() {
+                let mut out = [[0.0; 2]; 64];
+                channel.render(64, &mut out, &clock);
+                let before = match channel.track() {
+                    21 if !cfg!(feature = "allocation-probe") => 0.25,
+                    22 => -0.25,
+                    _ => 0.0,
+                };
+                assert_eq!(out[..32], [[before; 2]; 32]);
+                let after = if channel.track() == cells[0].track {
+                    0.0
+                } else {
+                    0.125
+                };
+                assert_eq!(out[32..], [[after; 2]; 32]);
+            }
+            callback.revoke_console_output();
+            callback.begin_console(1, 8, 128, false, |_| None, |_| false);
+            assert!(callback.console_observation().0.is_none());
+        };
+        #[cfg(feature = "allocation-probe")]
+        assert_eq!(
+            allocation_counter::measure(&mut exercise),
+            Default::default()
+        );
+        #[cfg(not(feature = "allocation-probe"))]
+        exercise();
     }
 }
