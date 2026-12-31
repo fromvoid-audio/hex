@@ -1025,3 +1025,31 @@ fn profile_default_source_window_queries() -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+#[test]
+fn shortest_recorded_gate_is_exactly_the_template_admission_bound() {
+    use hex_project::{Tempo, TempoMap, TempoPoint};
+    for (rate, bpm) in [
+        (8_000, 60_000_000),
+        (44_100, 127_000_000),
+        (48_000, 120_000_000),
+        (96_000, 137_000_000),
+        (192_000, 240_000_000),
+    ] {
+        let map = TempoMap::new(
+            rate,
+            vec![
+                TempoPoint::new(b(0), Tempo::new(bpm / 2).unwrap()),
+                TempoPoint::new(b(1), Tempo::new(bpm).unwrap()),
+                TempoPoint::new(b(2), Tempo::new(bpm / 2).unwrap()),
+            ],
+        )
+        .unwrap();
+        let ticks = minimum_recorded_gate(&map).unwrap();
+        require_positive_frame_advance(ticks, rate, u64::from(bpm)).unwrap();
+        assert_eq!(
+            require_positive_frame_advance(ticks - 1, rate, u64::from(bpm)),
+            Err(MidiTemplateError::GateTooShortForAdmission)
+        );
+    }
+}

@@ -90,8 +90,8 @@ impl Project {
     }
 
     /// Resolve the end of one finite pass of every clip in a Console scene.
-    /// Audio keeps its frame duration at the destination tempo, while MIDI
-    /// keeps its beat duration. The preview allocates no project IDs.
+    /// Frame windows keep their duration in samples. Musical recordings
+    /// and MIDI keep their beat length. The preview allocates no project IDs.
     pub fn console_scene_copy_end(
         &self,
         scene: SceneId,
@@ -119,12 +119,20 @@ impl Project {
         {
             let item_end = match cell.content() {
                 SessionCellContent::Audio(audio) => {
-                    let duration = arrangement_audio(audio, start_frame, self)?.duration();
-                    tempo.frame_to_beat(
-                        start_frame
-                            .checked_add(duration)
-                            .ok_or(Invalid("scene exceeds timeline"))?,
-                    )?
+                    let clip = arrangement_audio(audio, start_frame, self)?;
+                    if let Some(range) = audio.loop_range()
+                        && range.period().is_some()
+                        && let Some(placement) = clip.audio_edit().and_then(|edit| edit.placement)
+                        && let AudioDomainClock::Beats(length) = placement.outer_length
+                    {
+                        checked_beat_end(start, length.raw())?
+                    } else {
+                        tempo.frame_to_beat(
+                            start_frame
+                                .checked_add(clip.duration())
+                                .ok_or(Invalid("scene exceeds timeline"))?,
+                        )?
+                    }
                 }
                 SessionCellContent::Midi(midi) => {
                     checked_beat_end(start, arrangement_midi_duration(midi)?)?
@@ -313,6 +321,86 @@ pub(crate) fn audio_placement(
     })
 }
 
+/// Keep a beat-clock root and a separate beat-clock placement. The sample
+/// extent comes directly from the take. The destination can change tempo.
+/// A pickup gets its own warp segment and is heard once on a full clip copy.
+pub(crate) fn recorded_audio(
+    audio: &SessionAudioClip,
+    start: u64,
+    project: &Project,
+    range: crate::SessionAudioLoop,
+    period: BeatTime,
+    excerpt: Option<(BeatTime, BeatTime)>,
+) -> Result<Clip, Invalid> {
+    let tempo = project.tempo_map();
+    let at = crate::grid_beat_at_frame(tempo, start)?;
+    let source = if excerpt.is_some() {
+        range.start()
+    } else {
+        audio.source_start().min(range.start())
+    };
+    let length = range.end() - source;
+    let mut clip = audio_placement(audio, start, source, length, length)?;
+    let mut edit = AudioClipEdit::capture(&clip);
+    edit.anchor(start, tempo)?;
+    let pickup = range.start() - source;
+    let lead = if pickup == 0 {
+        0
+    } else {
+        let after = start
+            .checked_add(pickup)
+            .ok_or(Invalid("audio pickup exceeds timeline"))?;
+        crate::grid_beat_at_frame(tempo, after)?
+            .raw()
+            .checked_sub(at.raw())
+            .filter(|n| *n > 0)
+            .ok_or(Invalid("audio pickup is too short"))?
+    };
+    let extent = checked_beat_end(BeatTime::from_raw(lead), period.raw())?;
+    let domain = Arc::make_mut(&mut edit.domain);
+    domain.clock = AudioDomainClock::Beats(extent);
+    let mut markers = vec![crate::WarpMarker {
+        source_frame: source,
+        beat: BeatTime::ZERO,
+    }];
+    if pickup != 0 {
+        markers.push(crate::WarpMarker {
+            source_frame: range.start(),
+            beat: BeatTime::from_raw(lead),
+        });
+    }
+    markers.push(crate::WarpMarker {
+        source_frame: range.end(),
+        beat: extent,
+    });
+    domain.warp = Some(crate::WarpSettings {
+        mode: crate::WarpMode::RePitch,
+        markers,
+    });
+    domain.warp_enabled = true;
+    edit.timing = crate::AudioClipTiming::Musical(at);
+    edit.view_start = lead;
+    edit.view_end = extent.raw();
+    edit.repeat_lead_in = (lead != 0).then_some(lead);
+    let (phase, outer) = if let Some((elapsed, duration)) = excerpt {
+        (elapsed.raw() % period.raw(), duration)
+    } else {
+        let offset = audio.source_start().saturating_sub(range.start());
+        let phase = (u128::from(offset) * u128::from(period.raw())
+            / u128::from(range.end() - range.start())) as u64;
+        (phase, BeatTime::from_raw(extent.raw() - phase))
+    };
+    edit.placement = Some(AudioViewPlacement {
+        mode: AudioViewMode::Repeat,
+        outer_length: AudioDomainClock::Beats(outer),
+        cycle_phase: phase,
+    });
+    clip.edit = Some(Arc::new(edit));
+    crate::audio_edit::project_clip(&mut clip, tempo)?;
+    crate::audio_edit::validate_clip(project, &clip)?;
+    Ok(clip)
+}
+
 pub(crate) fn arrangement_audio(
     audio: &SessionAudioClip,
     start: u64,
@@ -320,6 +408,11 @@ pub(crate) fn arrangement_audio(
 ) -> Result<Clip, Invalid> {
     if let Some(clip) = audio.placement() {
         return clip.moved_to(start, project.tempo_map());
+    }
+    if let Some(range) = audio.loop_range()
+        && let Some(period) = range.period()
+    {
+        return recorded_audio(audio, start, project, range, period, None);
     }
     let source_offset = audio.loop_range().map_or(audio.source_start(), |range| {
         range.start().min(audio.source_start())

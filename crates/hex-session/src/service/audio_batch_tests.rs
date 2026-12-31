@@ -205,49 +205,68 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
 
 #[test]
 fn a_console_take_fills_its_cell_and_repeats_through_undo_and_reopen() {
-    let files = Files::new();
-    let take = files.recorded_wav("take.wav", &[[0.5, 0.25]; 4_800]);
-    let (s, _) = service();
-    s.submit(Request::Edit(Command::from(
-        hex_project::TrackCommand::InsertTrack {
-            name: "record".into(),
-            before_track: None,
-        },
-    )))
-    .unwrap();
-    assert!(event(&s).error.is_none());
-    s.submit(Request::Edit(Command::from(
-        hex_project::ClipCommand::AddScene {
-            name: "scene".into(),
-        },
-    )))
-    .unwrap();
-    let before = event(&s);
-    let track = before.state.project.tracks()[0].id();
-    let scene = before.state.project.scenes()[0].id();
-    let (request, _) =
-        Request::recorded_console_take(take, track, scene, context(&before.state)).unwrap();
-    s.submit(request).unwrap();
-    let placed = event(&s);
-    assert!(placed.error.is_none(), "{:?}", placed.error);
-    let check = |project: &hex_project::Project| {
-        assert!(project.track(track).unwrap().clips().is_empty());
-        assert_eq!(project.session_cells().len(), 1);
-        let Some(hex_project::SessionCellContent::Audio(clip)) = project.session_cell(track, scene)
-        else {
-            panic!("the take is not in its cell")
+    for period in [None, Some(hex_project::BeatTime::from_ratio(1, 5).unwrap())] {
+        let files = Files::new();
+        let take = files.recorded_wav("take.wav", &[[0.5, 0.25]; 4_800]);
+        let (s, _) = service();
+        s.submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrack {
+                name: "record".into(),
+                before_track: None,
+            },
+        )))
+        .unwrap();
+        assert!(event(&s).error.is_none());
+        s.submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            },
+        )))
+        .unwrap();
+        let before = event(&s);
+        let track = before.state.project.tracks()[0].id();
+        let scene = before.state.project.scenes()[0].id();
+        let ctx = context(&before.state);
+        assert!(
+            Request::recorded_console_take_with_period(
+                take.clone(),
+                track,
+                scene,
+                ctx,
+                Some(hex_project::BeatTime::ZERO)
+            )
+            .is_err()
+        );
+        let (request, _) = if period.is_some() {
+            Request::recorded_console_take_with_period(take, track, scene, ctx, period)
+        } else {
+            Request::recorded_console_take(take, track, scene, ctx)
+        }
+        .unwrap();
+        s.submit(request).unwrap();
+        let placed = event(&s);
+        assert!(placed.error.is_none(), "{:?}", placed.error);
+        let check = |project: &hex_project::Project| {
+            assert!(project.track(track).unwrap().clips().is_empty());
+            assert_eq!(project.session_cells().len(), 1);
+            let Some(hex_project::SessionCellContent::Audio(clip)) =
+                project.session_cell(track, scene)
+            else {
+                panic!("the take is not in its cell")
+            };
+            assert_eq!((clip.source_start(), clip.source_end()), (0, 4_800));
+            let cycle = clip.loop_range().expect("a recorded clip repeats");
+            assert_eq!((cycle.start(), cycle.end()), (0, 4_800));
+            assert_eq!(cycle.period(), period);
         };
-        assert_eq!((clip.source_start(), clip.source_end()), (0, 4_800));
-        let cycle = clip.loop_range().expect("a recorded clip repeats");
-        assert_eq!((cycle.start(), cycle.end()), (0, 4_800));
-    };
-    check(&placed.state.project);
-    let encoded = hex_storage::encode(&placed.state.project).unwrap();
-    check(&hex_storage::decode(&encoded).unwrap());
-    s.submit(Request::Undo).unwrap();
-    assert!(event(&s).state.project.session_cells().is_empty());
-    s.submit(Request::Redo).unwrap();
-    check(&event(&s).state.project);
+        check(&placed.state.project);
+        let encoded = hex_storage::encode(&placed.state.project).unwrap();
+        check(&hex_storage::decode(&encoded).unwrap());
+        s.submit(Request::Undo).unwrap();
+        assert!(event(&s).state.project.session_cells().is_empty());
+        s.submit(Request::Redo).unwrap();
+        check(&event(&s).state.project);
+    }
 }
 
 #[test]
@@ -1019,5 +1038,182 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
             assert_eq!(edited.state.revision, result.state.revision);
             assert_eq!(edited.state.project, result.state.project);
         }
+    }
+}
+
+#[test]
+fn recorded_console_destinations_do_not_erase_clips_or_collapse_into_one() {
+    for (capacity, alternate) in [(8_000_000, false), (0, false), (8_000_000, true), (0, true)] {
+        let files = Files::new();
+        let data = [
+            [[0.5, -0.5]; 480].as_slice(),
+            &[[0.25, 0.5]; 960],
+            &[[-0.5, -0.25]; 720],
+        ]
+        .concat();
+        let path = files.recorded_wav("sequence.wav", &data);
+        let source = fs::read(&path).unwrap();
+        let s = Service::new(48_000, 16, capacity).unwrap();
+        event(&s);
+        let send = |r| {
+            s.submit(r).unwrap();
+            event(&s)
+        };
+        let reset = || Request::NewWithAudioMode {
+            mode: crate::DocumentAudioMode::Resident,
+            reservation: Some(super::verified_source_tests::reservation(4)),
+        };
+        let blank = send(reset());
+        assert!(blank.project_replaced && blank.error.is_none());
+        let context = |state: &ViewState| AudioBatchContext {
+            project_generation: 1,
+            ..context(state)
+        };
+        let mut before = send(Request::Edit(
+            hex_project::TrackCommand::AddTrack {
+                name: "record".into(),
+            }
+            .into(),
+        ));
+        assert!(before.error.is_none());
+        if alternate {
+            before = send(Request::Edit(
+                hex_project::TrackCommand::AddTrack {
+                    name: "alternate".into(),
+                }
+                .into(),
+            ));
+            assert!(before.error.is_none());
+        }
+        for i in 0..3 {
+            before = send(Request::Edit(
+                hex_project::ClipCommand::AddScene {
+                    name: format!("take {i}"),
+                }
+                .into(),
+            ));
+            assert!(before.error.is_none());
+        }
+        let track = before.state.project.tracks()[0].id();
+        let scenes: Vec<_> = before
+            .state
+            .project
+            .scenes()
+            .iter()
+            .map(|s| s.id())
+            .collect();
+        let middle = before.state.project.tracks().last().unwrap().id();
+        let destination = |i: usize| {
+            if i == 1 && alternate {
+                (middle, scenes[0])
+            } else {
+                (track, scenes[i])
+            }
+        };
+        let ctx = context(&before.state);
+
+        let record = |context, frames| {
+            let earlier = [(0, 480, 480), (1, 1440, 960)].map(|(i, end_frame, len)| {
+                hex_project::CapturedAudioCell {
+                    track: destination(i).0,
+                    scene: destination(i).1,
+                    end_frame,
+                    period: Some(hex_project::BeatTime::from_ratio(len, 24_000).unwrap()),
+                }
+            });
+            Request::recorded_console_sequence(
+                path.clone(),
+                track,
+                scenes[2],
+                context,
+                None,
+                earlier.into(),
+                frames,
+            )
+            .unwrap()
+        };
+        for (request, control) in [
+            record(
+                AudioBatchContext {
+                    revision: ctx.revision + 1,
+                    ..ctx
+                },
+                2160,
+            ),
+            record(ctx, 2161),
+        ] {
+            let refused = send(request);
+            assert!(refused.error.is_some());
+            assert_ne!(control.progress().phase, AudioBatchPhase::Completed);
+            assert_eq!(refused.state.revision, ctx.revision);
+            assert_eq!(
+                refused.state.project.snapshot(),
+                before.state.project.snapshot()
+            );
+        }
+        let (request, control) = record(ctx, 2160);
+        let placed = send(request);
+        assert!(placed.error.is_none(), "{:?}", placed.error);
+        assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
+        assert_eq!(placed.state.revision, ctx.revision + 1);
+        let prior = placed.state.project.snapshot();
+        let other = files.recorded_wav("other.wav", &data);
+        let (dup, _) =
+            Request::recorded_console_take(other, track, scenes[2], context(&placed.state))
+                .unwrap();
+        let refused = send(dup);
+        assert!(
+            refused.error.is_some(),
+            "recording overwrote an occupied scene"
+        );
+        assert_eq!(refused.state.project.snapshot(), prior);
+        assert_eq!(placed.state.project.session_cells().len(), 3);
+        assert_eq!(placed.state.project.assets().count(), 1);
+        let asset = placed.state.project.assets().next().unwrap().id();
+        for (i, (start, end)) in [(0, 480), (480, 1440), (1440, 2160)]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(hex_project::SessionCellContent::Audio(clip)) = placed
+                .state
+                .project
+                .session_cell(destination(i).0, destination(i).1)
+            else {
+                panic!("recording missing")
+            };
+            assert_eq!(clip.asset(), asset);
+            assert_eq!((clip.source_start(), clip.source_end()), (start, end));
+            assert_eq!(
+                clip.loop_range().unwrap().period(),
+                (i != 2).then(|| hex_project::BeatTime::from_ratio(end - start, 24_000).unwrap())
+            );
+        }
+        for left in (0..3).rev() {
+            let step = send(Request::Undo);
+            assert!(step.error.is_none(), "{:?}", step.error);
+            assert_eq!(step.state.project.session_cells().len(), left);
+        }
+        let redone = send(Request::Redo);
+        let (collision, _) = record(context(&redone.state), 2160);
+        let refused = send(collision);
+        assert!(refused.error.is_some());
+        assert_eq!(
+            refused.state.project.snapshot(),
+            redone.state.project.snapshot()
+        );
+        assert!(send(Request::Redo).error.is_none());
+        assert_eq!(send(Request::Redo).state.project.snapshot(), prior);
+        let doc = files.0.join("sequence.hex");
+        assert!(send(Request::SaveNew(doc.clone())).save_complete);
+        drop(s);
+        let reopened = Service::new(48_000, 16, capacity).unwrap();
+        event(&reopened);
+        reopened.submit(reset()).unwrap();
+        assert!(event(&reopened).error.is_none());
+        reopened.submit(Request::Open(doc)).unwrap();
+        let result = event(&reopened);
+        assert!(result.open_complete, "{:?}", result.error);
+        assert_eq!(*result.state.project, *placed.state.project);
+        assert_eq!(fs::read(&path).unwrap(), source);
     }
 }

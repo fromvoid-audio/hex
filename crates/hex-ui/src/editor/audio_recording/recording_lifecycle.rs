@@ -154,6 +154,7 @@ impl EditorView {
             cell,
             context,
         };
+        self.recording.audio.begin_sequence(binding);
         if self.recording.audio.paused_input.pending() {
             self.recording.audio.record_after_monitor = Some(binding);
             self.error = None;
@@ -173,10 +174,12 @@ impl EditorView {
             }
         };
         if let Some(scene) = binding.cell
-            && let Err(error) =
-                audio
-                    .control
-                    .arm_console_audio(binding.track.value(), scene.value(), &mut reader)
+            && let Err(error) = audio.control.arm_console_audio(
+                binding.track.value(),
+                scene.value(),
+                &mut reader,
+                self.session_grid.quantization,
+            )
         {
             reader.stop();
             self.error = Some(error.to_string().into());
@@ -290,6 +293,7 @@ impl EditorView {
         if self.awaiting_take_edit() {
             return self.recording.audio.refresh_pending_waveform();
         }
+        let switched = self.poll_next_audio_cell();
         let changed = self.advance_audio_recording();
         if matches!(self.recording.audio.stage, Stage::Idle) {
             self.recording.audio.clock = None;
@@ -298,7 +302,7 @@ impl EditorView {
         let retired = !recorder.blocks_edits()
             && recorder.pending_commit_path.is_none()
             && recorder.preview.take().is_some();
-        changed || retired
+        switched || changed || retired
     }
 
     fn advance_audio_recording(&mut self) -> bool {
@@ -528,13 +532,26 @@ impl EditorView {
                     stopping = true;
                     invalidated = true;
                 }
-                let became_started = !started && !stopping && job.input_capturing_on_control();
+                let became_started = !started
+                    && !stopping
+                    && job.input_capturing_on_control()
+                    && (binding.cell.is_none()
+                        || self
+                            .audio
+                            .as_ref()
+                            .is_some_and(|a| a.control.console_punch().is_some()));
                 if became_started {
                     started = true;
-                    self.status = self
-                        .recording
-                        .audio
-                        .input_status("recording audio input · click to stop");
+                    self.status = if binding.cell.is_some() {
+                        self.recording.audio.input_status(&format!(
+                            "recording audio input · {} s loop limit",
+                            hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                        ))
+                    } else {
+                        self.recording
+                            .audio
+                            .input_status("recording audio input · click to stop")
+                    };
                 }
                 let mut monitor_changed = false;
                 if monitoring != Monitoring::Hardware && monitoring != Monitoring::Failed {
@@ -728,6 +745,9 @@ impl EditorView {
             .filter(|r| r.enabled())
             .map(|r| r.start()..r.end());
         let take = if binding.cell.is_some() {
+            if let CoordinatedOutcome::Completed { input, .. } = &outcome {
+                self.recording.audio.sequence.frames = Some(input.frames);
+            }
             outcome
                 .console_take(binding.source)
                 .map(|path| (path.to_owned(), 0, 0))
@@ -775,11 +795,34 @@ impl EditorView {
 
     pub(super) fn commit_or_defer_audio_take(
         &mut self,
-        binding: Binding,
+        mut binding: Binding,
         path: PathBuf,
         timeline_start: u64,
         source_offset: u64,
     ) {
+        if binding.cell.is_some() {
+            // A final cut may have landed between polling the device and
+            // receiving the writer's terminal. The file is already closed.
+            if let Some((_, cut)) = &self.recording.audio.next_cell {
+                cut.cancel();
+            }
+            self.poll_next_audio_cell();
+            let audio = &self.recording.audio;
+            if audio.sequence.failed || audio.next_cell.is_some() {
+                self.error = Some(
+                    format!(
+                        "audio recording cut unavailable · take retained at {}",
+                        hex_session::service::text::verbatim(path.display())
+                    )
+                    .into(),
+                );
+                return;
+            }
+            if let Some((track, scene)) = audio.sequence.current {
+                binding.track = track;
+                binding.cell = Some(scene);
+            }
+        }
         if self.audio_take_commit_deferred() {
             self.recording.audio.pending_commit = Some(PendingCommit {
                 binding,
@@ -811,10 +854,24 @@ impl EditorView {
             );
             return;
         }
+        let sequence = &self.recording.audio.sequence;
         let request = match binding.cell {
-            Some(scene) => {
-                Request::recorded_console_take(path.clone(), binding.track, scene, binding.context)
-            }
+            Some(scene) if !sequence.earlier.is_empty() => Request::recorded_console_sequence(
+                path.clone(),
+                binding.track,
+                scene,
+                binding.context,
+                self.cell_audio_period(binding.track, scene),
+                sequence.earlier.clone(),
+                sequence.frames.unwrap_or(0),
+            ),
+            Some(scene) => Request::recorded_console_take_with_period(
+                path.clone(),
+                binding.track,
+                scene,
+                binding.context,
+                self.cell_audio_period(binding.track, scene),
+            ),
             None => Request::recorded_audio_take(
                 path.clone(),
                 binding.track,
