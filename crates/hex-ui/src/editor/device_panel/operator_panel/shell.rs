@@ -62,8 +62,9 @@ pub(super) fn operator_row(
     identity: DeviceControlIdentity,
     metadata: &NativeDeviceView,
     operator: usize,
-    armed_fm_source: Option<usize>,
+    state: OperatorPanelState,
 ) -> Stateful<Div> {
+    let armed_fm_source = state.armed_fm_source;
     let active_theme = theme::ActiveTheme::get(cx);
     let base = operator as u32 * 3 + 1;
     let parameters = &metadata.parameters;
@@ -214,7 +215,7 @@ pub(super) fn operator_row(
         context::section_focus(view, cx, device, Section::Oscillator(operator));
     let owner = context::Owner::capture(view, device);
     let background_focus = section_focus.clone();
-    let mut row = hex_widgets::device_grouped_row(
+    let row = hex_widgets::device_grouped_row(
         crate::editor::device_panel::device_layout_style(active_theme),
         focused,
     )
@@ -279,8 +280,29 @@ pub(super) fn operator_row(
         )))
         .debug_selector(move || format!("operator-keytrack-icon-{}-{operator}", device.value()));
     let fm_handle = operator_fm_handle(view, cx, device, operator, fm_summary, armed_fm_source);
-    row = row
-        .child(operator_power(view, cx, device, parameters, operator))
+    let selected = state.selected_operator == operator;
+    let identity = theme::device_identity_style(active_theme, operator, true, selected);
+    let mut style = theme::device_segment_style(active_theme, selected);
+    if selected {
+        style = style.with_state_colors(identity.surface, identity.text);
+    }
+    // The row owns selection and keyboard focus. Let pointer presses bubble
+    // to it so the visible target observes the same pending-edit checks.
+    let letter = ["a", "b", "c", "d"].get(operator).copied().unwrap_or("?");
+    let selector = hex_widgets::device_segment(theme::text(letter), style)
+        .id(("operator-edit", (device.value() << 3) | operator as u64))
+        .debug_selector(move || format!("operator-edit-{}-{operator}", device.value()))
+        .w(px(20.0))
+        .h(px(36.0))
+        .text_size(px(11.0))
+        .tooltip(move |_, cx| {
+            cx.new(|_| crate::editor::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: theme::text(format!("edit oscillator {letter}")),
+            })
+            .into()
+        });
+    row.child(operator_power(view, cx, device, parameters, operator))
         .children([fm_handle])
         .child(
             div()
@@ -312,8 +334,13 @@ pub(super) fn operator_row(
                 .gap(px(1.0))
                 .child(control)
                 .child(icon),
-        );
-    row
+        )
+        .child(selector)
+        .children(selected.then(|| {
+            hex_widgets::device_target_outline(identity.surface)
+                .rounded(px(hex_widgets::DEVICE_SECTION_RADIUS))
+                .debug_selector(move || format!("operator-selection-{}-{operator}", device.value()))
+        }))
 }
 
 fn operator_fm_handle(

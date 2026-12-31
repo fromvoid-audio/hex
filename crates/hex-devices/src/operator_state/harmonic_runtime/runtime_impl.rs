@@ -423,6 +423,7 @@ impl MutableInstrumentRuntime for Runtime {
         self.expression = [0.0; 3];
         self.channel_pitch_bend = 0;
         self.cc_timbre = 0;
+        self.edits = LiveEdits::EMPTY;
         self.last_targets = automation::base_target_values(&self.factory.settings);
         self.tone_filter.reset();
         self.last_note_pitch = None;
@@ -482,6 +483,7 @@ impl MutableInstrumentRuntime for Runtime {
             self.expression = p.expression;
             self.channel_pitch_bend = p.channel_pitch_bend;
             self.cc_timbre = p.cc_timbre;
+            self.edits = p.edits;
             self.last_targets = p.last_targets;
             self.tone_filter = p.tone_filter;
             self.last_note_pitch = p.last_note_pitch;
@@ -597,6 +599,8 @@ impl MutableInstrumentRuntime for Runtime {
                 }
             }
             if let Some(old) = previous.as_any().downcast_ref::<Self>() {
+                self.edits = old.edits;
+                self.last_targets = old.last_targets;
                 let envelopes_changed = old.factory.settings.fields[CORE_FIELDS..]
                     != self.factory.settings.fields[CORE_FIELDS..];
                 if envelopes_changed {
@@ -668,8 +672,20 @@ impl MutableInstrumentRuntime for Runtime {
                 self.elapsed = 0;
             }
             self.parameters = if p.parameters != self.factory.parameters() {
+                let mut source = p.ramp.map_or(p.parameters, |r| r.at(p.parameters));
+                // The live ramp already owns the audible level and feedback.
+                // Committing those targets must not replay the old patch.
+                let next = self.factory.parameters();
+                for op in 0..OPERATORS {
+                    if self.edits.held & (1 << (op * 2 + 1)) != 0 {
+                        source[op] = next[op];
+                    }
+                    if self.edits.held & (1 << (8 + op)) != 0 {
+                        source[8 + op] = next[8 + op];
+                    }
+                }
                 Some(ParameterRamp {
-                    source: p.ramp.map_or(p.parameters, |r| r.at(p.parameters)),
+                    source,
                     elapsed: 0,
                     frames: ((u64::from(self.factory.rate) * 5 + 500) / 1000) as u32,
                 })
