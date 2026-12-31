@@ -968,6 +968,81 @@ fn edited_console_cycles_keep_intro_and_offset_over_block_and_loop_boundaries() 
 }
 
 #[test]
+fn queued_clip_replaces_the_recording_source_inside_a_render_span() {
+    struct Take(u64);
+    impl crate::session_playback::RecordedTrackSource for Take {
+        fn track(&self) -> u64 {
+            self.0
+        }
+        fn is_instrument(&self) -> bool {
+            false
+        }
+        fn render(&self, frame: u64, dry: &mut [Frame]) {
+            assert_eq!(frame, 23_997);
+            dry.fill([0.75, -0.75]);
+        }
+    }
+
+    let audio = crate::Audio::new(48_000, vec![[0.125, 0.25]; 32]).unwrap();
+    let other = crate::Audio::new(48_000, vec![[0.0; 2]; 32]).unwrap();
+    let project = audio_project(5, 18, 4);
+    let media = audio_media(&project, &audio, &other);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            &project,
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let clip = revision.session().audio_clips()[0].id;
+    let track = revision.session().audio_clips()[0].track;
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    playback
+        .apply(SessionPlaybackCommand::StopTrack {
+            track,
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    playback.render(&mut vec![[0.0; 2]; 23_997]).unwrap();
+    playback
+        .apply(SessionPlaybackCommand::LaunchClip {
+            clip,
+            quantization: LaunchQuantization::Quarter,
+        })
+        .unwrap();
+    let take = Take(track.value());
+    let mut observe = |_: crate::ProjectSignal, _: usize, _: &[Frame]| {};
+    let mut tap = crate::ProjectOutputTap::new(&[], &mut observe)
+        .unwrap()
+        .with_recorded_source(&take);
+    let mut block = [[0.0; 2]; 8];
+    playback
+        .render_with_signal_observers(&mut block, None, Some(&mut tap.shifted(17)))
+        .unwrap();
+    assert_eq!(block[..3], [[0.75, -0.75]; 3]);
+    assert_eq!(block[3..], [[0.125, 0.25]; 5]);
+    assert_eq!(
+        playback.owner(track),
+        Some(SessionPlaybackOwner::Session { clip })
+    );
+    let mut transitions = Vec::new();
+    playback.drain_applied_route_transitions(|cut| transitions.push(cut));
+    let cut = transitions.last().unwrap();
+    assert_eq!(cut.track, track);
+    assert_eq!(cut.performance_frame, 24_000);
+    assert_eq!(
+        cut.target,
+        crate::session_playback::route_transitions::AppliedSessionRouteTarget::SessionAudio {
+            clip,
+            launch_frame: 24_000
+        }
+    );
+}
+
+#[test]
 fn recorded_clips_join_the_running_take_without_restarting_after_publication() {
     let source: Vec<Frame> = (0..32).map(|i| [i as f32 * 0.01; 2]).collect();
     let audio = crate::Audio::new(48_000, source.clone()).unwrap();
@@ -985,12 +1060,24 @@ fn recorded_clips_join_the_running_take_without_restarting_after_publication() {
     );
     let audio_clip = revision.session().audio_clips()[0].id;
     let midi_clip = revision.session().midi_clips()[0].id;
+    let audio_cell = crate::session_playback::RecordedCell {
+        serial: 1,
+        track: revision.session().audio_clips()[0].track.value(),
+        scene: revision.session().audio_clips()[0].scene.value(),
+    };
+    let midi_cell = crate::session_playback::RecordedCell {
+        serial: 2,
+        track: revision.session().midi_clips()[0].track.value(),
+        scene: revision.session().midi_clips()[0].scene.value(),
+    };
     let mut playback = SessionPlayback::new(revision.clone()).unwrap();
     let mut reference = SessionPlayback::new(revision).unwrap();
     for runtime in [&mut playback, &mut reference] {
         runtime.apply(SessionPlaybackCommand::Play).unwrap();
         assert_eq!(
             runtime.apply(SessionPlaybackCommand::JoinRecordedClip {
+                cell: audio_cell,
+                revision: 12,
                 clip: audio_clip,
                 launch_frame: 0,
                 launch_beat: BeatTime::ZERO,
@@ -1009,9 +1096,32 @@ fn recorded_clips_join_the_running_take_without_restarting_after_publication() {
     }
     playback.render(&mut [[0.0; 2]; 6]).unwrap();
     let beat = playback.timing_view().frame_to_beat(2).unwrap();
-    for clip in [audio_clip, midi_clip] {
+    for cell in [
+        crate::session_playback::RecordedCell {
+            track: midi_cell.track,
+            ..audio_cell
+        },
+        crate::session_playback::RecordedCell {
+            scene: audio_cell.scene + 1,
+            ..audio_cell
+        },
+    ] {
+        assert_eq!(
+            playback.apply(SessionPlaybackCommand::JoinRecordedClip {
+                cell,
+                revision: 12,
+                clip: audio_clip,
+                launch_frame: 2,
+                launch_beat: beat,
+            }),
+            Err(SessionPlaybackError::InvalidCommand)
+        );
+    }
+    for (clip, cell) in [(audio_clip, audio_cell), (midi_clip, midi_cell)] {
         playback
             .apply(SessionPlaybackCommand::JoinRecordedClip {
+                cell,
+                revision: 12,
                 clip,
                 launch_frame: 2,
                 launch_beat: beat,

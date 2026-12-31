@@ -58,9 +58,11 @@ impl SessionPlayback {
                         .any(|&node| compensation.graph.stage_has_key(node)),
                 )
             };
-            let has_live_audio_for_track = inputs
-                .live_audio
-                .is_some_and(|input| input.track == route.id);
+            let take = recorded_source(capture.as_deref(), &route).filter(|_| ctx.playing);
+            let has_live_audio_for_track = take.is_some()
+                || inputs
+                    .live_audio
+                    .is_some_and(|input| input.track == route.id);
             let in_place_resident = !ctx.has_routed_input[index]
                 && !track_has_key
                 && !has_live_audio_for_track
@@ -97,7 +99,8 @@ impl SessionPlayback {
                 .computer_keyboard
                 .as_ref()
                 .is_some_and(|kb| !kb.is_source_input() && kb.track() == route.id);
-            let has_generator = keyboard_track
+            let has_generator = take.is_some_and(|source| source.is_instrument())
+                || keyboard_track
                 || ctx.source_input_receiver == Some(index)
                 || !releases.is_empty()
                 || has_analytic_source
@@ -173,6 +176,9 @@ impl SessionPlayback {
                 }
             }
 
+            if let Some(source) = take.filter(|source| !source.is_instrument()) {
+                source.render(ctx.performance_frame, &mut scratch.audio[..count]);
+            }
             if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
                 let audio = &mut scratch.audio[..count];
                 if ctx.playing {
@@ -674,6 +680,9 @@ impl SessionPlayback {
                 .as_mut()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
 
+            if let Some(source) = take.filter(|source| source.is_instrument()) {
+                source.render(ctx.performance_frame, generator);
+            }
             if has_source_effects {
                 let clock = OriginWindow::from_incoming(
                     &compensation.delays,

@@ -82,6 +82,20 @@ use route_chunk::{
 use shared_source::{render_source_instrument_chunk, shared_source_has_route};
 use std::sync::Arc;
 
+/// Only the reserved route may sound the take. Due launches switch the source
+/// before the first sample of the new route, even in the middle of a block.
+fn recorded_source<'a>(
+    capture: Option<&'a dyn CaptureSink>,
+    route: &TrackRoute,
+) -> Option<&'a dyn RecordedTrackSource> {
+    if route.owner != RouteOwner::Silence {
+        return None;
+    }
+    capture?
+        .recorded_source()
+        .filter(|source| source.track() == route.id.value())
+}
+
 /// Borrowed live PCM frames routed into a single track before its device chain.
 #[derive(Clone, Copy)]
 pub struct LiveTrackAudio<'a> {
