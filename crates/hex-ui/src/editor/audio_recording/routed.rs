@@ -253,7 +253,15 @@ impl EditorView {
                         a.control.sample_recording_phase() == Some(Phase::Capturing)
                     });
                 if began {
-                    self.status = "recording track input · click to stop".into();
+                    self.status = if binding.cell.is_some() {
+                        format!(
+                            "recording track input · {} s loop limit",
+                            hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                        )
+                        .into()
+                    } else {
+                        "recording track input · click to stop".into()
+                    };
                     take.started = true;
                 }
                 self.recording.audio.stage = Stage::Routed(take);
