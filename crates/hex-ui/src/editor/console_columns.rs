@@ -214,6 +214,11 @@ impl EditorView {
             before_track,
             scene,
         };
+        let surface = if !header && matches!(scene, SessionSceneTarget::Existing(_)) {
+            self.console_cell_transfer_surface(surface, target, frame, cx)
+        } else {
+            surface
+        };
         let browser_owner = cx.entity();
         let clip_owner = cx.entity();
         let device_owner = cx.entity();

@@ -358,6 +358,8 @@ press `tab` to open the console. each column is a track and each row is a scene.
 - double-click an empty cell to create a midi clip, or drop a sample into it.
 - drag from an empty cell to select a rectangle across tracks and scenes. hold `command` to start the selection on a clip. `shift`-click extends a block. `command`-click adds or removes individual cells.
 - `d` copies the selection to the next rows with room for it and adds scenes if needed. `command+d` makes linked copies, and `delete` clears only the selected cells. the clips stay separate.
+- drag a clip onto another cell to move it. hold `option` over an empty cell to copy it. drag any selected clip to move the selection together. an occupied destination keeps the whole selection in place.
+- drop on the vertical line between columns to create a track. hold `option` at the line to move the clip with a copy of its track’s device chain. hold near an edge to scroll.
 - select a clip and press `return` to launch it. select a scene's name and press `return` to launch the row.
 - launches wait for the launch quantization in the toolbar.
 - click **■** in an empty cell to stop the clip playing on that track. the row above the mixer has a **■** for every track, so you can stop one from any scroll position. the row hides when a short window has no room for it. stops wait for the launch quantization too.

@@ -672,3 +672,220 @@ fn console_marquee_and_additive_clicks_only_edit_marked_cells(cx: &mut TestAppCo
         assert!(p.session_cell(tracks[1], rows[0]).is_some());
     });
 }
+
+#[gpui::test]
+fn console_drag_carries_selected_clips_and_inserts_columns_at_gaps(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, ClipCommand as C};
+    let (mut visual, editor, tracks) = live_tracks(cx, 4, false);
+    visual.simulate_resize(gpui::size(gpui::px(1350.), gpui::px(900.)));
+    let run = |visual: &mut VisualTestContext, cmd: C| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(cmd))))
+        });
+        receive(visual, &editor);
+    };
+    let project = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| v.state.as_ref().unwrap().project.clone())
+    };
+    for name in ["one", "two", "three"] {
+        run(&mut visual, C::AddScene { name: name.into() });
+    }
+    let before = project(&visual);
+    let rows = before.scenes().iter().map(|s| s.id()).collect::<Vec<_>>();
+    for (x, y) in [(0, 0), (1, 1)] {
+        run(
+            &mut visual,
+            C::CreateSessionMidiClip {
+                track: tracks[x],
+                scene: rows[y],
+                name: "test".into(),
+                source_length: BeatTime::ONE,
+            },
+        );
+    }
+    session(&mut visual, &editor);
+    let at = |visual: &mut VisualTestContext, prefix: &str, x: usize, y: usize| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("console-{prefix}-{}-{}", tracks[x].value(), rows[y].value())
+                    .into_boxed_str(),
+            ))
+            .unwrap()
+            .center()
+    };
+    let cell = |visual: &mut VisualTestContext, x, y| at(visual, "cell", x, y);
+    let plain = Modifiers::default();
+    let alt = Modifiers { alt: true, ..plain };
+    let drag = |visual: &mut VisualTestContext, from: gpui::Point<gpui::Pixels>, to, mods| {
+        visual.simulate_mouse_down(from, MouseButton::Left, mods);
+        visual.simulate_mouse_move(
+            gpui::point(from.x + gpui::px(10.), from.y),
+            MouseButton::Left,
+            mods,
+        );
+        visual.run_until_parked();
+        assert!(visual.update(|_, app| app.has_active_drag()));
+        visual.simulate_mouse_move(to, MouseButton::Left, mods);
+        visual.run_until_parked();
+        visual.simulate_mouse_up(to, MouseButton::Left, mods);
+        visual.run_until_parked();
+        editor.read_with(visual, |v, _| {
+            assert!(v.edit_pending(), "no move submitted: {:?}", v.error)
+        });
+        receive(visual, &editor);
+    };
+    let first = cell(&mut visual, 0, 0);
+    let second = cell(&mut visual, 1, 1);
+    let target = cell(&mut visual, 2, 2);
+    visual.simulate_click(first, plain);
+    visual.simulate_click(
+        second,
+        Modifiers {
+            shift: true,
+            ..plain
+        },
+    );
+    visual.run_until_parked();
+    let before = project(&visual);
+    let id = |p: &hex_project::Project, x: usize, y: usize| {
+        p.session_cell(tracks[x], rows[y]).and_then(|c| c.clip_id())
+    };
+    drag(&mut visual, second, target, plain);
+    let moved = project(&visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.session_grid.selected_cell,
+            Some((tracks[2], rows[2])),
+            "selection follows the grabbed clip"
+        );
+        let block = v.selected_cell_block().unwrap();
+        assert_eq!(block.clips(&moved).len(), 2);
+        assert!(block.contains(tracks[1], rows[1]));
+    });
+    assert_eq!(
+        id(&moved, 2, 2),
+        id(&before, 1, 1),
+        "grabbed clip reaches target"
+    );
+    assert_eq!(id(&moved, 1, 1), id(&before, 0, 0));
+    assert!(id(&moved, 0, 0).is_none());
+    let undo = |visual: &mut VisualTestContext| {
+        editor.update(visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        receive(visual, &editor);
+        assert_eq!(project(visual).session_cells(), before.session_cells());
+    };
+    undo(&mut visual);
+    visual.simulate_click(first, plain);
+    visual.run_until_parked();
+    drag(&mut visual, first, target, alt);
+    let copied = project(&visual);
+    assert_eq!(id(&copied, 0, 0), id(&before, 0, 0));
+    assert_ne!(id(&copied, 2, 2).unwrap(), id(&before, 0, 0).unwrap());
+    undo(&mut visual);
+    for mods in [plain, alt] {
+        let gap = at(&mut visual, "column-before", 2, 1);
+        drag(&mut visual, first, gap, mods);
+        let inserted = project(&visual);
+        assert_eq!(inserted.tracks().len(), 5);
+        let new = inserted.tracks()[2].id();
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.session_grid.selected_cell, Some((new, rows[1])))
+        });
+        assert_eq!(
+            inserted.session_cell(new, rows[1]).unwrap().clip_id(),
+            id(&before, 0, 0)
+        );
+        assert!(id(&inserted, 0, 0).is_none());
+        assert_eq!(inserted.tracks()[3].id(), tracks[2]);
+        undo(&mut visual);
+    }
+}
+
+#[gpui::test]
+fn console_drag_scrolls_at_the_edge_and_refuses_occupied_slots(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, ClipCommand as C};
+    let (mut visual, editor, tracks) = live_tracks(cx, 10, false);
+    visual.simulate_resize(gpui::size(gpui::px(1050.), gpui::px(790.)));
+    let run = |visual: &mut VisualTestContext, cmd: C| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(cmd))))
+        });
+        receive(visual, &editor);
+    };
+    run(&mut visual, C::AddScene { name: "one".into() });
+    let scene = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.scenes()[0].id()
+    });
+    for &track in &tracks[..2] {
+        run(
+            &mut visual,
+            C::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "clip".into(),
+                source_length: BeatTime::ONE,
+            },
+        );
+    }
+    session(&mut visual, &editor);
+    editor.update(&mut visual, |v, cx| {
+        v.set_console_scroll_px(0., cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let mut at = |track: TrackId| {
+        visual
+            .debug_bounds(Box::leak(
+                format!("console-cell-{}-{}", track.value(), scene.value()).into_boxed_str(),
+            ))
+            .unwrap()
+            .center()
+    };
+    let (first, second) = (at(tracks[0]), at(tracks[1]));
+    let m = Modifiers::default();
+    let start = |visual: &mut VisualTestContext| {
+        visual.simulate_mouse_down(first, MouseButton::Left, m);
+        visual.simulate_mouse_move(
+            gpui::point(first.x + gpui::px(10.), first.y),
+            MouseButton::Left,
+            m,
+        );
+        visual.run_until_parked();
+        assert!(visual.update(|_, app| app.has_active_drag()));
+    };
+    start(&mut visual);
+    visual.simulate_mouse_move(second, MouseButton::Left, m);
+    visual.simulate_mouse_up(second, MouseButton::Left, m);
+    visual.run_until_parked();
+    let edge = editor.read_with(&visual, |v, _| {
+        assert!(!v.edit_pending());
+        assert_eq!(v.state.as_ref().unwrap().project.session_cells().len(), 2);
+        let width = tracks.len() as f32 * v.console_column_width() - v.console_max_scroll_px();
+        let left = v
+            .session_grid
+            .scene_scroll
+            .0
+            .borrow()
+            .base_handle
+            .bounds()
+            .left();
+        gpui::point(left + gpui::px(width - 5.), first.y)
+    });
+    start(&mut visual);
+    visual.simulate_mouse_move(edge, MouseButton::Left, m);
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.console_scroll_px() > 0.,
+            "drag at right edge should scroll"
+        )
+    });
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(edge, MouseButton::Left, m);
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.edit_pending());
+        assert!(v.session_grid.active_clip_drag.is_none());
+        assert_eq!(v.state.as_ref().unwrap().project.session_cells().len(), 2);
+    });
+}

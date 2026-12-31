@@ -107,6 +107,7 @@ impl EditorView {
             .audio
             .observe_mix(self.project_generation, &event);
         let crate::editor::pending_edit_custody::PendingEditOutcomes {
+            cell_transfer,
             audio_placement_selection,
             retry_clip_resize,
             clip_drop,
@@ -694,6 +695,9 @@ impl EditorView {
                 track_clipboard_completion,
             },
         );
+        if let Some(transfer) = cell_transfer {
+            self.select_transferred_cells(transfer);
+        }
         if edit_terminal {
             self.finish_loop_step(edit_succeeded);
         }
