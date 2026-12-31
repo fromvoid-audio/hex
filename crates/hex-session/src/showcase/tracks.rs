@@ -546,6 +546,7 @@ pub(super) fn build_session(
             track: track_ids.lead,
             scene: scenes.chorus,
             content: SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                return_length_raw: None,
                 active: true,
                 playback_offset_raw: 0,
                 volume: MidiClipVolume::default(),

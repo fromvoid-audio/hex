@@ -85,6 +85,7 @@ pub(crate) fn exchange(
                 .midi_clip(id)
                 .ok_or(Invalid("missing arrangement midi"))?;
             let midi = SessionMidiClip {
+                return_length: None,
                 id,
                 active: clip.active(),
                 name: clip.name.clone(),

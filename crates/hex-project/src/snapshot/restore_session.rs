@@ -218,7 +218,15 @@ pub(super) fn restore_session(
                     source_length,
                 )?;
                 clip.volume.validate_source_length(source_length)?;
+                let return_length = clip.return_length_raw.map(crate::BeatTime::from_raw);
+                if let Some(length) = return_length {
+                    crate::midi::validate_clip(
+                        crate::BeatTime::from_raw(clip.playback_offset_raw),
+                        length,
+                    )?;
+                }
                 crate::SessionCellContent::Midi(crate::SessionMidiClip {
+                    return_length,
                     active: clip.active,
                     playback_offset: crate::BeatTime::from_raw(clip.playback_offset_raw),
                     volume: clip.volume,

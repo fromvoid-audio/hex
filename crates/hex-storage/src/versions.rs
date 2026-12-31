@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = CONSOLE_AUDIO_PLACEMENT_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = CONSOLE_MIDI_SPAN_SCHEMA_VERSION;
+/// Console MIDI clips with explicit Arrangement return lengths.
+pub const CONSOLE_MIDI_SPAN_SCHEMA_VERSION: u32 = 198;
 /// Only complete Console audio placements require schema 197.
 pub const CONSOLE_AUDIO_PLACEMENT_SCHEMA_VERSION: u32 = 197;
 /// Schema 196 binds individual Audio Rate sources to project tracks.

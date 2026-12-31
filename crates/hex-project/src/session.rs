@@ -112,6 +112,7 @@ impl Scene {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionMidiClip {
+    pub(crate) return_length: Option<BeatTime>,
     pub(crate) active: bool,
     pub(crate) playback_offset: BeatTime,
     pub(crate) flavor: crate::ClipFlavor,
@@ -574,6 +575,11 @@ impl crate::Project {
 }
 
 impl SessionMidiClip {
+    /// A finite Arrangement gate that cannot be inferred from the source pass.
+    /// This does not limit an ongoing Console launch.
+    pub fn return_length(&self) -> Option<BeatTime> {
+        self.return_length
+    }
     /// Authored clip activation, independent of track mute or selection.
     pub fn active(&self) -> bool {
         self.active
@@ -774,6 +780,7 @@ pub(crate) fn apply(
                 track,
                 scene,
                 content: SessionCellContent::Midi(SessionMidiClip {
+                    return_length: None,
                     active: true,
                     playback_offset: crate::BeatTime::ZERO,
                     flavor: crate::ClipFlavor::default(),
