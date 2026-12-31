@@ -2,6 +2,37 @@
 use crate::prepared::*;
 
 impl Callback {
+    /// Ordinary and streamed queues must reject a stale take before it can
+    /// replace a newer recording, even when both share the same grid line.
+    pub(in crate::prepared) fn stale_console_join(&self, action: PlaybackAction) -> bool {
+        let PlaybackAction::Session(hex_engine::SessionPlaybackCommand::JoinRecordedClip {
+            cell,
+            revision,
+            launch_frame,
+            launch_beat,
+            ..
+        }) = action
+        else {
+            return false;
+        };
+        let Some(source) = self.recording_source() else {
+            return true;
+        };
+        revision != source.context.editor_revision
+            || self
+                .capture
+                .sample_recording()
+                .console_take()
+                .is_none_or(|take| {
+                    !take.permits_join(
+                        cell,
+                        source.context.project_generation,
+                        self.transport.status().transport_epoch.load(Acquire),
+                        (launch_frame, launch_beat.raw()),
+                    )
+                })
+    }
+
     pub(in crate::prepared) fn consume_commands(&mut self) {
         if self.streamed_transport_mode() {
             self.consume_stream_commands();
@@ -211,9 +242,10 @@ impl Callback {
             }
             if !fault
                 && cut.stop_through.is_none_or(|stop| queued.ticket > stop)
-                && queued
-                    .expected_source
-                    .is_some_and(|expected| self.recording_source() != Some(expected))
+                && (self.stale_console_join(queued.action)
+                    || queued
+                        .expected_source
+                        .is_some_and(|expected| self.recording_source() != Some(expected)))
             {
                 let reason = PlaybackActionRejection::AudioSourceChanged;
                 self.transport
