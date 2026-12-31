@@ -59,7 +59,8 @@ impl Project {
         clip: ClipId,
         operation: &AudioEventEdit,
     ) -> Result<AudioEventPlacementPreview, Invalid> {
-        let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+        let body = self.audio_event_preview_body(clip)?;
+        let original = body.as_ref();
         let candidate = match *operation {
             AudioEventEdit::Transform(ref transform) => {
                 crate::audio_events::prepare_transform(self, original, transform)?
@@ -68,9 +69,9 @@ impl Project {
                 crate::audio_events::prepare_reverse(self, original, operation)?
             }
             AudioEventEdit::GroupRange { start, end } => {
-                crate::audio_event_group::prepare(self, clip, start, end)?
+                crate::audio_event_group::prepare(self, original, start, end)?
             }
-            _ => crate::audio_event_timeline::prepare(self, clip, operation)?,
+            _ => crate::audio_event_timeline::prepare(self, original, operation)?,
         };
         let root = original.audio_event_root();
         let after_root = candidate.audio_event_root();
@@ -196,7 +197,7 @@ impl Project {
         start: u64,
         end: u64,
     ) -> Result<(i64, i64), Invalid> {
-        let clip = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+        let clip = self.audio_event_preview_body(clip)?;
         let root = clip.audio_event_root();
         if matches!(root.domain.clock, AudioDomainClock::Frames(_)) {
             if self.clip_alias(clip.id()).is_some() {

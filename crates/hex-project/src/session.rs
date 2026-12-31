@@ -450,6 +450,28 @@ impl crate::Project {
         self.session_audio_clip(id).map(|_| id)
     }
 
+    /// Match the first committed edit of a historical source cycle without
+    /// cloning the grid or changing the cell during pointer motion.
+    pub(crate) fn audio_event_preview_body(
+        &self,
+        id: ClipId,
+    ) -> Result<std::borrow::Cow<'_, crate::Clip>, Invalid> {
+        use std::borrow::Cow;
+        if let Some(clip) = self.clip(id) {
+            return Ok(Cow::Borrowed(clip));
+        }
+        let cell = self
+            .session_audio_clip(id)
+            .ok_or(Invalid("clip no longer exists"))?;
+        if cell.loop_range.is_none() {
+            return Ok(Cow::Borrowed(&cell.body));
+        }
+        let body = crate::console_to_arrangement::arrangement_audio(cell, 0, self)?;
+        Ok(Cow::Owned(
+            self.resized_console_cycle(&body)?.unwrap_or(body),
+        ))
+    }
+
     pub(crate) fn prepare_console_audio_edit(
         &mut self,
         command: &crate::ClipCommand,
@@ -497,14 +519,21 @@ impl crate::Project {
         let Some(audio) = self.session_audio_clip(id).filter(|a| a.launch_repeats()) else {
             return Ok(());
         };
-        let Some(edit) = audio.body.audio_edit().filter(|e| e.content_view.is_none()) else {
-            return Ok(());
+        if let Some(body) = self.resized_console_cycle(&audio.body)? {
+            self.session_audio_mut(id)?.body = Arc::new(body);
+        }
+        Ok(())
+    }
+
+    fn resized_console_cycle(&self, clip: &crate::Clip) -> Result<Option<crate::Clip>, Invalid> {
+        let Some(edit) = clip.audio_edit().filter(|e| e.content_view.is_none()) else {
+            return Ok(None);
         };
         let Some(view) = edit
             .placement
             .filter(|v| v.mode == crate::AudioViewMode::Repeat)
         else {
-            return Ok(());
+            return Ok(None);
         };
         let ticks = edit
             .repeat_lead_in
@@ -515,7 +544,7 @@ impl crate::Project {
             )
             .ok_or(Invalid("console repeat length overflow"))?;
         if view.outer_length.length() != ticks {
-            let mut body = (*audio.body).clone();
+            let mut body = clip.clone();
             let placement = body
                 .audio_edit_mut()
                 .and_then(|e| e.placement.as_mut())
@@ -528,9 +557,9 @@ impl crate::Project {
             };
             crate::audio_edit::project_clip(&mut body, self.tempo_map())?;
             crate::audio_edit::validate_clip(self, &body)?;
-            self.session_audio_mut(id)?.body = Arc::new(body);
+            return Ok(Some(body));
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Complete audio placements, excluding simple source windows and cycles.

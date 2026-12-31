@@ -58,7 +58,7 @@ pub(crate) fn prepare(
     let grouped_id;
     let (source, ids): (&Clip, &[u64]) = match operation {
         &Transform::LoopRange { start, end } => {
-            grouped = audio_event_group::prepare(project, original.id(), start, end)?;
+            grouped = audio_event_group::prepare(project, original, start, end)?;
             let target = if grouped.audio_event_root().domain.clock != before.domain.clock {
                 frame(start)?
             } else {

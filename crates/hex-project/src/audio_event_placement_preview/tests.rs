@@ -360,3 +360,108 @@ fn signed_numeric_bounds_and_origin_translation_preserve_the_unchanged_clip_wind
         None
     );
 }
+
+#[test]
+fn console_drag_bounds_and_preview_match_the_committed_body() {
+    use crate::ClipCommand as C;
+    for looping in [false, true] {
+        let (mut editor, source) = fixture();
+        let Created::Scene(scene) = editor
+            .execute(C::AddScene { name: "row".into() }.into())
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let Created::SessionClip(cell) = editor
+            .execute(C::CopyArrangementAudioClipToSession { source, scene }.into())
+            .unwrap()
+        else {
+            panic!("cell")
+        };
+        if looping {
+            editor
+                .execute(
+                    C::SetClipLooping {
+                        clip: cell,
+                        looping: true,
+                    }
+                    .into(),
+                )
+                .unwrap();
+        }
+        let before = editor.project().clone();
+        let (min, max) = before.audio_event_drag_bounds(cell, 0, 40).unwrap();
+        assert!(min <= 10 && max >= 10);
+        let preview = before.preview_audio_event_placement(cell, 1, 10).unwrap();
+        assert_eq!(editor.project(), &before);
+        editor
+            .execute(
+                C::EditAudioEvents {
+                    clip: cell,
+                    operation: AudioEventEdit::Place {
+                        event: 1,
+                        start: 10,
+                    },
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(
+            editor.project().editable_audio_clip(cell),
+            Some(preview.clip())
+        );
+        assert_eq!(editor.project().clip(source), before.clip(source));
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
+    }
+}
+
+#[test]
+fn previewing_the_first_event_move_of_a_source_cycle_keeps_its_intro() {
+    use crate::ClipCommand as C;
+    let (mut editor, source) = fixture();
+    assert!(editor.undo()); // original single source, no split
+    let Created::Scene(scene) = editor
+        .execute(C::AddScene { name: "row".into() }.into())
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(cell) = editor
+        .execute(C::CopyArrangementAudioClipToSession { source, scene }.into())
+        .unwrap()
+    else {
+        panic!("cell")
+    };
+    editor
+        .execute(
+            C::SetSessionAudioClipLoop {
+                clip: cell,
+                loop_range: Some(crate::SessionAudioLoop::new(15, 80).unwrap()),
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = editor.project().clone();
+    assert!(
+        before
+            .session_audio_clip(cell)
+            .unwrap()
+            .placement()
+            .is_none()
+    );
+    let preview = before.preview_audio_event_placement(cell, 1, 5).unwrap();
+    assert_eq!(editor.project(), &before);
+    editor
+        .execute(
+            C::EditAudioEvents {
+                clip: cell,
+                operation: AudioEventEdit::Place { event: 1, start: 5 },
+            }
+            .into(),
+        )
+        .unwrap();
+    let after = editor.project().session_audio_clip(cell).unwrap();
+    assert!(after.launch_repeats());
+    assert_eq!(after.placement(), Some(preview.clip()));
+}
