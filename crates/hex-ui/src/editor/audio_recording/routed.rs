@@ -170,10 +170,12 @@ impl EditorView {
             }
         };
         if let Some(scene) = binding.cell
-            && let Err(error) =
-                audio
-                    .control
-                    .arm_console_audio(binding.track.value(), scene.value(), &mut reader)
+            && let Err(error) = audio.control.arm_console_audio(
+                binding.track.value(),
+                scene.value(),
+                &mut reader,
+                self.session_grid.quantization,
+            )
         {
             reader.stop();
             self.error = Some(error.to_string().into());
@@ -251,6 +253,7 @@ impl EditorView {
                     && !take.stopping
                     && audio.is_some_and(|a| {
                         a.control.sample_recording_phase() == Some(Phase::Capturing)
+                            && (binding.cell.is_none() || a.control.console_punch().is_some())
                     });
                 if began {
                     self.status = "recording track input · click to stop".into();

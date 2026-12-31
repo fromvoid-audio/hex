@@ -365,10 +365,15 @@ impl Callback {
     /// a separate delivery contract and is refused by this initial recorder.
     #[cfg(test)]
     pub(crate) fn delivered(&mut self, render: MidiCaptureRender<'_>) {
-        self.deliver_until(render, None);
+        self.deliver_window(render, None, None);
     }
 
-    pub(crate) fn deliver_until(&mut self, render: MidiCaptureRender<'_>, boundary: Option<u64>) {
+    pub(crate) fn deliver_window(
+        &mut self,
+        render: MidiCaptureRender<'_>,
+        punch: Option<u64>,
+        boundary: Option<u64>,
+    ) {
         let Some(target) = self.target else {
             return;
         };
@@ -402,22 +407,42 @@ impl Callback {
             self.abort(AbortReason::InvalidClock);
             return;
         };
+        // A Console input can be prepared while another clip owns the
+        // track. Keep that live input audible, but announce and time the
+        // take only at the first included frame, even inside a quantum.
+        let punch =
+            punch.filter(|_| matches!(expected.route, MidiCaptureRoute::SessionCell { .. }));
+        if punch.is_some_and(|start| start >= performance_end) {
+            return;
+        }
+        let admitted = if let Some(start) = punch.filter(|start| *start > clock.performance_frame) {
+            MidiCaptureClock {
+                content_frame: start,
+                performance_frame: start,
+                loop_pass: 0,
+            }
+        } else {
+            clock
+        };
         let Some(previous) = self
             .timeline
-            .or_else(|| MidiCaptureTimeline::new(clock, target.capture.loop_region))
+            .or_else(|| MidiCaptureTimeline::new(admitted, target.capture.loop_region))
         else {
             self.abort(AbortReason::InvalidClock);
             return;
         };
         let switched = previous.active_region() != region;
         let Some(timeline) = previous
-            .with_loop_at(clock, region)
+            .with_loop_at(admitted, region)
             .filter(|next| next.active_region() == region)
         else {
             self.abort(AbortReason::InvalidClock);
             return;
         };
-        let first = timeline.capture_start(target.capture.first_frame, target.capture.end_frame);
+        let first = timeline.capture_start(
+            punch.unwrap_or(target.capture.first_frame),
+            target.capture.end_frame,
+        );
         let mut delivered_end = performance_end;
         let mut auto_finish = false;
         if region.is_none() {
@@ -456,7 +481,7 @@ impl Callback {
                 .terminals
                 .push(Receipt::Armed {
                     target,
-                    clock,
+                    clock: admitted,
                     latency_frames,
                 })
                 .is_err()
@@ -489,7 +514,9 @@ impl Callback {
                 self.abort(AbortReason::InvalidClock);
                 return;
             }
-            if note.performance_frame >= delivered_end {
+            if note.performance_frame >= delivered_end
+                || note.performance_frame < admitted.performance_frame
+            {
                 continue;
             }
             if region.is_none() && clock.content_frame.saturating_add(offset) < first {
@@ -604,6 +631,62 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn console_punch_excludes_preroll_and_includes_the_last_in_window_event() {
+        for quantum in [1, 32, 37, 64, 128] {
+            let (mut control, mut callback) = channel();
+            let mut target = target();
+            target.capture.route = MidiCaptureRoute::SessionCell { clock_anchor: None };
+            control.begin(target).unwrap();
+            let request = callback.next_arm().unwrap();
+            callback.accept(request);
+            let mut at = 0;
+            let punch = 37;
+            while at < 99 {
+                let clock = MidiCaptureClock {
+                    performance_frame: at,
+                    content_frame: at,
+                    loop_pass: 0,
+                };
+                let events: Vec<_> = [2, 3, 36, 37, 38, 39, 98, 99]
+                    .into_iter()
+                    .filter(|f| (at..at + quantum).contains(f))
+                    .map(|f| note(target, f))
+                    .collect();
+                assert!(callback.stage(clock, quantum as usize, 7));
+                callback.deliver_window(
+                    MidiCaptureRender {
+                        binding: target.capture,
+                        clock,
+                        frames: quantum as usize,
+                        events: &events,
+                    },
+                    Some(punch),
+                    Some(99),
+                );
+                at += quantum;
+                if at <= punch {
+                    assert!(
+                        control.try_receipt().is_none(),
+                        "announced a take before the grid"
+                    );
+                }
+            }
+            assert!(
+                matches!(control.try_receipt(), Some(Receipt::Armed {clock,..}) if clock.performance_frame == punch)
+            );
+            for (event, delivered) in [(37, 37), (38, 37), (39, 37), (98, 91)] {
+                assert!(
+                    matches!(control.try_receipt(), Some(Receipt::Note {note, content_frame,..}) if note.performance_frame==event && content_frame==delivered)
+                );
+            }
+            assert!(
+                matches!(control.try_receipt(), Some(Receipt::Finished { clock: Some(c), .. }) if c.performance_frame==99)
+            );
+            assert!(control.try_receipt().is_none());
+        }
+    }
+
     #[test]
     fn delivered_clock_past_capture_end_aborts_without_underflow() {
         let (mut control, mut callback) = channel();
