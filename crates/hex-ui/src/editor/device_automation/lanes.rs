@@ -186,6 +186,7 @@ pub(in crate::editor) struct MarqueeDraft {
     pub(super) anchor: BeatTime,
     pub(super) base: Option<Selection>,
     pub(super) base_range: Option<RangeSelection>,
+    pub(super) base_span: Option<group::Span>,
     pub(super) base_cursor: Option<crate::editor::edit_cursor::EditCursor>,
     pub(super) viewport: crate::editor::viewport::Viewport,
     pub(super) rect: [f32; 4],
@@ -210,6 +211,7 @@ pub(in crate::editor) struct Lanes {
     pub(in crate::editor) audition_held: bool,
     pub(super) editor_takes: Vec<super::vst3_input::EditorTake>,
     pub(super) editor_submission: Option<EditorSubmission>,
+    pub(in crate::editor) group: group::Group,
     pub(super) main: Vec<Entry>,
     // A native editor touch may need an asynchronous page before it can
     // select its lane. A newer explicit selection supersedes that request.
@@ -431,11 +433,15 @@ impl Lanes {
         self.draft.is_some()
             || self.curve_draft.is_some()
             || self.transform_draft.is_some()
+            || self.group.drag.is_some()
             || self.marquee.is_some()
     }
 
     pub(in crate::editor) fn point_draft_active(&self) -> bool {
-        self.draft.is_some() || self.curve_draft.is_some() || self.transform_draft.is_some()
+        self.group.drag.is_some()
+            || self.draft.is_some()
+            || self.curve_draft.is_some()
+            || self.transform_draft.is_some()
     }
 
     pub(in crate::editor) fn extra_height(&self, owner: Owner) -> f32 {
@@ -452,6 +458,7 @@ impl Lanes {
         if previous.is_none_or(|old| old.target != entry.target) {
             self.selected = None;
             self.range = None;
+            self.group.span = None;
         }
         self.main.push(entry);
     }
@@ -465,6 +472,7 @@ impl Lanes {
     }
 
     pub(in crate::editor) fn clear_main(&mut self, owner: Owner) {
+        self.group.span = None;
         self.take_main(owner);
         self.selected = None;
         self.range = None;
@@ -549,6 +557,9 @@ impl Lanes {
     }
 
     fn preview_points(&self, matches: impl Fn(Target) -> bool) -> Option<&[AutomationPoint]> {
+        if let Some(points) = self.group.device_points(&matches) {
+            return Some(points);
+        }
         if let Some(draft) = self.draft.as_ref().filter(|draft| matches(draft.target)) {
             return Some(&draft.points);
         }

@@ -626,7 +626,10 @@ add the first point and a separate lane appears below the track. edit the same c
 - `option`-drag a device automation segment to bend it. `option`-double-click to straighten it.
 - drag across points to select them. `h` switches them between curves and steps. `backspace` deletes them.
 - double-click a device automation point to remove it.
-- drag across empty space to select a range. drag its handles to scale or stretch the curve, or press `0` to simplify it.
+- drag from empty space across one or more lanes to select the same time range in each. a preview and its own lane count once.
+- drag inside a multi-lane selection to move the curves together. drag the side handles to stretch time, or the top and bottom handles to scale values. corner handles tilt the curves.
+- copy, cut, paste, duplicate and delete apply to the selected lanes together. paste places the curves on their original lanes at the new time. one undo restores the whole edit.
+- select a range in one device lane and press `0` to simplify the curve.
 - select points and click the value in the status bar to type an exact number.
 - press `i` to add a locator without leaving automation view.
 
