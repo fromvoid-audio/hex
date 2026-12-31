@@ -1,6 +1,6 @@
-//! Live Arrangement MIDI recording preview snapshot for realtime track lane
-//! and piano-roll painting.
+//! Live MIDI recording previews in the time domain of the capture route.
 use super::*;
+use hex_engine::midi_capture::MidiCaptureRoute;
 
 impl LiveMidiRecordingPreview<'_> {
     /// The piano roll shows source beats. Recording targets an active
@@ -66,7 +66,7 @@ impl LiveMidiRecordingPreview<'_> {
             .collect()
     }
 
-    /// (start, end, pitch, held) in Arrangement frames. Keep the held
+    /// (start, end, pitch, held) in capture frames. Keep the held
     /// cursor independent of completed notes from earlier loop passes.
     pub(in crate::editor) fn notes(&self) -> impl Iterator<Item = (u64, u64, u8, bool)> + '_ {
         self.completed
@@ -85,46 +85,41 @@ impl LiveMidiRecordingPreview<'_> {
 }
 
 impl EditorView {
-    /// Snapshot of the currently recording (or pending-commit) Arrangement MIDI
-    /// take for realtime painting on the track lane and open piano roll.
-    pub(super) fn live_midi_recording_preview(
-        &self,
-        matches: impl FnOnce(&MidiTakeBinding) -> bool,
-    ) -> Option<LiveMidiRecordingPreview<'_>> {
-        if self.midi_editor.recorder.generation != self.project_generation
+    fn preview_binding(&self) -> Option<&MidiTakeBinding> {
+        let recorder = &self.midi_editor.recorder;
+        if recorder.generation != self.project_generation
             || !matches!(
-                self.midi_editor.recorder.mode,
+                recorder.mode,
                 Mode::Capturing | Mode::Finishing | Mode::Ready | Mode::Committing
             )
         {
             return None;
         }
-        let binding = self.midi_editor.recorder.binding.as_ref()?;
-        if !matches(binding)
-            || !matches!(
-                binding.capture_route(),
-                hex_engine::midi_capture::MidiCaptureRoute::Arrangement
-            )
-        {
-            return None;
-        }
-        let start_frame = self
-            .midi_editor
-            .recorder
+        recorder.binding.as_deref()
+    }
+
+    fn take_preview(&self, binding: &MidiTakeBinding) -> LiveMidiRecordingPreview<'_> {
+        let status = self.audio_status();
+        let performance = status.map(|s| s.performance_frame.load(Acquire));
+        let position = match binding.capture_route() {
+            MidiCaptureRoute::Arrangement => status.map(|s| s.position.load(Acquire)),
+            MidiCaptureRoute::SessionMidi { .. } | MidiCaptureRoute::SessionCell { .. } => {
+                performance
+            }
+        };
+        let recorder = &self.midi_editor.recorder;
+        let start_frame = recorder
             .take
             .as_ref()
             .map_or_else(|| binding.first_frame(), MidiTake::first_frame);
-        let mut live_end = if let Some(stop) = self.midi_editor.recorder.stop_frame {
-            stop.max(start_frame)
-        } else {
-            self.audio_status()
-                .map_or(start_frame, |status| status.position.load(Acquire))
-                .max(start_frame)
-        };
+        let mut live_end = recorder
+            .stop_frame
+            .or(position)
+            .unwrap_or(start_frame)
+            .max(start_frame);
         if !binding.is_open_ended() {
             live_end = live_end.min(binding.end_frame());
         }
-        let recorder = &self.midi_editor.recorder;
         let (completed, take) = if let Some(notes) = recorder.notes.as_deref() {
             (notes, None)
         } else if let Some(take) = recorder.take.as_ref() {
@@ -132,17 +127,57 @@ impl EditorView {
         } else {
             (&[][..], None)
         };
-        let mut preview = LiveMidiRecordingPreview {
+        LiveMidiRecordingPreview {
             clip: binding.clip(),
             start_frame,
             end_frame: live_end,
             completed,
             take,
             cursor: live_end,
-            performance: self
-                .audio_status()
-                .map(|status| status.performance_frame.load(Acquire)),
+            performance,
+        }
+    }
+
+    /// Keep a stable scale while notes grow. New clips have no fixed end, so
+    /// start with two seconds and zoom out only when the take fills the cell.
+    pub(in crate::editor) fn live_midi_recording_preview_for_cell(
+        &self,
+        track: hex_project::TrackId,
+        scene: hex_project::SceneId,
+        clip: Option<hex_project::ClipId>,
+    ) -> Option<(LiveMidiRecordingPreview<'_>, u64)> {
+        let binding = self.preview_binding()?;
+        match binding.capture_route() {
+            MidiCaptureRoute::SessionCell { .. }
+                if clip.is_none() && binding.new_session_cell() == Some((track, scene)) => {}
+            MidiCaptureRoute::SessionMidi { clip: target, .. }
+                if binding.track() == track && clip == Some(target) => {}
+            _ => return None,
+        }
+        let preview = self.take_preview(binding);
+        let visible_end = if binding.is_open_ended() {
+            let mut span = u64::from(binding.sample_rate()).max(1) * 2;
+            while span < preview.end_frame.saturating_sub(preview.start_frame) {
+                span = span.saturating_mul(2);
+            }
+            preview.start_frame.saturating_add(span)
+        } else {
+            binding.end_frame()
         };
+        Some((preview, visible_end))
+    }
+
+    /// Arrangement lanes and the piano roll can contain notes from earlier loop passes.
+    pub(super) fn live_midi_recording_preview(
+        &self,
+        matches: impl FnOnce(&MidiTakeBinding) -> bool,
+    ) -> Option<LiveMidiRecordingPreview<'_>> {
+        let binding = self.preview_binding()?;
+        if !matches(binding) || !matches!(binding.capture_route(), MidiCaptureRoute::Arrangement) {
+            return None;
+        }
+        let mut preview = self.take_preview(binding);
+        let live_end = preview.end_frame;
         let end = preview
             .notes()
             .fold(live_end, |end, (_, n, _, _)| end.max(n));
