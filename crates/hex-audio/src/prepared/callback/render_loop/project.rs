@@ -55,6 +55,27 @@ impl Callback {
                     )
                 })
                 .map(|target| target.capture.take_id);
+            if let Some(take) = self.capture.sample_recording().console_take() {
+                take.advance_console(
+                    frame,
+                    output.len(),
+                    midi_id,
+                    |grid| {
+                        playback
+                            .recording_start(grid, epoch)
+                            .map(|at| (at.frame, at.beat.raw()))
+                    },
+                    |track| {
+                        (0..playback.session_route_count()).any(|i| {
+                            playback.session_route_status(i).is_some_and(|route| {
+                                route.track.value() == track
+                                    && route.pending.is_none()
+                                    && route.owner == hex_engine::SessionPlaybackOwner::Silence
+                            })
+                        })
+                    },
+                );
+            }
             let plan = self
                 .capture
                 .sample_recording()

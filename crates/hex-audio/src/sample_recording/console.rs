@@ -3,6 +3,8 @@
 //! MIDI owns confirmed events. Audio owns PCM. The callback alone resolves
 //! the launch grid and reads the take while it belongs to its track.
 mod owners;
+mod sequence;
+pub use sequence::ConsoleCut;
 pub(crate) mod punch;
 #[cfg(test)]
 mod retention_tests;
@@ -37,6 +39,7 @@ pub const AUDIO_LOOP_SECONDS: usize = 60;
 
 pub(crate) struct Take {
     cell: RecordedCell,
+    sequence: sequence::Sequence,
     generation: u64,
     epoch: u64,
     midi: bool,
@@ -80,12 +83,9 @@ impl Take {
             .try_reserve_exact(n)
             .map_err(|_| Invalid("could not reserve recording playback"))?;
         samples.resize_with(n, || AtomicU64::new(0));
-        // Control reserves a process-wide identity, also across output replacement.
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let serial = NEXT
-            .fetch_update(Relaxed, Relaxed, |id| id.checked_add(1))
-            .map_err(|_| Invalid("recording identity exhausted"))?;
+        let serial = sequence::serial()?;
         Ok(Self {
+            sequence: sequence::Sequence::default(),
             cell: RecordedCell {
                 serial,
                 track,
@@ -215,7 +215,7 @@ impl Take {
         boundary: (u64, u64),
     ) -> bool {
         !self.stopping()
-            && self.cell == cell
+            && self.current_cell() == cell
             && self.generation == generation
             && self.epoch == epoch
             && self.boundary() == Some(boundary)
@@ -246,7 +246,7 @@ impl Take {
             self.cancel();
             return;
         };
-        if frame <= self.start.load(Acquire) {
+        if frame <= self.loop_start() {
             return;
         }
         self.beat.store(beat, Relaxed);
@@ -337,6 +337,16 @@ impl Take {
         self.limit_reached.store(true, Release);
     }
 
+    // The writer can exit before the callback even sees its reservation.
+    // A normal last packet, by contrast, can retire the capture before the
+    // next render span seals the loop. Its published cut still owns playback.
+    fn writer_abandoned(&self) -> bool {
+        self.recording.as_ref().is_some_and(|state| {
+            let state = state.load(Acquire);
+            state > End::Stopped as u8 || (state >= STOP && self.end.load(Relaxed) == UNSET)
+        })
+    }
+
     pub(super) fn records(&self, capture: &Capture) -> bool {
         !self.cancelled.load(Acquire)
             && self
@@ -366,7 +376,7 @@ impl Take {
     fn period_raw(&self) -> Option<u64> {
         let finish = self.grid.load(Acquire);
         if self.midi
-            || !self.input_on_grid()
+            || !self.loop_on_grid()
             || self.limit_reached.load(Acquire)
             || finish == 0
             || Some(finish) == grid_code(LaunchQuantization::Immediate)
@@ -375,7 +385,7 @@ impl Take {
         }
         self.boundary()?
             .1
-            .checked_sub(self.punch()?.1)
+            .checked_sub(self.current_punch()?.1)
             .filter(|n| *n > 0)
     }
 
@@ -387,7 +397,9 @@ impl Take {
         let Some((due, _)) = self.boundary() else {
             return;
         };
-        let length = due.saturating_sub(self.start.load(Relaxed));
+        let start = self.loop_start();
+        let offset = start.saturating_sub(self.start.load(Relaxed));
+        let length = due.saturating_sub(start);
         let available = self.available();
         let until = self.stop_at.load(Acquire).saturating_sub(frame) as usize;
         let skip = due.saturating_sub(frame) as usize;
@@ -395,7 +407,8 @@ impl Take {
         for (i, dst) in output.iter_mut().enumerate().take(until).skip(skip) {
             let at = frame + i as u64;
             if cycle.is_none_or(|c: AudioCycle| at >= c.end()) {
-                cycle = AudioCycle::from_frames(timing, due, period, 0..length, at).ok();
+                cycle =
+                    AudioCycle::from_frames(timing, due, period, offset..offset + length, at).ok();
             }
             if let Some([l, r]) =
                 cycle.and_then(|c| c.read(at, |n| (n < available).then(|| self.sample(n))))
@@ -410,7 +423,8 @@ impl Take {
         let Some((due, _)) = self.boundary() else {
             return;
         };
-        let start = self.start.load(Relaxed);
+        let start = self.loop_start();
+        let offset = start.saturating_sub(self.start.load(Relaxed));
         let Some(length) = due.checked_sub(start).filter(|n| *n > 0) else {
             return;
         };
@@ -419,10 +433,10 @@ impl Take {
         let until = self.stop_at.load(Acquire).saturating_sub(frame);
         let available = self.available();
         for dst in output.iter_mut().take(until as usize).skip(skip) {
-            if pos >= available {
+            if offset + pos >= available {
                 break;
             }
-            let [l, r] = self.sample(pos);
+            let [l, r] = self.sample(offset + pos);
             dst[0] += l;
             dst[1] += r;
             pos += 1;
@@ -456,10 +470,10 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
 
     fn midi_loop(&self) -> Option<Scheduled<'_>> {
         let replay = self.replay.as_deref()?;
-        let (_, start_beat) = self.take.punch()?;
+        let (_, start_beat) = self.take.current_punch()?;
         let (launch_frame, launch_beat) = self.take.boundary()?;
         Some(Scheduled {
-            serial: self.take.cell.serial,
+            serial: self.take.current_cell().serial,
             replay,
             start_beat,
             launch_frame,
@@ -557,8 +571,11 @@ impl Control {
             .filter(|t| !t.cancelled.load(Acquire))
             .ok_or(Invalid("clip recording is no longer active"))?;
         let code = grid_code(grid).ok_or(Invalid("unsupported launch grid"))?;
+        if take.sequence.pending() {
+            return Err(Invalid("cancel the queued clip before finishing"));
+        }
         take.grid.store(code, Release);
-        Ok(take.cell)
+        Ok(take.current_cell())
     }
     pub(crate) fn cancel_console_capture(&self) {
         if let Some(take) = &self.console.active
@@ -574,18 +591,21 @@ impl Control {
         }
     }
     pub(crate) fn console_period(&self, cell: RecordedCell) -> Option<u64> {
-        self.console.live().find(|t| t.cell == cell)?.period_raw()
+        self.console
+            .live()
+            .find(|t| t.current_cell() == cell)?
+            .period_raw()
     }
 
     pub(crate) fn console_boundary_for(&self, cell: RecordedCell) -> Option<(u64, u64)> {
         self.console
             .live()
-            .find(|t| t.cell == cell && !t.stopping())?
+            .find(|t| t.current_cell() == cell && !t.stopping())?
             .boundary()
     }
 
     pub(crate) fn cancel_console_cell(&self, cell: RecordedCell) {
-        if let Some(take) = self.console.live().find(|t| t.cell == cell) {
+        if let Some(take) = self.console.live().find(|t| t.current_cell() == cell) {
             take.cancel();
         }
     }
@@ -608,11 +628,12 @@ impl Control {
 
     pub(crate) fn limit_finish(&self) -> Option<RecordedCell> {
         let take = self.console.active.as_ref()?;
-        (take.limit_reached.load(Acquire) && !take.cancelled.load(Acquire)).then_some(take.cell)
+        (take.limit_reached.load(Acquire) && !take.cancelled.load(Acquire))
+            .then_some(take.current_cell())
     }
 
     pub(crate) fn console_finish(&self, cell: RecordedCell) -> ConsoleFinish {
-        let Some(take) = self.console.live().find(|t| t.cell == cell) else {
+        let Some(take) = self.console.live().find(|t| t.current_cell() == cell) else {
             return ConsoleFinish::Stopped;
         };
         if take.stopping() {
@@ -690,6 +711,7 @@ impl Callback {
         if generation != take.generation
             || epoch != take.epoch
             || !playing
+            || take.writer_abandoned()
             || (take.boundary().is_some()
                 && !reserved(take.cell.track)
                 && !take.immediate_stop.load(Acquire))
@@ -719,7 +741,7 @@ impl Callback {
         }
     }
     pub(crate) fn console_take_for(&self, cell: RecordedCell) -> Option<&Take> {
-        self.console.takes().find(|t| t.cell == cell)
+        self.console.takes().find(|t| t.current_cell() == cell)
     }
     pub(crate) fn console_take(&self) -> Option<&Take> {
         self.console

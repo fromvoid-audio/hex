@@ -18,7 +18,7 @@ use std::sync::{
     },
 };
 
-pub use console::{AUDIO_LOOP_SECONDS, ConsoleFinish};
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleCut, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 
