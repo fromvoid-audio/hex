@@ -3,6 +3,8 @@ use super::{EditorMode, EditorView};
 use crate::theme;
 use gpui::{Context, Div, canvas, div, prelude::*, px, rgb};
 
+mod recording;
+
 pub(super) const CLIP_DETAIL_BODY_HEIGHT: f32 = 228.0;
 
 fn cancel_eq_audition(view: &mut EditorView) {
@@ -394,6 +396,8 @@ impl EditorView {
                     super::device_panel::view(self, hovered, Some(window), cx)
                         .map(|element| div().child(element)),
                 )
+            } else if let Some(take) = self.recording_clip_editor(window, cx) {
+                Some(take)
             } else if let Some(lane) = self.midi_automation_panel(cx) {
                 Some(lane)
             } else if plan.selected_midi && !plan.has_session_audio {

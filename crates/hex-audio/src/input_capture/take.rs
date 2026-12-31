@@ -67,9 +67,12 @@ pub fn write_input_take(capture: InputCapture, path: &Path) -> io::Result<InputT
     write_input_take_with_preview(capture, path, None)
 }
 
-pub(super) struct PreviewSender<T = cpal::StreamInstant> {
-    pub(super) display: Option<rtrb::Producer<Block<T>>>,
-    pub(super) console: Option<std::sync::Arc<crate::sample_recording::console::Take>>,
+pub(super) enum PreviewSender<T = cpal::StreamInstant> {
+    Arrangement(rtrb::Producer<Block<T>>),
+    Console {
+        take: std::sync::Arc<crate::sample_recording::console::Take>,
+        wave: crate::sample_recording::LiveWaveform,
+    },
 }
 
 pub(super) fn write_input_take_with_preview(
@@ -276,10 +279,12 @@ fn run_from<S: Source, W: Output>(
             source.stop();
             break InputTakeEnd::InvalidPacket;
         }
-        let console = preview.as_ref().and_then(|p| p.console.as_ref());
-        let remaining = console
-            .and_then(|take| take.length())
-            .map(|n| n.saturating_sub(frames));
+        let remaining = match &preview {
+            Some(PreviewSender::Console { take, .. }) => {
+                take.length().map(|n| n.saturating_sub(frames))
+            }
+            _ => None,
+        };
         let count = remaining.map_or(count, |n| count.min(n as usize));
         if count == 0 {
             source.stop();
@@ -315,11 +320,15 @@ fn run_from<S: Source, W: Output>(
             last.frames += count as u32;
         }
         // The committed WAV prefix is authoritative. Never wait for display space.
-        if let Some(take) = console {
-            take.write(frames, &block.pcm[..count]);
-        }
-        if let Some(queue) = preview.as_mut().and_then(|p| p.display.as_mut()) {
-            let _ = queue.push(block);
+        match &mut preview {
+            Some(PreviewSender::Console { take, wave }) => {
+                take.write(frames, &block.pcm[..count]);
+                wave.append(&block.pcm[..count]);
+            }
+            Some(PreviewSender::Arrangement(queue)) => {
+                let _ = queue.push(block);
+            }
+            None => {}
         }
         frames += count as u64;
         if remaining == Some(count as u64) {
@@ -417,9 +426,10 @@ mod tests {
         let samples = [[0.125, -0.25], [0.5, 0.5], [1.0; 2]];
         let mut input = source(vec![block(0, 10, 0, &samples)], InputEnd::Stopped);
         let console = crate::sample_recording::console::scheduled_input(2);
-        let preview = PreviewSender {
-            display: None,
-            console: Some(console.clone()),
+        let wave = crate::sample_recording::LiveWaveform::default();
+        let preview = PreviewSender::Console {
+            take: console.clone(),
+            wave: wave.clone(),
         };
         let take = run_from(
             &mut input,
@@ -436,6 +446,9 @@ mod tests {
         let mut out = [[0.0; 2]; 2];
         console.mix(2, &mut out);
         assert_eq!(&out, &samples[..2]);
+        let preview = wave.snapshot().unwrap();
+        assert_eq!(preview.frames(), 2);
+        assert_eq!(preview.extrema(0..3), Some([-0.25, 0.5]));
     }
 
     #[test]
@@ -461,10 +474,7 @@ mod tests {
             8,
             MAX_FRAMES,
             (0, 0),
-            Some(PreviewSender {
-                display: Some(sender),
-                console: None,
-            }),
+            Some(PreviewSender::Arrangement(sender)),
         )
         .unwrap();
         let displayed = preview.pop().unwrap();

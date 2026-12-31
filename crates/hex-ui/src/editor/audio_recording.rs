@@ -152,9 +152,18 @@ impl Recorder {
         generation: u64,
         track: hex_project::TrackId,
     ) -> Option<&TakeWaveform> {
+        self.waveform_for(generation, track, None)
+    }
+
+    pub(super) fn waveform_for(
+        &self,
+        generation: u64,
+        track: hex_project::TrackId,
+        cell: Option<hex_project::SceneId>,
+    ) -> Option<&TakeWaveform> {
         let preview = self.preview.as_ref()?;
         (preview.binding.track == track
-            && preview.binding.cell.is_none()
+            && preview.binding.cell == cell
             && preview.binding.context.project_generation == generation
             && (self.blocks_edits() || self.pending_commit_path.is_some()))
         .then_some(&preview.peaks)
