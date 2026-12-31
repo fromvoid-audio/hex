@@ -586,7 +586,15 @@ fn new_session_clip(
         kept += 1;
     }
     let end_frame = binding.grid_frame(BeatTime::from_raw(end))?;
-    let latest = binding.latest_grid_onset(start, end, end_frame)?;
+    let minimum =
+        hex_engine::midi_template::minimum_recorded_gate(&binding.tempo).map_err(|e| e.0)?;
+    let latest_onset = end
+        .checked_sub(minimum)
+        .filter(|last| *last >= start.raw())
+        .ok_or("recorded console clip is shorter than one playable midi gate")?;
+    let latest = binding
+        .latest_grid_onset(start, end, end_frame)?
+        .map(|last| last.min(latest_onset));
     let batch = project_notes(
         &notes[..kept],
         expressions.get(..kept).unwrap_or_default(),
@@ -606,12 +614,13 @@ fn new_session_clip(
                 end_frame,
                 latest,
             )?;
-            let first = first.raw().max(start.raw());
+            let first = first.raw().clamp(start.raw(), latest_onset);
             let duration = last
                 .raw()
                 .checked_sub(first)
                 .filter(|duration| *duration > 0)
-                .ok_or("recorded midi note has no positive audible duration")?;
+                .ok_or("recorded midi note has no positive audible duration")?
+                .max(minimum);
             Ok((first - start.raw(), duration, raw_first.raw()))
         },
         |frame| binding.grid_beat(frame).map(BeatTime::raw),
