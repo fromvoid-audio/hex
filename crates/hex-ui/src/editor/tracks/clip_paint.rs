@@ -14,6 +14,7 @@ pub(super) fn midi_note_body(
     fit: crate::editor::midi_thumbnail::PitchFit,
     note_color: crate::editor::midi_loop_notes::NoteInks,
     dragging: bool,
+    following: Option<crate::editor::midi_loop_notes::FollowingTiles>,
 ) -> (Div, usize) {
     midi_note_canvas(
         move || {
@@ -26,17 +27,21 @@ pub(super) fn midi_note_body(
         shapes,
         fit,
         note_color,
+        following,
     )
 }
 
 /// Paint display-only note shapes in one canvas, so every visible note is
 /// kept without asking layout and interactivity to traverse one Div per
 /// rectangle. `selector` names the note layer for rendered inspection.
+/// `shapes` are sorted by row and onset; `following` is the tiled loop, if
+/// any, drawn after them.
 pub(in crate::editor) fn midi_note_canvas(
     selector: impl Fn() -> String + 'static,
     shapes: impl IntoIterator<Item = (f32, f32, crate::editor::midi_loop_notes::NoteRow)>,
     fit: crate::editor::midi_thumbnail::PitchFit,
     note_color: crate::editor::midi_loop_notes::NoteInks,
+    following: Option<crate::editor::midi_loop_notes::FollowingTiles>,
 ) -> (Div, usize) {
     let shapes: Vec<_> = shapes.into_iter().collect();
     let count = shapes.len();
@@ -49,17 +54,21 @@ pub(in crate::editor) fn midi_note_canvas(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
-                    for &(x, width, pitch) in &shapes {
-                        if let Some(note) = crate::editor::midi_thumbnail::paint_bounds(
-                            bounds,
-                            x,
-                            width,
-                            pitch.pitch,
-                            fit,
-                            window.scale_factor(),
-                        ) {
-                            window.paint_quad(gpui::fill(note, note_color.color(pitch.active)));
-                        }
+                    let scale = window.scale_factor();
+                    let mut notes: Vec<_> = shapes
+                        .iter()
+                        .filter_map(|&(x, width, row)| {
+                            crate::editor::midi_thumbnail::paint_bounds(
+                                bounds, x, width, row.pitch, fit, scale,
+                            )
+                            .map(|note| (note, row))
+                        })
+                        .collect();
+                    crate::editor::midi_thumbnail::separate_notes(&mut notes, scale, |row| {
+                        following.as_ref()?.first_left(row, bounds, scale)
+                    });
+                    for (note, row) in notes {
+                        window.paint_quad(gpui::fill(note, note_color.color(row.active)));
                     }
                 },
             )

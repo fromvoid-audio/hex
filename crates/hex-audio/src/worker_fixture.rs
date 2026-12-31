@@ -3,8 +3,12 @@
 //! lifecycle lane takes/drops a headless handle before issuing its existing
 //! application-only completion witness; no CPAL/OS stop success is asserted.
 use crate::native_callback_owner::{ErrorCallbackOwner, Guard, NativeCallbackOwner};
+use std::time::{Duration, Instant};
 
 pub use crate::input_capture::fixture::{InputObserver, monitor_only_input, monitored_input};
+
+/// Sized for a loaded developer machine. Only a stuck writer reaches it.
+const WRITER_HANG_GUARD: Duration = Duration::from_secs(30);
 
 pub struct HeadlessBackend {
     data: Option<Guard<NativeCallbackOwner>>,
@@ -56,6 +60,10 @@ impl HeadlessBackend {
     }
     /// Render and confirm one output timing packet using a synthetic common
     /// clock. This proves no native timestamp, device or playback behavior.
+    ///
+    /// A real device leaves the take writer a block of time per block. This
+    /// clock has no pace of its own, so it waits for the writer instead of
+    /// ending the take with backpressure on a busy machine.
     pub fn render_recording_fixture(
         &mut self,
         output: &mut [hex_engine::Frame],
@@ -66,6 +74,18 @@ impl HeadlessBackend {
             .as_mut()
             .and_then(Guard::owner_mut)
             .ok_or(hex_engine::Invalid("headless backend is closed"))?;
+        let deadline = Instant::now() + WRITER_HANG_GUARD;
+        loop {
+            let mut ready = false;
+            owner.run(|callback, _| ready = callback.has_recording_packet());
+            if ready {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(hex_engine::Invalid("take writer stopped draining"));
+            }
+            std::thread::yield_now();
+        }
         let mut result = Ok(());
         owner.run(|callback, _| {
             callback.begin_block();

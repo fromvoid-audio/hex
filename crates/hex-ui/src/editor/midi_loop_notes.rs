@@ -12,6 +12,8 @@
 //! than one pixel can jump straight to its last visible gate. Merging
 //! same-pitch intervals with the same activity across runs bounds
 //! painted quads by visible pixels and pitches rather than by repeats.
+//! Touching notes at least `MIN_SEPARATED_PIXELS` wide stay separate, and
+//! painting leaves one device pixel between them.
 //! `VisibleNotesCache` reuses a clip's result while its project snapshot and
 //! visible window are unchanged, so resting repaints skip the walk.
 //!
@@ -26,7 +28,7 @@
 //! last repeat). The first pass before the loop repeats stays per-occurrence.
 //! Other clips (tempo change inside, reversed, content-windowed, sub-2px or
 //! very wide periods) use the interval path instead.
-use super::midi_thumbnail::{PitchFit, note_rows};
+use super::midi_thumbnail::{MIN_SEPARATED_PIXELS, PitchFit, note_rows, separated_right};
 use hex_project::{BeatTime, ClipId, Invalid, MidiClip, MidiNoteOccurrencePlan, Project, TempoMap};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -98,7 +100,8 @@ pub(super) struct VisibleNotes {
 
 /// One tile of `repeats` consecutive loop periods and the visible tiles.
 pub(super) struct LoopTiles {
-    /// `(start, gate_end, row)` in frames from a tile's start.
+    /// `(start, gate_end, row)` in frames from a tile's start, sorted by row
+    /// and onset.
     pub(super) notes: Vec<(f64, f64, NoteRow)>,
     /// One repeat's length in frames.
     pub(super) period: f64,
@@ -110,7 +113,7 @@ pub(super) struct LoopTiles {
 }
 
 /// Frames covered by one device pixel of a `pixel_width`-wide body showing
-/// `span` frames: the gap below which same-pitch notes merge into one quad.
+/// `span` frames: the gap below which narrow same-pitch notes merge into one quad.
 pub(super) fn merge_frames(span: u64, pixel_width: f32, scale_factor: f32) -> u64 {
     let physical = f64::from(pixel_width * scale_factor.max(1.0));
     if physical >= 1.0 {
@@ -136,7 +139,8 @@ pub(super) fn sounding_fit(clip: &MidiClip) -> PitchFit {
 
 /// Exact note intervals intersecting `[visible_start, visible_end)` frames.
 /// `merge_frames` (one display pixel in frames; `0` disables merging) joins
-/// same-pitch intervals separated by less than that gap.
+/// same-pitch intervals separated by less than that gap, unless both are wide
+/// enough to be told apart.
 pub(super) fn visible_notes(
     project: &Project,
     clip: &MidiClip,
@@ -247,6 +251,7 @@ pub(super) fn visible_occurrences(
             .ok_or(Invalid("midi note beat overflow"))?;
         tempo.beat_to_frame(BeatTime::from_raw(beat))
     };
+    let separable = merge_frames.saturating_mul(u64::from(MIN_SEPARATED_PIXELS));
     let mut intervals = Vec::new();
     let mut compact_at = 4096;
     for (plan, pitch) in plans {
@@ -288,6 +293,7 @@ pub(super) fn visible_occurrences(
             let mut end = start
                 .checked_add(gate)
                 .ok_or(Invalid("midi note gate overflow"))?;
+            let mut single = true;
             // Only the two endpoints can be cropped or part of the intro,
             // including when the plan plays backwards.
             if merge_frames > 0 && low > 0 && count - low > 2 {
@@ -298,11 +304,17 @@ pub(super) fn visible_occurrences(
                     .min(count - low - 2);
                 end += steps * period;
                 low += steps;
+                single = steps == 0;
             }
             low += 1;
             let (start, end) = (frame(start)?, frame(end)?);
             if start < visible_end && end > visible_start && end > start {
-                intervals.push((start, end, pitch));
+                intervals.push(Span {
+                    start,
+                    end,
+                    row: pitch,
+                    separable: single && end - start >= separable,
+                });
                 // Bound scratch space by distinct visible geometry, even
                 // when many authored notes paint the same row.
                 if merge_frames > 0 && intervals.len() >= compact_at {
@@ -313,12 +325,25 @@ pub(super) fn visible_occurrences(
         }
     }
     merge_intervals(&mut intervals, merge_frames);
-    Ok(intervals)
+    Ok(intervals
+        .into_iter()
+        .map(|span| (span.start, span.end, span.row))
+        .collect())
+}
+
+/// Interval of one note, or of merged notes, while walking occurrences.
+struct Span {
+    start: u64,
+    end: u64,
+    row: NoteRow,
+    /// Starts with a note wide enough to stay apart from a touching neighbour.
+    separable: bool,
 }
 
 /// Number of additional periods before a tempo boundary. A gap of at most
 /// pixel - 1 frames stays strictly below a pixel after endpoint rounding.
-/// Keep sub-frame gates individual since rounding can make them silent.
+/// Keep sub-frame gates individual since rounding can make them silent, and
+/// gates wide enough to be told apart since they stay separate.
 fn merged_steps(
     tempo: &TempoMap,
     clip_start: u64,
@@ -332,7 +357,9 @@ fn merged_steps(
     let next = points.partition_point(|p| p.beat().raw() <= onset);
     let factor = u128::from(tempo.sample_rate()) * 60_000_000;
     let frame = u128::from(points[next - 1].tempo().micro_bpm()) * u128::from(BeatTime::ONE.raw());
+    let separable = u128::from(pixel) * u128::from(MIN_SEPARATED_PIXELS);
     if u128::from(gate) * factor < frame
+        || u128::from(gate) * factor >= separable * frame
         || u128::from(period - gate) * factor > u128::from(pixel - 1) * frame
     {
         return 0;
@@ -341,12 +368,16 @@ fn merged_steps(
     (boundary - onset).saturating_sub(gate) / period
 }
 
-fn merge_intervals(intervals: &mut Vec<(u64, u64, NoteRow)>, merge_frames: u64) {
-    intervals.sort_unstable_by_key(|&(start, end, pitch)| (pitch, start, end));
+fn merge_intervals(intervals: &mut Vec<Span>, merge_frames: u64) {
+    intervals.sort_unstable_by_key(|span| (span.row, span.start, span.end));
     if merge_frames > 0 {
+        let separable = merge_frames.saturating_mul(u64::from(MIN_SEPARATED_PIXELS));
         intervals.dedup_by(|next, prev| {
-            if next.2 == prev.2 && next.0 < prev.1.saturating_add(merge_frames) {
-                prev.1 = prev.1.max(next.1);
+            let apart = next.start >= prev.end
+                && (next.start - prev.end >= merge_frames
+                    || (next.separable && prev.end - prev.start >= separable));
+            if next.row == prev.row && !apart {
+                prev.end = prev.end.max(next.end);
                 true
             } else {
                 false
@@ -424,7 +455,7 @@ fn loop_tiles(
             index += repeats;
         }
     }
-    let mut one: Vec<_> = clip
+    let one: Vec<_> = clip
         .notes()
         .iter()
         .filter(|note| (loop_start..loop_end).contains(&note.start().raw()))
@@ -441,16 +472,16 @@ fn loop_tiles(
             )
         })
         .collect();
-    one.sort_unstable_by_key(|note| note.2.active);
     // At most `MIN_TILE_SPAN_PIXELS / MIN_TILE_PIXELS` repeats per tile.
     let repeats = repeats as u32;
-    let notes = (0..repeats)
+    let mut notes: Vec<_> = (0..repeats)
         .flat_map(|repeat| {
             let shift = f64::from(repeat) * period_frames;
             one.iter()
                 .map(move |&(start, end, pitch)| (start + shift, end + shift, pitch))
         })
         .collect();
+    notes.sort_unstable_by(|a, b| a.2.cmp(&b.2).then(a.0.total_cmp(&b.0)));
     Ok(Some(LoopTiles {
         notes,
         period: period_frames,
@@ -655,31 +686,109 @@ impl TileImages {
     }
 }
 
-/// Device-pixel note rectangles `(left, top, right, bottom)` of one tile,
-/// relative to the repeat's start, with the resting body's row fit, minimum
-/// width (half a percent of the visible span) and pixel snapping.
+/// Device pixel where the tile starting at frame `block` is painted.
+fn tile_origin(left: f64, block: f64, visible_start: u64, per_frame: f64) -> f64 {
+    (left + (block - visible_start as f64) * per_frame).floor()
+}
+
+/// The tiled loop that paints after a clip's first pass, for the gap between
+/// the first pass and the repeats.
+pub(super) struct FollowingTiles {
+    pub(super) notes: Rc<VisibleNotes>,
+    /// Frames shown by the painted body.
+    pub(super) visible: (u64, u64),
+}
+
+impl FollowingTiles {
+    /// Device-pixel left edge of the first tiled note of `row`.
+    pub(super) fn first_left(
+        &self,
+        row: NoteRow,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        scale: f32,
+    ) -> Option<f64> {
+        let tiles = self.notes.tiles.as_ref()?;
+        let block = *tiles.blocks.first()?;
+        let start = tiles.notes.iter().find(|note| note.2 == row)?.0;
+        let span = self.visible.1.checked_sub(self.visible.0)? as f64;
+        let per_frame = f64::from(f32::from(bounds.size.width) * scale) / span;
+        let left = f64::from(f32::from(bounds.left()) * scale);
+        Some(tile_origin(left, block, self.visible.0, per_frame) + (start * per_frame).round())
+    }
+}
+
+/// Device-pixel rectangle of a tiled note, relative to its tile's origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TileRect {
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+    active: bool,
+}
+
+struct TileRects {
+    notes: Vec<TileRect>,
+    /// One-pixel columns that finish a row's last note where the next tile
+    /// starts a pixel later than the rounded-down tile length, so the gap
+    /// between tiles stays one pixel wide.
+    fills: Vec<TileRect>,
+}
+
+/// Note rectangles of one tile, with the resting body's row fit, minimum
+/// width (half a percent of the visible span), pixel snapping and note gaps.
 fn tile_rects(
     tiles: &LoopTiles,
     fit: PitchFit,
     span: f64,
     body: (f64, f32),
     scale: f32,
-) -> Vec<(i64, i64, i64, i64, bool)> {
+) -> TileRects {
     let (width, height) = body;
     let per_frame = width / span;
-    tiles
-        .notes
-        .iter()
-        .filter_map(|&(start, end, row)| {
-            let (top, rows) = note_rows(fit, row.pitch, height)?;
-            let left = start * per_frame;
-            let right = left + ((end - start) / span).max(0.005) * width;
-            let (left, right) = (left.round() as i64, right.round() as i64);
-            let y = (f64::from(top) * f64::from(scale)).round() as i64;
-            let bottom = ((f64::from(top + rows) * f64::from(scale)).round() as i64).max(y + 1);
-            (right > left).then_some((left, y, right, bottom, row.active))
-        })
-        .collect()
+    let tile_pixels = (tiles.period * f64::from(tiles.repeats) * per_frame).floor();
+    let mut rects = TileRects {
+        notes: Vec::with_capacity(tiles.notes.len()),
+        fills: Vec::new(),
+    };
+    let mut row_left = 0.0;
+    for (index, &(start, end, row)) in tiles.notes.iter().enumerate() {
+        let left = (start * per_frame).round();
+        if index == 0 || tiles.notes[index - 1].2 != row {
+            row_left = left;
+        }
+        let Some((top, rows)) = note_rows(fit, row.pitch, height) else {
+            continue;
+        };
+        let full = (start * per_frame + ((end - start) / span).max(0.005) * width).round();
+        let next = tiles.notes.get(index + 1).filter(|next| next.2 == row);
+        let right = match next {
+            // Overlapping notes keep their ink; half a frame absorbs rounding.
+            Some(next) if end > next.0 + 0.5 => full,
+            Some(next) => separated_right(left, full, (next.0 * per_frame).round()),
+            None => separated_right(left, full, tile_pixels + row_left),
+        };
+        if right <= left {
+            continue;
+        }
+        let y = (f64::from(top) * f64::from(scale)).round() as i64;
+        let note = TileRect {
+            left: left as i64,
+            top: y,
+            right: right as i64,
+            bottom: ((f64::from(top + rows) * f64::from(scale)).round() as i64).max(y + 1),
+            active: row.active,
+        };
+        rects.notes.push(note);
+        if next.is_none() && right < full {
+            rects.fills.push(TileRect {
+                left: note.right,
+                right: note.right + 1,
+                ..note
+            });
+        }
+    }
+    rects
 }
 
 /// Paint `notes.tiles` into `bounds`, the visible clip body showing frames
@@ -743,7 +852,14 @@ pub(super) fn paint_tiles(
         let bytes = width as usize * height as usize * 4;
         if width <= 2 * MAX_TILE_PIXELS as u32 && images.bytes + bytes <= TILE_BYTE_BUDGET {
             let mut buffer = image::RgbaImage::new(width, height);
-            for &(left, top, right, bottom, active) in &rects {
+            for &TileRect {
+                left,
+                top,
+                right,
+                bottom,
+                active,
+            } in &rects.notes
+            {
                 let pixel = if active { pixel } else { muted_pixel };
                 for y in top.max(0)..bottom.min(i64::from(height)) {
                     for x in left.max(0)..right.min(i64::from(width)) {
@@ -772,9 +888,23 @@ pub(super) fn paint_tiles(
         .map(|tile| Arc::clone(&tile.image));
     let left = f64::from(f32::from(bounds.left()) * scale);
     let top = f32::from(bounds.top());
+    let tile_frames = tiles.period * f64::from(tiles.repeats);
+    let paint_rect = |window: &mut gpui::Window, origin: f64, rect: &TileRect| {
+        let bounds = gpui::Bounds::new(
+            gpui::point(
+                gpui::px((origin + rect.left as f64) as f32 / scale),
+                gpui::px(top + rect.top as f32 / scale),
+            ),
+            gpui::size(
+                gpui::px((rect.right - rect.left) as f32 / scale),
+                gpui::px((rect.bottom - rect.top) as f32 / scale),
+            ),
+        );
+        window.paint_quad(gpui::fill(bounds, note_ink.color(rect.active)));
+    };
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-        for &block in &tiles.blocks {
-            let origin = (left + (block - visible.0 as f64) * per_frame).floor();
+        for (index, &block) in tiles.blocks.iter().enumerate() {
+            let origin = tile_origin(left, block, visible.0, per_frame);
             match &image {
                 Some(image) => {
                     let tile = gpui::Bounds::new(
@@ -795,19 +925,21 @@ pub(super) fn paint_tiles(
                     }
                 }
                 None => {
-                    for &(x0, y0, x1, y1, active) in &rects {
-                        let rect = gpui::Bounds::new(
-                            gpui::point(
-                                gpui::px((origin + x0 as f64) as f32 / scale),
-                                gpui::px(top + y0 as f32 / scale),
-                            ),
-                            gpui::size(
-                                gpui::px((x1 - x0) as f32 / scale),
-                                gpui::px((y1 - y0) as f32 / scale),
-                            ),
-                        );
-                        window.paint_quad(gpui::fill(rect, note_ink.color(active)));
+                    for rect in &rects.notes {
+                        paint_rect(window, origin, rect);
                     }
+                }
+            }
+            let next = tiles.blocks.get(index + 1).copied();
+            let next = tile_origin(
+                left,
+                next.unwrap_or(block + tile_frames),
+                visible.0,
+                per_frame,
+            );
+            if next - origin > (tile_frames * per_frame).floor() {
+                for rect in &rects.fills {
+                    paint_rect(window, origin, rect);
                 }
             }
         }
@@ -1709,5 +1841,160 @@ mod tests {
             })
             .expect("unmuted looped MIDI clip must restore active tile");
         assert_eq!(restored_pixel, [0, 0, 0, 255]);
+    }
+
+    /// Four touching same-pitch quarter notes in a four-beat clip, looped
+    /// `repeats` times after its first pass.
+    fn touching_clip(repeats: u64) -> (Editor, hex_project::ClipId) {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "touching".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: beats(4),
+            }))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        for start in 0..4 {
+            editor
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: beats(start),
+                    duration: beats(1),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }))
+                .unwrap();
+        }
+        editor
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: beats(4),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beats(4),
+                looping: true,
+                length: beats(4 * (repeats + 1)),
+            }))
+            .unwrap();
+        (editor, clip)
+    }
+
+    #[test]
+    fn touching_notes_stay_separate_until_they_are_too_narrow() {
+        let (editor, id) = touching_clip(3);
+        let project = editor.project();
+        let clip = project.midi_clip(id).unwrap();
+        let end = project.tempo_map().beat_to_frame(beats(16)).unwrap();
+        let gate = end / 16;
+        let count = |merge| {
+            visible_notes(project, clip, 0, end, merge)
+                .unwrap()
+                .intervals
+                .len()
+        };
+        assert_eq!(count(gate / 3), 16, "three pixels per note");
+        assert_eq!(count(gate / 3 + 1), 1, "narrower notes stay one quad");
+    }
+
+    #[test]
+    fn tiled_touching_notes_keep_one_pixel_between_them_and_across_tiles() {
+        let (editor, id) = touching_clip(40);
+        let project = editor.project();
+        let clip = project.midi_clip(id).unwrap();
+        let end = project.tempo_map().beat_to_frame(beats(164)).unwrap();
+        // Fractional tile lengths, so tiles are sometimes a pixel longer.
+        for width in [3001.0_f64, 3333.0, 4100.0] {
+            let merge = merge_frames(end, width as f32, 1.0);
+            let notes = visible_notes_tiled(project, clip, 0, end, merge).unwrap();
+            let tiles = notes.tiles.as_ref().expect("tiles");
+            let per_frame = width / end as f64;
+            let rects = tile_rects(tiles, notes.fit, end as f64, (width, 30.0), 1.0);
+            assert_eq!(rects.notes.len(), 4 * tiles.repeats as usize);
+            let origins: Vec<_> = tiles
+                .blocks
+                .iter()
+                .map(|&block| tile_origin(0.0, block, 0, per_frame) as i64)
+                .collect();
+            for pair in rects.notes.windows(2) {
+                assert_eq!(pair[1].left - pair[0].right, 1, "width {width}");
+            }
+            let short = (tiles.period * f64::from(tiles.repeats) * per_frame).floor() as i64;
+            for pair in origins.windows(2) {
+                let fills = if pair[1] - pair[0] > short {
+                    &rects.fills[..]
+                } else {
+                    &[]
+                };
+                let right = fills.last().or(rects.notes.last()).unwrap().right;
+                let next = pair[1] - pair[0] + rects.notes[0].left;
+                assert_eq!(next - right, 1, "width {width}");
+            }
+        }
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn rendered_touching_notes_are_one_device_pixel_apart(cx: &mut gpui::TestAppContext) {
+        let (editor, id) = touching_clip(3);
+        let project = editor.project().clone();
+        let length = project.tempo_map().beat_to_frame(beats(16)).unwrap();
+        let (_, preview) =
+            hex_engine::compile::project_with_midi_preview(&project, &Default::default()).unwrap();
+        let (handle, view) =
+            crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::new(preview));
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui::size(gpui::px(1283.0), gpui::px(800.0)));
+        publish(&mut visual, &view, None, 0, length);
+        let scale = visual.update(|window, _| window.scale_factor());
+        let mut notes: Vec<_> =
+            crate::editor::midi_thumbnail::rendered_notes(&mut visual, id, false)
+                .into_iter()
+                .map(|(bounds, _)| {
+                    (
+                        (f32::from(bounds.left()) * scale).round() as i64,
+                        (f32::from(bounds.right()) * scale).round() as i64,
+                    )
+                })
+                .collect();
+        notes.sort_unstable();
+        // The first pass paints as quads; seam columns of the tiles follow it.
+        assert!(notes.len() >= 4, "{notes:?}");
+        for pair in notes[..4].windows(2) {
+            assert_eq!(pair[1].0 - pair[0].1, 1, "{notes:?}");
+        }
+        view.read_with(&visual, |view, _| {
+            let cache = view.midi_editor.tile_images.borrow();
+            let tile = &cache.entries[&id];
+            let width = tile.size.0 as usize;
+            let bytes = tile.image.as_bytes(0).unwrap();
+            let row = tile.size.1 as usize / 2;
+            let ink: Vec<_> = bytes[row * width * 4..(row + 1) * width * 4]
+                .chunks_exact(4)
+                .map(|pixel| pixel[3] > 0)
+                .collect();
+            let last = ink.iter().rposition(|&on| on).unwrap();
+            let gaps: Vec<_> = (0..last).filter(|&x| !ink[x]).collect();
+            assert_eq!(
+                gaps.len() % 4,
+                3,
+                "three seams per repeat plus wraps: {gaps:?}"
+            );
+            assert!(
+                gaps.windows(2).all(|pair| pair[1] - pair[0] > 1),
+                "each seam is one pixel: {gaps:?}"
+            );
+        });
     }
 }

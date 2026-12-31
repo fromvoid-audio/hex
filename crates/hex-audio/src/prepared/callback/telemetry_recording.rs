@@ -116,6 +116,11 @@ impl Callback {
         self.capture.sample_recording_mut().set_output_clock(clock);
     }
 
+    #[cfg(feature = "worker-test-support")]
+    pub(crate) fn has_recording_packet(&self) -> bool {
+        self.capture.sample_recording().has_packet_for_next_block()
+    }
+
     pub(crate) fn finish_sample_recording(&mut self, output_valid: bool) {
         let recording_source = self.recording_source();
         if output_valid

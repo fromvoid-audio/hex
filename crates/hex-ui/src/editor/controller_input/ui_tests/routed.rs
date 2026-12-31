@@ -749,6 +749,7 @@ fn play_keys_into_audio(cx: &mut gpui::TestAppContext, start: Start) {
         loop {
             let ready = editor.update(cx, |view, _| {
                 view.tick_audio_recording();
+                assert!(view.error.is_none(), "{} {:?}", view.status, view.error);
                 let note = view.live_midi_recording_preview_for_track(source).unwrap();
                 let notes = note.notes().collect::<Vec<_>>();
                 assert_eq!(notes.len(), 1);

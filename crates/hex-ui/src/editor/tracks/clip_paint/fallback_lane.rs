@@ -346,8 +346,15 @@ impl EditorView {
                 let note_ink =
                     crate::editor::midi_loop_notes::NoteInks::new(active_theme, fill, active);
 
+                let following =
+                    visible
+                        .clone()
+                        .map(|notes| crate::editor::midi_loop_notes::FollowingTiles {
+                            notes,
+                            visible: (visible_start, visible_end),
+                        });
                 let (mut notes, _) =
-                    midi_note_body(midi_clip_id, note_shapes, fit, note_ink, false);
+                    midi_note_body(midi_clip_id, note_shapes, fit, note_ink, false, following);
                 // Tileable repeats paint one rasterized period per repeat.
                 if let Some(visible) = visible.filter(|visible| visible.tiles.is_some()) {
                     let images = std::rc::Rc::clone(&self.midi_editor.tile_images);

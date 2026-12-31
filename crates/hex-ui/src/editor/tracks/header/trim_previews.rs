@@ -114,6 +114,7 @@ impl EditorView {
                 shapes,
                 fit,
                 note_ink,
+                None,
             );
             overlay = overlay.child(clip_waveform_body(notes));
         }

@@ -258,6 +258,7 @@ pub(super) fn passive_midi_fragment(
                 shapes,
                 fit,
                 note_ink,
+                None,
             );
             content = content.child(super::tracks::clip_waveform_body(notes));
         }

@@ -643,6 +643,17 @@ impl Callback {
             self.end(End::TransportChanged);
         }
     }
+
+    /// The writer has returned a packet, or this block will not need one.
+    #[cfg(feature = "worker-test-support")]
+    pub(crate) fn has_packet_for_next_block(&self) -> bool {
+        self.active.as_ref().is_none_or(|active| {
+            matches!(active.state.load(Acquire), PENDING | STOP)
+                || !active.free.is_empty()
+                || active.free.is_abandoned()
+        })
+    }
+
     pub(crate) fn begin(&mut self, frames: usize) {
         if self.active.is_none() {
             self.active = self.incoming.pop().ok();
