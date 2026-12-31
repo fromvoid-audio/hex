@@ -210,7 +210,7 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|a| a.control.console_boundary().is_some())
                 {
-                    // Route snapshots are collected after outcome reconciliation.
+                    // The endpoint has consumed the request but has yet to switch.
                     return false;
                 } else {
                     ActionOutcome::Superseded

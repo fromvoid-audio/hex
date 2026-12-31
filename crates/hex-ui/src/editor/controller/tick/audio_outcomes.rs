@@ -12,14 +12,8 @@ impl EditorView {
             hex_audio::prepared::ACTION_OUTCOME_CAPACITY],
         outcome_failure: Option<hex_audio::prepared::ActionOutcomeFailure>,
     ) -> (bool, String) {
-        let prefix = if reliable_outcomes {
-            None
-        } else {
-            self.audio_status()
-                .map(|status| audio_command_prefix(status, self.audio_pub.document_audio_mode))
-        };
         let mut visible_change =
-            self.observe_cell_join(&mut outcome_batch, outcome_failure.is_some(), prefix);
+            self.observe_cell_join(&mut outcome_batch, outcome_failure.is_some(), None);
         let Some(audio) = self.audio.as_mut() else {
             return (visible_change, String::new());
         };
