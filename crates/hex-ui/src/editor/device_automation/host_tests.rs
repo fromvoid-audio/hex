@@ -627,6 +627,25 @@ fn automation_drag_from_volume_can_shrink_before_editing_device_and_volume(
     visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
+    let top = point(bounds.center().x, bounds.top() + px(4.));
+    lane_drag(&mut visual, top, bounds.center(), CMD);
+    pump(&mut visual, &editor);
+    let gain = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .gain_envelope()[0]
+            .gain
+    });
+    assert!(gain < 0.6);
+    assert!(lane_points(&visual, &editor, device, near)[0].value.get() < 0.5);
+    assert_eq!(
+        lane_points(&visual, &editor, device, far)[0].value.get(),
+        0.5
+    );
     visual.simulate_keystrokes("backspace");
     pump(&mut visual, &editor);
     let volume_count = |visual: &VisualTestContext| {

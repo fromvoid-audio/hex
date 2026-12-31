@@ -97,17 +97,17 @@ impl Drag {
                     }
                 }
                 Curve::Volume(_, points) => {
+                    let map_gain = |beat, gain| {
+                        gain_lane::gain_from_display_position(self.value(
+                            beat,
+                            gain_lane::gain_display_position(gain),
+                            y,
+                        ))
+                    };
                     for p in points.iter_mut().filter(|p| self.original.contains(p.beat)) {
                         if change_values {
-                            let map = |gain| {
-                                gain_lane::gain_from_display_position(self.value(
-                                    p.beat,
-                                    gain_lane::gain_display_position(gain),
-                                    y,
-                                ))
-                            };
-                            p.gain = map(p.gain);
-                            p.incoming_gain = p.incoming_gain.map(map);
+                            p.gain = map_gain(p.beat, p.gain);
+                            p.incoming_gain = p.incoming_gain.map(|gain| map_gain(p.beat, gain));
                         }
                         p.beat = time(p.beat);
                     }
