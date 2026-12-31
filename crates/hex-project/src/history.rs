@@ -1,6 +1,9 @@
 //! Bounded snapshot history, staging, and Undo/Redo editor state on control.
 mod action;
 mod batch;
+pub use batch::CapturedMidiCell;
+#[cfg(test)]
+mod overdub_tests;
 mod scope;
 #[cfg(test)]
 mod section_history_tests;
@@ -261,9 +264,13 @@ impl Editor {
         if !(1..=128).contains(&capacity) {
             return Err(Invalid("history capacity must be 1..128"));
         }
-        Ok(Self {
+        Ok(Self::with_shared_project(Arc::new(project), capacity))
+    }
+
+    fn with_shared_project(project: Arc<Project>, capacity: usize) -> Self {
+        Self {
             default_track: None,
-            project: Arc::new(project),
+            project,
             undo: VecDeque::new(),
             redo: Vec::new(),
             capacity,
@@ -271,7 +278,7 @@ impl Editor {
             history_revision: 0,
             import_group: None,
             track_import_start: None,
-        })
+        }
     }
     /// Reserve the drop's position relative to subsequent independent edits.
     /// No history entry is visible until the first track is prepared and committed.

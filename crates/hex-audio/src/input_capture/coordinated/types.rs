@@ -75,6 +75,7 @@ pub enum CoordinatedFailure {
     },
     InputPrepareTimeout,
     InvalidPreroll,
+    ConsoleClockUnavailable,
     PrerollClock(ClockOverlapError),
     InputWorkerStart(io::Error),
     InputWorkerExited,
@@ -88,6 +89,9 @@ impl fmt::Display for CoordinatedFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CancelledBeforeInput => f.write_str("recording was stopped before input began"),
+            Self::ConsoleClockUnavailable => {
+                f.write_str("grid recording requires a shared input and output clock")
+            }
             Self::OutputNotReady => f.write_str("output timing recorder is unavailable"),
             Self::OutputLatencyUnavailable => f.write_str("output graph latency is unavailable"),
             Self::OutputLatencyChanged => {
