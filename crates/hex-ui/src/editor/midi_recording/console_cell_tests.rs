@@ -317,6 +317,17 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     assert!(visual.debug_bounds("recording-editor-notes").is_none());
     assert!(visual.debug_bounds("midi-clip-view").is_some());
     assert!(visual.debug_bounds("console-recording-notes").is_none());
+    // Explicit cell record must never replace a clip or silently overdub it.
+    editor.update(&mut visual, |view, _| {
+        view.select_session_cell(track, scenes[0]);
+        view.trigger_console_action(hex_project::ConsolePadAction::RecordSelected);
+        assert_eq!(
+            view.error.take().as_deref(),
+            Some("select an empty cell to record")
+        );
+        assert!(view.recording_cell().is_none());
+        assert_eq!(clip(view).unwrap().source().notes().len(), 2);
+    });
     // Overdub a chord on the launched clip. Its existing surface stays in place.
     let id = editor.update(&mut visual, |view, cx| {
         let id = clip(view).unwrap().id();
@@ -396,6 +407,15 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         view.trigger_console_action(hex_project::ConsolePadAction::CancelQueued);
     });
     wait(&mut visual, cx, "the cancelled finish", &|view| {
+        recording(view) && view.session_grid.cell_recording.is_none()
+    });
+    editor.update(&mut visual, |view, _| {
+        view.select_session_cell(track, scenes[1]);
+        view.trigger_console_action(hex_project::ConsolePadAction::RecordSelected);
+        assert!(view.session_grid.cell_recording.is_some());
+        view.trigger_console_action(hex_project::ConsolePadAction::CancelSelected);
+    });
+    wait(&mut visual, cx, "the selected cancellation", &|view| {
         recording(view) && view.session_grid.cell_recording.is_none()
     });
     // Track Stop wins over the second press, even before the grid arrives.

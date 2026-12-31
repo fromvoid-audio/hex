@@ -401,6 +401,8 @@ select a clip or scene name and press `return` to launch it. launches and stops 
 
 arm a track to turn **■** in its empty cells into **●**. click **●** to start a take. the clip editor opens and shows your notes or waveform as you record. held notes grow until you release them. click **●** again to finish and loop the new clip from its beginning. click **■** above the mixer to finish without launching it.
 
+select an empty cell on an armed track and press `shift`-`return` to record. press it again during the take to queue playback. `option`-`shift`-`return` cancels a waiting start or withdraws a queued finish on that track. `option`-`return` stops the selected track. these shortcuts and mapped pads leave text entry alone.
+
 midi clips round to whole beats. audio clips keep the exact recorded length and use the track's chosen input, from another track or your audio interface. the arrangement loop does not end a cell recording.
 
 ## following clips and scenes
@@ -805,7 +807,7 @@ press `space` in a plug-in window to play and stop. you can turn that off under 
 
 **auto map** links any cc knob on your controller to the control you clicked last. click a parameter, turn the knob, then click another. switch it off from the midi menu in the status bar.
 
-**pads** can launch and stop in the console. choose your midi input first, then right-click a scene or clip, choose **map a midi pad…** and press the pad. a button that sends a cc works too. the midi menu in the status bar lists every pad and has the ones that launch the selection, stop all clips and cancel queued launches. click a line to press another pad, or **×** to remove it.
+**pads** can launch and stop in the console. choose your midi input first, then right-click a scene or clip, choose **map a midi pad…** and press the pad. a button that sends a cc works too. the midi menu in the status bar lists every pad and lets you map record or finish, stop and cancel for the selected cell’s track. you can also map launch selection, stop all clips and cancel queued launches. click a line to press another pad, or **×** to remove it.
 
 - a mapped pad no longer plays the instrument. every other key and pad does.
 - launches wait for the launch quantization, as with a click, and are recorded in a jam.
@@ -1844,6 +1846,9 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | copy console clips to empty cells | `option`-drag |
 | move clips with their device chains to new tracks | `option`-drag to a gap |
 | launch the selected console clip, scene or group cell | `return` |
+| record or finish the selected console cell | `shift`-`return` |
+| stop the selected console track | `option`-`return` |
+| cancel the selected console track’s queued action | `option`-`shift`-`return` |
 | move a console scene earlier / later | `command+option+up` / `command+option+down` |
 | previous / next console return header | `left` / `right` |
 | mute the focused return | `\` |

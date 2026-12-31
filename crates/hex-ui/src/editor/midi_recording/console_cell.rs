@@ -99,6 +99,21 @@ impl EditorView {
             self.status = "recording · loop queued".into();
             return;
         }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        if state.project.session_cell(track, scene).is_some() {
+            self.error = Some("select an empty cell to record".into());
+            return;
+        }
+        if !state
+            .project
+            .track(track)
+            .is_some_and(|t| self.cell_records(t))
+        {
+            self.error = Some("arm the track to record".into());
+            return;
+        }
         if taking || self.recording_cell().is_some() || self.count_remaining().is_some() {
             self.error = Some("finish the current recording first".into());
             return;
@@ -109,6 +124,22 @@ impl EditorView {
         if !self.begin_count(crate::editor::record_mode::AfterCount::Cell) {
             self.tick_cell_recording();
         }
+    }
+
+    /// Cancel a count or pending punch. Once capture starts, only an
+    /// outstanding grid action may be withdrawn, never the take itself.
+    pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
+        if self.recording_cell().is_some_and(|(id, _)| id == track)
+            && !self
+                .session_grid
+                .cell_recording
+                .is_some_and(|take| take.step.reservation().is_some())
+            && (!self.cell_take_runs() || self.cell_take_prepares())
+        {
+            self.cancel_cell_recording();
+            return true;
+        }
+        false
     }
 
     /// End a cell recording on this track without launching it.
