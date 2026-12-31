@@ -198,3 +198,90 @@ fn only_the_oldest_overdub_edges_expire_at_history_capacity() {
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), after);
 }
+
+fn consecutive() -> (Editor, crate::TrackId, Vec<CapturedMidiCell>) {
+    let (mut setup, _) = fixture(16);
+    let track = setup.project().tracks()[0].id();
+    let mut clips = Vec::new();
+    for (i, batch) in layers().into_iter().enumerate() {
+        let Created::Scene(scene) = setup
+            .execute(
+                crate::ClipCommand::AddScene {
+                    name: format!("take {i}"),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        clips.push(CapturedMidiCell {
+            scene,
+            source_length: BeatTime::ONE,
+            notes: batch,
+        });
+    }
+    (
+        Editor::new(setup.project().clone(), 16).unwrap(),
+        track,
+        clips,
+    )
+}
+
+#[test]
+fn consecutive_midi_cells_publish_once_and_undo_in_performance_order() {
+    let (mut editor, track, clips) = consecutive();
+    let mut published = 0;
+    editor
+        .execute_midi_cells_prepared(track, clips, |_, candidate| {
+            published += 1;
+            assert_eq!(candidate.session_cells().len(), 5);
+            Ok::<(), Invalid>(())
+        })
+        .unwrap();
+    assert_eq!(published, 1);
+    let final_state = editor.project().snapshot();
+    for expected in [4, 3, 2, 1] {
+        assert!(editor.undo());
+        assert_eq!(editor.project().session_cells().len(), expected);
+    }
+    assert!(!editor.undo());
+    for expected in 2..=5 {
+        assert!(editor.redo());
+        assert_eq!(editor.project().session_cells().len(), expected);
+    }
+    assert_eq!(editor.project().snapshot(), final_state);
+}
+
+#[test]
+fn refused_consecutive_cells_preserve_the_original_document_and_redo() {
+    for case in 0..3 {
+        let (mut editor, track, mut cells) = consecutive();
+        editor
+            .execute(
+                crate::TrackCommand::AddTrack {
+                    name: "prior".into(),
+                }
+                .into(),
+            )
+            .unwrap();
+        let prior = editor.project().snapshot();
+        assert!(editor.undo());
+        let before = editor.project().snapshot();
+        if case == 0 {
+            cells[3].scene = cells[0].scene;
+        }
+        if case == 1 {
+            cells[3].notes = CapturedNoteBatch::Plain(Vec::new());
+        }
+        let result = editor.execute_midi_cells_prepared(track, cells, |_, _| {
+            assert_eq!(case, 2, "invalid destination reached preparation");
+            Err::<(), _>(Invalid("fixture publication refused"))
+        });
+        assert!(result.is_err());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(!editor.undo());
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), prior);
+    }
+}

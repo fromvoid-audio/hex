@@ -1,6 +1,7 @@
 //! Bounded snapshot history, staging, and Undo/Redo editor state on control.
 mod action;
 mod batch;
+pub use batch::CapturedMidiCell;
 #[cfg(test)]
 mod overdub_tests;
 mod scope;
