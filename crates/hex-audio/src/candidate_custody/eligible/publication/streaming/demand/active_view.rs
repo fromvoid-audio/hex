@@ -82,9 +82,11 @@ pub(crate) struct StreamOutcome {
     pub(crate) action_rejection: Option<(u64, hex_engine::PlaybackActionRejection)>,
     pub(crate) action_applied: Option<u64>,
     pub(crate) activated: Option<u64>,
+    pub(crate) missed_launch: Option<u64>,
 }
 #[derive(Default)]
 pub(crate) struct StreamRenderLanes<'a, 'b, 'c, 'w> {
+    pub(crate) protect_clock: bool,
     pub(crate) live: Option<hex_engine::LiveTrackAudioInput<'a>>,
     pub(crate) observer: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
     pub(crate) project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
@@ -186,6 +188,7 @@ impl ActiveView<'_> {
         lanes: StreamRenderLanes<'_, '_, '_, '_>,
     ) -> StreamOutcome {
         let StreamRenderLanes {
+            protect_clock,
             live,
             mut observer,
             mut project,
@@ -233,6 +236,7 @@ impl ActiveView<'_> {
                     action_rejection: None,
                     action_applied: None,
                     activated: None,
+                    missed_launch: None,
                 };
             }
         };
@@ -240,6 +244,7 @@ impl ActiveView<'_> {
         let mut read_failed = false;
         let mut play_applied = false;
         let mut activated = None;
+        let mut missed_launch = None;
         self.service_launch_prewarm(domains, command_prefix, output.len());
         while committed < output.len() {
             let seek_fade_remaining = self
@@ -304,6 +309,31 @@ impl ActiveView<'_> {
                     .as_mut()
                     .is_some_and(|workspace| std::mem::take(&mut workspace.read_failed));
             }
+            // The outgoing range has committed up to this exact cut. A
+            // recording cannot wait for the incoming page. Drop the whole
+            // launch, then make one bounded request for the original mix.
+            // If that is missing too, keep the ordinary buffering path.
+            if protect_clock
+                && !matches!(planned, Ok(Some(_)))
+                && let Some(ticket) = self.decline_late_launch(request.domains)
+            {
+                missed_launch = Some(ticket);
+                planned = self.state.prepare_stream_window(
+                    None,
+                    &mut request,
+                    ProtectionRole::Transition,
+                );
+                source_changed |= self
+                    .state
+                    .streaming
+                    .as_mut()
+                    .is_some_and(|w| std::mem::take(&mut w.source_changed));
+                read_failed |= self
+                    .state
+                    .streaming
+                    .as_mut()
+                    .is_some_and(|w| std::mem::take(&mut w.read_failed));
+            }
             let window = match planned {
                 Ok(Some(window)) => window,
                 result => {
@@ -349,6 +379,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
             };
@@ -368,6 +399,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
             };
@@ -398,6 +430,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
                 play_applied = true;
@@ -501,6 +534,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
                 if let Some(workspace) = self.state.streaming.as_mut() {
@@ -589,6 +623,7 @@ impl ActiveView<'_> {
                                     action_rejection,
                                     action_applied,
                                     activated,
+                                    missed_launch,
                                 };
                             }
                         }
@@ -610,6 +645,7 @@ impl ActiveView<'_> {
             action_rejection,
             action_applied,
             activated,
+            missed_launch,
         }
     }
 }
