@@ -91,6 +91,9 @@ impl Client {
             .owner_mut()
             .ok_or(Invalid("audio client is closed"))?;
         let epoch = control.status.transport_epoch.load(Acquire);
+        for (_, stream) in &mut reader.scene_monitors {
+            control.input_monitor.configure_stream(stream)
+        }
         let target = midi.as_ref().map(|(target, _)| *target);
         let cells = control
             .sample_recording
@@ -103,6 +106,13 @@ impl Client {
             return Err(Invalid(reason));
         }
         Ok(cells)
+    }
+
+    /// A failed monitor is silent but never stops an independent recorder.
+    pub fn scene_monitor_failed(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|o| o.sample_recording.scene_monitor_failed(cell))
     }
 
     /// Exact beat duration in project ticks for a grid-bound audio cell.

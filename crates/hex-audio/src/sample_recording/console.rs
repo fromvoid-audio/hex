@@ -2,6 +2,8 @@
 //! edit has reached the playback graph. Control owns admission and reclamation.
 //! MIDI owns confirmed events. Audio owns PCM. The callback alone resolves
 //! the launch grid and reads the take while it belongs to its track.
+mod monitor;
+use monitor::Bundle;
 mod owners;
 mod scene;
 mod sequence;
@@ -63,6 +65,7 @@ pub(crate) struct Take {
     end: AtomicU64,
     beat: AtomicU64,
     cancelled: AtomicBool,
+    monitor_failed: AtomicBool,
     sealed: AtomicBool,
     samples: Box<[AtomicU64]>,
     published: AtomicU64,
@@ -113,6 +116,7 @@ impl Take {
             end: AtomicU64::new(UNSET),
             beat: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
+            monitor_failed: AtomicBool::new(false),
             sealed: AtomicBool::new(false),
             samples: samples.into_boxed_slice(),
             writer: Default::default(),
@@ -506,16 +510,16 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
 }
 
 pub(super) struct Sender {
-    incoming: Producer<Source>,
-    retired: Consumer<Source>,
+    incoming: Producer<Bundle>,
+    retired: Consumer<Bundle>,
     active: Option<Arc<Take>>,
     sealed: Vec<Arc<Take>>,
 }
 pub(super) struct Receiver {
-    incoming: Consumer<Source>,
-    retired: Producer<Source>,
-    pub(super) active: Option<Source>,
-    sealed: [Option<Source>; owners::PREVIOUS],
+    incoming: Consumer<Bundle>,
+    retired: Producer<Bundle>,
+    pub(super) active: Option<Bundle>,
+    sealed: [Option<Bundle>; owners::PREVIOUS],
 }
 
 pub(super) fn channel() -> (Sender, Receiver) {
@@ -537,8 +541,8 @@ pub(super) fn channel() -> (Sender, Receiver) {
     )
 }
 pub(super) fn quote() -> Option<usize> {
-    ChannelStorage::ring_bytes::<Source>(1)?
-        .checked_add(ChannelStorage::ring_bytes::<Source>(owners::RETURNS)?)
+    ChannelStorage::ring_bytes::<Bundle>(1)?
+        .checked_add(ChannelStorage::ring_bytes::<Bundle>(owners::RETURNS)?)
 }
 
 impl Control {
@@ -575,17 +579,29 @@ impl Control {
 
     fn publish_source(
         &mut self,
+        take: Take,
+        replay: Option<Box<Replay>>,
+    ) -> Result<Arc<Take>, Invalid> {
+        self.publish_monitored(take, replay, Vec::new())
+    }
+
+    fn publish_monitored(
+        &mut self,
         mut take: Take,
         replay: Option<Box<Replay>>,
+        streams: Vec<(u64, Box<crate::input_capture::MonitorStream>)>,
     ) -> Result<Arc<Take>, Invalid> {
         self.console.admit(&take)?;
         take.voice_pressure = replay.as_deref().map(Replay::voice_pressure);
         let take = Arc::new(take);
         self.console
             .incoming
-            .push(Source {
-                take: Arc::clone(&take),
-                replay,
+            .push(Bundle {
+                source: Source {
+                    take: Arc::clone(&take),
+                    replay,
+                },
+                monitors: streams.into_iter().map(monitor::Lane::new).collect(),
             })
             .map_err(|_| Invalid("previous clip recording is still pending"))?;
         if let Some(old) = self.console.active.replace(Arc::clone(&take))
@@ -714,7 +730,7 @@ impl Callback {
             take.cancel();
         }
         if let Ok(queued) = self.console.incoming.peek() {
-            for source in queued.lanes() {
+            for source in queued.source.lanes() {
                 source.take.cancel();
             }
         }
@@ -735,13 +751,13 @@ impl Callback {
             .sealed
             .iter()
             .flatten()
-            .flat_map(|s| s.take.lanes())
+            .flat_map(|s| s.source.take.lanes())
             .chain(
                 state
                     .active
                     .iter()
-                    .filter(|s| s.take.sealed.load(Acquire))
-                    .flat_map(|s| s.take.additional.iter().map(|a| a.take.as_ref())),
+                    .filter(|s| s.source.take.sealed.load(Acquire))
+                    .flat_map(|s| s.source.take.additional.iter().map(|a| a.take.as_ref())),
             )
         {
             if old.generation != generation
@@ -757,7 +773,7 @@ impl Callback {
         let Some(take) = state
             .active
             .as_ref()
-            .map(|s| s.take.as_ref())
+            .map(|s| s.source.take.as_ref())
             .filter(|t| !t.cancelled.load(Acquire))
         else {
             return;
@@ -808,7 +824,7 @@ impl Callback {
         self.console
             .active
             .as_ref()
-            .map(|s| s.take.as_ref())
+            .map(|s| s.source.take.as_ref())
             .filter(|t| !t.cancelled.load(Acquire))
     }
 
@@ -822,7 +838,7 @@ impl Callback {
             recorder.deliver_window(render, None, None, None);
             return;
         }
-        let Some(source) = self.console.active.as_mut() else {
+        let Some(source) = self.console.active.as_mut().map(|b| &mut b.source) else {
             // A standalone capture is valid without a playback reservation.
             recorder.deliver_window(render, None, None, None);
             return;
