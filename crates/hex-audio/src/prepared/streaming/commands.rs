@@ -116,9 +116,10 @@ impl Callback {
                 self.reject_stream_action(queued.ticket, PlaybackActionRejection::ProjectChanged);
                 continue;
             }
-            if queued
-                .expected_source
-                .is_some_and(|expected| self.recording_source() != Some(expected))
+            if self.stale_console_join(queued.action)
+                || queued
+                    .expected_source
+                    .is_some_and(|expected| self.recording_source() != Some(expected))
             {
                 self.reject_stream_action(
                     queued.ticket,
@@ -193,10 +194,16 @@ impl Callback {
                 PlaybackAction::Session(SessionPlaybackCommand::CancelPending { track }) => {
                     let (active_slot, domain_pages) = self.custody.active_and_domain_pages_mut();
                     if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
-                        match active.cancel_pending_routes(
+                        let result = active.cancel_pending_routes(
                             SessionPlaybackCommand::CancelPending { track },
                             domain_pages,
-                        ) {
+                        );
+                        if result.is_ok() {
+                            self.capture
+                                .sample_recording()
+                                .apply_console_action(queued.action);
+                        }
+                        match result {
                             Ok(Some(ticket)) => {
                                 if self.transport.recovery_seek_pending() == Some(ticket) {
                                     self.transport.set_recovery_seek_pending(None);

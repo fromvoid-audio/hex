@@ -17,7 +17,7 @@ enum Step {
     /// Begin the take. `playing` records that this already started playback.
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
-    Launch,
+    Launch(hex_engine::session_playback::RecordedCell),
 }
 
 impl EditorView {
@@ -60,7 +60,7 @@ impl EditorView {
             if self
                 .session_grid
                 .cell_recording
-                .is_some_and(|take| take.step == Step::Launch)
+                .is_some_and(|take| matches!(take.step, Step::Launch(_)))
             {
                 return;
             }
@@ -71,14 +71,18 @@ impl EditorView {
             let Some(audio) = self.audio.as_ref() else {
                 return;
             };
-            if let Err(error) = audio
+            let reservation = match audio
                 .control
                 .queue_console_finish(self.session_grid.quantization)
             {
-                self.error = Some(error.to_string().into());
-                return;
-            }
-            self.session_grid.cell_recording = Some(self.cell_step(cell, Step::Launch));
+                Ok(reservation) => reservation,
+                Err(error) => {
+                    self.error = Some(error.to_string().into());
+                    return;
+                }
+            };
+            self.session_grid.cell_recording =
+                Some(self.cell_step(cell, Step::Launch(reservation)));
             self.status = "recording · loop queued".into();
             return;
         }
@@ -100,6 +104,21 @@ impl EditorView {
             return false;
         }
         self.wake_poll();
+        if self
+            .session_grid
+            .cell_recording
+            .is_some_and(|take| matches!(take.step, Step::Launch(_)))
+            && self.audio.as_ref().is_some_and(|audio| {
+                audio
+                    .control
+                    .request_console_action(SessionPlaybackCommand::StopTrack {
+                        track,
+                        quantization: self.session_grid.quantization,
+                    })
+            })
+        {
+            return true;
+        }
         if !self.cell_take_runs() || self.cell_take_prepares() {
             self.cancel_cell_recording();
         } else {
@@ -164,9 +183,27 @@ impl EditorView {
             self.cancel_cell_launch();
             return true;
         }
+        if let Step::Launch(cell) = take.step
+            && let Some(audio) = self.audio.as_ref()
+        {
+            use hex_audio::sample_recording::ConsoleFinish;
+            match audio.control.console_finish(cell) {
+                ConsoleFinish::Recording => {
+                    self.session_grid.cell_recording = None;
+                    self.status = "recording".into();
+                    return true;
+                }
+                ConsoleFinish::Stopped => {
+                    self.session_grid.cell_recording = None;
+                    return true;
+                }
+                ConsoleFinish::Stopping => return false,
+                ConsoleFinish::Queued => {}
+            }
+        }
         // The recorder, file writer and project edit can each outlive a tick.
         // An empty slot is only conclusive after all three have settled.
-        if take.step == Step::Launch
+        if matches!(take.step, Step::Launch(_))
             && (self.cell_take_runs() || self.recording.audio.pending_commit_path.is_some())
         {
             return false;
@@ -187,7 +224,7 @@ impl EditorView {
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         match take.step {
-            Step::Launch => {
+            Step::Launch(cell) => {
                 // An empty take leaves the cell empty, and Stop also cancels.
                 let boundary = self
                     .audio
@@ -207,6 +244,8 @@ impl EditorView {
                 self.session_grid.cell_recording = None;
                 self.queue_session_command(
                     SessionPlaybackCommand::JoinRecordedClip {
+                        cell,
+                        revision,
                         clip,
                         launch_frame,
                         launch_beat: hex_project::BeatTime::from_raw(beat),

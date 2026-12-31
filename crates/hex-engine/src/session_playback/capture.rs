@@ -52,12 +52,24 @@ pub type ProjectSignalObserver<'observer> =
 pub type ProjectTimingObserver<'observer> =
     dyn FnMut(usize, u64, usize, &crate::PreparedTempoMap) + 'observer;
 
+/// A live take borrows the silent route reserved for recording until a clip
+/// takes it over. The callback provides dry audio or the isolated generator,
+/// never a post-fader mix. Use the performance clock across nested render splits.
+/// Implementations must be bounded and nonblocking. Rendering may be retried
+/// at the same clock position after a rejected speculative block.
+pub trait RecordedTrackSource {
+    fn track(&self) -> u64;
+    fn is_instrument(&self) -> bool;
+    fn render(&self, performance_frame: u64, dry: &mut [Frame]);
+}
+
 /// Borrowed, bounded live selection. Unlike the offline capture plan, this does
 /// not change scheduling or restrict loops/Session launches. Each owner list
 /// must be sorted by ascending ID with no duplicates. Callers validate owners
 /// against the active source. Track and Return spans can overlap within an
 /// owner (for example a detached effect tail) and must be summed.
 pub struct ProjectOutputTap<'a, 'observer> {
+    recorded: Option<&'a dyn RecordedTrackSource>,
     tracks: &'a [u64],
     returns: &'a [ReturnId],
     observer: &'a mut ProjectSignalObserver<'observer>,
@@ -68,6 +80,11 @@ pub struct ProjectOutputTap<'a, 'observer> {
     part_offset: usize,
 }
 impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
+    /// Attach the take to the same render transaction as its capture clock.
+    pub fn with_recorded_source(mut self, source: &'a dyn RecordedTrackSource) -> Self {
+        self.recorded = Some(source);
+        self
+    }
     pub fn tracks(&self) -> &'a [u64] {
         self.tracks
     }
@@ -78,6 +95,7 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
     /// signal and its timeline must use the same callback-relative offset.
     pub fn shifted(&mut self, offset: usize) -> ProjectOutputTap<'_, 'observer> {
         ProjectOutputTap {
+            recorded: self.recorded,
             tracks: self.tracks,
             returns: self.returns,
             observer: &mut *self.observer,
@@ -112,6 +130,7 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
             && returns.len() <= hex_project::MAX_RETURN_TRACKS
             && returns.windows(2).all(|pair| pair[0] < pair[1]))
         .then_some(Self {
+            recorded: None,
             tracks,
             returns,
             observer,
@@ -127,6 +146,7 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
         observer: &'a mut ProjectSignalObserver<'observer>,
     ) -> Self {
         Self {
+            recorded: None,
             tracks: &[],
             returns: &[],
             observer,
@@ -161,6 +181,10 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
 }
 
 pub(super) trait CaptureSink {
+    fn recorded_source(&self) -> Option<&dyn RecordedTrackSource> {
+        None
+    }
+
     /// Only peak meters may omit identical repetitions of a complete track
     /// mix. Recording and observation sinks need every frame by default.
     fn peaks_only(&self) -> bool {
@@ -203,6 +227,10 @@ pub(super) trait CaptureSink {
     fn invalidate(&mut self) {}
 }
 impl CaptureSink for ProjectOutputTap<'_, '_> {
+    fn recorded_source(&self) -> Option<&dyn RecordedTrackSource> {
+        self.recorded
+    }
+
     fn observes_timing(&self) -> bool {
         self.timing.is_some()
     }
