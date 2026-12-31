@@ -66,6 +66,12 @@ pub(super) fn record_outcome(
     status
         .stream_readiness_refused
         .store(outcome.readiness_refused, Release);
+    if let Some(ticket) = outcome.missed_launch {
+        // Scheduling already emitted the one command receipt. This is the
+        // subsequent loss of its cue, never a second terminal receipt.
+        status.publish_rejected_action(ticket, PlaybackActionRejection::StreamPagesNotReady);
+        status.stream_invalidated_schedule.store(ticket, Release);
+    }
     if let Some(ticket) = outcome.activated {
         status.stream_activated_command.store(ticket, Release);
     }
@@ -339,7 +345,11 @@ impl Callback {
             self.reject_stream_action(ticket, PlaybackActionRejection::SessionNotPrepared);
             return;
         };
-        match active.stage_stream_action(action, ticket) {
+        let stage = active.stage_stream_action(action, ticket);
+        if !matches!(stage, crate::candidate_custody::StageAction::Refused(_)) {
+            self.capture.sample_recording().apply_console_action(action);
+        }
+        match stage {
             crate::candidate_custody::StageAction::Refused(reason) => {
                 self.reject_stream_action(ticket, reason);
             }
@@ -562,6 +572,7 @@ mod tests {
             action_rejection: None,
             action_applied: None,
             activated: None,
+            missed_launch: None,
         }
     }
 

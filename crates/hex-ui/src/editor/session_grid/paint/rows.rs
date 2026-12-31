@@ -73,6 +73,9 @@ impl EditorView {
             else {
                 continue;
             };
+            let column_width = self.console_track_width(track.id());
+            let button_only = column_width == crate::editor::console_mixer_resize::BUTTON_WIDTH;
+            let details = column_width >= hex_ui_model::console_mixer_layout::MIN_COLUMN_WIDTH;
             if track.is_drum_pad() {
                 row = row.child(pending_device_column(active_theme, column_width));
                 continue;
@@ -103,6 +106,8 @@ impl EditorView {
                 .items_center()
                 .justify_between()
                 .px_2()
+                .when(button_only, |cell| cell.px_0().justify_center())
+                .when(!details, |cell| cell.overflow_hidden())
                 .border_l_1()
                 .border_color(rgb(theme::color_in(
                     active_theme,
@@ -146,7 +151,7 @@ impl EditorView {
                         session_clip_text(active_theme, track.color(), flavor, fill, clip.active());
                     cell = cell
                         .gap(px(4.0))
-                        .px(px(6.0))
+                        .px(px(if button_only { 0. } else { 6. }))
                         .child(session_clip_backdrop(
                             active_theme,
                             Some(clip_id),
@@ -168,11 +173,17 @@ impl EditorView {
                                 );
                             }),
                         )
-                        .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
-                        .children(
-                            self.clip_alias_indicator(clip_id, fill, clip.active(), active_theme)
+                        .when(details && self.clip_has_alias(clip_id), |cell| {
+                            cell.pr(px(15.0)).children(
+                                self.clip_alias_indicator(
+                                    clip_id,
+                                    fill,
+                                    clip.active(),
+                                    active_theme,
+                                )
                                 .map(|badge| badge.right(px(8.0))),
-                        )
+                            )
+                        })
                         .child(
                             self.session_icon(
                                 active_theme,
@@ -215,7 +226,10 @@ impl EditorView {
                                 format!("launch-midi-{}-{}", track_id.value(), scene_id.value())
                             }),
                         )
-                        .map(|cell| {
+                        .when(!button_only, |cell| {
+                            if !details {
+                                return cell.child(self.clip_name_label(clip_id, &title));
+                            }
                             if let Some(notes) = self.console_recording_notes(
                                 track_id,
                                 scene_id,
@@ -235,14 +249,16 @@ impl EditorView {
                                     column_width,
                                 ))
                         })
-                        .children(route_markers.into_iter().flatten().map(|marker| {
-                            self.route_marker(
-                                marker.glyph,
-                                marker.label,
-                                track_id.value(),
-                                scene_id.value(),
-                            )
-                        }))
+                        .children(route_markers.into_iter().flatten().filter(|_| details).map(
+                            |marker| {
+                                self.route_marker(
+                                    marker.glyph,
+                                    marker.label,
+                                    track_id.value(),
+                                    scene_id.value(),
+                                )
+                            },
+                        ))
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)
@@ -296,7 +312,7 @@ impl EditorView {
                         session_clip_text(active_theme, track.color(), flavor, fill, clip.active());
                     cell = cell
                         .gap(px(4.0))
-                        .px(px(6.0))
+                        .px(px(if button_only { 0. } else { 6. }))
                         .child(session_clip_backdrop(
                             active_theme,
                             Some(clip_id),
@@ -318,11 +334,17 @@ impl EditorView {
                                 );
                             }),
                         )
-                        .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
-                        .children(
-                            self.clip_alias_indicator(clip_id, fill, clip.active(), active_theme)
+                        .when(details && self.clip_has_alias(clip_id), |cell| {
+                            cell.pr(px(15.0)).children(
+                                self.clip_alias_indicator(
+                                    clip_id,
+                                    fill,
+                                    clip.active(),
+                                    active_theme,
+                                )
                                 .map(|badge| badge.right(px(8.0))),
-                        )
+                            )
+                        })
                         .child(
                             self.session_icon(
                                 active_theme,
@@ -363,23 +385,29 @@ impl EditorView {
                                 format!("launch-audio-{}-{}", track_id.value(), scene_id.value())
                             }),
                         )
-                        .child(self.clip_name_label(clip_id, clip.name()))
-                        .children(self.clip_follow_badge(clip_id, active_theme))
-                        .children(self.console_loop_display(
-                            route_markers,
-                            (track_id, scene_id),
-                            text,
-                            self.clip_has_alias(clip_id),
-                            column_width,
+                        .when(!button_only, |cell| {
+                            cell.child(self.clip_name_label(clip_id, clip.name()))
+                        })
+                        .when(details, |cell| {
+                            cell.children(self.clip_follow_badge(clip_id, active_theme))
+                                .children(self.console_loop_display(
+                                    route_markers,
+                                    (track_id, scene_id),
+                                    text,
+                                    self.clip_has_alias(clip_id),
+                                    column_width,
+                                ))
+                        })
+                        .children(route_markers.into_iter().flatten().filter(|_| details).map(
+                            |marker| {
+                                self.route_marker(
+                                    marker.glyph,
+                                    marker.label,
+                                    track_id.value(),
+                                    scene_id.value(),
+                                )
+                            },
                         ))
-                        .children(route_markers.into_iter().flatten().map(|marker| {
-                            self.route_marker(
-                                marker.glyph,
-                                marker.label,
-                                track_id.value(),
-                                scene_id.value(),
-                            )
-                        }))
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)
@@ -410,7 +438,7 @@ impl EditorView {
                             active_theme,
                             theme::PaletteRole::Muted,
                         )))
-                        .child(theme::text("stop"))
+                        .when(!button_only, |cell| cell.child(theme::text("stop")))
                         .child(theme::text("■"))
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
@@ -438,21 +466,67 @@ impl EditorView {
                         ));
                 }
                 None => {
-                    let launches = track.is_group()
-                        && hierarchy.as_ref().is_some_and(|hierarchy| {
-                            crate::editor::session_navigation::group_has_cells(
-                                &state.project,
-                                hierarchy,
-                                track_id,
-                                |track| {
-                                    let cells = &mut self.session_grid.cells;
-                                    cells.cell(&state.project, track, scene_id).is_some()
-                                },
-                            )
-                        });
+                    let group = track.is_group();
+                    let mut launches = false;
+                    let mut colors = Vec::new();
+                    if group {
+                        cell = cell.when(!button_only, |cell| cell.px(px(5.))).bg(rgb(
+                            theme::clip_activity_fill(
+                                active_theme,
+                                track.color(),
+                                hex_project::ClipFlavor::Muted,
+                                selected_cell,
+                                false,
+                            ),
+                        ));
+                        for child in group_tracks(&state.project, hierarchy.as_ref(), track_id) {
+                            let Some(content) =
+                                self.session_grid
+                                    .cells
+                                    .cell(&state.project, child.id(), scene_id)
+                            else {
+                                continue;
+                            };
+                            launches = true;
+                            let Some((id, flavor)) = group_clip(content) else {
+                                continue;
+                            };
+                            let ink = theme::clip_fill(
+                                active_theme,
+                                child.color(),
+                                self.displayed_clip_flavor(id, flavor),
+                                false,
+                            );
+                            if !colors.contains(&ink) {
+                                colors.push(ink);
+                            }
+                            // The narrow cue fits three distinct colors. The picker
+                            // resolves the complete group independently on demand.
+                            if button_only || colors.len() == 3 {
+                                break;
+                            }
+                        }
+                    }
+                    if !colors.is_empty() {
+                        cell = cell.on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                if view.session_callback_current(revision, generation) {
+                                    view.pick_group_scene_color(
+                                        track_id,
+                                        scene_id,
+                                        event.position,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }),
+                        );
+                    }
                     let recording = self.recording_cell() == Some((track_id, scene_id));
                     let mut notes = None;
-                    if recording {
+                    if recording && details {
                         let fill = theme::clip_activity_fill(
                             active_theme,
                             track.color(),
@@ -486,7 +560,7 @@ impl EditorView {
                                 track_id,
                                 scene_id,
                                 generation,
-                                notes.is_some(),
+                                notes.is_some() || !details,
                                 cx,
                             )
                             .into_any_element()
@@ -504,6 +578,14 @@ impl EditorView {
                             )
                             .into_any_element()
                         })
+                        .when(!button_only && !colors.is_empty(), |cell| {
+                            let folded = self
+                                .timeline_nav
+                                .arrangement_focus
+                                .projection
+                                .folded(track_id);
+                            cell.child(group_preview(track_id, scene_id, folded, colors))
+                        })
                         .children(notes)
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
@@ -520,8 +602,9 @@ impl EditorView {
                                         CellExpectation::Empty,
                                     )
                                 {
-                                    let create_clip =
-                                        event.click_count() == 2 && event.standard_click();
+                                    let create_clip = !group
+                                        && event.click_count() == 2
+                                        && event.standard_click();
                                     if !create_clip {
                                         view.focus_track_details(window);
                                     }
@@ -761,6 +844,39 @@ impl EditorView {
 }
 
 impl EditorView {
+    fn pick_group_scene_color(
+        &mut self,
+        group: TrackId,
+        scene: SceneId,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let hierarchy = state.project.track_hierarchy().ok();
+        let mut targets = std::collections::BTreeSet::new();
+        let mut first = None;
+        let mut uniform = true;
+        for child in group_tracks(&state.project, hierarchy.as_ref(), group) {
+            let Some((id, flavor)) = self
+                .session_grid
+                .cells
+                .cell(&state.project, child.id(), scene)
+                .and_then(group_clip)
+            else {
+                continue;
+            };
+            let anchor = first.get_or_insert((child.id(), id, flavor));
+            uniform &= anchor.2 == flavor;
+            targets.insert(id);
+        }
+        if let Some(anchor) = first {
+            self.open_group_clip_color_picker(position, anchor, targets, uniform, window, cx);
+        }
+    }
+
     fn group_scene_button(
         &self,
         group: hex_project::TrackId,
@@ -806,4 +922,41 @@ fn session_clip_text(
         ClipFlavor::Accent if active => theme::element_colors(theme, track).accent_text,
         _ => theme::clip_activity_text(theme, fill, active),
     }
+}
+
+/// Use the project subtree even when the visible page omits folded or offscreen children.
+fn group_tracks<'a>(
+    project: &'a hex_project::Project,
+    hierarchy: Option<&hex_project::TrackHierarchy>,
+    group: TrackId,
+) -> &'a [hex_project::Track] {
+    hierarchy
+        .and_then(|tree| tree.row(group))
+        .and_then(|row| project.tracks().get(row.subtree_range()))
+        .unwrap_or_default()
+}
+
+fn group_clip(content: &SessionCellContent) -> Option<(ClipId, hex_project::ClipFlavor)> {
+    match content {
+        SessionCellContent::Audio(c) => Some((c.id(), c.flavor())),
+        SessionCellContent::Midi(c) => Some((c.id(), c.flavor())),
+        SessionCellContent::Stop => None,
+    }
+}
+
+fn group_preview(track: TrackId, scene: SceneId, folded: bool, colors: Vec<u32>) -> Div {
+    div()
+        .debug_selector(move || {
+            format!("console-group-preview-{}-{}", track.value(), scene.value())
+        })
+        .when(folded, |preview| preview.ml(px(4.)).flex_1())
+        .when(!folded, |preview| preview.w(px(14.)).flex_shrink_0())
+        .h(px(19.))
+        .flex()
+        .children(colors.into_iter().map(|ink| {
+            div()
+                .flex_1()
+                .h_full()
+                .bg(gpui::pattern_slash(rgb(ink).into(), 2.5, 2.5))
+        }))
 }

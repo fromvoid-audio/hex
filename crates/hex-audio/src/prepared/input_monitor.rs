@@ -1,14 +1,14 @@
-//! Bounded exact-source monitors for resident playback.
+//! Bounded exact-source monitors for playing and paused tracks.
 //!
 //! Control publishes at most one owner; a callback reads at most 256 frames
 //! and returns the owner through a one-slot queue. A full or abandoned return
 //! queue retains it until control-side callback destruction. Stop bypasses the
 //! queue; a block already being rendered may finish. Priming and terminal
 //! errors leave ordinary playback intact. The playing mode borrows the active
-//! renderer. The paused mode carries separate processor history and is bound
+//! resident or streamed renderer. The paused mode carries separate processor history and is bound
 //! to a transport epoch as well as an exact resident source. A release stops
-//! reading input and renders retained PCM through that private history. A
-//! an inheriting edit may carry the release across one installed source at a
+//! reading input and renders retained PCM through that private history. An
+//! inheriting edit may carry the release across one installed source at a
 //! time. Priority Stop or an invalid binding revokes it. Input and output
 //! rates must match; independent device-clock drift is not corrected. The
 //! worker's separate note-monitor slot carries an engine graph without input.

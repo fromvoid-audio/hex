@@ -8,6 +8,24 @@ use hex_engine::{LaunchQuantization, session_playback::RecordedCell};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 const UNSET: u64 = u64::MAX;
+const CANCEL: u8 = u8::MAX;
+fn grid_code(grid: LaunchQuantization) -> Option<u8> {
+    LaunchQuantization::GLOBAL_CHOICES
+        .iter()
+        .position(|g| *g == grid)
+        .map(|i| (i + 1) as u8)
+}
+
+/// A canceled finish keeps capturing. A pending stop keeps the recording
+/// owner alive until the exact cut without admitting a delayed launch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleFinish {
+    Recording,
+    Stopping,
+    Queued,
+    Stopped,
+}
+
 // A short loop can repeat indefinitely. For longer takes retain eight seconds
 // of stereo, independent of recording length (3 MiB at 48 kHz).
 const PREFIX_SECONDS: usize = 8;
@@ -21,6 +39,9 @@ pub(crate) struct Take {
     gains: Box<[f32]>,
     start: AtomicU64,
     grid: AtomicU8,
+    action: AtomicU8,
+    immediate_stop: AtomicBool,
+    stop_at: AtomicU64,
     end: AtomicU64,
     beat: AtomicU64,
     cancelled: AtomicBool,
@@ -62,11 +83,100 @@ impl Take {
             gains: Box::default(),
             start: AtomicU64::new(first.unwrap_or(UNSET)),
             grid: AtomicU8::new(0),
+            action: AtomicU8::new(0),
+            immediate_stop: AtomicBool::new(false),
+            stop_at: AtomicU64::new(UNSET),
             end: AtomicU64::new(UNSET),
             beat: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
             prefix: prefix.into_boxed_slice(),
         })
+    }
+
+    // A finish request and a route action can arrive on opposite sides of a
+    // callback. The callback alone resolves their order on the performance clock.
+    fn request_action(&self, command: hex_engine::SessionPlaybackCommand) -> bool {
+        use hex_engine::SessionPlaybackCommand as Cmd;
+        if self.cancelled.load(Acquire) || self.grid.load(Acquire) == 0 {
+            return false;
+        }
+        let value = match command {
+            Cmd::StopTrack {
+                track,
+                quantization,
+            }
+            | Cmd::ReturnTrackToArrangement {
+                track,
+                quantization,
+            } if track.value() == self.cell.track => grid_code(quantization),
+            Cmd::StopAllClips { quantization } | Cmd::BackToArrangement { quantization } => {
+                grid_code(quantization)
+            }
+            Cmd::CancelPending { track }
+                if track.is_none_or(|id| id.value() == self.cell.track) =>
+            {
+                Some(CANCEL)
+            }
+            _ => None,
+        };
+        let Some(value) = value else {
+            return false;
+        };
+        // An immediate cut is already committed. A later Cancel can only
+        // withdraw a future, quantized action.
+        if Some(value) == grid_code(LaunchQuantization::Immediate) {
+            self.immediate_stop.store(true, Release);
+        } else {
+            self.action.store(value, Release);
+        }
+        true
+    }
+
+    fn apply_action(
+        &self,
+        frame: u64,
+        resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
+    ) {
+        if self.stop_at.load(Relaxed) <= frame {
+            self.cancel();
+            return;
+        }
+        let immediate = self.immediate_stop.load(Acquire);
+        let action = self.action.load(Acquire);
+        if !immediate && action == 0 {
+            return;
+        }
+        if !immediate && action == CANCEL {
+            self.stop_at.store(UNSET, Release);
+            // Once the first pass has begun, canceling pending actions can
+            // only withdraw a future stop. The recorded clip must still join.
+            if frame < self.end.load(Relaxed) {
+                self.end.store(UNSET, Release);
+                self.grid.store(0, Release);
+            }
+        } else {
+            let grid = if immediate {
+                LaunchQuantization::Immediate
+            } else {
+                LaunchQuantization::GLOBAL_CHOICES[usize::from(action - 1)]
+            };
+            let (cut, beat) = resolve(grid).unwrap_or((frame, 0));
+            let cut = cut.min(self.stop_at.load(Relaxed));
+            if cut < self.end.load(Relaxed) {
+                self.beat.store(beat, Relaxed);
+                self.end.store(cut, Release);
+            }
+            self.stop_at.store(cut, Release);
+        }
+        // Keep the join gate closed until the callback has published the cut.
+        // Leave a different concurrent request for the next callback.
+        let _ = self.action.compare_exchange(action, 0, Release, Relaxed);
+    }
+
+    fn stopping(&self) -> bool {
+        self.immediate_stop.load(Acquire)
+            || self.action.load(Acquire) != 0
+            || self.stop_at.load(Acquire) != UNSET
     }
 
     fn cancel(&self) {
@@ -85,14 +195,22 @@ impl Take {
         epoch: u64,
         boundary: (u64, u64),
     ) -> bool {
-        self.cell == cell
+        !self.stopping()
+            && self.cell == cell
             && self.generation == generation
             && self.epoch == epoch
             && self.boundary() == Some(boundary)
     }
 
     pub(crate) fn length(&self) -> Option<u64> {
-        self.boundary()?.0.checked_sub(self.start.load(Acquire))
+        // A slow input writer must still trim an explicitly stopped take
+        // after the callback retires its playback owner.
+        let end = if self.stop_at.load(Acquire) != UNSET {
+            self.end.load(Acquire)
+        } else {
+            self.boundary()?.0
+        };
+        end.checked_sub(self.start.load(Acquire))
     }
 
     fn schedule(&self, resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>) {
@@ -162,7 +280,8 @@ impl Take {
         };
         let skip = due.saturating_sub(frame) as usize;
         let mut pos = frame.saturating_sub(due) % length;
-        for dst in output.iter_mut().skip(skip) {
+        let until = self.stop_at.load(Acquire).saturating_sub(frame);
+        for dst in output.iter_mut().take(until as usize).skip(skip) {
             let Some(sample) = self.prefix.get(pos as usize) else {
                 break;
             };
@@ -276,11 +395,8 @@ impl Control {
             .as_ref()
             .filter(|t| !t.cancelled.load(Acquire))
             .ok_or(Invalid("clip recording is no longer active"))?;
-        let index = LaunchQuantization::GLOBAL_CHOICES
-            .iter()
-            .position(|g| *g == grid)
-            .ok_or(Invalid("unsupported launch grid"))?;
-        take.grid.store((index + 1) as u8, Release);
+        let code = grid_code(grid).ok_or(Invalid("unsupported launch grid"))?;
+        take.grid.store(code, Release);
         Ok(take.cell)
     }
     pub(crate) fn cancel_console(&self) {
@@ -289,7 +405,36 @@ impl Control {
         }
     }
     pub(crate) fn console_boundary(&self) -> Option<(u64, u64)> {
-        self.console.active.as_ref()?.boundary()
+        self.console
+            .active
+            .as_ref()
+            .filter(|t| !t.stopping())?
+            .boundary()
+    }
+
+    pub(crate) fn console_action(&self, command: hex_engine::SessionPlaybackCommand) -> bool {
+        self.console
+            .active
+            .as_ref()
+            .is_some_and(|t| t.request_action(command))
+    }
+
+    pub(crate) fn console_finish(&self, cell: RecordedCell) -> ConsoleFinish {
+        let Some(take) = self
+            .console
+            .active
+            .as_ref()
+            .filter(|t| t.cell == cell && !t.cancelled.load(Acquire))
+        else {
+            return ConsoleFinish::Stopped;
+        };
+        if take.stopping() {
+            ConsoleFinish::Stopping
+        } else if take.grid.load(Acquire) == 0 {
+            ConsoleFinish::Recording
+        } else {
+            ConsoleFinish::Queued
+        }
     }
 }
 
@@ -302,15 +447,28 @@ impl Callback {
         self.console.active.is_some() || !self.console.incoming.is_empty()
     }
 
-    pub(crate) fn begin_console(
-        &mut self,
-        generation: u64,
-        epoch: u64,
-        frame: u64,
-        playing: bool,
-        resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
-        reserved: impl FnOnce(u64) -> bool,
-    ) {
+    pub(crate) fn apply_console_action(&self, action: hex_engine::PlaybackAction) {
+        if let hex_engine::PlaybackAction::Session(command) = action
+            && let Some(take) = self.console_take()
+        {
+            take.request_action(command);
+        }
+    }
+
+    /// The output can fail before the first block or after a finish has
+    /// been scheduled. In either case revoke both visible owners without
+    /// waiting for another render or dropping their storage in the callback.
+    pub(super) fn revoke_console_output(&mut self) {
+        self.poll_console_slot();
+        if let Some(take) = self.console_take() {
+            take.cancel();
+        }
+        if let Ok(queued) = self.console.incoming.peek() {
+            queued.cancel();
+        }
+    }
+
+    fn poll_console_slot(&mut self) {
         let state = &mut self.console;
         if (state
             .active
@@ -327,13 +485,28 @@ impl Callback {
             }
             state.active = state.incoming.pop().ok();
         }
+    }
+
+    pub(crate) fn begin_console(
+        &mut self,
+        generation: u64,
+        epoch: u64,
+        frame: u64,
+        playing: bool,
+        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
+        reserved: impl FnOnce(u64) -> bool,
+    ) {
+        self.poll_console_slot();
+        let state = &mut self.console;
         let Some(take) = state.active.as_ref().filter(|t| !t.cancelled.load(Acquire)) else {
             return;
         };
         if generation != take.generation
             || epoch != take.epoch
             || !playing
-            || (take.boundary().is_some() && !reserved(take.cell.track))
+            || (take.boundary().is_some()
+                && !reserved(take.cell.track)
+                && !take.immediate_stop.load(Acquire))
         {
             take.cancel();
             return;
@@ -347,7 +520,12 @@ impl Callback {
         {
             take.start.store(frame, Release);
         }
-        take.schedule(resolve);
+        // Resolve an earlier finish even when a later grid stop arrived
+        // before this block. A queued cancellation can still withdraw it.
+        if take.action.load(Acquire) != CANCEL && !take.immediate_stop.load(Acquire) {
+            take.schedule(&resolve);
+        }
+        take.apply_action(frame, resolve);
     }
     pub(crate) fn console_take(&self) -> Option<&Take> {
         self.console
@@ -381,6 +559,30 @@ pub(crate) fn scheduled_input(length: u64) -> Arc<Take> {
 mod tests {
     use super::*;
     #[test]
+    fn output_loss_revokes_both_kinds_of_queued_take_before_render() {
+        let (mut control, mut callback) = super::super::channel(48_000);
+        for first in [Some(UNSET), None, Some(23)] {
+            control.arm_console(4, 5, 6, 7, first, None).unwrap();
+            let cell = control.queue_console(LaunchQuantization::Quarter).unwrap();
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Queued
+            ));
+            callback.end(End::OutputFailed);
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Stopped
+            ));
+            assert!(
+                control
+                    .queue_console(LaunchQuantization::Immediate)
+                    .is_err()
+            );
+            assert!(callback.console_take().is_none());
+        }
+    }
+
+    #[test]
     fn only_the_current_recording_can_join_its_reserved_cell() {
         let (mut control, mut callback) = super::super::channel(48_000);
         let mut previous = None;
@@ -403,6 +605,131 @@ mod tests {
             callback.begin_console(6, 7, 16, true, |_| None, |_| false);
             assert!(callback.console_take().is_none());
         }
+    }
+
+    #[test]
+    fn quantized_stop_silences_only_the_target_at_the_grid_and_rejects_late_joins() {
+        use hex_engine::SessionPlaybackCommand as Cmd;
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+        let mut add = || {
+            let hex_project::Created::Track(track) = editor
+                .execute(
+                    hex_project::TrackCommand::InsertDefaultTrack { before_track: None }.into(),
+                )
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            track
+        };
+        let track = add();
+        let other = add();
+        for action in [
+            Cmd::StopTrack {
+                track,
+                quantization: LaunchQuantization::Quarter,
+            },
+            Cmd::StopAllClips {
+                quantization: LaunchQuantization::Quarter,
+            },
+            Cmd::ReturnTrackToArrangement {
+                track,
+                quantization: LaunchQuantization::Quarter,
+            },
+            Cmd::BackToArrangement {
+                quantization: LaunchQuantization::Quarter,
+            },
+        ] {
+            let (mut control, mut callback) = super::super::channel(48_000);
+            control
+                .arm_console(track.value(), 1, 2, 3, Some(12), None)
+                .unwrap();
+            let cell = control
+                .queue_console(LaunchQuantization::Immediate)
+                .unwrap();
+            callback.begin_console(2, 3, 15, true, |_| Some((15, 99)), |_| true);
+            let take = callback.console_take().unwrap();
+            take.write(0, &[[0.25; 2]; 3]);
+            assert!(!control.console_action(Cmd::StopTrack {
+                track: other,
+                quantization: LaunchQuantization::Immediate
+            }));
+            assert!(!control.console_action(Cmd::CancelPending { track: Some(other) }));
+            assert!(take.permits_join(cell, 2, 3, (15, 99)));
+            assert!(control.console_action(action));
+            assert!(!take.permits_join(cell, 2, 3, (15, 99)));
+            callback.begin_console(
+                2,
+                3,
+                16,
+                true,
+                |grid| {
+                    assert_eq!(grid, LaunchQuantization::Quarter);
+                    Some((19, 123))
+                },
+                |_| true,
+            );
+            let mut out = [[0.0; 2]; 6];
+            callback.console_take().unwrap().mix(16, &mut out);
+            assert_eq!(out[..3], [[0.25; 2]; 3]);
+            assert_eq!(out[3..], [[0.0; 2]; 3]);
+            callback.begin_console(2, 3, 22, true, |_| None, |_| true);
+            assert!(callback.console_take().is_none());
+        }
+    }
+
+    #[test]
+    fn a_later_stop_does_not_move_the_original_recording_end() {
+        use hex_engine::SessionPlaybackCommand as Cmd;
+        let (mut control, mut callback) = super::super::channel(48_000);
+        control.arm_console(4, 5, 6, 7, Some(12), None).unwrap();
+        let cell = control.queue_console(LaunchQuantization::Eighth).unwrap();
+        assert!(control.console_action(Cmd::StopAllClips {
+            quantization: LaunchQuantization::Quarter
+        }));
+        callback.begin_console(
+            6,
+            7,
+            13,
+            true,
+            |grid| match grid {
+                LaunchQuantization::Eighth => Some((16, 120)),
+                LaunchQuantization::Quarter => Some((20, 240)),
+                _ => panic!("unexpected grid"),
+            },
+            |_| true,
+        );
+        let take = callback.console_take().unwrap();
+        assert_eq!(take.length(), Some(4));
+        take.write(0, &[[0.25; 2]; 4]);
+        let mut out = [[0.0; 2]; 10];
+        take.mix(13, &mut out);
+        assert_eq!(out[..3], [[0.0; 2]; 3]);
+        assert_eq!(out[3..7], [[0.25; 2]; 4]);
+        assert_eq!(out[7..], [[0.0; 2]; 3]);
+        assert!(!take.permits_join(cell, 6, 7, (16, 120)));
+    }
+
+    #[test]
+    fn immediate_stop_wins_over_cancel_on_the_same_callback_and_preserves_input_length() {
+        use hex_engine::SessionPlaybackCommand as Cmd;
+        let (mut control, mut callback) = super::super::channel(48_000);
+        control.arm_console(4, 5, 6, 7, Some(12), None).unwrap();
+        let cell = control.queue_console(LaunchQuantization::Quarter).unwrap();
+        callback.begin_console(6, 7, 13, true, |_| Some((24, 99)), |_| true);
+        assert!(control.console_action(Cmd::BackToArrangement {
+            quantization: LaunchQuantization::Immediate
+        }));
+        assert!(control.console_action(Cmd::CancelPending { track: None }));
+        callback.begin_console(6, 7, 15, true, |_| Some((15, 55)), |_| false);
+        let take = callback.console_take().unwrap();
+        assert_eq!(take.length(), Some(3));
+        assert_eq!(take.boundary(), Some((15, 55)));
+        assert!(!take.permits_join(cell, 6, 7, (15, 55)));
+        callback.begin_console(6, 7, 16, true, |_| None, |_| false);
+        assert!(callback.console_take().is_none());
+        assert_eq!(control.console.active.as_ref().unwrap().length(), Some(3));
     }
 
     #[test]

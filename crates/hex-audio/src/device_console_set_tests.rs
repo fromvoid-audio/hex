@@ -1,0 +1,518 @@
+//! Direct output, independent live retriggers and a separately scheduled scene.
+//! The reference does not arm a loop or use a recorded prefix.
+//!
+//! Replay with the routed print, timestamped interface and streamed action
+//! controls. Output reset here occurs after a scene cut with both a loop
+//! finish and a new scene command outstanding.
+//!
+//! ```text
+//! cargo test --release --locked -p hex-audio --features allocation-probe --lib -- \
+//!   console_mixed_set routed_take_records_the_active_arrangement_or_console_owner_without_main_bleed \
+//!   output_lead_input_preroll_yields_alignable_recorded_samples \
+//!   split_client_reports_schedule_once_before_activation_and_cancel
+//! ```
+use super::*;
+use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
+use hex_project::{ClipCommand, TrackCommand as Mix};
+
+const START: u64 = 8;
+const SCENE: u64 = 3000;
+const CUT: u64 = 6000;
+const LENGTH: u64 = CUT - START;
+const HOLD: u64 = 64;
+const END: u64 = CUT + LENGTH + 256;
+const FINAL: u64 = CUT + 2 * LENGTH + 256;
+
+#[derive(Default)]
+struct Trace {
+    main: Vec<Frame>,
+    routes: Vec<(u64, u64, Option<u64>)>,
+    notes: Vec<(u64, MidiCaptureEvent)>,
+    finish: Option<u64>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Difference {
+    Route(usize),
+    Event(usize),
+    Finish,
+    Sample(u64),
+}
+
+fn mismatch<T: PartialEq>(actual: &[T], expected: &[T]) -> Option<usize> {
+    actual
+        .iter()
+        .zip(expected)
+        .position(|(a, b)| a != b)
+        .or_else(|| (actual.len() != expected.len()).then_some(actual.len().min(expected.len())))
+}
+
+impl Trace {
+    fn play_to(&mut self, callback: &mut prepared::Callback, block: usize, end: u64) {
+        let mut frame = START + self.main.len() as u64;
+        assert!(frame <= end);
+        while frame < end {
+            let count = block.min((end - frame) as usize);
+            let mut out = [[0.0; 2]; 128];
+            assert!(deliver(callback, &mut out[..count], 2));
+            self.main.extend_from_slice(&out[..count]);
+            frame += count as u64;
+        }
+    }
+
+    fn difference(&self, expected: &Self) -> Option<Difference> {
+        mismatch(&self.routes, &expected.routes)
+            .map(Difference::Route)
+            .or_else(|| mismatch(&self.notes, &expected.notes).map(Difference::Event))
+            .or_else(|| (self.finish != expected.finish).then_some(Difference::Finish))
+            .or_else(|| {
+                mismatch(&self.main, &expected.main).map(|i| Difference::Sample(START + i as u64))
+            })
+    }
+}
+
+fn performance(block: usize, record: bool, gain: f32) -> Trace {
+    run_set(block, record, gain, None)
+}
+
+#[derive(Clone, Copy)]
+enum Fault {
+    Device,
+    Render,
+}
+
+fn run_set(block: usize, record: bool, gain: f32, fault: Option<Fault>) -> Trace {
+    let mut scene_backing = None;
+    let (mut control, mut callback, input, mut target, _, mut editor) =
+        fixture_with_setup(48000, TestLatency::None, gain, |editor, track, media| {
+            let Created::Track(group) = editor
+                .execute(
+                    Mix::GroupTracks {
+                        tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                        name: "keys".into(),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("group")
+            };
+            let Created::ReturnTrack(return_track) = editor
+                .execute(
+                    Mix::AddReturnTrackWithGain {
+                        name: "parallel".into(),
+                        gain: 0.25,
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("return")
+            };
+            for command in [
+                Mix::Gain {
+                    track: group,
+                    gain: 0.5,
+                },
+                Mix::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 0.5,
+                },
+            ] {
+                editor.execute(command.into()).unwrap();
+            }
+            let Created::Imported {
+                asset,
+                track: backing,
+                ..
+            } = editor
+                .execute(
+                    ClipCommand::ImportAudioTrack {
+                        name: "pulse".into(),
+                        path: "pulse.wav".into(),
+                        sample_rate: 48000,
+                        frames: 16384,
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("backing")
+            };
+            // The first half is silent. The scene starts in the second half.
+            let mut pcm = vec![[0.0; 2]; 16384];
+            for sample in pcm[8192..].iter_mut().step_by(107) {
+                *sample = [0.0, -0.125];
+            }
+            media.insert(asset, hex_engine::Audio::new(48000, pcm).unwrap());
+            let Created::Scene(scene) = editor
+                .execute(
+                    ClipCommand::AddScene {
+                        name: "change".into(),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("scene")
+            };
+            editor
+                .execute(
+                    ClipCommand::CreateSessionAudioClip {
+                        track: backing,
+                        scene,
+                        name: "pulse".into(),
+                        asset,
+                        source_start: 8192,
+                        source_end: 16384,
+                    }
+                    .into(),
+                )
+                .unwrap();
+            scene_backing = Some((scene, backing, media.clone()));
+        });
+    let (scene, backing, media) = scene_backing.unwrap();
+    let track = target.capture.track;
+    assert_eq!(control.status.performance_frame.load(Acquire), START);
+    control
+        .session_command_with_ticket(Cmd::StopTrack {
+            track,
+            quantization: Grid::Immediate,
+        })
+        .unwrap();
+    let ticket = control
+        .session_command_with_ticket(Cmd::LaunchScene {
+            scene,
+            quantization: Grid::ThirtySecond,
+        })
+        .unwrap();
+    if record {
+        target.capture.first_frame = START;
+        target.capture.route =
+            hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+        control
+            .sample_recording
+            .arm_console(
+                track.value(),
+                scene.value(),
+                target.project_generation,
+                target.transport_epoch,
+                Some(START),
+                None,
+            )
+            .unwrap();
+        control.midi_recording.begin(target).unwrap();
+    } else {
+        // The shared fixture reserves ordered capture. Release its pending
+        // activation so the independent keyboard plays as ordinary input.
+        input
+            .seal_ordered_keys_on_control(target.capture.keys)
+            .unwrap();
+    }
+    let mut trace = Trace::default();
+    input.set_key(0, Some((60, 100, 1))).unwrap();
+    trace.play_to(&mut callback, block, START + HOLD);
+    input.set_key(0, None).unwrap();
+    let cell = if record {
+        Some(
+            control
+                .sample_recording
+                .queue_console(Grid::Sixteenth)
+                .unwrap(),
+        )
+    } else {
+        for (at, token) in [(CUT, 2), (CUT + LENGTH, 3)] {
+            trace.play_to(&mut callback, block, at);
+            input.set_key(0, Some((60, 100, token))).unwrap();
+            trace.play_to(&mut callback, block, at + HOLD);
+            input.set_key(0, None).unwrap();
+        }
+        None
+    };
+    if let Some(fault) = fault {
+        // A scene has just taken ownership. A loop finish and a new scene
+        // request are both outstanding when the endpoint fails.
+        let through = SCENE + 137;
+        trace.play_to(&mut callback, block, through);
+        let pending = control
+            .action_with_ticket(hex_engine::PlaybackAction::LaunchAndPlay(
+                Cmd::LaunchScene {
+                    scene,
+                    quantization: Grid::Immediate,
+                },
+            ))
+            .unwrap();
+        counted(|| {
+            match fault {
+                Fault::Device => control
+                    .status
+                    .device_fault
+                    .store(true, std::sync::atomic::Ordering::Release),
+                Fault::Render => callback.report_render_fault(
+                    Some(&hex_engine::Invalid("fixture output reset")),
+                    through,
+                ),
+            }
+            callback.begin_block();
+        });
+        assert!(control.sample_recording.console_boundary().is_none());
+        let result = receipts(&mut control);
+        let [
+            Receipt::Armed { .. },
+            Receipt::Note { .. },
+            Receipt::Note { .. },
+            Receipt::Aborted {
+                reason: AbortReason::OutputFailed,
+                last_delivered: Some(clock),
+                ..
+            },
+        ] = result.as_slice()
+        else {
+            panic!("unexpected recording receipts: {result:?}");
+        };
+        assert_eq!(clock.performance_frame, through);
+        assert_eq!(
+            control.status.rejected_action(),
+            Some((pending, hex_engine::PlaybackActionRejection::OutputFailed))
+        );
+        assert!(!control.status.playing.load(Acquire));
+        assert!(control.midi_recording.begin(target).is_err());
+        let mut silent = [[1.; 2]; 64];
+        counted(|| {
+            callback.begin_block();
+            callback.render(&mut silent).unwrap();
+        });
+        assert!(silent.iter().all(|f| *f == [0.; 2]));
+        assert!(receipts(&mut control).is_empty());
+        assert!(control.sample_recording.console_boundary().is_none());
+        assert!(!control.status.playing.load(Acquire));
+        return trace;
+    }
+    trace.play_to(&mut callback, block, END);
+    // No status, receipt or editor polling during the performance.
+    assert_eq!(control.status.performance_frame.load(Acquire), END);
+    assert_eq!(control.status.consumed_command.load(Acquire), ticket);
+    assert_eq!(control.status.rejected_action(), None);
+    let drain = control.drain_session_route_transitions(|e| {
+        let r = e.transition;
+        trace.routes.push((
+            r.performance_frame,
+            r.track.value(),
+            r.scene.map(|s| s.value()),
+        ));
+    });
+    assert!(!drain.overflowed);
+    assert!(
+        trace
+            .routes
+            .contains(&(SCENE, backing.value(), Some(scene.value()))),
+        "{:?}",
+        trace.routes
+    );
+    if record {
+        for receipt in receipts(&mut control) {
+            assert_eq!(receipt.target().capture.take_id, target.capture.take_id);
+            match receipt {
+                Receipt::Armed { clock, .. } => assert_eq!(clock.performance_frame, START),
+                Receipt::Note { note, .. } => {
+                    trace.notes.push((note.performance_frame, note.event))
+                }
+                Receipt::Finished { clock: Some(c), .. } => {
+                    assert_eq!(trace.finish.replace(c.performance_frame), None)
+                }
+                other => panic!("take {}: {other:?}", target.capture.take_id),
+            }
+        }
+    } else {
+        trace.notes = vec![
+            (
+                START,
+                MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+            ),
+            (START + HOLD, MidiCaptureEvent::Off),
+        ];
+        trace.finish = Some(CUT);
+    }
+    if let Some(cell) = cell {
+        // Only now does control poll, build the clip, and publish its graph.
+        // Another two blocks of the existing track must play before the join.
+        let beat = |frames: u64| BeatTime::from_raw(((frames << 32) + 12_000) / 24_000);
+        let Created::SessionClip(clip) = editor
+            .execute(
+                ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "recorded".into(),
+                    source_length: beat(LENGTH),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("recorded clip")
+        };
+        editor
+            .execute(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: beat(HOLD),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }
+                .into(),
+            )
+            .unwrap();
+        let prepared =
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap();
+        let mut graph = Playback::try_from_prepared_with_session(Arc::new(prepared)).unwrap();
+        graph
+            .prepare_computer_keyboard(editor.project(), track, Arc::clone(&input))
+            .unwrap();
+        let revision = control
+            .publish_with_admission_and_source_on_control(
+                graph,
+                prepared::PublicationPolicy::InheritRuntime,
+                hex_engine::AudioSourceContext {
+                    project_generation: target.project_generation,
+                    editor_revision: 12,
+                },
+                |_| Ok::<_, ()>(()),
+            )
+            .unwrap();
+        let join = END + 2 * block as u64;
+        trace.play_to(&mut callback, block, join);
+        let applied = control.status.recording_source().unwrap();
+        assert_eq!(applied.audio_revision, revision);
+        let (launch_frame, raw) = control.sample_recording.console_boundary().unwrap();
+        assert_eq!((launch_frame, raw), (CUT, beat(CUT).raw()));
+        let ticket = control
+            .session_command_with_ticket(Cmd::JoinRecordedClip {
+                cell,
+                revision: 12,
+                clip,
+                launch_frame,
+                launch_beat: BeatTime::from_raw(raw),
+            })
+            .unwrap();
+        trace.play_to(&mut callback, block, FINAL);
+        assert_eq!(control.status.consumed_command.load(Acquire), ticket);
+        assert_eq!(control.status.rejected_action(), None);
+        let mut joined = Vec::new();
+        let drained = control.drain_session_route_transitions(|e| joined.push(e.transition));
+        assert!(!drained.overflowed);
+        assert_eq!(joined.len(), 1, "{joined:?}");
+        assert_eq!(joined[0].performance_frame, join);
+        assert_eq!(joined[0].track, track);
+        assert_eq!(
+            joined[0].target,
+            hex_engine::AppliedSessionRouteTarget::SessionMidi {
+                clip,
+                origin: hex_engine::SessionMidiOrigin::launch(beat(CUT))
+            }
+        );
+    } else {
+        let next = CUT + 2 * LENGTH;
+        trace.play_to(&mut callback, block, next);
+        input.set_key(0, Some((60, 100, 4))).unwrap();
+        trace.play_to(&mut callback, block, next + HOLD);
+        input.set_key(0, None).unwrap();
+        trace.play_to(&mut callback, block, FINAL);
+    }
+    trace
+}
+
+#[test]
+fn console_mixed_set_matches_independently_retriggered_attacks_and_scene() {
+    for gain in [0.25, 0.0] {
+        let expected = performance(64, false, gain);
+        let attack = (CUT - START) as usize;
+        assert_eq!(
+            expected.main[attack..attack + 64]
+                .iter()
+                .any(|f| f[0] != 0.0),
+            gain != 0.0
+        );
+        if gain == 0.0 {
+            assert!(expected.main.iter().all(|f| *f == [0.0; 2]));
+        } else {
+            assert!(
+                expected.main[(SCENE - START) as usize..attack]
+                    .iter()
+                    .any(|f| f[1] != 0.0)
+            );
+        }
+        for block in [37, 64, 128] {
+            let actual = performance(block, true, gain);
+            if let Some(diff) = actual.difference(&expected) {
+                let index = match diff {
+                    Difference::Sample(frame) => Some((frame - START) as usize),
+                    _ => None,
+                };
+                panic!(
+                    "block {block} gain {gain} take 1 first difference {diff:?}, samples {:?} vs {:?}, routes {:?} vs {:?}, events {:?} vs {:?}, end {:?}",
+                    index.and_then(|i| actual.main.get(i)),
+                    index.and_then(|i| expected.main.get(i)),
+                    actual.routes,
+                    expected.routes,
+                    actual.notes,
+                    expected.notes,
+                    actual.finish
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn console_mixed_set_detects_a_slip_a_duplicate_attack_a_leak_and_a_missing_release() {
+    let expected = performance(64, false, 0.25);
+    let mut actual = performance(64, false, 0.25);
+    let attack = actual.main[(CUT - START) as usize..]
+        .iter()
+        .position(|f| f[0] != 0.0)
+        .unwrap()
+        + (CUT - START) as usize;
+    actual.main[attack..].rotate_right(1);
+    assert_eq!(
+        actual.difference(&expected),
+        Some(Difference::Sample(START + attack as u64))
+    );
+    actual.main.clone_from(&expected.main);
+    actual.main[attack][0] *= 2.0;
+    assert_eq!(
+        actual.difference(&expected),
+        Some(Difference::Sample(START + attack as u64))
+    );
+    actual.main.clone_from(&expected.main);
+    actual.notes.pop();
+    assert_eq!(actual.difference(&expected), Some(Difference::Event(1)));
+    let silent = performance(64, false, 0.0);
+    let mut leak = performance(64, false, 0.0);
+    leak.main[attack][0] = expected.main[attack][0];
+    assert_eq!(
+        leak.difference(&silent),
+        Some(Difference::Sample(START + attack as u64))
+    );
+}
+
+#[test]
+fn console_mixed_set_output_loss_ends_once_at_the_confirmed_prefix() {
+    let reference = performance(64, false, 0.25);
+    for block in [37, 64, 128] {
+        for fault in [Fault::Render, Fault::Device] {
+            let prefix = run_set(block, true, 0.25, Some(fault));
+            assert_eq!(prefix.main.len(), (SCENE + 137 - START) as usize);
+            assert_eq!(
+                mismatch(&prefix.main, &reference.main[..prefix.main.len()]),
+                None
+            );
+        }
+    }
+}
