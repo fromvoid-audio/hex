@@ -42,9 +42,9 @@ impl ForeignArrangement {
 
     pub(in crate::session_playback) fn capture_binding(&self) -> Option<MidiCaptureBinding> {
         self.capture
-            .as_ref()
+            .as_deref()
             .filter(|capture| capture.is_active())
-            .and_then(|capture| capture.binding)
+            .and_then(CaptureStorage::route_binding)
     }
 
     pub(in crate::session_playback) fn capture_route_index(&self) -> Option<usize> {
@@ -116,7 +116,7 @@ impl ForeignArrangement {
             .as_mut()
             .ok_or(Invalid("midi capture storage is unavailable"))?;
         capture.invalidate();
-        capture.binding = Some(binding);
+        capture.bind(binding);
         capture.active = true;
         capture.faulted = None;
         capture.route = route;

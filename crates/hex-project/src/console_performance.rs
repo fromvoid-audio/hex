@@ -28,6 +28,12 @@ pub struct ConsoleTakeClip {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConsoleElapsed {
     Audio(u64),
+    /// Preserve the performance origin when Arrangement has wrapped.
+    LoopedAudio {
+        launch_frame: u64,
+        frame: u64,
+        region: (u64, u64),
+    },
     Midi(BeatTime),
 }
 
@@ -105,11 +111,11 @@ impl Project {
             });
         };
         match clip.elapsed {
-            ConsoleElapsed::Audio(elapsed) => {
+            ConsoleElapsed::Audio(_) | ConsoleElapsed::LoopedAudio { .. } => {
                 let audio = self
                     .session_audio_clip(clip.id)
                     .ok_or(Invalid("a recorded console clip no longer exists"))?;
-                for clip in audio_take(self, audio, take.start, take.end, elapsed)? {
+                for clip in audio_take(self, audio, take.start, take.end, clip.elapsed)? {
                     push(ClipGroupContent::Audio(clip));
                 }
             }
@@ -126,14 +132,52 @@ impl Project {
     }
 }
 
+/// Lift a cursor through the active Arrangement loop without walking previous passes.
+fn performance_beat(
+    tempo: &TempoMap,
+    frame: u64,
+    (start, end): (u64, u64),
+) -> Result<u64, Invalid> {
+    let length = end
+        .checked_sub(start)
+        .filter(|n| *n > 0)
+        .ok_or(Invalid("empty performance loop"))?;
+    if frame < end {
+        return Ok(tempo.frame_to_beat(frame)?.raw());
+    }
+    let period = tempo
+        .frame_to_beat(end)?
+        .raw()
+        .checked_sub(tempo.frame_to_beat(start)?.raw())
+        .filter(|n| *n > 0)
+        .ok_or(Invalid("empty performance beat loop"))?;
+    let elapsed = frame - start;
+    let local = tempo.frame_to_beat(start + elapsed % length)?.raw();
+    (elapsed / length)
+        .checked_mul(period)
+        .and_then(|n| local.checked_add(n))
+        .ok_or(Invalid("performance beat exceeds timeline"))
+}
+
 /// At most two clips: the part before a loop, then the loop.
 fn audio_take(
     project: &Project,
     audio: &SessionAudioClip,
     start: u64,
     end: u64,
-    elapsed: u64,
+    clock: ConsoleElapsed,
 ) -> Result<Vec<Clip>, Invalid> {
+    let elapsed = match clock {
+        ConsoleElapsed::Audio(frames) => frames,
+        ConsoleElapsed::LoopedAudio {
+            frame,
+            launch_frame,
+            ..
+        } => frame
+            .checked_sub(launch_frame)
+            .ok_or(Invalid("audio launch follows the take"))?,
+        ConsoleElapsed::Midi(_) => return Err(Invalid("audio take needs an audio clock")),
+    };
     let duration = end
         .checked_sub(start)
         .filter(|duration| *duration > 0)
@@ -142,9 +186,15 @@ fn audio_take(
         .source_start()
         .checked_add(elapsed)
         .ok_or(Invalid("a recorded clip exceeds the timeline"))?;
-    let once_end = audio
-        .loop_range()
-        .map_or(audio.source_end(), |range| range.start());
+    let once_end = audio.loop_range().map_or(audio.source_end(), |range| {
+        if range.period().is_some() && audio.source_start() > range.start() {
+            // A pickup inside a recorded loop plays the remaining suffix at
+            // the source rate before the first full beat interval.
+            range.end()
+        } else {
+            range.start()
+        }
+    });
     let once = once_end.saturating_sub(position).min(duration);
     let mut clips = Vec::new();
     if once > 0 {
@@ -155,6 +205,54 @@ fn audio_take(
     if let Some(range) = audio.loop_range()
         && once < duration
     {
+        if let Some(period) = range.period() {
+            let at = start + once;
+            let tempo = project.tempo_map();
+            let beat = grid_beat_at_frame(tempo, at)?;
+            let duration = grid_beat_at_frame(tempo, end)?
+                .raw()
+                .checked_sub(beat.raw())
+                .filter(|n| *n > 0)
+                .ok_or(Invalid("recorded audio interval is too short"))?;
+            let since_cycle = position
+                .checked_add(once)
+                .and_then(|n| n.checked_sub(once_end))
+                .ok_or(Invalid("audio pickup exceeds its source"))?;
+            let phase = match clock {
+                ConsoleElapsed::LoopedAudio { frame, region, .. } => {
+                    let now = frame
+                        .checked_add(once)
+                        .ok_or(Invalid("recorded audio exceeds timeline"))?;
+                    let first = now
+                        .checked_sub(since_cycle)
+                        .ok_or(Invalid("recorded audio needs a launch beat"))?;
+                    let current = performance_beat(tempo, now, region)?;
+                    let first = performance_beat(tempo, first, region)?;
+                    current
+                        .checked_sub(first)
+                        .ok_or(Invalid("recorded audio launch follows the take"))?
+                }
+                _ => {
+                    let launch = i128::from(at) - i128::from(since_cycle);
+                    let initial = if let Ok(frame) = u64::try_from(launch) {
+                        i128::from(grid_beat_at_frame(tempo, frame)?.raw())
+                    } else {
+                        crate::audio_projection_beat(tempo, launch)?
+                    };
+                    u64::try_from(i128::from(beat.raw()) - initial)
+                        .map_err(|_| Invalid("recorded audio phase exceeds timeline"))?
+                }
+            };
+            clips.push(crate::console_to_arrangement::recorded_audio(
+                audio,
+                at,
+                project,
+                range,
+                period,
+                Some((BeatTime::from_raw(phase), BeatTime::from_raw(duration))),
+            )?);
+            return Ok(clips);
+        }
         let source_length = audio.source_end() - range.start();
         let mut clip = audio_placement(
             audio,
