@@ -18,6 +18,7 @@ mod finish;
 mod passes;
 pub use passes::MidiOverdub;
 mod quantization;
+mod segments;
 #[cfg(test)]
 pub(crate) use finish::finish_ordered_take;
 pub(crate) use finish::{MidiTakeEdit, finish_worker_take};
