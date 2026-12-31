@@ -244,10 +244,10 @@ fn monitored_fixture(
         assert_eq!(source.context.editor_revision, context.revision);
         let mut reader = audio.control.start_bound_output_recording(source).unwrap();
         let cell = console.then(|| view.state.as_ref().unwrap().project.scenes()[0].id());
-        if console {
+        if let Some(scene) = cell {
             audio
                 .control
-                .arm_console_audio(track.value(), &mut reader)
+                .arm_console_audio(track.value(), scene.value(), &mut reader)
                 .unwrap();
         }
         view.recording.audio.clock = super::loop_switch::TakeClock::new(

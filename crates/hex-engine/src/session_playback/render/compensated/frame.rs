@@ -600,6 +600,8 @@ impl SessionPlayback {
                             audio,
                             generator,
                             post_source::TrackPostSourceContext {
+                                take: recorded_source(capture.as_deref(), &route)
+                                    .filter(|_| self.clocks.playing),
                                 daw,
                                 index,
                                 route,

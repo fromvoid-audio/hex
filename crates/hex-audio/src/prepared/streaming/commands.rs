@@ -116,9 +116,10 @@ impl Callback {
                 self.reject_stream_action(queued.ticket, PlaybackActionRejection::ProjectChanged);
                 continue;
             }
-            if queued
-                .expected_source
-                .is_some_and(|expected| self.recording_source() != Some(expected))
+            if self.stale_console_join(queued.action)
+                || queued
+                    .expected_source
+                    .is_some_and(|expected| self.recording_source() != Some(expected))
             {
                 self.reject_stream_action(
                     queued.ticket,
