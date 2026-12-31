@@ -24,6 +24,12 @@ struct Slot {
     beat: AtomicU64,
 }
 
+impl Slot {
+    fn on_grid(&self) -> bool {
+        Some(self.grid.load(Relaxed)) != grid_code(LaunchQuantization::Immediate)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sequence {
     count: AtomicU8,
@@ -61,6 +67,31 @@ impl ConsoleCut {
         let slot = self.take.sequence.slots.get(self.index)?;
         (self.index < self.take.sequence.len() && slot.serial.load(Relaxed) == self.cell.serial)
             .then(|| (slot.frame.load(Relaxed), slot.beat.load(Relaxed)))
+    }
+
+    /// The preceding audio cell's exclusive end in the original file and
+    /// its period in raw beats. Only two grid edges define a musical period.
+    /// Read the immutable confirmed slots, even after a later cut or Stop.
+    pub fn previous_audio_window(&self) -> Option<(u64, Option<u64>)> {
+        if self.take.midi {
+            return None;
+        }
+        let (end, beat) = self.confirmed()?;
+        let (first, first_beat) = self.take.punch()?;
+        let slots = &self.take.sequence.slots;
+        let (start_beat, on_grid) = match self.index.checked_sub(1) {
+            None => (first_beat, self.take.input_on_grid()),
+            Some(index) => {
+                let previous = slots.get(index)?;
+                (previous.beat.load(Relaxed), previous.on_grid())
+            }
+        };
+        let period = if on_grid && slots.get(self.index)?.on_grid() {
+            Some(beat.checked_sub(start_beat).filter(|n| *n > 0)?)
+        } else {
+            None
+        };
+        Some((end.checked_sub(first)?, period))
     }
 
     /// Check confirmation after observing a false pending state.
@@ -111,10 +142,9 @@ impl Take {
     }
 
     pub(super) fn loop_on_grid(&self) -> bool {
-        self.sequence.last().map_or_else(
-            || self.input_on_grid(),
-            |s| Some(s.grid.load(Relaxed)) != grid_code(LaunchQuantization::Immediate),
-        )
+        self.sequence
+            .last()
+            .map_or_else(|| self.input_on_grid(), Slot::on_grid)
     }
 
     pub(super) fn owns(&self, track: u64, scene: u64) -> bool {
