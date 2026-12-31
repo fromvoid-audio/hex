@@ -363,7 +363,12 @@ impl Callback {
     }
     /// Confirm only ordinary direct-copy output. Delayed/plugin transport has
     /// a separate delivery contract and is refused by this initial recorder.
+    #[cfg(test)]
     pub(crate) fn delivered(&mut self, render: MidiCaptureRender<'_>) {
+        self.deliver_until(render, None);
+    }
+
+    pub(crate) fn deliver_until(&mut self, render: MidiCaptureRender<'_>, boundary: Option<u64>) {
         let Some(target) = self.target else {
             return;
         };
@@ -430,6 +435,17 @@ impl Callback {
                 delivered_end = clock.performance_frame + remaining;
                 auto_finish = true;
             }
+        }
+        if let Some(due) = boundary
+            && matches!(target.capture.route, MidiCaptureRoute::SessionCell { .. })
+            && due <= delivered_end
+        {
+            if due <= clock.performance_frame {
+                self.finish();
+                return;
+            }
+            delivered_end = due;
+            auto_finish = true;
         }
         let Some(last_delivered) = timeline.clock_at(delivered_end) else {
             self.abort(AbortReason::InvalidClock);

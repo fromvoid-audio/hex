@@ -71,6 +71,12 @@ impl ClaimedAudioCandidateRuntime {
     pub fn scene_morph(&self) -> Option<(hex_project::SceneId, f32)> {
         self.current_playback()?.scene_morph()
     }
+    pub fn launch_boundary(
+        &self,
+        grid: crate::LaunchQuantization,
+    ) -> Option<(u64, hex_project::BeatTime)> {
+        self.current_playback()?.launch_boundary(grid).ok()
+    }
     pub fn session_route_status(&self, index: usize) -> Option<crate::SessionRouteStatus> {
         self.current_playback()?.session_route_status(index)
     }

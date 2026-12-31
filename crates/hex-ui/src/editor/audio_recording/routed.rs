@@ -169,6 +169,15 @@ impl EditorView {
                 return;
             }
         };
+        if binding.cell.is_some()
+            && let Err(error) = audio
+                .control
+                .arm_console_audio(binding.track.value(), &mut reader)
+        {
+            reader.stop();
+            self.error = Some(error.to_string().into());
+            return;
+        }
         let mut input_offset = 0;
         if let [(OutputCaptureId::Track(source), _)] = inputs
             && self.midi_editor.recorder.target_track() == Some(*source)

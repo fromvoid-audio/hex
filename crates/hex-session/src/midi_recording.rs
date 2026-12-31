@@ -128,6 +128,7 @@ enum MidiTakeTarget {
     /// cell. `start` is the whole performance beat at or before the punch-in.
     NewSession {
         scene: SceneId,
+        scheduled_end: Option<BeatTime>,
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         start: BeatTime,
     },

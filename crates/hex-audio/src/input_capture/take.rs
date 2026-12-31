@@ -67,7 +67,10 @@ pub fn write_input_take(capture: InputCapture, path: &Path) -> io::Result<InputT
     write_input_take_with_preview(capture, path, None)
 }
 
-pub(super) type PreviewSender<T = cpal::StreamInstant> = rtrb::Producer<Block<T>>;
+pub(super) struct PreviewSender<T = cpal::StreamInstant> {
+    pub(super) display: Option<rtrb::Producer<Block<T>>>,
+    pub(super) console: Option<std::sync::Arc<crate::sample_recording::console::Take>>,
+}
 
 pub(super) fn write_input_take_with_preview(
     mut capture: InputCapture,
@@ -273,6 +276,15 @@ fn run_from<S: Source, W: Output>(
             source.stop();
             break InputTakeEnd::InvalidPacket;
         }
+        let console = preview.as_ref().and_then(|p| p.console.as_ref());
+        let remaining = console
+            .and_then(|take| take.length())
+            .map(|n| n.saturating_sub(frames));
+        let count = remaining.map_or(count, |n| count.min(n as usize));
+        if count == 0 {
+            source.stop();
+            break InputTakeEnd::Stopped;
+        }
         if frames
             .checked_add(count as u64)
             .is_none_or(|end| end > frame_limit.min(MAX_FRAMES))
@@ -303,10 +315,17 @@ fn run_from<S: Source, W: Output>(
             last.frames += count as u32;
         }
         // The committed WAV prefix is authoritative. Never wait for display space.
-        if let Some(queue) = preview.as_mut() {
+        if let Some(take) = console {
+            take.write(frames, &block.pcm[..count]);
+        }
+        if let Some(queue) = preview.as_mut().and_then(|p| p.display.as_mut()) {
             let _ = queue.push(block);
         }
         frames += count as u64;
+        if remaining == Some(count as u64) {
+            source.stop();
+            break InputTakeEnd::Stopped;
+        }
         sequence += 1;
     };
     file.truncate(HEADER + frames * FRAME_BYTES)?;
@@ -393,6 +412,33 @@ mod tests {
     }
 
     #[test]
+    fn console_input_stops_inside_the_packet_and_replays_the_written_prefix() {
+        let temp = Temp::new();
+        let samples = [[0.125, -0.25], [0.5, 0.5], [1.0; 2]];
+        let mut input = source(vec![block(0, 10, 0, &samples)], InputEnd::Stopped);
+        let console = crate::sample_recording::console::scheduled_input(2);
+        let preview = PreviewSender {
+            display: None,
+            console: Some(console.clone()),
+        };
+        let take = run_from(
+            &mut input,
+            temp.file(),
+            48_000,
+            8,
+            MAX_FRAMES,
+            (0, 0),
+            Some(preview),
+        )
+        .unwrap();
+        assert!(matches!(take.end, InputTakeEnd::Stopped));
+        assert_eq!((take.frames, take.timing[0].frames), (2, 2));
+        let mut out = [[0.0; 2]; 2];
+        console.mix(2, &mut out);
+        assert_eq!(&out, &samples[..2]);
+    }
+
+    #[test]
     fn writes_pcm_and_ordered_callback_timing_to_a_readable_wav() {
         let temp = Temp::new();
         let samples = [[0.25, 0.25], [0.5, -0.5], [-0.75, 0.75]];
@@ -415,7 +461,10 @@ mod tests {
             8,
             MAX_FRAMES,
             (0, 0),
-            Some(sender),
+            Some(PreviewSender {
+                display: Some(sender),
+                console: None,
+            }),
         )
         .unwrap();
         let displayed = preview.pop().unwrap();

@@ -69,8 +69,8 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
                 Instant::now() < deadline,
                 "{what} never happened: {state:?}"
             );
-            // Advance about one UI frame between paints at 48 kHz.
-            for _ in 0..16 {
+            // Keep the device quantum small while allowing several blocks per paint.
+            for _ in 0..48 {
                 // Only the direct path confirms delivery, which a take requires.
                 fixture
                     .backend
@@ -176,6 +176,29 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     });
     assert_eq!(recorded_notes(&mut visual).len(), 1);
     press(&mut visual, 0);
+    wait(
+        &mut visual,
+        cx,
+        "capture after the finish request",
+        &|view| performance(view) > started + 115_000,
+    );
+    editor.update(&mut visual, |view, _| {
+        assert!(recording(view));
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
+        input.set_key(0, Some((64, 100, 1))).unwrap();
+    });
+    wait(&mut visual, cx, "the final note", &|view| {
+        performance(view) > started + 120_000
+    });
+    editor.update(&mut visual, |view, _| {
+        view.recording
+            .computer_keyboard
+            .input
+            .as_ref()
+            .unwrap()
+            .set_key(0, None)
+            .unwrap();
+    });
     let clip = |view: &EditorView| {
         let project = &view.state.as_ref().unwrap().project;
         match project.session_cell(track, scenes[0]) {
@@ -194,7 +217,14 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     editor.read_with(&visual, |view, _| {
         let clip = clip(view).unwrap();
         let notes = clip.source().notes();
-        assert_eq!((notes.len(), notes[0].pitch()), (1, 60));
+        assert_eq!(
+            (notes.len(), notes[0].pitch(), notes[1].pitch()),
+            (2, 60, 64)
+        );
+        assert_eq!(
+            clip.source().loop_end(),
+            hex_project::BeatTime::from_ratio(8, 1).unwrap()
+        );
         assert!(clip.source().looping());
         assert_eq!(clip.source().source_start(), hex_project::BeatTime::ZERO);
         assert!(!view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none());
@@ -253,11 +283,11 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     });
     assert!(visual.debug_bounds("console-recording-notes").is_none());
     editor.update(&mut visual, |view, _| {
-        assert_eq!(clip(view).unwrap().source().notes().len(), 3);
+        assert_eq!(clip(view).unwrap().source().notes().len(), 4);
         assert!(view.enqueue(Request::Undo));
     });
     wait(&mut visual, cx, "undo overdub", &|view| {
-        clip(view).is_some_and(|clip| clip.source().notes().len() == 1)
+        clip(view).is_some_and(|clip| clip.source().notes().len() == 2)
             && !view.edit_pending()
             && !view.audio_publication_pending()
     });
@@ -269,6 +299,11 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     visual.run_until_parked();
     press(&mut visual, 1);
     wait(&mut visual, cx, "a second take", &recording);
+    // Track Stop wins over the second press, even before the grid arrives.
+    press(&mut visual, 1);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.session_grid.cell_recording.is_some())
+    });
     let stop: &'static str =
         Box::leak(format!("console-stop-track-{}", track.value()).into_boxed_str());
     let at = visual.debug_bounds(stop).unwrap().center();
@@ -332,7 +367,7 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
                 Instant::now() < deadline,
                 "{what} never happened: {state:?}"
             );
-            for _ in 0..4 {
+            for _ in 0..24 {
                 fixture
                     .backend
                     .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
@@ -386,6 +421,9 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     wait(&mut visual, cx, "a long take", &|view| {
         performance(view) > started + 30_000
     });
+    editor.update(&mut visual, |view, _| {
+        view.session_grid.quantization = hex_engine::LaunchQuantization::Quarter;
+    });
     press(&mut visual, 0);
     wait(&mut visual, cx, "the launched clip", &|view| {
         let Some((clip, snapshot)) = clip(view).zip(view.current_route_snapshot()) else {
@@ -404,7 +442,13 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     editor.read_with(&visual, |view, _| {
         let clip = clip(view).unwrap();
         let cycle = clip.loop_range().unwrap();
-        assert!(clip.source_end() >= 30_000);
+        let route = view
+            .session_grid
+            .routes
+            .entry_for_track(view.current_route_snapshot().unwrap(), true, track.value())
+            .unwrap();
+        assert_eq!(route.audio_launch_frame, Some(48_000));
+        assert!(clip.source_end() >= 48_000 - started);
         assert_eq!((cycle.start(), cycle.end()), (0, clip.source_end()));
         let project = &view.state.as_ref().unwrap().project;
         assert!(project.track(track).unwrap().clips().is_empty());

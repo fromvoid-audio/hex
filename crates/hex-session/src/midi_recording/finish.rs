@@ -154,8 +154,23 @@ pub(crate) fn finish_ordered_take(
         }
         return Ok(Some(edit_clip_notes(*clip, remove, batch)));
     }
-    if let MidiTakeTarget::NewSession { scene, start, .. } = &binding.target {
-        return new_session_clip(binding, *scene, *start, notes, expressions, stop_frame).map(Some);
+    if let MidiTakeTarget::NewSession {
+        scene,
+        start,
+        scheduled_end,
+        ..
+    } = &binding.target
+    {
+        return new_session_clip(
+            binding,
+            *scene,
+            *start,
+            *scheduled_end,
+            notes,
+            expressions,
+            stop_frame,
+        )
+        .map(Some);
     }
     // The recording window can start before the selected placement after
     // a loop wrap. Only widen the edit when a note actually landed there.
@@ -393,6 +408,7 @@ fn new_session_clip(
     binding: &MidiTakeBinding,
     scene: SceneId,
     start: BeatTime,
+    scheduled_end: Option<BeatTime>,
     notes: &[RecordedMidiNote],
     expressions: &[RecordedNoteExpression],
     stop_frame: u64,
@@ -403,11 +419,17 @@ fn new_session_clip(
     let stop = binding.grid_beat(stop_frame)?.raw();
     let beats = |raw: u64| start.raw().checked_add(raw.max(1).checked_mul(one)?);
     let elapsed = stop.saturating_sub(start.raw());
-    let mut end = beats(elapsed.checked_add(one / 2).ok_or(TOO_LONG)? / one).ok_or(TOO_LONG)?;
-    if first_note >= end {
-        // The whole take would be trimmed away.
-        end = beats(elapsed.div_ceil(one)).ok_or(TOO_LONG)?;
-    }
+    let end = if let Some(end) = scheduled_end {
+        end.raw()
+    } else {
+        let rounded = beats(elapsed.checked_add(one / 2).ok_or(TOO_LONG)? / one).ok_or(TOO_LONG)?;
+        if first_note >= rounded {
+            // An unscheduled Stop must not trim away the whole take.
+            beats(elapsed.div_ceil(one)).ok_or(TOO_LONG)?
+        } else {
+            rounded
+        }
+    };
     let mut kept = 0;
     for note in notes {
         if binding.grid_beat(note.start_frame)?.raw() >= end {

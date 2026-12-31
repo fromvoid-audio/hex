@@ -27,6 +27,7 @@ impl SessionPlayback {
                 scene, note_chase, ..
             } => self.plan_scene_follow(scene, target_beat, note_chase),
             SessionPlaybackCommand::LaunchClip { .. }
+            | SessionPlaybackCommand::JoinRecordedClip { .. }
             | SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
             | SessionPlaybackCommand::LaunchGroupScene { .. }
             | SessionPlaybackCommand::StopAllClips { .. }
@@ -147,7 +148,11 @@ impl SessionPlayback {
             RouteTarget::Session(clip),
             None,
             moment,
-            Some(SessionMidiOrigin::new(moment.target_beat, elapsed)),
+            Some(RouteOwner::Session {
+                clip,
+                origin: SessionMidiOrigin::new(moment.target_beat, elapsed),
+                note_chase,
+            }),
             note_chase,
         )
     }
@@ -251,7 +256,8 @@ impl SessionPlayback {
             | SessionPlaybackCommand::BackToArrangement { quantization } => {
                 self.scheduled_at(quantization)?
             }
-            SessionPlaybackCommand::CueMidiClip { .. } => {
+            SessionPlaybackCommand::JoinRecordedClip { .. }
+            | SessionPlaybackCommand::CueMidiClip { .. } => {
                 self.scheduled_at(LaunchQuantization::Immediate)?
             }
             _ => return Err(SessionPlaybackError::InvalidCommand),
@@ -284,6 +290,7 @@ impl SessionPlayback {
         };
         match command {
             SessionPlaybackCommand::LaunchClip { clip, .. }
+            | SessionPlaybackCommand::JoinRecordedClip { clip, .. }
             | SessionPlaybackCommand::LaunchClipWithNoteChase { clip, .. } => {
                 let track = crate::session_inventory::EffectiveSessionMidi::new(
                     self.revision.session(),
@@ -299,14 +306,26 @@ impl SessionPlayback {
                 })
                 .ok_or(SessionPlaybackError::UnknownClip)?;
                 let index = self.route_index(track)?;
-                self.set_route(
-                    index,
-                    RouteTarget::Session(clip),
-                    None,
-                    moment,
-                    None,
-                    note_chase,
-                )?;
+                let target = RouteTarget::Session(clip);
+                let owner = if let SessionPlaybackCommand::JoinRecordedClip {
+                    launch_frame,
+                    launch_beat,
+                    ..
+                } = command
+                {
+                    if !self.clocks.playing
+                        || launch_frame > moment.performance_frame
+                        || self.timing_view().beat_to_frame(launch_beat).ok() != Some(launch_frame)
+                        || self.route_state.routes[index].owner != RouteOwner::Silence
+                        || self.route_state.routes[index].pending.is_some()
+                    {
+                        return Err(SessionPlaybackError::InvalidCommand);
+                    }
+                    Some(self.owner_for_target(target, launch_beat, launch_frame, note_chase)?)
+                } else {
+                    None
+                };
+                self.set_route(index, target, None, moment, owner, note_chase)?;
             }
             SessionPlaybackCommand::CueMidiClip {
                 track,

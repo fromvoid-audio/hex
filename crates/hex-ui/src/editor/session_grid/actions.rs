@@ -93,6 +93,7 @@ pub(in crate::editor) fn action_matches_project(
     };
     match command {
         SessionPlaybackCommand::LaunchClip { clip, .. }
+        | SessionPlaybackCommand::JoinRecordedClip { clip, .. }
         | SessionPlaybackCommand::LaunchClipWithNoteChase { clip, .. } => project
             .session_cells()
             .iter()

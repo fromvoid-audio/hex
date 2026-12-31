@@ -44,6 +44,7 @@ impl RuntimeOwner {
                 crate::PlaybackAction::Session(
                     crate::SessionPlaybackCommand::LaunchClip { .. }
                     | crate::SessionPlaybackCommand::LaunchClipWithNoteChase { .. }
+                    | crate::SessionPlaybackCommand::JoinRecordedClip { .. }
                     | crate::SessionPlaybackCommand::CueMidiClip { .. }
                     | crate::SessionPlaybackCommand::LaunchScene { .. }
                     | crate::SessionPlaybackCommand::LaunchSceneWithNoteChase { .. }

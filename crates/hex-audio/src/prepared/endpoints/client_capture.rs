@@ -25,6 +25,70 @@ impl Client {
             .map(|owner| &mut owner.input_monitor)
     }
 
+    /// Reserve a single isolated prefix before the recorder is permitted to run.
+    pub fn arm_console_midi(
+        &mut self,
+        target: crate::midi_recording::Target,
+    ) -> Result<(), Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        control.sample_recording.arm_console(
+            target.capture.track.value(),
+            target.project_generation,
+            target.transport_epoch,
+            Some(target.capture.first_frame),
+            None,
+        )
+    }
+
+    pub fn arm_console_audio(
+        &mut self,
+        track: u64,
+        reader: &mut crate::sample_recording::Reader,
+    ) -> Result<(), Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        let source = reader
+            .source_binding()
+            .ok_or(Invalid("missing recording source"))?;
+        control.sample_recording.arm_console(
+            track,
+            source.context.project_generation,
+            control.status.transport_epoch.load(Acquire),
+            None,
+            Some(reader),
+        )
+    }
+
+    pub fn queue_console_finish(
+        &self,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_ref()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_console(grid)
+    }
+
+    /// The callback's accepted (performance frame, Q32 beat) for this take.
+    pub fn console_boundary(&self) -> Option<(u64, u64)> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_boundary()
+    }
+
+    pub fn cancel_console_loop(&self) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console();
+        }
+    }
+
     pub fn start_sample_recording(
         &mut self,
         project_generation: u64,

@@ -966,3 +966,81 @@ fn edited_console_cycles_keep_intro_and_offset_over_block_and_loop_boundaries() 
         }
     }
 }
+
+#[test]
+fn recorded_clips_join_the_running_take_without_restarting_after_publication() {
+    let source: Vec<Frame> = (0..32).map(|i| [i as f32 * 0.01; 2]).collect();
+    let audio = crate::Audio::new(48_000, source.clone()).unwrap();
+    let other = crate::Audio::new(48_000, vec![[0.0; 2]; 32]).unwrap();
+    let project = mixed_audio_midi_project(5, 18);
+    let media = audio_media(&project, &audio, &other);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            &project,
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let audio_clip = revision.session().audio_clips()[0].id;
+    let midi_clip = revision.session().midi_clips()[0].id;
+    let mut playback = SessionPlayback::new(revision.clone()).unwrap();
+    let mut reference = SessionPlayback::new(revision).unwrap();
+    for runtime in [&mut playback, &mut reference] {
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        assert_eq!(
+            runtime.apply(SessionPlaybackCommand::JoinRecordedClip {
+                clip: audio_clip,
+                launch_frame: 0,
+                launch_beat: BeatTime::ZERO,
+            }),
+            Err(SessionPlaybackError::InvalidCommand)
+        );
+        for index in 0..2 {
+            let track = runtime.route_status(index).unwrap().track;
+            runtime
+                .apply(SessionPlaybackCommand::StopTrack {
+                    track,
+                    quantization: LaunchQuantization::Immediate,
+                })
+                .unwrap();
+        }
+    }
+    playback.render(&mut [[0.0; 2]; 6]).unwrap();
+    let beat = playback.timing_view().frame_to_beat(2).unwrap();
+    for clip in [audio_clip, midi_clip] {
+        playback
+            .apply(SessionPlaybackCommand::JoinRecordedClip {
+                clip,
+                launch_frame: 2,
+                launch_beat: beat,
+            })
+            .unwrap();
+    }
+    let routes: Vec<_> = (0..2).map(|i| playback.route_status(i).unwrap()).collect();
+    assert!(routes.iter().any(|r| r.audio_launch_frame == Some(2)));
+    assert!(
+        routes
+            .iter()
+            .any(|r| r.active_origin == Some(SessionMidiOrigin::launch(beat)))
+    );
+    assert_eq!(playback.performance_frame(), 6);
+    // Compare both sources with an ordinary launch that actually ran for
+    // the intervening four frames, with the same silent predecessor.
+    reference.render(&mut [[0.0; 2]; 2]).unwrap();
+    for clip in [audio_clip, midi_clip] {
+        reference
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+    }
+    reference.render(&mut [[0.0; 2]; 4]).unwrap();
+    let mut next = [[0.0; 2]; 8];
+    let mut expected = next;
+    playback.render(&mut next).unwrap();
+    reference.render(&mut expected).unwrap();
+    assert_eq!(next, expected);
+}

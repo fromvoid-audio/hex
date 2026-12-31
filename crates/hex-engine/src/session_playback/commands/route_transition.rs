@@ -235,7 +235,7 @@ impl SessionPlayback {
         target: RouteTarget,
         scene: Option<hex_project::SceneId>,
         moment: TransitionMoment,
-        origin_override: Option<SessionMidiOrigin>,
+        origin_override: Option<RouteOwner>,
         note_chase: crate::NoteChase,
     ) -> Result<(), SessionPlaybackError> {
         let owner = self
@@ -244,22 +244,14 @@ impl SessionPlayback {
             .get(index)
             .ok_or(SessionPlaybackError::UnknownTrack)?
             .owner;
-        let next_owner = match (
-            self.owner_for_target(
+        let next_owner = match origin_override {
+            Some(owner) => owner,
+            None => self.owner_for_target(
                 target,
                 moment.target_beat,
                 moment.performance_frame,
                 note_chase,
             )?,
-            origin_override,
-        ) {
-            (RouteOwner::Session { clip, .. }, Some(origin)) => RouteOwner::Session {
-                clip,
-                origin,
-                note_chase,
-            },
-            (owner, None) => owner,
-            _ => return Err(SessionPlaybackError::InvalidCommand),
         };
         let has_clip_volume = match next_owner {
             RouteOwner::Session { clip, .. } => self
