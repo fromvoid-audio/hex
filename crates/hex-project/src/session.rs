@@ -330,6 +330,61 @@ impl crate::Clip {
 }
 
 impl crate::Project {
+    /// Clip-local edits share one body. Arrangement geometry and operations
+    /// that create or remove lanes must continue using Project::clip.
+    pub fn editable_audio_clip(&self, id: ClipId) -> Option<&crate::Clip> {
+        self.clip(id)
+            .or_else(|| self.session_audio_clip(id).map(|audio| audio.body.as_ref()))
+    }
+
+    pub(crate) fn editable_audio_clip_mut(
+        &mut self,
+        id: ClipId,
+    ) -> Result<&mut crate::Clip, Invalid> {
+        if self.clip(id).is_some() {
+            return self.clip_mut(id);
+        }
+        let audio = self
+            .session
+            .cells
+            .iter_mut()
+            .find_map(|cell| match &mut cell.content {
+                SessionCellContent::Audio(audio) if audio.id() == id => Some(audio),
+                _ => None,
+            })
+            .ok_or(Invalid("audio clip no longer exists"))?;
+        if audio.loop_range.is_some() {
+            return Err(Invalid(
+                "disable the console source loop before editing its placement",
+            ));
+        }
+        audio.complete = true;
+        Ok(audio.body_mut())
+    }
+
+    /// The first inner edit promotes a source window to a full placement.
+    /// Both validation and worker selection must know this before staging.
+    pub fn edits_console_audio_body(&self, command: &crate::ClipCommand) -> bool {
+        use crate::ClipCommand::*;
+        let id = match command {
+            SetAudioClipPitch { clip, .. }
+            | SetAudioClipMusical { clip, .. }
+            | SetAudioClipWarp { clip, .. }
+            | SetAudioClipSampleBpm { clip, .. }
+            | StretchAudioClipEdge { clip, .. }
+            | SetAudioClipSourceGain { clip, .. }
+            | EditAudioEvents { clip, .. }
+            | CreateAudioEventFades { clip, .. }
+            | SetClipFadeEnvelope { clip, .. }
+            | SetClipFades { clip, .. }
+            | ResizeAudioClipView { clip, .. }
+            | SetClipLooping { clip, .. }
+            | SetClipSourcePhase { clip, .. } => *clip,
+            _ => return false,
+        };
+        self.session_audio_clip(id).is_some()
+    }
+
     /// Complete audio placements, excluding simple source windows and cycles.
     pub fn session_audio_placements(&self) -> impl Iterator<Item = &crate::Clip> {
         self.session_cells()

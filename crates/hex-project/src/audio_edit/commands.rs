@@ -390,9 +390,10 @@ pub(crate) fn apply(
         | ClipCommand::SetAudioClipSourceGain { clip, .. } => *clip,
         _ => return Err(Invalid("unsupported audio editing command")),
     };
-    let mut clip = project.clip(id).cloned().ok_or(Invalid(
-        "pitch, warp and source envelopes currently require an arrangement audio clip",
-    ))?;
+    let mut clip = project
+        .editable_audio_clip(id)
+        .cloned()
+        .ok_or(Invalid("audio clip is missing"))?;
     if clip
         .audio_edit()
         .is_some_and(|edit| edit.processing_projection.is_some())
@@ -703,7 +704,7 @@ pub(crate) fn set_fades(
     fade_out: u64,
 ) -> Result<crate::Created, Invalid> {
     let mut clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .cloned()
         .ok_or(Invalid("audio clip is missing"))?;
     let fade = ClipFade::new(clip.duration, 0, fade_in, fade_out)?;
@@ -718,7 +719,7 @@ pub(crate) fn set_fade_envelope(
     fade: ClipFade,
 ) -> Result<crate::Created, Invalid> {
     let mut clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .cloned()
         .ok_or(Invalid("audio clip is missing"))?;
     if project.arrangement_fade_edit_uses_outer(&clip) {
@@ -772,12 +773,12 @@ pub(crate) fn source_policy(
 ) -> Result<crate::Created, Invalid> {
     let direct = looping.is_some()
         && project
-            .clip(id)
+            .editable_audio_clip(id)
             .and_then(|c| c.audio_edit())
             .is_some_and(|e| e.placement.is_some());
     let clip = preview_source_policy(project, id, looping, phase)?;
     if direct {
-        *project.clip_mut(id)? = clip;
+        *project.editable_audio_clip_mut(id)? = clip;
         Ok(crate::Created::None)
     } else {
         crate::clip_group::replace_audio(project, clip)
@@ -802,7 +803,7 @@ fn preview_source_policy(
     phase: Option<u64>,
 ) -> Result<Clip, Invalid> {
     let mut clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .cloned()
         .ok_or(Invalid("audio clip is missing"))?;
     if clip.edit.is_none() {

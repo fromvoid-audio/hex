@@ -28,7 +28,9 @@ pub(crate) fn prepare(
     clip: ClipId,
     operation: &AudioEventEdit,
 ) -> Result<Clip, Invalid> {
-    let original = project.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+    let original = project
+        .editable_audio_clip(clip)
+        .ok_or(Invalid("clip no longer exists"))?;
     let edit = original.audio_event_root();
     let events = original.editable_audio_events()?;
     let direct_bounds = if edit.placement.is_some()
