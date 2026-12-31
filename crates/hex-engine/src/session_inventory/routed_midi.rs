@@ -9,7 +9,7 @@ pub(super) struct RoutedMidiPlan {
 }
 impl RoutedMidiPlan {
     pub(super) fn prepare(project: &Project) -> Result<Self, crate::Invalid> {
-        if project.midi_routes().is_empty() {
+        if project.midi_routes().is_empty() && !project.session_cells().iter().any(|cell| matches!(cell.content(), SessionCellContent::Midi(clip) if clip.content_view().is_some())) {
             return Ok(Self {
                 destinations: Vec::new(),
                 template_count: 0,
@@ -27,11 +27,38 @@ impl RoutedMidiPlan {
         for cell in project.session_cells() {
             if let SessionCellContent::Midi(clip) = cell.content() {
                 let count = counts.entry(cell.track()).or_default();
-                if clip.active()
-                    && let Some(by_key) = pitches.get_mut(&cell.track())
-                {
-                    for note in clip.source().notes() {
-                        by_key[usize::from(note.pitch())] += 1;
+                let mut weight = 0usize;
+                if clip.active() {
+                    let directed = clip.directed_playback().map_err(|e| crate::Invalid(e.0))?;
+                    let mut keys = pitches.get_mut(&cell.track());
+                    if keys.is_none() {
+                        weight = clip.launch_note_count().map_err(|e| crate::Invalid(e.0))?;
+                    } else {
+                        // Reflected loops expand into finite gates before routing.
+                        // Account for those gates before allocating any templates.
+                        for note in clip.source().notes() {
+                            let n = match directed {
+                                Some(playback) => usize::try_from(
+                                    playback
+                                        .note_occurrences(note.start(), note.duration())
+                                        .map_err(|e| crate::Invalid(e.0))?
+                                        .count(),
+                                )
+                                .map_err(|_| {
+                                    crate::Invalid("Session MIDI occurrence count overflow")
+                                })?,
+                                None => 1,
+                            };
+                            weight = weight
+                                .checked_add(n)
+                                .filter(|&w| w <= hex_project::midi_note_capacity())
+                                .ok_or(crate::Invalid(
+                                    "Session MIDI note bank key limit reached",
+                                ))?;
+                            if let Some(by_key) = keys.as_mut() {
+                                by_key[usize::from(note.pitch())] += n;
+                            }
+                        }
                     }
                 }
                 count.0 = count
@@ -40,21 +67,13 @@ impl RoutedMidiPlan {
                     .ok_or(crate::Invalid("Session MIDI template count overflow"))?;
                 count.1 = count
                     .1
-                    .checked_add(if clip.active() {
-                        clip.source().notes().len()
-                    } else {
-                        0
-                    })
+                    .checked_add(weight)
                     .ok_or(crate::Invalid("Session MIDI note key count overflow"))?;
                 templates = templates
                     .checked_add(1)
                     .ok_or(crate::Invalid("Session MIDI template count overflow"))?;
                 notes = notes
-                    .checked_add(if clip.active() {
-                        clip.source().notes().len()
-                    } else {
-                        0
-                    })
+                    .checked_add(weight)
                     .ok_or(crate::Invalid("Session MIDI note key count overflow"))?;
             }
         }
@@ -129,6 +148,8 @@ pub(super) fn prepare_clip(
     cached: Option<&PreparedSessionMidiClip>,
 ) -> Result<PreparedSessionMidiClip, crate::Invalid> {
     let source_identity = clip.source_identity();
+    let directed = clip.directed_playback().map_err(|e| crate::Invalid(e.0))?;
+    let launch = clip.launch_projection().map_err(|e| crate::Invalid(e.0))?;
     let mutable_limits = config.mutable_limits;
     // Preserve authored volume on existing projects. The foreign Console
     // launch owner refuses the unsupported route, and its template stays silent.
@@ -154,7 +175,8 @@ pub(super) fn prepare_clip(
     let instrument_state = config.state.clone();
     let instrument_enabled = config.clip_instrument_enabled(clip);
     let cached = cached.filter(|old| {
-        old.track == destination
+        directed.is_none_or(|clock| clock == old.source.playback())
+            && old.track == destination
             && old.source_identity == source_identity
             && old.active == clip.active()
             && old.playback_offset == clip.playback_offset()
@@ -170,12 +192,13 @@ pub(super) fn prepare_clip(
             PreparedMidiSourceTemplate::prepare_source_window_active(
                 destination,
                 clip.id(),
-                clip.source(),
-                clip.playback_offset(),
+                launch.source(),
+                launch.playback_offset(),
                 clip.active(),
                 source_timing,
             )
-            .map_err(template_error)?,
+            .map_err(template_error)?
+            .with_launch_clock(directed),
         )
     };
     // Source/instrument reuse above and below intentionally excludes volume:
@@ -183,7 +206,7 @@ pub(super) fn prepare_clip(
     // Revalidate volume admission on every preparation: effective tempo loops
     // can change break density without changing the canonical map/max BPM.
     let volume =
-        crate::midi_clip_volume::PreparedMidiClipVolume::prepare_session(clip, source_timing)?;
+        crate::midi_clip_volume::PreparedMidiClipVolume::prepare_session(&launch, source_timing)?;
     let bank = config
         .note_bank
         .as_ref()

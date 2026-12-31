@@ -134,6 +134,7 @@ pub struct SessionAudioClipSnapshot {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionMidiClipSnapshot {
+    pub content_view: Option<crate::ContentWindow>,
     pub return_length_raw: Option<u64>,
     pub active: bool,
     pub playback_offset_raw: u64,

@@ -173,6 +173,7 @@ impl DocumentV11 {
                         SessionContentDtoV11::Stop => SessionCellContentSnapshot::Stop,
                         SessionContentDtoV11::Midi { clip } => {
                             SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                                content_view: None,
                                 return_length_raw: None,
                                 active: true,
                                 playback_offset_raw: 0,
@@ -768,6 +769,7 @@ pub(in crate::schema) fn session_v12_into_snapshot(session: SessionDtoV12) -> Se
                     }
                     SessionContentDtoV12::Midi { clip } => {
                         SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                            content_view: None,
                             return_length_raw: None,
                             active: true,
                             playback_offset_raw: 0,

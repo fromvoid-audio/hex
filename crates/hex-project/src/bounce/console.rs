@@ -19,6 +19,9 @@ impl Project {
 impl crate::SessionMidiClip {
     /// Duration of the initial pass plus one additional cycle when looping.
     pub fn bounce_length(&self) -> Result<BeatTime, Invalid> {
+        if let Some(window) = self.content_view() {
+            return Ok(BeatTime::from_raw(window.length()?));
+        }
         let source = self.source();
         let first = source
             .effective_end()
@@ -50,7 +53,9 @@ pub(super) fn plan(project: &Project, track: TrackId) -> Result<Vec<BounceTrack>
             SessionCellContent::Midi(clip) => {
                 let length = clip.bounce_length()?;
                 let end = project.tempo_map().beat_to_frame(length)?;
-                let range = if clip.source().looping() {
+                let range = if clip.content_view().is_some() && clip.source().looping() {
+                    Some(SessionAudioLoop::new(0, end)?)
+                } else if clip.source().looping() {
                     let first =
                         clip.source().effective_end().raw() - clip.source().source_start().raw();
                     let first = project

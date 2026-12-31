@@ -82,6 +82,7 @@ fn fixture() -> Result<Project, Box<dyn Error>> {
                 track,
                 scene,
                 content: SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                    content_view: None,
                     return_length_raw: None,
                     active: true,
                     playback_offset_raw: 0,

@@ -112,6 +112,7 @@ impl Scene {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionMidiClip {
+    pub(crate) content_view: Option<crate::ContentWindow>,
     pub(crate) return_length: Option<BeatTime>,
     pub(crate) active: bool,
     pub(crate) playback_offset: BeatTime,
@@ -575,6 +576,44 @@ impl crate::Project {
 }
 
 impl SessionMidiClip {
+    pub fn content_view(&self) -> Option<crate::ContentWindow> {
+        self.content_view
+    }
+
+    /// A directed launch schedules the occurrences inside this finite pass.
+    /// Plain cells use the ongoing source clock instead.
+    pub fn directed_playback(&self) -> Result<Option<crate::MidiSourcePlayback>, crate::Invalid> {
+        let Some(window) = self.content_view else {
+            return Ok(None);
+        };
+        self.source
+            .playback_for_duration(BeatTime::from_raw(window.length()?))?
+            .with_content_window(window)
+            .map(Some)
+    }
+
+    /// The editor reads the original source clock, even when the scheduler
+    /// uses a reflected set of occurrences.
+    pub fn launch_source_phase(&self, elapsed: BeatTime) -> Option<BeatTime> {
+        if let Some(playback) = self.directed_playback().ok()? {
+            let length = playback.arrangement_duration().raw();
+            let local = if self.source.looping() {
+                BeatTime::from_raw(elapsed.raw() % length)
+            } else if elapsed.raw() < length {
+                elapsed
+            } else {
+                return None;
+            };
+            return playback.source_phase_at_elapsed(local);
+        }
+        self.source
+            .playback_for_duration(BeatTime::from_raw(1))
+            .ok()?
+            .with_playback_offset(self.playback_offset)
+            .ok()?
+            .source_phase_at_elapsed(elapsed)
+    }
+
     /// A finite Arrangement gate that cannot be inferred from the source pass.
     /// This does not limit an ongoing Console launch.
     pub fn return_length(&self) -> Option<BeatTime> {
@@ -780,6 +819,7 @@ pub(crate) fn apply(
                 track,
                 scene,
                 content: SessionCellContent::Midi(SessionMidiClip {
+                    content_view: None,
                     return_length: None,
                     active: true,
                     playback_offset: crate::BeatTime::ZERO,

@@ -31,7 +31,7 @@ pub(crate) fn console_midi_clip(
         name: clip.name().to_owned(),
         flavor: clip.flavor(),
         id: clip.id().value(),
-        content_view: None,
+        content_view: clip.content_view(),
         one_shot_boundary: source.one_shot_boundary(),
         pattern_mode: source.pattern_mode(),
         pattern_lengths: source.pattern_lengths().to_vec(),
