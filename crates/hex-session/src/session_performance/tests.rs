@@ -469,6 +469,46 @@ fn a_changed_tempo_or_a_removed_clip_refuses_the_take() {
 }
 
 #[test]
+fn a_jam_starting_on_a_later_pass_retains_the_running_audio_phase() {
+    let (_dir, mut session, _, _, track, _, _, _, clip) = setup_two_track_session();
+    session
+        .editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: Some(
+                    hex_project::SessionAudioLoop::new(0, 4000)
+                        .unwrap()
+                        .with_period(BeatTime::ONE)
+                        .unwrap(),
+                ),
+            },
+        ))
+        .unwrap();
+    // The Arrangement has wrapped three times. The recorded one-beat cell
+    // should be half way through a pass and should wrap again at frame 2000.
+    let cursor = |offset| SessionPerformanceClock {
+        content_frame: offset,
+        loop_region: Some((0, 6000)),
+        ..clock(18_000 + offset)
+    };
+    let mut begin = start(cursor(0), &[track]);
+    begin.routes[0].1 = AppliedSessionRouteTarget::SessionAudio {
+        clip,
+        launch_frame: 0,
+    };
+    let mut capture = SessionPerformanceCapture::new(session.project(), begin);
+    assert!(capture.observe(cursor(3000)));
+    let take = capture.resolve(session.project()).unwrap();
+    session.editor.execute(take.command()).unwrap();
+    let placed = &session.project().track(track).unwrap().clips()[0];
+    let view =
+        hex_project::AudioViewProjection::new(placed, session.project().tempo_map()).unwrap();
+    assert_eq!(view.occurrence(1).unwrap().destination_start, 2000);
+    assert_eq!(view.outer_frame_bounds(), (0, 3000));
+}
+
+#[test]
 fn a_later_loop_pass_replaces_only_what_it_played() {
     let (_dir, session, _, midi_track, _, _, _, clip, _) = setup_two_track_session();
     let looped = |performance_frame, content_frame| SessionPerformanceClock {

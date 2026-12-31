@@ -75,7 +75,22 @@ impl Stretch {
     ) -> Result<Self, SessionPerformanceError> {
         if let Some(Some(clip)) = &mut self.played {
             clip.elapsed = match clip.elapsed {
-                ConsoleElapsed::Audio(frames) => ConsoleElapsed::Audio(frames + frame - self.start),
+                ConsoleElapsed::Audio(frames) => ConsoleElapsed::Audio(
+                    frames
+                        .checked_add(frame - self.start)
+                        .ok_or(SessionPerformanceError::InvalidTiming)?,
+                ),
+                ConsoleElapsed::LoopedAudio {
+                    launch_frame,
+                    frame: prior,
+                    region,
+                } => ConsoleElapsed::LoopedAudio {
+                    launch_frame,
+                    frame: prior
+                        .checked_add(frame - self.start)
+                        .ok_or(SessionPerformanceError::InvalidTiming)?,
+                    region,
+                },
                 ConsoleElapsed::Midi(beat) => ConsoleElapsed::Midi(BeatTime::from_raw(
                     beat.raw()
                         .checked_add(beats(tempo, self.start, frame)?)
@@ -116,7 +131,12 @@ fn paint(
 }
 
 /// The clip and its playing time when `owner` takes over at `frame` and `beat`.
-fn played(owner: Target, frame: u64, beat: BeatTime) -> Option<Option<ConsoleTakeClip>> {
+fn played(
+    owner: Target,
+    frame: u64,
+    beat: BeatTime,
+    region: Option<(u64, u64)>,
+) -> Option<Option<ConsoleTakeClip>> {
     match owner {
         Target::Arrangement => None,
         Target::Silence => Some(None),
@@ -131,7 +151,14 @@ fn played(owner: Target, frame: u64, beat: BeatTime) -> Option<Option<ConsoleTak
         })),
         Target::SessionAudio { clip, launch_frame } => Some(Some(ConsoleTakeClip {
             id: clip,
-            elapsed: ConsoleElapsed::Audio(frame.saturating_sub(launch_frame)),
+            elapsed: match region {
+                Some(region) => ConsoleElapsed::LoopedAudio {
+                    launch_frame,
+                    frame,
+                    region,
+                },
+                None => ConsoleElapsed::Audio(frame.saturating_sub(launch_frame)),
+            },
         })),
     }
 }
@@ -159,7 +186,15 @@ pub(super) fn resolve(
         let mut row = Vec::new();
         for (index, &(from, beat, owner)) in owners.iter().enumerate() {
             let until = owners.get(index + 1).map_or(capture.end, |next| next.0);
-            let mut rest = played(owner, from, beat);
+            let mut rest = played(
+                owner,
+                from,
+                beat,
+                capture
+                    .start
+                    .loop_region
+                    .filter(|&(_, end)| capture.start.content_frame < end),
+            );
             let mut at = from;
             while at < until {
                 let start = capture
