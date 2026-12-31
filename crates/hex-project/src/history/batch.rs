@@ -2,6 +2,65 @@
 use super::*;
 
 impl Editor {
+    /// The largest set of nonempty overdub passes that can fit in a single
+    /// preparation. Smaller history settings expire older passes as usual.
+    pub const MAX_OVERDUB_PASSES: usize = 128;
+
+    /// Preserve normal per-pass editing and Undo but publish only the final
+    /// playback graph. A refusal on any pass leaves the original edit intact.
+    pub fn execute_midi_overdub_prepared<T, E: From<Invalid>>(
+        &mut self,
+        clip: crate::ClipId,
+        passes: Vec<crate::CapturedNoteBatch>,
+        prepare: impl FnOnce(&Project, &Project) -> Result<T, E>,
+    ) -> Result<(Created, T), E> {
+        use crate::{CapturedNoteBatch, MidiCommand};
+        if passes.is_empty() || passes.len() > Self::MAX_OVERDUB_PASSES {
+            return Err(Invalid("invalid number of overdub passes").into());
+        }
+        if !self
+            .project
+            .session_midi_clip(clip)
+            .is_some_and(|item| item.active() && item.source().looping())
+        {
+            return Err(Invalid("overdub passes require an active looping console clip").into());
+        }
+        // Keep the original Arc as the first undo preimage. This also keeps
+        // earlier history markers valid while the private editor stages notes.
+        let mut staged = Self::with_shared_project(self.project_arc(), self.capacity);
+        let mut last = Created::None;
+        for pass in passes {
+            let command = match pass {
+                CapturedNoteBatch::Plain(notes) if !notes.is_empty() => {
+                    MidiCommand::AddMidiNotes { clip, notes }
+                }
+                CapturedNoteBatch::Expressive(notes) if !notes.is_empty() => {
+                    MidiCommand::AddMidiNotesWithExpression { clip, notes }
+                }
+                _ => return Err(Invalid("empty midi overdub pass").into()),
+            };
+            last = staged.execute(command.into())?;
+        }
+        self.undo
+            .try_reserve(staged.undo.len())
+            .map_err(|_| Invalid("could not reserve overdub history"))?;
+        self.renew_history_identity_if_exhausted();
+        let prepared = prepare(&self.project, &staged.project)?;
+        // Nothing after publication can fail. The private history has already
+        // discarded any layers outside this editor's retention capacity.
+        self.project = staged.project;
+        for entry in staged.undo {
+            self.push_undo(
+                entry.project,
+                entry.midi_effect,
+                entry.section_publication,
+                entry.stopped_bounce,
+                entry.action,
+            );
+        }
+        Ok((last, prepared))
+    }
+
     /// Apply at most MAX_CLIPS ordered commands to one private candidate and
     /// prepare it once. Preparation sees each command's result in input order.
     /// Validate the final routing graph, not each intermediate batch state.
