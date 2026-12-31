@@ -164,6 +164,7 @@ impl EditorView {
             }
             return changed;
         }
+        let switched = self.poll_next_midi_cell();
         if matches!(
             self.midi_editor.recorder.mode,
             Mode::Preparing | Mode::Capturing | Mode::Finishing
@@ -217,7 +218,7 @@ impl EditorView {
             return true;
         }
         let previous_count = self.midi_editor.recorder.console_onsets;
-        let mut changed = false;
+        let mut changed = switched;
         // The callback's bounded ring is drained on control, without taking any
         // project/audio owner into GPUI. Terminal has independent queue capacity.
         for _ in 0..1026 {
@@ -232,6 +233,9 @@ impl EditorView {
                 continue;
             }
             changed = true;
+            if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
+                self.poll_next_midi_cell();
+            }
             if self.midi_editor.recorder.mode == Mode::Interrupted {
                 if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
                     self.midi_editor.recorder.seal();

@@ -72,6 +72,14 @@ impl Client {
         })
     }
 
+    /// Exact beat duration in project ticks for a grid-bound audio cell.
+    pub fn console_period(&self, cell: hex_engine::session_playback::RecordedCell) -> Option<u64> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_period(cell)
+    }
+
     /// The first frame and exact beat acknowledged on the device.
     pub fn console_punch(&self) -> Option<(u64, u64)> {
         self.endpoints.owner_ref()?.sample_recording.console_punch()
@@ -79,6 +87,26 @@ impl Client {
     /// Most recent projection while capture and route admission are pending.
     pub fn pending_console_punch(&self) -> Option<u64> {
         self.endpoints.owner_ref()?.sample_recording.pending_punch()
+    }
+
+    /// Identity of the current foreground reservation on this output.
+    pub fn console_recording_cell(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.console_cell()
+    }
+
+    /// Keep a ready input open and switch only the destination at the grid.
+    /// The caller validates and reserves the empty project cell before enqueue.
+    pub fn queue_next_console_cell(
+        &mut self,
+        from: hex_engine::session_playback::RecordedCell,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<crate::sample_recording::ConsoleCut, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_next_cell(from, scene, grid)
     }
 
     pub fn queue_console_finish(
@@ -107,6 +135,11 @@ impl Client {
             .is_some_and(|control| control.sample_recording.console_action(command))
     }
 
+    /// The callback has closed an unattended audio take at its reserved limit.
+    pub fn console_limit_finish(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.limit_finish()
+    }
+
     /// A replay burst exceeded its voice budget. All confirmed notes are
     /// still available for the committed clip.
     pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
@@ -124,6 +157,32 @@ impl Client {
             .map_or(crate::sample_recording::ConsoleFinish::Stopped, |control| {
                 control.sample_recording.console_finish(cell)
             })
+    }
+
+    /// Fetch only the launch that belongs to this exact sealed recording.
+    pub fn console_boundary_for(
+        &self,
+        cell: hex_engine::session_playback::RecordedCell,
+    ) -> Option<(u64, u64)> {
+        self.endpoints
+            .owner_ref()?
+            .sample_recording
+            .console_boundary_for(cell)
+    }
+
+    /// Withdraw one take without touching a later recording or a neighbor.
+    pub fn cancel_console_cell(&self, cell: hex_engine::session_playback::RecordedCell) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_cell(cell);
+        }
+    }
+
+    /// Abort a foreground recorder. During setup the last sealed clip
+    /// might still occupy the active slot, and belongs to a different edit.
+    pub fn cancel_console_capture(&self) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_capture();
+        }
     }
 
     pub fn cancel_console_loop(&self) {

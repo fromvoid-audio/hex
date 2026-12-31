@@ -37,7 +37,7 @@ impl Control {
     }
 
     pub(crate) fn console_punch(&self) -> Option<(u64, u64)> {
-        self.console.active.as_ref()?.punch()
+        self.console.active.as_ref()?.current_punch()
     }
 
     pub(crate) fn pending_punch(&self) -> Option<u64> {
@@ -165,6 +165,7 @@ impl Callback {
             take.cancel();
             return false;
         }
+        self.console.replace_at(take.cell.track, at);
         take.admission.start_beat.store(beat, Relaxed);
         take.start.store(at, Release);
         true
@@ -236,6 +237,9 @@ mod tests {
             Some(End::Stopped)
         );
         assert_eq!(samples, (20..30).map(|i| [i as f32; 2]).collect::<Vec<_>>());
+        drop(reader);
+        callback.begin_console(2, 3, 32, true, |_| Some((40, 4000)), |_| true);
+        assert_eq!(control.console_boundary(), Some((30, 3000)));
     }
 
     #[test]

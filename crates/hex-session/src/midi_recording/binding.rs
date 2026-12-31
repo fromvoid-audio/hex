@@ -494,6 +494,7 @@ impl MidiTakeBinding {
             input_grid,
             target: MidiTakeTarget::NewSession {
                 scene,
+                cuts: Vec::new(),
                 scheduled_end: None,
                 clock_anchor,
                 start,
@@ -599,13 +600,15 @@ impl MidiTakeBinding {
         let MidiTakeTarget::NewSession {
             start,
             scheduled_end,
+            cuts,
             clock_anchor,
             ..
         } = &mut self.target
         else {
             return Err("midi take does not target an empty console cell");
         };
-        if scheduled_end.is_some()
+        if !cuts.is_empty()
+            || scheduled_end.is_some()
             || frame < self.first_frame
             || frame >= self.end_frame
             || anchored_beat_to_frame(&self.tempo, *clock_anchor, beat)?.abs_diff(frame) > 1
@@ -617,28 +620,71 @@ impl MidiTakeBinding {
         Ok(())
     }
 
+    /// Advance the destination only after the audio owner confirms the cut.
+    /// Keep the original clock and first frame for the continuous input stream.
+    pub fn advance_session_cell(
+        &mut self,
+        scene: SceneId,
+        frame: u64,
+        beat: BeatTime,
+    ) -> Result<(), &'static str> {
+        let MidiTakeTarget::NewSession {
+            scene: first,
+            start,
+            cuts,
+            scheduled_end,
+            clock_anchor,
+        } = &mut self.target
+        else {
+            return Err("midi take does not target an empty console cell");
+        };
+        let (previous_frame, previous_beat) = cuts
+            .last()
+            .map_or((self.first_frame, *start), |cut| (cut.frame, cut.beat));
+        if frame <= previous_frame
+            || beat <= previous_beat
+            || scheduled_end.is_some_and(|end| beat >= end)
+            || anchored_beat_to_frame(&self.tempo, *clock_anchor, beat)? != frame
+        {
+            return Err("console recording cut does not match the performance clock");
+        }
+        if cuts.len() >= hex_project::MAX_SCENES - 1
+            || *first == scene
+            || cuts.iter().any(|cut| cut.scene == scene)
+        {
+            return Err("console recording destination already reserved");
+        }
+        cuts.try_reserve(1)
+            .map_err(|_| "could not reserve another midi cell")?;
+        cuts.push(ConsoleMidiCut { scene, frame, beat });
+        Ok(())
+    }
+
     /// Preserve the callback's exact global launch position, including triplets.
     /// The capture binding itself stays open until the delivery is confirmed.
     pub fn set_session_end(&mut self, end: BeatTime) -> Result<(), &'static str> {
         let MidiTakeTarget::NewSession {
             start,
+            cuts,
             scheduled_end,
             ..
         } = &mut self.target
         else {
             return Err("midi take does not target an empty console cell");
         };
-        if end <= *start {
+        if end <= cuts.last().map_or(*start, |cut| cut.beat) {
             return Err("recorded clip must have positive length");
         }
         *scheduled_end = Some(end);
         Ok(())
     }
 
-    /// The Console cell a new clip is recorded into.
+    /// The current Console cell, including the last confirmed switch.
     pub fn new_session_cell(&self) -> Option<(TrackId, SceneId)> {
         match &self.target {
-            MidiTakeTarget::NewSession { scene, .. } => Some((self.track, *scene)),
+            MidiTakeTarget::NewSession { scene, cuts, .. } => {
+                Some((self.track, cuts.last().map_or(*scene, |cut| cut.scene)))
+            }
             _ => None,
         }
     }
@@ -651,6 +697,9 @@ impl MidiTakeBinding {
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         performance_frame: u64,
     ) -> Result<Self, &'static str> {
+        if matches!(&self.target, MidiTakeTarget::NewSession { cuts, .. } if !cuts.is_empty()) {
+            return Err("cannot repunch a run of recorded cells");
+        }
         let (track, scene) = self
             .new_session_cell()
             .ok_or("midi take does not target an empty console cell")?;
@@ -837,8 +886,11 @@ impl MidiTakeBinding {
                     );
                 }
             }
-            MidiTakeTarget::NewSession { scene, .. } => {
+            MidiTakeTarget::NewSession { scene, cuts, .. } => {
                 require_empty_cell(project, self.track, *scene)?;
+                for cut in cuts {
+                    require_empty_cell(project, self.track, cut.scene)?;
+                }
             }
             MidiTakeTarget::AutoCreateClip { .. } => {}
         }

@@ -284,10 +284,7 @@ enum RecordingChange {
 
 enum Transition {
     AutomationPass(Vec<Command>),
-    MidiOverdub {
-        clip: hex_project::ClipId,
-        passes: Vec<hex_project::CapturedNoteBatch>,
-    },
+    MidiRecording(crate::midi_recording::MidiRecordingBatch),
     Command(Box<Command>),
     PasteAuditionCommand {
         command: Box<Command>,

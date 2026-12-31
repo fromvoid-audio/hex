@@ -132,6 +132,40 @@ impl ActiveView<'_> {
         }
         true
     }
+    /// One actual scheduled command owns the pending routes. Only withdraw
+    /// that launch before its first sample. Never cancel a Stop, a future
+    /// command or an independent cut inherited from another clock.
+    pub(super) fn decline_late_launch(
+        &mut self,
+        domains: &mut [Option<DomainEnvelope>; 2],
+    ) -> Option<u64> {
+        let scheduled = self.state.streaming.as_ref()?.scheduled?;
+        let runtime = self.state.runtime.as_mut()?;
+        let status = runtime.status()?;
+        if !scheduled.launch || !status.playing || status.performance_frame != scheduled.due {
+            return None;
+        }
+        let mut pending = false;
+        for index in 0..status.route_count {
+            if let Some(route) = runtime.session_route_status(index)?.pending {
+                if route.performance_frame != scheduled.due {
+                    return None;
+                }
+                pending = true;
+            }
+        }
+        if !pending {
+            return None;
+        }
+        runtime
+            .apply_action(hex_engine::PlaybackAction::Session(
+                hex_engine::SessionPlaybackCommand::CancelPending { track: None },
+            ))
+            .ok()?;
+        self.state.cancel_stream_pending(domains);
+        self.refresh_scheduled_after_command(domains)
+    }
+
     pub(super) fn observe_launch_activation(
         &mut self,
         domains: &mut [Option<DomainEnvelope>; 2],

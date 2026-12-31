@@ -101,14 +101,15 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
                 // Refuse the first join at the real audio endpoint. A committed
                 // edit alone must never release the audible take.
                 let waiting = view.recording_cell() == Some((track, scenes[0]))
-                    && view.session_grid.cell_recording.is_some()
+                    && !view.session_grid.cell_joins.is_empty()
                     && view.state.as_ref().is_some_and(|state| {
                         state.project.session_cell(track, scenes[0]).is_some()
                             && view.applied_project_revision() == Some(state.revision)
                     })
                     && !view.edit_pending()
                     && !view.audio_publication_pending();
-                if waiting && !join_pressure.get() {
+                let start_next = waiting && !join_pressure.get();
+                if start_next {
                     let control = &mut view.audio.as_mut().unwrap().control;
                     let full = (0..=hex_audio::prepared::ACTION_OUTCOME_CAPACITY).any(|_| {
                         control
@@ -121,6 +122,24 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
                 if view.tick(cx) {
                     cx.notify();
                 }
+                if start_next {
+                    // The edit is accepted, but the first clip still owns its
+                    // temporary loop. A count for the next cell is independent.
+                    assert!(!view.pre_roll_enabled());
+                    view.toggle_pre_roll();
+                    view.toggle_cell_recording(track, scenes[1]);
+                    assert_eq!(
+                        view.recording_cell(),
+                        Some((track, scenes[1])),
+                        "{:?}",
+                        view.error
+                    );
+                    assert!(view.count_remaining().is_some());
+                    assert!(view.cancel_cell_start_on(track));
+                    view.toggle_pre_roll();
+                    assert!(view.count_remaining().is_none());
+                    assert_eq!(view.recording_cell(), Some((track, scenes[0])));
+                }
                 if waiting {
                     let routes = view.current_route_snapshot().unwrap();
                     let entry = view
@@ -132,6 +151,10 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
                         entry.owner,
                         hex_audio::prepared::SessionRouteOwner::Session { .. }
                     ) {
+                        let cue = view
+                            .cell_feedback(track, scenes[0])
+                            .expect("the loop is still live");
+                        assert!(cue.phase().is_some(), "{}", cue.label());
                         assert_eq!(
                             view.recording_cell(),
                             Some((track, scenes[0])),
@@ -199,8 +222,21 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
         assert_eq!(view.recording_cell(), Some((track, scenes[0])));
         performance(view)
     });
-    // Another cell cannot take over a running take.
+    // The next cell stays queued until its boundary. A second press
+    // withdraws that switch without ending the active take.
     press(&mut visual, 1);
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.recording_cell(), Some((track, scenes[0])));
+        view.refresh_cell_feedback();
+        assert_eq!(
+            view.cell_feedback(track, scenes[1]).unwrap().label(),
+            "queued"
+        );
+    });
+    press(&mut visual, 1);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.midi_editor.recorder.next_cell.is_none());
+    });
     editor.update(&mut visual, |view, _| {
         assert_eq!(view.recording_cell(), Some((track, scenes[0])));
         let input = view.recording.computer_keyboard.input.as_ref().unwrap();
@@ -269,6 +305,7 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
     });
     assert_eq!(recorded_notes(&mut visual).len(), 1);
     assert_eq!(editor_notes(&mut visual).len(), 1);
+    assert!(visual.debug_bounds("console-cell-recording").is_some());
     press(&mut visual, 0);
     wait(
         &mut visual,
@@ -276,6 +313,7 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
         "capture after the finish request",
         &|view| performance(view) > started + 115_000,
     );
+    assert!(visual.debug_bounds("console-cell-finishing").is_some());
     editor.update(&mut visual, |view, _| {
         assert!(recording(view));
         let input = view.recording.computer_keyboard.input.as_ref().unwrap();
@@ -338,6 +376,18 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
     assert!(visual.debug_bounds("recording-editor-notes").is_none());
     assert!(visual.debug_bounds("midi-clip-view").is_some());
     assert!(visual.debug_bounds("console-recording-notes").is_none());
+    assert!(visual.debug_bounds("console-cell-saved").is_some());
+    // Explicit cell record must never replace a clip or silently overdub it.
+    editor.update(&mut visual, |view, _| {
+        view.select_session_cell(track, scenes[0]);
+        view.trigger_console_action(hex_project::ConsolePadAction::RecordSelected);
+        assert_eq!(
+            view.error.take().as_deref(),
+            Some("select an empty cell to record")
+        );
+        assert!(view.recording_cell().is_none());
+        assert_eq!(clip(view).unwrap().source().notes().len(), 2);
+    });
     // Overdub a chord on the launched clip. Its existing surface stays in place.
     let id = editor.update(&mut visual, |view, cx| {
         let id = clip(view).unwrap().id();
@@ -453,6 +503,15 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
         view.trigger_console_action(hex_project::ConsolePadAction::CancelQueued);
     });
     wait(&mut visual, cx, "the cancelled finish", &|view| {
+        recording(view) && view.session_grid.cell_recording.is_none()
+    });
+    editor.update(&mut visual, |view, _| {
+        view.select_session_cell(track, scenes[1]);
+        view.trigger_console_action(hex_project::ConsolePadAction::RecordSelected);
+        assert!(view.session_grid.cell_recording.is_some());
+        view.trigger_console_action(hex_project::ConsolePadAction::CancelSelected);
+    });
+    wait(&mut visual, cx, "the selected cancellation", &|view| {
         recording(view) && view.session_grid.cell_recording.is_none()
     });
     // Track Stop wins over the second press, even before the grid arrives.
@@ -572,6 +631,9 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     assert!(visual.debug_bounds(selector("stop", 0)).is_none());
 
     // Pressing record starts the stopped transport first.
+    editor.update(&mut visual, |view, _| {
+        view.session_grid.quantization = hex_engine::LaunchQuantization::Quarter;
+    });
     let pre_roll = visual.debug_bounds("pre-roll-toggle").unwrap().center();
     visual.simulate_click(pre_roll, gpui::Modifiers::default());
     visual.run_until_parked();
@@ -604,6 +666,13 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     });
     let first = wave_columns(&mut visual);
     assert!(first > 1);
+    let peaks = visual.rendered_filled_quads("console-recording-waveform");
+    assert!(
+        (2..=256).contains(&peaks.len()),
+        "{} peak bins",
+        peaks.len()
+    );
+    assert!(visual.debug_bounds("console-cell-recording").is_some());
     wait(&mut visual, cx, "a long take", &|view| {
         performance(view) > started + 30_000
     });
@@ -636,6 +705,10 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
             .entry_for_track(view.current_route_snapshot().unwrap(), true, track.value())
             .unwrap();
         assert_eq!(route.audio_launch_frame, Some(48_000));
+        assert_eq!(
+            cycle.period(),
+            Some(hex_project::BeatTime::from_quarters(2).unwrap())
+        );
         assert!(clip.source_end() >= 48_000 - started);
         assert_eq!((cycle.start(), cycle.end()), (0, clip.source_end()));
         let project = &view.state.as_ref().unwrap().project;

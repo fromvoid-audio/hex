@@ -16,7 +16,7 @@ Attack and decay loop; release remains outside the loop. Free looping follows au
 
 ## Waveform editing
 
-The curve/harmonics editor expands immediately to the right of the oscillators. Size optional panels to their contents: settings and oscillator options use less width than this editor. Changes audition live; there is no Apply/Cancel. Closing the panel keeps edits; Undo restores unwanted changes. Native freehand editing, audio preview, and gesture-level Undo remain implementation requirements. The Frame document provides illustrative edited states, not synthesis.
+Wave uses the entire expanded center panel for the waveform preview and harmonic painter. The preview and bars share the same horizontal limits. The range buttons sit to the right of the page tabs. The tabs stay in place when switching pages. Envelope restores the selected oscillator’s graph and shaping controls. Changes audition live; there is no Apply/Cancel. Closing the panel keeps edits; Undo restores unwanted changes. Native freehand editing, audio preview, and gesture-level Undo remain implementation requirements. The Frame document provides illustrative edited states, not synthesis.
 
 ## Visual and keyboard direction
 

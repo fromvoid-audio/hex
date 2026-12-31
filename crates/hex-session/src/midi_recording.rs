@@ -18,9 +18,10 @@ mod finish;
 mod passes;
 pub use passes::MidiOverdub;
 mod quantization;
+mod segments;
 #[cfg(test)]
 pub(crate) use finish::finish_ordered_take;
-pub(crate) use finish::{MidiTakeEdit, finish_worker_take};
+pub(crate) use finish::{MidiRecordingBatch, MidiTakeEdit, finish_worker_take};
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
@@ -88,6 +89,13 @@ pub struct RecordedMidiNote {
     pub velocity: u8,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ConsoleMidiCut {
+    scene: SceneId,
+    frame: u64,
+    beat: BeatTime,
+}
+
 #[derive(Clone, Debug)]
 enum MidiTakeTarget {
     ExistingClip {
@@ -130,6 +138,7 @@ enum MidiTakeTarget {
     /// cell. `start` is the whole performance beat at or before the punch-in.
     NewSession {
         scene: SceneId,
+        cuts: Vec<ConsoleMidiCut>,
         scheduled_end: Option<BeatTime>,
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         start: BeatTime,
