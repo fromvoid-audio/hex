@@ -7,7 +7,27 @@ use hex_project::{
     BeatTime, MAX_NOTE_EXPRESSION_POINTS, NoteExpression, NoteExpressionPoint, ResolvedInputGrid,
     TempoMap,
 };
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// Upper bound for concurrent replay gates. The active instrument can have
+/// a lower capacity, and physical keys also use native instrument voices.
+pub const MAX_REPLAY_VOICES: usize = crate::live_keyboard_runtime::VOICES;
+
+/// A sticky warning about replay demand, independent of capture admission.
+/// A render can be retried, so this never counts speculative attempts as notes.
+#[derive(Clone, Default)]
+pub struct VoicePressure(Arc<AtomicBool>);
+impl VoicePressure {
+    pub fn exceeded(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
 
 /// The capture contract permits 16,384 onsets and 320 concurrently held gates.
 pub const MAX_GATES: usize = 16_384;
@@ -35,6 +55,7 @@ struct Note {
 /// One recording. The input grid and clock are captured at preparation and
 /// cannot be affected by an edit between the last note and the first repeat.
 pub struct Replay {
+    pressure: VoicePressure,
     tempo: TempoMap,
     anchor: Option<SessionClockAnchor>,
     grid: ResolvedInputGrid,
@@ -89,6 +110,14 @@ impl<'a> Scheduled<'a> {
 }
 
 impl Replay {
+    /// Clone this handle during preparation, before transferring the tape.
+    pub fn voice_pressure(&self) -> VoicePressure {
+        self.pressure.clone()
+    }
+
+    pub(crate) fn report_voice_pressure(&self) {
+        self.pressure.0.store(true, Ordering::Release);
+    }
     /// Reserve one fixed slice per note, so simultaneous MPE gestures never
     /// compete for a queue slot needed by an unrelated release.
     pub fn prepare(
@@ -112,6 +141,7 @@ impl Replay {
             }; MAX_NOTE_EXPRESSION_POINTS],
         );
         Ok(Self {
+            pressure: VoicePressure::default(),
             tempo,
             anchor,
             grid,

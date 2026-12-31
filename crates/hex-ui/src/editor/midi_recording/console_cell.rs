@@ -1,4 +1,5 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
+mod join;
 use super::*;
 use hex_engine::SessionPlaybackCommand;
 use hex_project::{SceneId, SessionCellContent, TrackId};
@@ -18,6 +19,18 @@ enum Step {
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
     Launch(hex_engine::session_playback::RecordedCell),
+    /// The exact commit was observed. Keep it until audio acknowledges it.
+    Join(join::Join),
+}
+
+impl Step {
+    fn reservation(self) -> Option<hex_engine::session_playback::RecordedCell> {
+        match self {
+            Self::Begin { .. } => None,
+            Self::Launch(cell) => Some(cell),
+            Self::Join(join) => Some(join.cell),
+        }
+    }
 }
 
 impl EditorView {
@@ -80,7 +93,7 @@ impl EditorView {
             if self
                 .session_grid
                 .cell_recording
-                .is_some_and(|take| matches!(take.step, Step::Launch(_)))
+                .is_some_and(|take| take.step.reservation().is_some())
             {
                 return;
             }
@@ -127,7 +140,7 @@ impl EditorView {
         if self
             .session_grid
             .cell_recording
-            .is_some_and(|take| matches!(take.step, Step::Launch(_)))
+            .is_some_and(|take| take.step.reservation().is_some())
             && self.audio.as_ref().is_some_and(|audio| {
                 audio
                     .control
@@ -250,9 +263,23 @@ impl EditorView {
             self.cancel_cell_launch();
             return true;
         }
-        if let Step::Launch(cell) = take.step
-            && let Some(audio) = self.audio.as_ref()
-        {
+        if let Some(cell) = take.step.reservation() {
+            if self.has_output_fault_requiring_recovery()
+                || self
+                    .audio_status()
+                    .is_none_or(|status| status.shutdown_complete.load(Acquire))
+            {
+                self.cancel_cell_launch();
+                return true;
+            }
+            // The render can retire the temporary source on the same callback
+            // that applies the join. Preserve its pending receipt until polled.
+            if matches!(take.step, Step::Join(join) if join.ticket.is_some()) {
+                return false;
+            }
+            let Some(audio) = self.audio.as_ref() else {
+                return false;
+            };
             use hex_audio::sample_recording::ConsoleFinish;
             match audio.control.console_finish(cell) {
                 ConsoleFinish::Recording => {
@@ -270,7 +297,7 @@ impl EditorView {
         }
         // The recorder, file writer and project edit can each outlive a tick.
         // An empty slot is only conclusive after all three have settled.
-        if matches!(take.step, Step::Launch(_))
+        if take.step.reservation().is_some()
             && (self.cell_take_runs() || self.recording.audio.pending_commit_path.is_some())
         {
             return false;
@@ -291,35 +318,17 @@ impl EditorView {
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         match take.step {
-            Step::Launch(cell) => {
-                // An empty take leaves the cell empty, and Stop also cancels.
-                let boundary = self
-                    .audio
-                    .as_ref()
-                    .and_then(|audio| audio.control.console_boundary());
-                let Some((clip, (launch_frame, beat))) =
-                    clip.zip(boundary).filter(|_| self.desired_playing(playing))
-                else {
+            Step::Launch(_) => {
+                // Capture settled without a matching commit (e.g. no notes).
+                self.cancel_cell_launch();
+                true
+            }
+            Step::Join(join) => {
+                if clip != Some(join.clip) || !self.desired_playing(playing) {
                     self.cancel_cell_launch();
                     return true;
-                };
-                if self.normal_start_source().is_none()
-                    || self.applied_project_revision() != Some(revision)
-                {
-                    return false;
                 }
-                self.session_grid.cell_recording = None;
-                self.queue_session_command(
-                    SessionPlaybackCommand::JoinRecordedClip {
-                        cell,
-                        revision,
-                        clip,
-                        launch_frame,
-                        launch_beat: hex_project::BeatTime::from_raw(beat),
-                    },
-                    revision,
-                );
-                true
+                self.try_join_cell(take, join, revision)
             }
             Step::Begin { playing: requested } => {
                 if !self.is_track_armed(take.track) {
