@@ -1,5 +1,7 @@
 //! Source positions for repeated overdubs. Allocate on control. On capture
 //! only a compact index moves, never notes, voices or expression storage.
+mod coverage;
+
 use super::*;
 
 pub const MAX_PASSES: usize = 128;
@@ -39,6 +41,7 @@ pub(super) struct Index {
     end: u64,
     passes: Vec<Pass>,
     pub order: Vec<u16>,
+    pub(super) coverage: coverage::Coverage,
 }
 
 impl Replay {
@@ -92,6 +95,7 @@ impl Replay {
             end: span.loop_end.raw(),
             passes,
             order,
+            coverage: coverage::Coverage::prepare()?,
         });
         Ok(self)
     }
@@ -142,29 +146,55 @@ impl Index {
         Ok((raw, snapped))
     }
 
-    pub fn gate<'a>(&self, replay: &'a Replay, index: usize, edge: u64) -> Option<Gate<'a>> {
-        let note = replay.notes.get(index)?;
-        let pass = self.pass(note.frame)?;
-        if pass.frame > edge || !(self.start..self.end).contains(&note.snapped) {
-            return None;
-        }
-        let remaining = pass.audible_end.checked_sub(note.raw)?;
-        let duration = note.duration.unwrap_or(remaining).min(remaining);
+    pub fn projection(
+        &self,
+        replay: &Replay,
+        note: &Note,
+        duration: Option<u64>,
+    ) -> Result<(u64, u64), Invalid> {
+        let pass = self.pass(note.frame).ok_or(CLOCK)?;
+        let remaining = pass.audible_end.saturating_sub(note.raw);
+        let duration = duration.unwrap_or(remaining).min(remaining);
         if duration == 0 {
-            return None;
+            return Ok((0, pass.frame));
         }
         let mut end = note.snapped.saturating_add(duration).min(self.end);
         if !replay.grid.is_off() {
-            let first = replay.frame(pass.performance_at(note.snapped)).ok()?;
-            if replay.frame(pass.performance_at(end)).ok()? <= first {
-                end = pass.source_at(replay.beat(first.checked_add(1)?).ok()?);
+            let first = replay.frame(pass.performance_at(note.snapped))?;
+            if replay.frame(pass.performance_at(end))? <= first {
+                end = pass.source_at(replay.beat(first.checked_add(1).ok_or(CLOCK)?)?);
             }
         }
-        replay.gate_span(
-            index,
-            note.snapped - self.start,
-            end.checked_sub(self.start)?,
-        )
+        Ok((end, pass.frame))
+    }
+
+    pub fn gate<'a>(
+        &self,
+        replay: &'a Replay,
+        index: usize,
+        edge: u64,
+        shadow: &mut u16,
+    ) -> Option<Gate<'a>> {
+        let note = replay.notes.get(index)?;
+        let start = note.snapped.checked_sub(self.start)?;
+        let end = self
+            .coverage
+            .recorded_end(note.pitch, index, edge, shadow)?;
+        replay.gate_span(index, start, end.checked_sub(self.start)?)
+    }
+}
+
+impl Window<'_> {
+    /// Apply completed recorded edits to an original gate, in absolute
+    /// source beats. An erased onset never resumes after the new gate.
+    pub fn original_end(&self, pitch: u8, start: BeatTime, end: BeatTime) -> Option<BeatTime> {
+        let Some(index) = &self.replay.overdub else {
+            return Some(end);
+        };
+        index
+            .coverage
+            .cut(pitch, 0, self.edge, start.raw(), end.raw(), &mut 0)
+            .map(BeatTime::from_raw)
     }
 }
 

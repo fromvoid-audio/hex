@@ -229,16 +229,7 @@ impl Replay {
                     }
                     (raw, snapped)
                 };
-                if let Some(index) = &mut self.overdub {
-                    index.insert(&self.notes, snapped);
-                }
-                self.held.push(Held {
-                    source,
-                    occurrence: occurrence_id,
-                    index: self.notes.len(),
-                    clamped,
-                });
-                self.notes.push(Note {
+                let note = Note {
                     frame,
                     raw,
                     snapped,
@@ -247,7 +238,21 @@ impl Replay {
                     velocity,
                     channel,
                     point_count: 0,
+                };
+                if let Some(layers) = &self.overdub {
+                    let (end, edge) = layers.projection(self, &note, None)?;
+                    if let Some(index) = &mut self.overdub {
+                        index.insert(&self.notes, snapped);
+                        index.coverage.append(pitch, snapped, end, edge);
+                    }
+                }
+                self.held.push(Held {
+                    source,
+                    occurrence: occurrence_id,
+                    index: self.notes.len(),
+                    clamped,
                 });
+                self.notes.push(note);
             }
             MidiCaptureEvent::Off => {
                 // Off for a pre-held or already released voice is not an edit.
@@ -264,7 +269,14 @@ impl Replay {
                     } else {
                         end
                     };
-                    self.notes[gate.index].duration = Some(end.checked_sub(note.raw).ok_or(CLOCK)?);
+                    let duration = Some(end.checked_sub(note.raw).ok_or(CLOCK)?);
+                    if let Some(layers) = &self.overdub {
+                        let (end, _) = layers.projection(self, note, duration)?;
+                        if let Some(index) = &mut self.overdub {
+                            index.coverage.close(note.pitch, gate.index, end);
+                        }
+                    }
+                    self.notes[gate.index].duration = duration;
                     self.held.swap_remove(i);
                 }
             }
@@ -369,7 +381,7 @@ impl<'a> Window<'a> {
     }
     pub fn gate(&self, index: usize) -> Option<Gate<'a>> {
         if let Some(layers) = &self.replay.overdub {
-            return layers.gate(self.replay, index, self.edge);
+            return layers.gate(self.replay, index, self.edge, &mut 0);
         }
         let note = self.replay.notes.get(index)?;
         if note.raw >= self.end || note.duration == Some(0) {
@@ -414,7 +426,16 @@ impl<'a> Window<'a> {
                 .notes
                 .partition_point(|note| self.onset(note) < at),
         };
-        (find(range.start)..find(range.end)).filter_map(move |n| self.gate(index(n)))
+        let mut shadows = [0u16; 128];
+        (find(range.start)..find(range.end)).filter_map(move |n| {
+            let id = index(n);
+            if let Some(layers) = &self.replay.overdub {
+                let key = usize::from(self.replay.notes[id].pitch);
+                layers.gate(self.replay, id, self.edge, &mut shadows[key])
+            } else {
+                self.gate(id)
+            }
+        })
     }
 }
 impl Replay {
