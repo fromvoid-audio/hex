@@ -18,18 +18,23 @@ fn resident_cell_sequence_retries_without_publishing_a_partial_graph() {
     exercise(service, Some(observed));
 }
 
-fn exercise(service: Service, observed: Option<Arc<Observed>>) {
-    next_event(&service);
-    let send = |request| {
-        service.submit(request).unwrap();
-        next_event(&service)
-    };
-    let edit = |command| {
-        let event = send(Request::Edit(command));
-        assert!(event.error.is_none(), "{:?}", event.error);
-        event
-    };
+fn edit(service: &Service, command: hex_project::Command) -> crate::service::Event {
+    service.submit(Request::Edit(command)).unwrap();
+    let event = next_event(service);
+    assert!(event.error.is_none(), "{:?}", event.error);
+    event
+}
+
+fn prepared(
+    service: &Service,
+) -> (
+    crate::service::Event,
+    hex_project::TrackId,
+    Vec<hex_project::SceneId>,
+) {
+    next_event(service);
     let added = edit(
+        service,
         TrackCommand::InsertTrackWithDevice {
             name: "keys".into(),
             before_track: None,
@@ -43,6 +48,7 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
     let mut scenes = Vec::new();
     let mut add = || {
         let added = edit(
+            service,
             ClipCommand::AddScene {
                 name: format!("take {}", scenes.len()),
             }
@@ -55,6 +61,85 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
         add();
     }
     let before = add();
+    (before, track, scenes)
+}
+
+#[test]
+fn short_cell_keeps_both_the_downbeat_and_the_last_sample_after_publication() {
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    let (before, track, scenes) = prepared(&service);
+    let project = &before.state.project;
+    let grid = hex_project::ResolvedInputGrid::fixed(
+        project.meter_map(),
+        BeatTime::from_ratio(1, 4).unwrap(),
+    )
+    .unwrap();
+    let mut binding =
+        MidiTakeBinding::capture_session_cell(project, track, scenes[0], None, 0, grid).unwrap();
+    let width = BeatTime::from_ratio(1, 8).unwrap();
+    binding
+        .advance_session_cell(scenes[1], 3_000, width)
+        .unwrap();
+    binding
+        .set_session_end(BeatTime::from_ratio(1, 4).unwrap())
+        .unwrap();
+    let notes = [(3128, 3384, 60), (5999, 6000, 61)].map(|(start_frame, end_frame, pitch)| {
+        RecordedMidiNote {
+            start_frame,
+            end_frame,
+            pitch,
+            channel: 0,
+            velocity: 85,
+        }
+    });
+    service
+        .submit(Request::CommitMidiTake {
+            author_order: None,
+            request_id: 77,
+            project_generation: 0,
+            revision: before.state.revision,
+            binding: Arc::new(binding),
+            notes: notes.into(),
+            expressions: Arc::from([]),
+            stop_frame: 6_000,
+        })
+        .unwrap();
+    let event = next_event(&service);
+    assert!(event.error.is_none(), "{:?}", event.error);
+    assert!(event.midi_take_complete.unwrap().accepted);
+    let reopened =
+        hex_storage::decode(&hex_storage::encode(&event.state.project).unwrap()).unwrap();
+    assert!(reopened.session_cell(track, scenes[0]).is_none());
+    let id = reopened
+        .session_cell(track, scenes[1])
+        .unwrap()
+        .clip_id()
+        .unwrap();
+    let source = reopened.midi_source(id).unwrap();
+    assert_eq!(source.loop_end(), width);
+    let gates = source.notes();
+    assert_eq!(gates.len(), 2);
+    let frame = |time| reopened.tempo_map().beat_to_frame(time).unwrap();
+    assert_eq!(
+        (frame(gates[0].start()), frame(gates[0].duration())),
+        (0, 256)
+    );
+    assert_eq!(
+        (frame(gates[1].start()), gates[1].duration().raw()),
+        (2_999, 178_958)
+    );
+    assert_eq!(
+        gates[1].start().raw() + gates[1].duration().raw(),
+        width.raw()
+    );
+}
+
+fn exercise(service: Service, observed: Option<Arc<Observed>>) {
+    let (before, track, scenes) = prepared(&service);
+    let send = |request| {
+        service.submit(request).unwrap();
+        next_event(&service)
+    };
     let project = &before.state.project;
     let mut binding = MidiTakeBinding::capture_session_cell(
         project,
@@ -213,6 +298,7 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
         assert!(send(Request::Undo).error.is_none());
     }
     let occupied = edit(
+        &service,
         ClipCommand::CreateSessionMidiClip {
             track,
             scene: scenes[3],
