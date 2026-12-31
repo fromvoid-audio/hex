@@ -63,6 +63,10 @@ impl SessionPlayback {
             performance_frame,
             render_output,
         );
+        let take = recorded_source(io.capture.as_deref(), &self.scratch.routes[index]);
+        if let Some(source) = take.filter(|source| !source.is_instrument()) {
+            source.render(performance_frame, render_output);
+        }
         if let Some(input) = ctx
             .live_audio
             .filter(|input| input.track == self.scratch.routes[index].id)
@@ -110,7 +114,8 @@ impl SessionPlayback {
         // For a prepared source unit, isolate the complete generator
         // sum from the receiver's own clips before its effects run.
         let mut generator_buffer;
-        let mut isolated = if flags.has_source_effects {
+        let instrument_take = take.filter(|source| source.is_instrument());
+        let mut isolated = if flags.has_source_effects || instrument_take.is_some() {
             generator_buffer = [[0.0; 2]; 256];
             Some(&mut generator_buffer[..render_output.len()])
         } else {
@@ -267,19 +272,24 @@ impl SessionPlayback {
                 true,
             )?;
         }
+        if let Some(source) = instrument_take {
+            source.render(performance_frame, generator);
+        }
         if let Some(generated) = isolated {
-            self.source_effects
-                .process_with_live_input(
-                    index,
-                    generated,
-                    ctx.effect_clock,
-                    frame_offset,
-                    native_parameter_input::active_processing_mut(
-                        &mut self.native_input.native_parameter_state,
-                        &mut self.native_input.live_native_input,
-                    ),
-                )
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            if flags.has_source_effects {
+                self.source_effects
+                    .process_with_live_input(
+                        index,
+                        generated,
+                        ctx.effect_clock,
+                        frame_offset,
+                        native_parameter_input::active_processing_mut(
+                            &mut self.native_input.native_parameter_state,
+                            &mut self.native_input.live_native_input,
+                        ),
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            }
             for (target, source) in render_output.iter_mut().zip(generated) {
                 target[0] += source[0];
                 target[1] += source[1];
