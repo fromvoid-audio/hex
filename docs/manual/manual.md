@@ -615,7 +615,9 @@ hold `shift` to adjust the range without snapping. `option`-drag inside it to mo
 
 ![an automation lane over dimmed clips.](images/automation.png)
 
-press `a` to show automation. `shift+a` shows every lane in use. click a device parameter or a track's volume to see its lane.
+press `a` to show automation. click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
+
+add the first point and a separate lane appears below the track. edit the same curve in either place. choosing another control changes the preview and leaves the lanes below in place. `shift+a` brings hidden lanes back into view.
 
 ## drawing
 
