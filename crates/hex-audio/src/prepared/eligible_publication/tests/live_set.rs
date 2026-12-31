@@ -242,23 +242,8 @@ fn reference(rate: u32, active: u64, frame: u64) -> Frame {
     }
 }
 
-// The callback measurements include the allocation counter and clock reads.
-// Keep scheduler delays in the distribution. No hardware deadline is inferred.
-fn report(rate: u32, quantum: usize, changes: u64, mut ns: Vec<u128>) {
-    let first = ns[0];
-    ns.sort_unstable();
-    let budget = quantum as u128 * 1_000_000_000 / u128::from(rate);
-    let misses = ns.iter().filter(|&&t| t > budget).count();
-    let percentile = |p: usize| ns[(ns.len() * p).div_ceil(1000) - 1];
-    eprintln!(
-        "live_set rate={rate} frames={quantum} scenes={changes} blocks={} first_ns={first} p50_ns={} p99_ns={} p999_ns={} max_ns={} budget_ns={budget} misses={misses}",
-        ns.len(),
-        percentile(500),
-        percentile(990),
-        percentile(999),
-        ns.last().unwrap()
-    );
-}
+mod deadline;
+use deadline::{Timer, report};
 
 use crate::input_capture::{SceneInput, SceneInterface};
 use crate::midi_recording::{Receipt, Target};
@@ -522,17 +507,19 @@ fn play(rate: u32, quantum: usize, changes: u64) {
                 input.set_key(0, None).unwrap();
             }
             let clock = interface.clock(at);
-            let start = Instant::now();
+            let mut timer = Timer::begin(at);
             let counts = allocation_counter::measure(|| {
                 data.owner_mut().unwrap().run(|callback, _| {
                     callback.begin_block();
+                    timer.begun = timer.start.elapsed().as_nanos();
                     callback.render(out).unwrap();
+                    timer.rendered = timer.start.elapsed().as_nanos();
                     callback.set_sample_recording_output_clock(Some(clock));
                     callback.finish_sample_recording(true);
                     callback.finish_midi_recording_quantum(true);
                 })
             });
-            samples.push(start.elapsed().as_nanos());
+            samples.push(timer.finish());
             assert_eq!(
                 (
                     counts.count_total,
