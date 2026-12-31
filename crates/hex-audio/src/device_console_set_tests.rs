@@ -11,6 +11,25 @@
 //!   output_lead_input_preroll_yields_alignable_recorded_samples \
 //!   split_client_reports_schedule_once_before_activation_and_cancel
 //! ```
+//!
+//! Fault qualification exercises each owner in addition to the complete set.
+//! Run on a native build with the test endpoints enabled.
+//!
+//! ```text
+//! python3 scripts/cargo-slot.py cargo test --release --locked -p hex-audio \
+//!   --features allocation-probe,stream-test-support --lib -- \
+//!   prepared::eligible_publication::tests::monitor:: console_mixed_set \
+//!   worker_pool::tests::live_ callback_stops_while_a_worker \
+//!   callback_recovers_a_late_chain streamed_worker_hold_preserves_hosted_effect \
+//!   one_endpoint_missing_its_reply late_native_effect_replies \
+//!   worker_failure_after_audible_pcm actual_callback_finishes_before_dispatch \
+//!   late_plugin_reply_after_audible_output \
+//!   device::tests::late_callbacks_keep_only_complete_recent_misses_since_reset \
+//!   device::tests::callback_timing_reports_start_intervals \
+//!   midi_receipt_pressure_preserves_delivered_prefix \
+//!   monitor_refuses_buffered_pcm_after_stop_or_input_failure \
+//!   pre_fault_session_launch_cannot_restart priority_stop_clears_pending
+//! ```
 use super::*;
 use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
 use hex_project::{ClipCommand, TrackCommand as Mix};

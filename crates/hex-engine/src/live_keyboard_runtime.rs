@@ -17,7 +17,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering::Acquire},
 };
 
-const VOICES: usize = 64;
+pub(crate) const VOICES: usize = 64;
 
 pub(crate) use hex_live_input::{
     AuditionGate, COMPUTER_KEY_COUNT, COMPUTER_KEY_VELOCITIES, COMPUTER_NOTES,

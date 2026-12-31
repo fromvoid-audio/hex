@@ -284,6 +284,7 @@ impl Callback {
             }
         }
         let active = self.custody.active().and_then(ActivePublication::current);
+        let midi_capture = self.capture.midi_recording().target().is_some();
         let CaptureRenderParts {
             sample_recording,
             input_monitor,
@@ -523,12 +524,18 @@ impl Callback {
             has_endpoints.then_some(&mut foreign_window);
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let foreign = None;
+        // A live input cannot be delivered twice if a worker retains a
+        // mutable chain. Own the complete live render on this callback,
+        // just as when a hosted endpoint has already consumed its input.
+        let protect_clock =
+            recording_observed || console.is_some() || monitor.is_some() || midi_capture;
         let (active_slot, domain_pages, pending_play, stream_prefix) =
             self.custody.stream_render_parts_mut();
         if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock,
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -585,6 +592,7 @@ impl Callback {
                     .transport
                     .wave_pool_mut()
                     .as_mut()
+                    .filter(|_| !protect_clock)
                     .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
                 active.playback.render_with_signal_observers(
                     output,
@@ -611,6 +619,7 @@ impl Callback {
         let wave = context
             .wave_pool
             .as_mut()
+            .filter(|_| !context.protect_clock)
             .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
         let outcome = active.render_streamed_with_foreign(
             context.domain_pages,
@@ -618,6 +627,7 @@ impl Callback {
             context.stream_prefix,
             output,
             crate::candidate_custody::StreamRenderLanes {
+                protect_clock: context.protect_clock,
                 live: taps.live,
                 observer: taps.node,
                 project: taps.project,
@@ -711,6 +721,7 @@ impl Callback {
                 action_rejection: None,
                 action_applied: None,
                 activated: None,
+                missed_launch: None,
             },
         )
         .fault;
@@ -742,12 +753,14 @@ impl Callback {
             let _ = capture_offset;
             None
         };
+        let protect_clock = self.capture.midi_recording().target().is_some();
         let (active_slot, domain_pages, pending_play, stream_prefix) =
             self.custody.stream_render_parts_mut();
         if let Some(mut active) = active_slot.and_then(ActivePublication::stream_view) {
             let (outcome, action_pending, capacity_conflict) = Self::render_streamed_block(
                 &mut active,
                 StreamedBlockContext {
+                    protect_clock,
                     domain_pages,
                     wave_pool: self.transport.wave_pool_mut(),
                     pending_play,
@@ -786,6 +799,7 @@ impl Callback {
                 .transport
                 .wave_pool_mut()
                 .as_mut()
+                .filter(|_| !protect_clock)
                 .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
             active
                 .playback

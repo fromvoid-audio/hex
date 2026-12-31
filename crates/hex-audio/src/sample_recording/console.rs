@@ -55,6 +55,7 @@ pub(crate) struct Take {
     samples: Box<[AtomicU64]>,
     published: AtomicU64,
     limit_reached: AtomicBool,
+    voice_pressure: Option<hex_engine::midi_capture::replay::VoicePressure>,
 }
 
 impl Take {
@@ -109,6 +110,7 @@ impl Take {
             samples: samples.into_boxed_slice(),
             published: AtomicU64::new(0),
             limit_reached: AtomicBool::new(false),
+            voice_pressure: None,
         })
     }
 
@@ -545,6 +547,7 @@ impl Control {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
         }
+        take.voice_pressure = replay.as_deref().map(Replay::voice_pressure);
         let take = Arc::new(take);
         self.console
             .incoming
@@ -574,6 +577,14 @@ impl Control {
         take.grid.store(code, Release);
         Ok(take.cell)
     }
+    pub(crate) fn cancel_console_capture(&self) {
+        if let Some(take) = &self.console.active
+            && !take.sealed.load(Acquire)
+        {
+            take.cancel();
+        }
+    }
+
     pub(crate) fn cancel_console(&self) {
         if let Some(take) = &self.console.active {
             take.cancel();
@@ -615,6 +626,14 @@ impl Control {
     pub(crate) fn limit_finish(&self) -> Option<RecordedCell> {
         let take = self.console.active.as_ref()?;
         (take.limit_reached.load(Acquire) && !take.cancelled.load(Acquire)).then_some(take.cell)
+    }
+
+    pub(crate) fn console_voice_pressure(&self, cell: RecordedCell) -> bool {
+        self.console
+            .live()
+            .find(|t| t.cell == cell)
+            .and_then(|t| t.voice_pressure.as_ref())
+            .is_some_and(|p| p.exceeded())
     }
 
     pub(crate) fn console_finish(&self, cell: RecordedCell) -> ConsoleFinish {

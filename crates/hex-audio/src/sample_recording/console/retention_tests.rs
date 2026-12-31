@@ -16,6 +16,8 @@ fn opening_the_next_destination_preserves_every_sealed_track() {
         callback.begin_console(6, 7, frame, true, |_| Some((frame, frame * 10)), |_| true);
         let take = callback.console_take().unwrap();
         assert!(take.write(0, &[[track as f32; 2]; 2]));
+        // Cancelling setup before a new reservation must leave this loop alone.
+        control.cancel_console_capture();
         cells.push(cell);
         let (loops, _) = callback.console_observation();
         assert_eq!(loops.unwrap().tracks().len(), cells.len());

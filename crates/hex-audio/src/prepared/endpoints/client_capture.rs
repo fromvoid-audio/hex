@@ -120,6 +120,14 @@ impl Client {
         self.endpoints.owner_ref()?.sample_recording.limit_finish()
     }
 
+    /// A replay burst exceeded its voice budget. All confirmed notes are
+    /// still available for the committed clip.
+    pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|owner| owner.sample_recording.console_voice_pressure(cell))
+    }
+
     pub fn console_finish(
         &self,
         cell: hex_engine::session_playback::RecordedCell,
@@ -146,6 +154,14 @@ impl Client {
     pub fn cancel_console_cell(&self, cell: hex_engine::session_playback::RecordedCell) {
         if let Some(control) = self.endpoints.owner_ref() {
             control.sample_recording.cancel_console_cell(cell);
+        }
+    }
+
+    /// Abort a foreground recorder. During setup the last sealed clip
+    /// might still occupy the active slot, and belongs to a different edit.
+    pub fn cancel_console_capture(&self) {
+        if let Some(control) = self.endpoints.owner_ref() {
+            control.sample_recording.cancel_console_capture();
         }
     }
 
