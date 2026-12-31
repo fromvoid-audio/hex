@@ -48,7 +48,8 @@ pub struct CoordinatedJob {
 }
 
 impl CoordinatedJob {
-    /// Latest input peaks covered by confirmed, latency-aligned playback.
+    /// Console peaks follow the written take. Arrangement peaks follow
+    /// confirmed, latency-aligned playback.
     pub fn waveform(&self) -> Option<Arc<TakeWaveform>> {
         self.signals.preview.snapshot()
     }
@@ -474,11 +475,19 @@ fn run_input_writer(
         stop_timeout,
     } = control;
     input.recording_ready = Some(Arc::clone(ready));
-    let (display_tx, mut display) = origin.map(Preview::channel).unzip();
-    let sender = (display_tx.is_some() || output.console.is_some()).then(|| PreviewSender {
-        display: display_tx,
-        console: output.console.clone(),
-    });
+    // Console clips use the whole input file, even across Arrangement wraps.
+    let (sender, mut display) = if let Some(take) = &output.console {
+        (
+            Some(PreviewSender::Console {
+                take: Arc::clone(take),
+                wave: preview.clone(),
+            }),
+            None,
+        )
+    } else {
+        let (tx, display) = origin.map(Preview::channel).unzip();
+        (tx.map(PreviewSender::Arrangement), display)
+    };
     let (send_input, input_result) = mpsc::sync_channel(1);
     let writer_path = path.to_path_buf();
     let writer_wake = Arc::clone(wake);

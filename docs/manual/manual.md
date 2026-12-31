@@ -397,7 +397,7 @@ select a clip or scene name and press `return` to launch it. launches and stops 
 
 ## recording into a cell
 
-arm a track to turn **■** in its empty cells into **●**. click **●** to start a take. click again to finish and immediately loop the new clip from its beginning. click **■** above the mixer to finish without launching it.
+arm a track to turn **■** in its empty cells into **●**. click **●** to start a take. the clip editor opens and shows your notes or waveform as you record. held notes grow until you release them. click **●** again to finish and loop the new clip from its beginning. click **■** above the mixer to finish without launching it.
 
 midi clips round to whole beats. audio clips keep the exact recorded length and use the track's chosen input, from another track or your audio interface. the arrangement loop does not end a cell recording.
 

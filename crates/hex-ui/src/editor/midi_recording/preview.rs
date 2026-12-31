@@ -156,10 +156,10 @@ impl EditorView {
         }
         let preview = self.take_preview(binding);
         let visible_end = if binding.is_open_ended() {
-            let mut span = u64::from(binding.sample_rate()).max(1) * 2;
-            while span < preview.end_frame.saturating_sub(preview.start_frame) {
-                span = span.saturating_mul(2);
-            }
+            let span = cell_preview_span(
+                binding.sample_rate(),
+                preview.end_frame.saturating_sub(preview.start_frame),
+            );
             preview.start_frame.saturating_add(span)
         } else {
             binding.end_frame()

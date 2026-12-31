@@ -24,6 +24,7 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     });
     let scenes = editor.update(&mut visual, |view, cx| {
         view.mode = EditorMode::Session;
+        view.audio_detail.clip_view_open = false;
         cx.notify();
         let scenes = view.state.as_ref().unwrap().project.scenes();
         [scenes[0].id(), scenes[1].id()]
@@ -107,6 +108,7 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     // Pressing record starts the stopped transport first.
     press(&mut visual, 0);
     wait(&mut visual, cx, "recording", &recording);
+    assert!(visual.debug_bounds("midi-clip-view").is_some());
     let surface = visual
         .debug_bounds("console-recording-clip")
         .expect("clip before the first note");
@@ -137,11 +139,26 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     let layer = visual.debug_bounds("console-recording-notes").unwrap();
     assert!(surface.contains(&layer.center()));
     assert!(layer.left() > visual.debug_bounds(selector("record", 0)).unwrap().right());
+    let editor_notes = |visual: &mut VisualTestContext| {
+        let ink = visual.update(|_, cx| {
+            gpui::Background::from(gpui::rgb(
+                theme::ActiveTheme::get(cx).color(theme::PaletteRole::Primary),
+            ))
+        });
+        visual
+            .rendered_filled_quads("recording-editor-notes")
+            .into_iter()
+            .filter(|(_, color)| *color == ink)
+            .collect::<Vec<_>>()
+    };
+    let first = editor_notes(&mut visual);
+    assert_eq!(first.len(), 1);
     let early = recorded_notes(&mut visual);
     assert_eq!(early.len(), 1);
     wait(&mut visual, cx, "a longer gate", &|view| {
         performance(view) > started + 12_000
     });
+    assert!(editor_notes(&mut visual)[0].0.right() > first[0].0.right());
     let held = recorded_notes(&mut visual);
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].0.left(), early[0].0.left());
@@ -153,11 +170,14 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     wait(&mut visual, cx, "release", &|view| {
         performance(view) > started + 16_000
     });
+    let finished = editor_notes(&mut visual);
     let released = recorded_notes(&mut visual);
     assert_eq!(released.len(), 1);
     wait(&mut visual, cx, "silence", &|view| {
         performance(view) > started + 20_000
     });
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished, editor_notes(&mut visual));
     assert_eq!(released[0].0, recorded_notes(&mut visual)[0].0);
     editor.read_with(&visual, |view, _| {
         assert!(
@@ -175,6 +195,7 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         performance(view) > started + 110_000
     });
     assert_eq!(recorded_notes(&mut visual).len(), 1);
+    assert_eq!(editor_notes(&mut visual).len(), 1);
     press(&mut visual, 0);
     wait(
         &mut visual,
@@ -190,6 +211,9 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     wait(&mut visual, cx, "the final note", &|view| {
         performance(view) > started + 120_000
     });
+    let notes = editor_notes(&mut visual);
+    assert_eq!(notes.len(), 2);
+    assert_ne!(notes[0].0.top(), notes[1].0.top());
     editor.update(&mut visual, |view, _| {
         view.recording
             .computer_keyboard
@@ -231,6 +255,8 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     });
 
     assert!(visual.debug_bounds("console-recording-clip").is_none());
+    assert!(visual.debug_bounds("recording-editor-notes").is_none());
+    assert!(visual.debug_bounds("midi-clip-view").is_some());
     assert!(visual.debug_bounds("console-recording-notes").is_none());
     // Overdub a chord on the launched clip. Its existing surface stays in place.
     let id = editor.update(&mut visual, |view, cx| {
@@ -299,8 +325,14 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     visual.run_until_parked();
     press(&mut visual, 1);
     wait(&mut visual, cx, "a second take", &recording);
+    // Closing the editor is respected while the take continues and finishes.
+    let toggle = visual.debug_bounds("clip-view-toggle").unwrap().center();
+    visual.simulate_click(toggle, gpui::Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("recording-editor-notes").is_none());
     // Track Stop wins over the second press, even before the grid arrives.
     press(&mut visual, 1);
+    assert!(visual.debug_bounds("recording-editor-notes").is_none());
     editor.read_with(&visual, |view, _| {
         assert!(view.session_grid.cell_recording.is_some())
     });
@@ -312,6 +344,7 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
         !view.midi_editor.recorder.blocks_edits() && view.recording_cell().is_none()
     });
     assert!(visual.debug_bounds("console-recording-clip").is_none());
+    assert!(visual.debug_bounds("recording-editor-notes").is_none());
     editor.update(&mut visual, |view, _| {
         assert!(
             view.state
@@ -342,6 +375,8 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     let editor = fixture.editor.clone();
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     let (track, scenes) = editor.update(&mut visual, |view, cx| {
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = true;
         // The take goes beside the saved project.
         assert!(view.enqueue(Request::SaveNew(root.join("set.hex"))));
         view.mode = EditorMode::Session;
@@ -418,9 +453,28 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
         audio.cell() == Some((track, scenes[0])) && !audio.preparing()
     });
     let started = editor.read_with(&visual, |view, _| performance(view));
+    assert!(visual.debug_bounds("session-audio-clip-view").is_some());
+    let wave_columns = |visual: &mut VisualTestContext| {
+        let ink = visual.update(|_, cx| {
+            gpui::Background::from(gpui::rgb(
+                theme::ActiveTheme::get(cx).color(theme::PaletteRole::Text),
+            ))
+        });
+        visual
+            .rendered_filled_quads("recording-editor-waveform")
+            .into_iter()
+            .filter(|(_, color)| *color == ink)
+            .count()
+    };
+    wait(&mut visual, cx, "the first audio", &|view| {
+        performance(view) > started + 10_000
+    });
+    let first = wave_columns(&mut visual);
+    assert!(first > 1);
     wait(&mut visual, cx, "a long take", &|view| {
         performance(view) > started + 30_000
     });
+    assert!(wave_columns(&mut visual) > first);
     editor.update(&mut visual, |view, _| {
         view.session_grid.quantization = hex_engine::LaunchQuantization::Quarter;
     });
@@ -441,6 +495,7 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     });
     editor.read_with(&visual, |view, _| {
         let clip = clip(view).unwrap();
+        assert_eq!(view.detail_clip_id(), Some(clip.id()));
         let cycle = clip.loop_range().unwrap();
         let route = view
             .session_grid
@@ -455,6 +510,8 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
         assert!(!view.recording.audio.blocks_edits() && view.recording_cell().is_none());
     });
 
+    assert!(visual.debug_bounds("recording-editor-waveform").is_none());
+    assert!(visual.debug_bounds("session-audio-clip-view").is_some());
     // One undo removes it, and a take cancelled before its input adds nothing.
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
     wait(&mut visual, cx, "the undo", &|view| {
@@ -466,6 +523,7 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     wait(&mut visual, cx, "the cancelled take's end", &|view| {
         view.recording_cell().is_none() && idle(view)
     });
+    assert!(visual.debug_bounds("recording-editor-waveform").is_none());
     editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         assert!(project.session_cells().is_empty());

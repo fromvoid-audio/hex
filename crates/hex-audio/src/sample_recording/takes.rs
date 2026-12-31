@@ -206,7 +206,8 @@ fn write_takes_with_preview(
         files.push((source, path, file));
     }
     reader.ready();
-    let routed = !reader.input_gains.is_empty();
+    // A Console clip plays the complete file from zero, across any loop wraps.
+    let follow_arrangement = !reader.input_gains.is_empty() && reader.console.is_none();
     let input_offset = reader.input_offset;
     let mut written: u64 = 0;
     let mut timing_index = Vec::new();
@@ -261,7 +262,7 @@ fn write_takes_with_preview(
                 && let Some(layer) = files.len().checked_sub(1)
                 && let Some(samples) = Reader::source_frames(pcm, frames, layer)
             {
-                if routed {
+                if follow_arrangement {
                     preview_input(preview, samples, written, input_offset, &timing_index);
                 } else {
                     preview.append(samples);
@@ -432,6 +433,39 @@ pub(crate) fn write_header(file: &mut impl Write, rate: u32, frames: u64) -> io:
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn routed_console_preview_keeps_the_written_mix_without_an_arrangement_clock() {
+        let (mut control, mut callback) = crate::sample_recording::channel(48_000);
+        let mut reader = control.start(2, &[], true).unwrap();
+        reader.input_gains = Box::new([0.5]);
+        control
+            .arm_console(1, 2, 3, None, Some(&mut reader))
+            .unwrap();
+        assert!(reader.ready());
+        for level in [0.25, 0.75] {
+            callback.begin(8);
+            let (layout, stage) = callback.observation().unwrap();
+            stage.observe(
+                layout,
+                hex_engine::ProjectSignal::Master,
+                0,
+                &[[level, -level]; 8],
+            );
+            callback.finish(true);
+        }
+        control.stop();
+        callback.begin(0);
+        let directory = crate::test_temp::unique_path("hex-console-preview");
+        let preview = LiveWaveform::default();
+        let batch = write_takes_with_preview(reader, &directory, Some(&preview)).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(batch.takes[0].frames, 16);
+        let wave = preview.snapshot().expect("the full written take");
+        assert_eq!(wave.frames(), 16);
+        assert_eq!(wave.extrema(0..8), Some([-0.125, 0.125]));
+        assert_eq!(wave.extrema(8..16), Some([-0.375, 0.375]));
+    }
 
     #[test]
     fn delayed_preview_follows_the_original_clock_across_packets_and_a_loop() {

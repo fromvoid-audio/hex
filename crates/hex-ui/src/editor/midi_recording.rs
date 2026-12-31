@@ -156,6 +156,15 @@ impl Recorder {
     }
 }
 
+/// Keep the entire open-ended take visible without rescaling each frame.
+pub(super) fn cell_preview_span(rate: u32, frames: u64) -> u64 {
+    let mut span = u64::from(rate).max(1) * 2;
+    while span < frames {
+        span = span.saturating_mul(2);
+    }
+    span
+}
+
 mod console_cell;
 mod lifecycle;
 mod poll;
