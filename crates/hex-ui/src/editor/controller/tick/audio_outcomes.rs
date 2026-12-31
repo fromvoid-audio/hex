@@ -8,14 +8,21 @@ impl EditorView {
         project_edit_pending: bool,
         retired_action_message: Option<String>,
         reliable_outcomes: bool,
-        outcome_batch: [Option<hex_audio::prepared::ActionOutcomeReceipt>;
+        mut outcome_batch: [Option<hex_audio::prepared::ActionOutcomeReceipt>;
             hex_audio::prepared::ACTION_OUTCOME_CAPACITY],
         outcome_failure: Option<hex_audio::prepared::ActionOutcomeFailure>,
     ) -> (bool, String) {
-        let Some(audio) = self.audio.as_mut() else {
-            return (false, String::new());
+        let prefix = if reliable_outcomes {
+            None
+        } else {
+            self.audio_status()
+                .map(|status| audio_command_prefix(status, self.audio_pub.document_audio_mode))
         };
-        let mut visible_change = false;
+        let mut visible_change =
+            self.observe_cell_join(&mut outcome_batch, outcome_failure.is_some(), prefix);
+        let Some(audio) = self.audio.as_mut() else {
+            return (visible_change, String::new());
+        };
         if outcome_failure.is_some() {
             audio.control.stop();
             self.audio_pub.pending_audio_commands.clear();
