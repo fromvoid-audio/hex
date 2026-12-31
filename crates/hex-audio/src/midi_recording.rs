@@ -132,7 +132,13 @@ pub struct Control {
     armed_seen: bool,
     status: Option<Arc<crate::prepared::Status>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct OverdubEnd {
+    pub frame: u64,
+    pub audio_revision: u64,
+}
 pub(crate) struct Callback {
+    overdub_end: Option<OverdubEnd>,
     commands: Consumer<Target>,
     events: Producer<Receipt>,
     terminals: Producer<Receipt>,
@@ -183,6 +189,7 @@ pub(crate) fn channel() -> (Control, Callback) {
             last_delivered: None,
             timeline: None,
             note_ons: 0,
+            overdub_end: None,
             receipt_fault: false,
         },
     )
@@ -294,6 +301,7 @@ impl Callback {
     }
     pub(crate) fn accept(&mut self, target: Target) {
         self.target = Some(target);
+        self.overdub_end = None;
         self.source = Some((target.canonical_revision, target.audio_revision));
         self.staged = None;
         self.latency_frames = None;
@@ -333,10 +341,38 @@ impl Callback {
         self.staged = Some((clock, frames, latency_frames));
         true
     }
+    pub(crate) fn overdub_end(&self) -> Option<OverdubEnd> {
+        self.overdub_end
+    }
+    fn delivered_overdub_end(&self, receipt: Receipt) -> Option<OverdubEnd> {
+        let Receipt::Finished {
+            target,
+            clock: Some(clock),
+        } = receipt
+        else {
+            return None;
+        };
+        if self.receipt_fault
+            || !matches!(target.capture.route, MidiCaptureRoute::SessionMidi { .. })
+        {
+            return None;
+        }
+        let first = target.capture.first_frame;
+        let (frame, _) = self.timeline?.audible_at(
+            clock.performance_frame,
+            u64::from(self.latency_frames?),
+            first,
+        )?;
+        Some(OverdubEnd {
+            frame: frame.clamp(first, target.capture.end_frame),
+            audio_revision: self.source?.1,
+        })
+    }
     fn terminal(&mut self, receipt: Receipt) {
         if self.terminals.push(receipt).is_err() {
             self.receipt_fault = true;
         }
+        self.overdub_end = self.delivered_overdub_end(receipt);
         self.target = None;
         self.staged = None;
     }
@@ -371,10 +407,16 @@ impl Callback {
     /// a separate delivery contract and is refused by this initial recorder.
     #[cfg(test)]
     pub(crate) fn delivered(&mut self, render: MidiCaptureRender<'_>) {
-        self.deliver_until(render, None);
+        self.deliver_window(render, None, None, None);
     }
 
-    pub(crate) fn deliver_until(&mut self, render: MidiCaptureRender<'_>, boundary: Option<u64>) {
+    pub(crate) fn deliver_window(
+        &mut self,
+        render: MidiCaptureRender<'_>,
+        punch: Option<u64>,
+        boundary: Option<u64>,
+        mut replay: Option<&mut hex_engine::midi_capture::replay::Replay>,
+    ) {
         let Some(target) = self.target else {
             return;
         };
@@ -408,22 +450,42 @@ impl Callback {
             self.abort(AbortReason::InvalidClock);
             return;
         };
+        // A Console input can be prepared while another clip owns the
+        // track. Keep that live input audible, but announce and time the
+        // take only at the first included frame, even inside a quantum.
+        let punch =
+            punch.filter(|_| matches!(expected.route, MidiCaptureRoute::SessionCell { .. }));
+        if punch.is_some_and(|start| start >= performance_end) {
+            return;
+        }
+        let admitted = if let Some(start) = punch.filter(|start| *start > clock.performance_frame) {
+            MidiCaptureClock {
+                content_frame: start,
+                performance_frame: start,
+                loop_pass: 0,
+            }
+        } else {
+            clock
+        };
         let Some(previous) = self
             .timeline
-            .or_else(|| MidiCaptureTimeline::new(clock, target.capture.loop_region))
+            .or_else(|| MidiCaptureTimeline::new(admitted, target.capture.loop_region))
         else {
             self.abort(AbortReason::InvalidClock);
             return;
         };
         let switched = previous.active_region() != region;
         let Some(timeline) = previous
-            .with_loop_at(clock, region)
+            .with_loop_at(admitted, region)
             .filter(|next| next.active_region() == region)
         else {
             self.abort(AbortReason::InvalidClock);
             return;
         };
-        let first = timeline.capture_start(target.capture.first_frame, target.capture.end_frame);
+        let first = timeline.capture_start(
+            punch.unwrap_or(target.capture.first_frame),
+            target.capture.end_frame,
+        );
         let mut delivered_end = performance_end;
         let mut auto_finish = false;
         if region.is_none() {
@@ -462,7 +524,7 @@ impl Callback {
                 .terminals
                 .push(Receipt::Armed {
                     target,
-                    clock,
+                    clock: admitted,
                     latency_frames,
                 })
                 .is_err()
@@ -495,7 +557,9 @@ impl Callback {
                 self.abort(AbortReason::InvalidClock);
                 return;
             }
-            if note.performance_frame >= delivered_end {
+            if note.performance_frame >= delivered_end
+                || note.performance_frame < admitted.performance_frame
+            {
                 continue;
             }
             if region.is_none() && clock.content_frame.saturating_add(offset) < first {
@@ -532,6 +596,17 @@ impl Callback {
             {
                 self.abort(AbortReason::ReceiptPressure);
                 return;
+            }
+            // Conversion and the reserved editor receipt must both succeed.
+            // Distinguish a genuine one-sample gate from two edges folded
+            // onto the start by latency compensation.
+            if let Some(replay) = replay.as_deref_mut() {
+                let clamped = content_frame == first
+                    && note.performance_frame < first.saturating_add(u64::from(latency_frames));
+                if replay.record(*note, content_frame, clamped).is_err() {
+                    self.abort(AbortReason::Capacity);
+                    return;
+                }
             }
         }
         if auto_finish {
@@ -610,6 +685,286 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn console_punch_excludes_preroll_and_includes_the_last_in_window_event() {
+        for quantum in [1, 32, 37, 64, 128] {
+            let (mut control, mut callback) = channel();
+            let mut target = target();
+            target.capture.route = MidiCaptureRoute::SessionCell { clock_anchor: None };
+            control.begin(target).unwrap();
+            let request = callback.next_arm().unwrap();
+            callback.accept(request);
+            let mut at = 0;
+            let punch = 37;
+            let tempo =
+                hex_project::TempoMap::constant(48_000, hex_project::Tempo::DEFAULT).unwrap();
+            let mut replay = hex_engine::midi_capture::replay::Replay::prepare(
+                tempo.clone(),
+                None,
+                hex_project::ResolvedInputGrid::off(),
+            )
+            .unwrap();
+            while at < 99 {
+                let clock = MidiCaptureClock {
+                    performance_frame: at,
+                    content_frame: at,
+                    loop_pass: 0,
+                };
+                let events: Vec<_> = [2, 3, 36, 37, 38, 39, 98, 99]
+                    .into_iter()
+                    .filter(|f| (at..at + quantum).contains(f))
+                    .map(|f| note(target, f))
+                    .collect();
+                assert!(callback.stage(clock, quantum as usize, 7));
+                callback.deliver_window(
+                    MidiCaptureRender {
+                        binding: target.capture,
+                        clock,
+                        frames: quantum as usize,
+                        events: &events,
+                    },
+                    Some(punch),
+                    Some(99),
+                    Some(&mut replay),
+                );
+                at += quantum;
+                if at <= punch {
+                    assert!(
+                        control.try_receipt().is_none(),
+                        "announced a take before the grid"
+                    );
+                }
+            }
+            // The first loop must be available even without a control poll.
+            // Both edges of the first gate clamp to the start, so only the
+            // last, still-held attack survives into this window.
+            let beat = |frame| tempo.frame_to_beat(frame).unwrap();
+            let window = replay.window(beat(punch), beat(99), 99).unwrap();
+            let gates: Vec<_> = window.attacks(0..u64::MAX).collect();
+            assert_eq!(
+                gates.len(),
+                1,
+                "missing confirmed gate for quantum {quantum}"
+            );
+            assert_eq!(gates[0].start, beat(91).raw() - beat(punch).raw());
+            assert_eq!(gates[0].end, beat(99).raw() - beat(punch).raw());
+            assert!(
+                matches!(control.try_receipt(), Some(Receipt::Armed {clock,..}) if clock.performance_frame == punch)
+            );
+            for (event, delivered) in [(37, 37), (38, 37), (39, 37), (98, 91)] {
+                assert!(
+                    matches!(control.try_receipt(), Some(Receipt::Note {note, content_frame,..}) if note.performance_frame==event && content_frame==delivered)
+                );
+            }
+            assert!(
+                matches!(control.try_receipt(), Some(Receipt::Finished { clock: Some(c), .. }) if c.performance_frame==99)
+            );
+            assert!(control.try_receipt().is_none());
+        }
+    }
+
+    #[test]
+    fn only_the_current_confirmed_performance_is_visible_to_the_instrument() {
+        use crate::sample_recording::console::punch::{Input, Request};
+        use hex_engine::LaunchQuantization::Quarter;
+        use hex_engine::session_playback::RecordedTrackSource;
+        let mut target = target();
+        target.capture.route = MidiCaptureRoute::SessionCell { clock_anchor: None };
+        let (mut owner, mut capture) = crate::sample_recording::channel(48_000);
+        let tempo = hex_project::TempoMap::constant(48_000, hex_project::Tempo::DEFAULT).unwrap();
+        let boundary = tempo.frame_to_beat(64).unwrap().raw();
+        let source = |id| Request {
+            track: target.capture.track.value(),
+            scene: 1,
+            generation: 1,
+            epoch: 1,
+            grid: Quarter,
+            input: Input::Midi(
+                id,
+                Box::new(
+                    hex_engine::midi_capture::replay::Replay::prepare(
+                        tempo.clone(),
+                        None,
+                        hex_project::ResolvedInputGrid::off(),
+                    )
+                    .unwrap(),
+                ),
+            ),
+        };
+        let (mut control, mut callback) = channel();
+        for (id, reservation, cancelled) in [(1, 1, false), (2, 3, false), (3, 3, true)] {
+            target.capture.take_id = id;
+            owner.prepare_console(source(reservation)).unwrap();
+            control.begin(target).unwrap();
+            let request = callback.next_arm().unwrap();
+            callback.accept(request);
+            let clock = MidiCaptureClock {
+                performance_frame: 0,
+                content_frame: 0,
+                loop_pass: 0,
+            };
+            let events = [note(target, 2), note(target, 3), note(target, 62)];
+            let mut arm = || {
+                capture.begin_console(1, 1, 0, true, |_| None, |_| true);
+                assert!(capture.punch_console(
+                    0,
+                    0..64,
+                    Some(reservation),
+                    |_| Some((0, 0)),
+                    |_, _| true
+                ));
+            };
+            #[cfg(feature = "allocation-probe")]
+            {
+                let info = allocation_counter::measure(&mut arm);
+                assert_eq!((info.count_total, info.count_current), (0, 0));
+            }
+            #[cfg(not(feature = "allocation-probe"))]
+            arm();
+            let cell = owner.queue_console(Quarter).unwrap();
+
+            let mut run = || {
+                capture.begin_console(1, 1, 0, true, |_| Some((64, boundary)), |_| true);
+                if cancelled {
+                    owner.cancel_console();
+                }
+                assert!(callback.stage(clock, 64, 0));
+                capture.deliver_midi(
+                    &mut callback,
+                    MidiCaptureRender {
+                        clock,
+                        frames: 64,
+                        binding: target.capture,
+                        events: &events,
+                    },
+                );
+                let source = capture.console_observation().0;
+                if !cancelled {
+                    let scheduled = source.unwrap().midi_loop().unwrap();
+                    assert_eq!(
+                        (scheduled.serial, scheduled.launch_frame),
+                        (cell.serial, 64)
+                    );
+                    let window = scheduled.window().unwrap();
+                    assert_eq!(
+                        window.attacks(0..boundary).count(),
+                        if reservation == id { 2 } else { 0 }
+                    );
+                } else {
+                    assert!(source.is_none());
+                }
+            };
+            #[cfg(feature = "allocation-probe")]
+            {
+                let info = allocation_counter::measure(&mut run);
+                assert_eq!((info.count_total, info.count_current), (0, 0));
+            }
+            #[cfg(not(feature = "allocation-probe"))]
+            run();
+            let receipts: Vec<_> = std::iter::from_fn(|| control.try_receipt()).collect();
+            if reservation != id {
+                assert!(matches!(
+                    receipts.as_slice(),
+                    [Receipt::Aborted {
+                        reason: AbortReason::SourceChanged,
+                        ..
+                    }]
+                ));
+            } else if cancelled {
+                assert!(matches!(
+                    receipts.as_slice(),
+                    [Receipt::Aborted {
+                        reason: AbortReason::Cancelled,
+                        ..
+                    }]
+                ));
+            } else {
+                assert_eq!(receipts.len(), 5);
+                assert!(matches!(receipts.last(), Some(Receipt::Finished { .. })));
+            }
+        }
+    }
+
+    #[test]
+    fn replay_exhaustion_preserves_receipts_and_aborts_once() {
+        let mut target = target();
+        target.capture.route = MidiCaptureRoute::SessionCell { clock_anchor: None };
+        let activation = hex_live_input::live_notes::LiveNoteInput::default()
+            .begin_activation_on_control()
+            .unwrap();
+        let source = MidiCaptureSource::Hardware {
+            activation,
+            channel: 2,
+        };
+        let mut events = vec![AcceptedMidiNote {
+            source,
+            ..note(target, 0)
+        }];
+        for value in 0..=64 {
+            events.push(AcceptedMidiNote {
+                source,
+                occurrence_id: 1,
+                performance_frame: u64::from(value),
+                event: MidiCaptureEvent::Pressure { value },
+            });
+        }
+        let (mut control, mut callback) = channel();
+        control.begin(target).unwrap();
+        let request = callback.next_arm().unwrap();
+        callback.accept(request);
+        let tempo = hex_project::TempoMap::constant(48_000, hex_project::Tempo::DEFAULT).unwrap();
+        let mut replay = hex_engine::midi_capture::replay::Replay::prepare(
+            tempo.clone(),
+            None,
+            hex_project::ResolvedInputGrid::off(),
+        )
+        .unwrap();
+        let clock = MidiCaptureClock {
+            performance_frame: 0,
+            content_frame: 0,
+            loop_pass: 0,
+        };
+        assert!(callback.stage(clock, 128, 0));
+        callback.deliver_window(
+            MidiCaptureRender {
+                clock,
+                frames: 128,
+                binding: target.capture,
+                events: &events,
+            },
+            Some(0),
+            Some(128),
+            Some(&mut replay),
+        );
+        let receipts: Vec<_> = std::iter::from_fn(|| control.try_receipt()).collect();
+        assert_eq!(receipts.len(), events.len() + 2);
+        assert!(matches!(receipts.first(), Some(Receipt::Armed { .. })));
+        assert!(matches!(
+            receipts.last(),
+            Some(Receipt::Aborted {
+                reason: AbortReason::Capacity,
+                ..
+            })
+        ));
+        let gate = replay
+            .window(
+                hex_project::BeatTime::ZERO,
+                tempo.frame_to_beat(128).unwrap(),
+                128,
+            )
+            .unwrap()
+            .gate(0)
+            .unwrap();
+        assert_eq!(
+            (
+                gate.channel,
+                gate.points.len(),
+                gate.points.last().unwrap().pressure
+            ),
+            (2, 64, 63)
+        );
+    }
+
     #[test]
     fn delivered_clock_past_capture_end_aborts_without_underflow() {
         let (mut control, mut callback) = channel();

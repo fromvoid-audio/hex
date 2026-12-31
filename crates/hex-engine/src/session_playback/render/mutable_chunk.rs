@@ -56,6 +56,9 @@ pub(in crate::session_playback) fn collect_console_midi_onsets<T: MidiTiming + ?
             route.owner.note_chase(),
         )
         .map_err(SessionPlaybackError::Midi)?;
+    spans
+        .apply_overdub(midi.overdub(clip), timing, start)
+        .map_err(SessionPlaybackError::Midi)?;
     for span in spans.spans() {
         onsets
             .push(crate::mutable_instrument::MutableNoteOnset {

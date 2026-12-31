@@ -71,6 +71,18 @@ impl Callback {
     fn cleanup_midi_capture(&mut self, target: Option<Target>) {
         if self.capture.midi_recording().target().is_none()
             && let Some(target) = target
+            && matches!(
+                target.capture.route,
+                hex_engine::midi_capture::MidiCaptureRoute::SessionMidi { .. }
+            )
+        {
+            let end = self.capture.midi_recording().overdub_end();
+            self.capture
+                .sample_recording_mut()
+                .complete_overdub(target.capture.take_id, end);
+        }
+        if self.capture.midi_recording().target().is_none()
+            && let Some(target) = target
             && let Some(mut active) = self
                 .custody
                 .active_mut()
@@ -248,13 +260,7 @@ impl Callback {
             .map(|active| active.playback.midi_capture_render(target.capture.take_id));
         match result {
             Some(Ok(Some(render))) => {
-                let due = self
-                    .capture
-                    .sample_recording()
-                    .console_take()
-                    .and_then(|take| take.boundary())
-                    .map(|b| b.0);
-                self.capture.midi_recording_mut().deliver_until(render, due);
+                self.capture.deliver_midi(render);
             }
             // Streamed audio waited for its pages, so playback stood still and
             // no note was accepted. The take continues from the same position.

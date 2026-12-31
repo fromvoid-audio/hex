@@ -2558,6 +2558,7 @@ mod metering_and_release_tests;
 mod mutable_checkpoint_tests;
 mod mutable_continuity_tests;
 mod mutable_handoff_tests;
+mod overdub;
 mod preroll_tests;
 mod session_audio_tests;
 mod stateful_suffix_tests;
