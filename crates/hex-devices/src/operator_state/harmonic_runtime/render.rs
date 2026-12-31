@@ -166,7 +166,7 @@ struct SubBlockVoiceState {
 #[derive(Clone, Copy)]
 struct NonUniformInputs<'a> {
     clock: Option<&'a dyn NativeInstrumentClock>,
-    values: Option<&'a dyn NativeParameterAutomation>,
+    values: Option<Controls<'a>>,
     mask: automation::TargetMask,
     base: &'a NonUniformBase,
 }
@@ -225,7 +225,7 @@ struct EnvelopeFrame([[f32; automation::GROUP_WIDTH]; 7]);
 impl EnvelopeFrame {
     fn read(
         groups: u8,
-        values: Option<&dyn NativeParameterAutomation>,
+        values: Option<Controls<'_>>,
         mask: automation::TargetMask,
         offset: usize,
         base: &[f32; automation::TARGET_COUNT],
@@ -283,7 +283,7 @@ impl Runtime {
     }
 
     pub(super) fn read_target(
-        values: Option<&dyn NativeParameterAutomation>,
+        values: Option<Controls<'_>>,
         mask: automation::TargetMask,
         index: usize,
         offset: usize,
@@ -291,10 +291,7 @@ impl Runtime {
         if (mask & (1_u128 << index)) == 0 {
             return None;
         }
-        match values?.value_at(automation::TARGET_IDS[index], offset) {
-            Some(ParameterValue::Float(v)) if v.is_finite() => Some(v),
-            _ => None,
-        }
+        values?.sample(index, offset, None)
     }
 
     pub(super) fn process_inner(
@@ -306,6 +303,27 @@ impl Runtime {
         values: Option<&dyn NativeParameterAutomation>,
         mask: automation::TargetMask,
     ) {
+        if frames.is_empty() {
+            return;
+        }
+        let base_targets = automation::base_target_values(&self.factory.settings);
+        self.edits
+            .begin(values, &self.last_targets, &base_targets, self.factory.rate);
+        // A preview set before note-on owns the attack from its first sample.
+        if self.edits.moving != 0 && self.is_quiescent() {
+            self.edits.settle();
+        }
+        let edits = self.edits;
+        self.edits.advance(frames.len());
+        let supplied = mask;
+        let mask = mask | edits.moving;
+        let raw = values;
+        let values = (raw.is_some() || edits.moving != 0).then_some(Controls {
+            source: raw,
+            supplied,
+            edits: &edits,
+            base: &base_targets,
+        });
         const TONE_MASK: automation::TargetMask = 1 << automation::TONE_IDX;
         const VOLUME_MASK: automation::TargetMask = 1 << automation::VOLUME_IDX;
         const SPREAD_MASK: automation::TargetMask = 1 << automation::SPREAD_IDX;
@@ -330,8 +348,7 @@ impl Runtime {
             self.factory.settings.filter_shaper.filter_drive,
         ));
         let pitch_env_active = self.factory.settings.pitch_env.enabled();
-        let filter_env_active =
-            self.factory.settings.filter.armed && self.factory.settings.filter_env.amount() != 0.0;
+        let filter_env_active = self.factory.settings.filter.armed;
         let lfo_env_active =
             self.factory.settings.lfo.active() && self.factory.settings.lfo_ext.env_enabled();
         let output_stage_active = base_tone_alpha.is_some()
@@ -376,9 +393,7 @@ impl Runtime {
             self.advance_constant_lfo(delta, frames.len());
             self.filter.advance_by(frames.len() as u32);
             self.local_frame = self.local_frame.saturating_add(frames.len() as u64);
-            if !frames.is_empty() {
-                self.last_targets = automation::base_target_values(&self.factory.settings);
-            }
+            self.last_targets = base_targets;
             return;
         }
         let companion = self.factory.settings.companion;
@@ -408,7 +423,6 @@ impl Runtime {
                 .settings
                 .lfo_ext
                 .needs_running(self.factory.settings.lfo.active());
-        let base_targets = automation::base_target_values(&self.factory.settings);
         let step_per_hz = (u64::MAX as f64 + 1.0) / rate_f64;
         let quality = self.factory.settings.global.active;
         let release_frames = self.factory.configuration.release_frames();
@@ -457,7 +471,10 @@ impl Runtime {
         };
 
         let voice_controls = values
-            .filter(|values| mask & automation::VOICE_MASK != 0 && values.has_voice_modulation())
+            .filter(|values| {
+                mask & automation::VOICE_MASK != 0
+                    && values.source.is_some_and(|v| v.has_voice_modulation())
+            })
             .map(|values| VoiceControls {
                 values,
                 mask,
@@ -627,20 +644,16 @@ impl Runtime {
         if quality {
             self.voice_scan_end = voice_state.voice_end;
         }
-        if !frames.is_empty() {
-            if mask != 0 {
-                let last = frames.len() - 1;
-                for (index, (last_target, &base_target)) in self
-                    .last_targets
-                    .iter_mut()
-                    .zip(base_targets.iter())
-                    .enumerate()
+        // A frozen tail needs targets, not the interpolated audio values.
+        self.last_targets = base_targets;
+        if let Some(raw) = raw {
+            for &id in raw.parameter_ids() {
+                if let Some(index) = automation::target_index(id)
+                    && let Some(ParameterValue::Float(target)) = raw.value_at(id, frames.len() - 1)
+                    && target.is_finite()
                 {
-                    *last_target =
-                        Self::read_target(values, mask, index, last).unwrap_or(base_target);
+                    self.last_targets[index] = target;
                 }
-            } else {
-                self.last_targets = base_targets;
             }
         }
     }
