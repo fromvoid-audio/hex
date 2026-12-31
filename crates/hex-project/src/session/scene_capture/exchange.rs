@@ -3,7 +3,7 @@
 use super::{
     Created, Invalid, Project, SceneId, SectionId, SessionCellContent, commands, placements,
 };
-use crate::{ClipGroupContent, SessionAudioClip, SessionCell, SessionMidiClip};
+use crate::{ClipGroupContent, SessionCell, SessionMidiClip};
 
 pub(crate) fn exchange(
     project: &mut Project,
@@ -75,23 +75,18 @@ pub(crate) fn exchange(
             let clip = project
                 .clip(id)
                 .ok_or(Invalid("missing arrangement audio"))?;
-            SessionCellContent::Audio(SessionAudioClip {
+            SessionCellContent::Audio(crate::SessionAudioClip::source_window(
                 id,
-                active: clip.active(),
-                name: clip.name.clone(),
-                flavor: clip.flavor(),
-                asset: clip.asset(),
-                source_start: clip.source_offset(),
-                source_end: commands::console_audio_copy_end(clip)?,
-                loop_range: None,
-                gain: clip.gain(),
-                follow: None,
-            })
+                clip,
+                commands::console_audio_copy_end(clip)?,
+            )?)
         } else {
             let clip = project
                 .midi_clip(id)
                 .ok_or(Invalid("missing arrangement midi"))?;
             let midi = SessionMidiClip {
+                content_view: clip.content_view(),
+                return_length: clip.content_view().map(|_| clip.length()),
                 id,
                 active: clip.active(),
                 name: clip.name.clone(),

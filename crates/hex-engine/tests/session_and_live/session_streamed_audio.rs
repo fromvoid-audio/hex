@@ -1746,3 +1746,66 @@ fn arrangement_crossfade_demands_both_pages_and_matches_resident_audio() {
     }
     assert!(pages.requests.contains(&(key, 0)));
 }
+
+#[test]
+fn console_placement_requests_and_plays_the_repeated_page_suffix() {
+    use hex_engine::{SessionPlayback, SessionPlaybackCommand};
+    let mut image = project(4094, 4100).snapshot();
+    image.session.cells[0].content =
+        SessionCellContentSnapshot::AudioPlacement(Box::new(ClipSnapshot {
+            active: true,
+            name: "spanning".into(),
+            flavor: Default::default(),
+            edit: None,
+            gain: hex_project::ClipGain::UNITY,
+            id: SESSION_CLIP,
+            asset: STREAM_ASSET,
+            start: 57,
+            duration: 17,
+            source_offset: 4094,
+            source_length: 6,
+            looping: true,
+            source_phase: 3,
+            fade: hex_project::ClipFade::new(17, 0, 3, 4).unwrap(),
+        }));
+    let project = Project::from_snapshot(image).unwrap();
+    let key = StreamSourceKey::new(71, project.assets().next().unwrap().id());
+    let revision = prepared(&project, 71, [3; 32]);
+    let clip = revision.session().audio_clips()[0].id;
+    let mut playback = SessionPlayback::new(revision.clone()).unwrap();
+    playback
+        .apply(SessionPlaybackCommand::LaunchClip {
+            clip,
+            quantization: hex_engine::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    let mut extents = Vec::new();
+    playback
+        .visit_next_stream_chunk(17, Some(true), &mut |e| {
+            extents.push(e);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(extents.iter().map(|e| e.end - e.start).sum::<usize>(), 17);
+    assert_eq!(extents[0].page_index, 1);
+    assert_eq!(extents[0].start, 1);
+    let mut warm = Playback::try_from_prepared_with_session(revision).unwrap();
+    launch_and_play(&mut warm);
+    let mut pages = MemoryPages::with_source(key);
+    let mut actual = [[0.; 2]; 21];
+    warm.render_with_pages(&mut actual, &mut pages).unwrap();
+    let fade = project.session_audio_placements().next().unwrap().fade();
+    for (i, frame) in actual.iter().enumerate() {
+        let mut expected = if i < 17 {
+            sample(4094 + (i as u64 + 3) % 6).map(|x| x * fade.gain_at(i as u64))
+        } else {
+            [0.; 2]
+        };
+        if i < 12 {
+            let bed = sample(i as u64 + 2);
+            expected[0] += bed[0];
+            expected[1] += bed[1];
+        }
+        assert_eq!(*frame, expected, "frame {i}");
+    }
+}

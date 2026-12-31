@@ -376,7 +376,7 @@ impl Track {
             false,
             |clip, start_frame, end_frame, offset| {
                 if !clip.is_streamed() && !excluded.contains(&Some(clip.start)) {
-                    self.render_resident_clip(
+                    Self::render_resident_clip(
                         clip,
                         start_frame,
                         end_frame,
@@ -464,7 +464,7 @@ impl Track {
                     return;
                 }
                 if !clip.is_streamed() {
-                    self.render_resident_clip(
+                    Self::render_resident_clip(
                         clip,
                         start_frame,
                         end_frame,
@@ -489,7 +489,6 @@ impl Track {
     }
 
     pub(crate) fn render_resident_clip(
-        &self,
         clip: &Clip,
         start_frame: u64,
         end_frame: u64,

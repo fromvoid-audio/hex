@@ -17,7 +17,7 @@
 //! dense processing cap.
 use crate::{
     AudioClipEdit, AudioClipFadeClock, AudioClipTiming, AudioDomainClock, AudioEventEdit,
-    AudioEvents, BeatTime, Clip, ClipFade, ClipGain, ClipId, Invalid, MusicalEventSource, Project,
+    AudioEvents, BeatTime, Clip, ClipFade, ClipGain, Invalid, MusicalEventSource, Project,
     audio_edit::{MAX_AUDIO_DOMAIN_FRAMES, MAX_SPARSE_AUDIO_TIMELINE_FRAMES, project_clip},
 };
 use std::sync::Arc;
@@ -25,10 +25,9 @@ use std::sync::Arc;
 /// Prepare the exact canonical candidate without touching the live project.
 pub(crate) fn prepare(
     project: &Project,
-    clip: ClipId,
+    original: &Clip,
     operation: &AudioEventEdit,
 ) -> Result<Clip, Invalid> {
-    let original = project.clip(clip).ok_or(Invalid("clip no longer exists"))?;
     let edit = original.audio_event_root();
     let events = original.editable_audio_events()?;
     let direct_bounds = if edit.placement.is_some()
@@ -144,7 +143,7 @@ pub(crate) fn prepare(
     let (mut edit, mut events) = placement_timeline(project, original, edit, events)?;
     let lead = if start < 0 { start.unsigned_abs() } else { 0 };
     // Linked peers share events but keep independent view and loop origins.
-    if lead > 0 && project.clip_alias(clip).is_some() {
+    if lead > 0 && project.clip_alias(original.id()).is_some() {
         return Err(Invalid(
             "audio event placement cannot shift a linked source origin",
         ));
@@ -154,7 +153,7 @@ pub(crate) fn prepare(
     let end = destination
         .checked_add(span)
         .ok_or(Invalid("audio event placement overflow"))?;
-    let limit = if edit.plain_frame_event_root() && project.clip_alias(clip).is_none() {
+    let limit = if edit.plain_frame_event_root() && project.clip_alias(original.id()).is_none() {
         MAX_SPARSE_AUDIO_TIMELINE_FRAMES
     } else {
         MAX_AUDIO_DOMAIN_FRAMES

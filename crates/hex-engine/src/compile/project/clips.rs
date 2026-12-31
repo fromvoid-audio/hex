@@ -15,7 +15,8 @@ pub(super) struct TrackClipsContext<'a, 'b, F> {
 }
 
 pub(super) fn compile_track_clips<'a, F>(
-    track: &hex_project::Track,
+    frozen: Option<hex_project::TrackFreezeState>,
+    placements: &[hex_project::Clip],
     ctx: TrackClipsContext<'a, '_, F>,
 ) -> Result<(Vec<crate::Clip>, bool), Invalid>
 where
@@ -39,7 +40,7 @@ where
                     || edit.domain.fade.is_neutral())
         })
     };
-    let (clips, has_streamed_clips) = if let Some(freeze) = track.frozen() {
+    let (clips, has_streamed_clips) = if let Some(freeze) = frozen {
         let asset = snapshot
             .asset(freeze.asset)
             .ok_or(Invalid("frozen track asset missing"))?;
@@ -83,11 +84,17 @@ where
         let mut compiled_clips = Vec::new();
         compiled_clips
             .try_reserve_exact(
-                crate::audio_transform::arrangement_parts(track, snapshot.tempo_map()).count(),
+                placements
+                    .iter()
+                    .map(|clip| {
+                        clip.audio_sections()
+                            .map_or(1, <[hex_project::RetainedAudioRoot]>::len)
+                    })
+                    .sum(),
             )
             .map_err(|_| Invalid("could not reserve compiled clips"))?;
         let mut track_has_streamed = false;
-        for clip in track.clips() {
+        for clip in placements {
             let asset_id = clip.asset();
             let (asset, asset_offline, cached_source) = match *cached_asset {
                 Some((id, asset, offline, source)) if id == asset_id => (asset, offline, source),
@@ -169,6 +176,7 @@ where
                     .tracks()
                     .iter()
                     .flat_map(|track| track.clips())
+                    .chain(snapshot.session_audio_placements())
                     .filter(|clip| musical_peak_candidate(clip))
                     .count();
                 // Quantize to a power-of-two tier so adding or duplicating clips
@@ -389,6 +397,35 @@ where
         (compiled_clips, track_has_streamed)
     };
     Ok((clips, has_streamed_clips))
+}
+
+/// Compile a single launcher placement through the ordinary arrangement path.
+/// Keep its original clock. The render cursor translates launch-relative time.
+pub(crate) fn compile_console_placement<'a>(
+    snapshot: &'a hex_project::Project,
+    placement: &hex_project::Clip,
+    transforms: &crate::audio_transform::AudioTransformPreparation,
+    resolve_source: &mut impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
+    musical_peak_limit: &mut Option<usize>,
+    neutral_peak_budget: &mut u64,
+) -> Result<crate::session_inventory::AudioPlacement, Invalid> {
+    let mut views = Vec::new();
+    let (clips, streamed) = compile_track_clips(
+        None,
+        std::slice::from_ref(placement),
+        TrackClipsContext {
+            snapshot,
+            project_rate: snapshot.sample_rate(),
+            any_offline_assets: false,
+            transforms,
+            audio_clip_views: &mut views,
+            musical_peak_limit,
+            neutral_peak_budget,
+            cached_asset: &mut None,
+            resolve_source,
+        },
+    )?;
+    crate::session_inventory::AudioPlacement::new(placement, clips, streamed, views.pop())
 }
 
 /// their combined intervals without moving or rewriting canonical clip IDs.

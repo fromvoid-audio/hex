@@ -173,6 +173,8 @@ impl DocumentV11 {
                         SessionContentDtoV11::Stop => SessionCellContentSnapshot::Stop,
                         SessionContentDtoV11::Midi { clip } => {
                             SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                                content_view: None,
+                                return_length_raw: None,
                                 active: true,
                                 playback_offset_raw: 0,
                                 volume: hex_project::MidiClipVolume::default(),
@@ -663,8 +665,10 @@ pub(in crate::schema) fn midi_v10_into_snapshot(clip: MidiClipDtoV10) -> MidiCli
     }
 }
 
-pub(in crate::schema) fn session_snapshot_to_v12(snapshot: SessionSnapshot) -> SessionDtoV12 {
-    SessionDtoV12 {
+pub(in crate::schema) fn session_snapshot_to_v12(
+    snapshot: SessionSnapshot,
+) -> Result<SessionDtoV12, StorageError> {
+    Ok(SessionDtoV12 {
         scenes: snapshot
             .scenes
             .into_iter()
@@ -676,50 +680,58 @@ pub(in crate::schema) fn session_snapshot_to_v12(snapshot: SessionSnapshot) -> S
         cells: snapshot
             .cells
             .into_iter()
-            .map(|cell| SessionCellDtoV12 {
-                track: cell.track,
-                scene: cell.scene,
-                content: match cell.content {
-                    SessionCellContentSnapshot::Stop => SessionContentDtoV12::Stop,
-                    SessionCellContentSnapshot::Audio(clip) => SessionContentDtoV12::Audio {
-                        clip: SessionAudioClipDtoV12 {
-                            id: clip.id,
-                            name: clip.name,
-                            asset: clip.asset,
-                            source_start: clip.source_start,
-                            source_end: clip.source_end,
+            .map(|cell| {
+                Ok(SessionCellDtoV12 {
+                    track: cell.track,
+                    scene: cell.scene,
+                    content: match cell.content {
+                        SessionCellContentSnapshot::AudioPlacement(_)
+                        | SessionCellContentSnapshot::CyclingAudioPlacement(_) => {
+                            return Err(StorageError::Invalid(
+                                "console audio placement requires the current manifest",
+                            ));
+                        }
+                        SessionCellContentSnapshot::Stop => SessionContentDtoV12::Stop,
+                        SessionCellContentSnapshot::Audio(clip) => SessionContentDtoV12::Audio {
+                            clip: SessionAudioClipDtoV12 {
+                                id: clip.id,
+                                name: clip.name,
+                                asset: clip.asset,
+                                source_start: clip.source_start,
+                                source_end: clip.source_end,
+                            },
                         },
-                    },
-                    SessionCellContentSnapshot::Midi(clip) => SessionContentDtoV12::Midi {
-                        clip: SessionMidiClipDtoV11 {
-                            id: clip.id,
-                            name: clip.name,
-                            source: MidiSourceDtoV11 {
-                                source_length_raw: clip.source.source_length_raw,
-                                source_start_raw: clip.source.source_start_raw,
-                                loop_start_raw: clip.source.loop_start_raw,
-                                loop_end_raw: clip.source.loop_end_raw,
-                                looping: clip.source.looping,
-                                notes: clip
-                                    .source
-                                    .notes
-                                    .into_iter()
-                                    .map(|note| MidiNoteDto {
-                                        id: note.id,
-                                        start_raw: note.start_raw,
-                                        duration_raw: note.duration_raw,
-                                        pitch: note.pitch,
-                                        channel: note.channel,
-                                        velocity: note.velocity,
-                                    })
-                                    .collect(),
+                        SessionCellContentSnapshot::Midi(clip) => SessionContentDtoV12::Midi {
+                            clip: SessionMidiClipDtoV11 {
+                                id: clip.id,
+                                name: clip.name,
+                                source: MidiSourceDtoV11 {
+                                    source_length_raw: clip.source.source_length_raw,
+                                    source_start_raw: clip.source.source_start_raw,
+                                    loop_start_raw: clip.source.loop_start_raw,
+                                    loop_end_raw: clip.source.loop_end_raw,
+                                    looping: clip.source.looping,
+                                    notes: clip
+                                        .source
+                                        .notes
+                                        .into_iter()
+                                        .map(|note| MidiNoteDto {
+                                            id: note.id,
+                                            start_raw: note.start_raw,
+                                            duration_raw: note.duration_raw,
+                                            pitch: note.pitch,
+                                            channel: note.channel,
+                                            velocity: note.velocity,
+                                        })
+                                        .collect(),
+                                },
                             },
                         },
                     },
-                },
+                })
             })
-            .collect(),
-    }
+            .collect::<Result<_, StorageError>>()?,
+    })
 }
 
 pub(in crate::schema) fn session_v12_into_snapshot(session: SessionDtoV12) -> SessionSnapshot {
@@ -757,6 +769,8 @@ pub(in crate::schema) fn session_v12_into_snapshot(session: SessionDtoV12) -> Se
                     }
                     SessionContentDtoV12::Midi { clip } => {
                         SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                            content_view: None,
+                            return_length_raw: None,
                             active: true,
                             playback_offset_raw: 0,
                             volume: hex_project::MidiClipVolume::default(),

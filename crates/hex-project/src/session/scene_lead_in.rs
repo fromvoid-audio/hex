@@ -23,7 +23,7 @@ impl SessionCellContent {
     fn plays_once(&self) -> bool {
         match self {
             Self::Midi(clip) => clip.active && !clip.source.looping(),
-            Self::Audio(clip) => clip.active && clip.loop_range.is_none(),
+            Self::Audio(clip) => clip.active() && clip.loop_range.is_none(),
             Self::Stop => false,
         }
     }

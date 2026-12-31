@@ -328,6 +328,48 @@ pub(super) fn restore_tracks(
     Ok(tracks)
 }
 
+pub(super) fn restore_audio(
+    clip: crate::ClipSnapshot,
+    ids: &mut BTreeSet<u64>,
+    max_id: &mut u64,
+    assets: &std::collections::BTreeMap<AssetId, crate::Asset>,
+) -> Result<Clip, Invalid> {
+    insert_id(clip.id, ids, max_id)?;
+    name_valid(&clip.name)?;
+    let media = assets
+        .get(&AssetId(clip.asset))
+        .ok_or(Invalid("clip media reference is missing"))?;
+    interval_valid(
+        clip.start,
+        clip.duration,
+        clip.source_offset,
+        clip.source_length,
+        media,
+    )?;
+    clip.fade.validate_segment(clip.duration)?;
+    if (clip.looping && clip.source_phase >= clip.source_length)
+        || (!clip.looping && clip.source_phase != 0)
+    {
+        return Err(Invalid("clip source phase is outside its source interval"));
+    }
+    Ok(Clip {
+        active: clip.active,
+        name: clip.name.into(),
+        flavor: clip.flavor,
+        id: ClipId(clip.id),
+        asset: AssetId(clip.asset),
+        start: clip.start,
+        duration: clip.duration,
+        source_offset: clip.source_offset,
+        source_length: clip.source_length,
+        looping: clip.looping,
+        source_phase: clip.source_phase,
+        edit: clip.edit.map(Arc::new),
+        fade: clip.fade,
+        gain: clip.gain,
+    })
+}
+
 pub(super) fn restore_content(
     input: TrackContentSnapshot,
     ids: &mut BTreeSet<u64>,
@@ -350,40 +392,7 @@ pub(super) fn restore_content(
     }
     let mut compiled_audio = Vec::with_capacity(audio_clips.len());
     for clip in audio_clips {
-        insert_id(clip.id, ids, max_id)?;
-        name_valid(&clip.name)?;
-        let media = assets
-            .get(&AssetId(clip.asset))
-            .ok_or(Invalid("clip media reference is missing"))?;
-        interval_valid(
-            clip.start,
-            clip.duration,
-            clip.source_offset,
-            clip.source_length,
-            media,
-        )?;
-        clip.fade.validate_segment(clip.duration)?;
-        if (clip.looping && clip.source_phase >= clip.source_length)
-            || (!clip.looping && clip.source_phase != 0)
-        {
-            return Err(Invalid("clip source phase is outside its source interval"));
-        }
-        compiled_audio.push(Clip {
-            active: clip.active,
-            name: clip.name.into(),
-            flavor: clip.flavor,
-            id: ClipId(clip.id),
-            asset: AssetId(clip.asset),
-            start: clip.start,
-            duration: clip.duration,
-            source_offset: clip.source_offset,
-            source_length: clip.source_length,
-            looping: clip.looping,
-            source_phase: clip.source_phase,
-            edit: clip.edit.map(Arc::new),
-            fade: clip.fade,
-            gain: clip.gain,
-        });
+        compiled_audio.push(restore_audio(clip, ids, max_id, assets)?);
     }
     let mut compiled_midi = Vec::with_capacity(midi_clips.len());
     for clip in midi_clips {

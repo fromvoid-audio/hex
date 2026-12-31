@@ -418,8 +418,8 @@ fn full_tracks_remap_complete_state_routes_session_and_history_in_canonical_orde
         normalized.track = old.track;
         match (&mut normalized.content, &old.content) {
             (SessionCellContent::Audio(x), SessionCellContent::Audio(y)) => {
-                assert_ne!(x.id, y.id);
-                x.id = y.id;
+                assert_ne!(x.id(), y.id());
+                x.body_mut().id = y.id();
             }
             (SessionCellContent::Midi(x), SessionCellContent::Midi(y)) => {
                 assert_ne!(x.id, y.id);

@@ -71,17 +71,13 @@ pub(crate) fn midi_to_audio(
     let SessionCellContent::Midi(clip) = &cell.content else {
         return Err(Invalid("midi clip no longer exists"));
     };
-    cell.content = SessionCellContent::Audio(SessionAudioClip {
-        active: clip.active,
-        flavor: clip.flavor,
-        id,
-        name: clip.name.clone(),
-        asset,
-        source_start: 0,
-        source_end: frames,
-        loop_range: None,
-        gain: ClipGain::default(),
-        follow: clip.follow,
+    cell.content = SessionCellContent::Audio({
+        let mut cell = SessionAudioClip::window(id, clip.name.clone(), asset, 0..frames)?;
+        let body = cell.body_mut();
+        body.active = clip.active;
+        body.flavor = clip.flavor;
+        cell.follow = clip.follow;
+        cell
     });
     Ok(Created::SessionClip(id))
 }

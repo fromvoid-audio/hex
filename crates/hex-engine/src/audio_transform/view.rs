@@ -58,7 +58,7 @@ impl AudioTransformPreparation {
         period: u64,
     ) -> Result<Clip, Invalid> {
         let clip = project
-            .clip(clip_id)
+            .editable_audio_clip(clip_id)
             .ok_or(Invalid("audio preview clip is missing"))?;
         let edit = clip
             .audio_edit()
@@ -101,7 +101,7 @@ impl AudioTransformPreparation {
         partial_window: bool,
     ) -> Result<Option<AudioPreviewRoot>, Invalid> {
         let clip = project
-            .clip(clip)
+            .editable_audio_clip(clip)
             .ok_or(Invalid("audio preview clip is missing"))?;
         let Some(edit) = clip
             .audio_edit()
@@ -163,7 +163,7 @@ impl AudioTransformPreparation {
         mut source: impl FnMut(hex_project::AssetId) -> Option<&'a Audio>,
     ) -> Result<Option<AudioPreviewRoot>, Invalid> {
         let canonical = project
-            .clip(clip)
+            .editable_audio_clip(clip)
             .ok_or(Invalid("audio preview clip is missing"))?;
         let Some(edit) = canonical
             .audio_edit()

@@ -225,6 +225,15 @@ pub struct PreparedMidiSourceTemplate {
 }
 
 impl PreparedMidiSourceTemplate {
+    /// Edges use the scheduled gates. Cueing and continuity compare the
+    /// editable source clock, which can run backwards through a finite window.
+    pub(crate) fn with_launch_clock(mut self, playback: Option<MidiSourcePlayback>) -> Self {
+        if let Some(playback) = playback {
+            self.source = playback;
+        }
+        self
+    }
+
     pub(crate) fn playback(&self) -> MidiSourcePlayback {
         self.source
     }

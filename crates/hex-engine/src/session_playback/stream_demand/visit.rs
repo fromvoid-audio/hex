@@ -266,10 +266,13 @@ impl SessionPlayback {
         if !clip.active {
             return Ok(());
         }
-        let PreparedAudioSource::Streamed(source) = clip.source() else {
+        let Some(elapsed) = performance_frame.checked_sub(launch_frame) else {
             return Ok(());
         };
-        let Some(elapsed) = performance_frame.checked_sub(launch_frame) else {
+        if let Some(placement) = &clip.placement {
+            return placement.visit_pages(elapsed, frames, visit);
+        }
+        let PreparedAudioSource::Streamed(source) = clip.source() else {
             return Ok(());
         };
         let Some(start) = clip.source_frame(elapsed) else {

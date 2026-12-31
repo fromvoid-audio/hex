@@ -137,7 +137,7 @@ impl PausedEffects {
         })?;
         let Some(binding) = self.preparing else {
             let metadata = control.native_source_metadata(original)?;
-            let binding = host.begin_on_control(
+            let binding = host.begin_paused_on_control(
                 control,
                 hex_audio::plugin_effects::BeginEffectRequest {
                     selection: metadata.selection(),

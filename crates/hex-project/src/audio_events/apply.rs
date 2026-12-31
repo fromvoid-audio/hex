@@ -62,13 +62,9 @@ pub(crate) fn apply(
     clip: ClipId,
     operation: AudioEventEdit,
 ) -> Result<(), Invalid> {
-    let original = project.clip(clip).ok_or_else(|| {
-        if project.session_audio_clip(clip).is_some() {
-            Invalid("audio event editing is unavailable for console source windows")
-        } else {
-            Invalid("clip no longer exists")
-        }
-    })?;
+    let original = project
+        .editable_audio_clip(clip)
+        .ok_or(Invalid("clip no longer exists"))?;
     if matches!(
         operation,
         AudioEventEdit::SetFade { .. } | AudioEventEdit::DefaultFades { .. }
@@ -81,7 +77,7 @@ pub(crate) fn apply(
         AudioEventEdit::SetPitch { .. } | AudioEventEdit::SetWarpMode { .. }
     ) {
         let candidate = super::processing::prepare(project, original, operation)?;
-        *project.clip_mut(clip)? = candidate;
+        *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
     if matches!(
@@ -89,17 +85,17 @@ pub(crate) fn apply(
         AudioEventEdit::Reverse { .. } | AudioEventEdit::ReverseRange { .. }
     ) {
         let candidate = super::prepare_reverse(project, original, &operation)?;
-        *project.clip_mut(clip)? = candidate;
+        *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
     if let AudioEventEdit::Transform(transform) = &operation {
         let candidate = super::prepare_transform(project, original, transform)?;
-        *project.clip_mut(clip)? = candidate;
+        *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
     if let AudioEventEdit::GroupRange { start, end } = operation {
-        let candidate = crate::audio_event_group::prepare(project, clip, start, end)?;
-        *project.clip_mut(clip)? = candidate;
+        let candidate = crate::audio_event_group::prepare(project, original, start, end)?;
+        *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
     if matches!(
@@ -110,8 +106,8 @@ pub(crate) fn apply(
             | AudioEventEdit::Duplicate { .. }
             | AudioEventEdit::DuplicateRange { .. }
     ) {
-        let candidate = crate::audio_event_timeline::prepare(project, clip, &operation)?;
-        *project.clip_mut(clip)? = candidate;
+        let candidate = crate::audio_event_timeline::prepare(project, original, &operation)?;
+        *project.editable_audio_clip_mut(clip)? = candidate;
         return Ok(());
     }
     let mut edit = original
@@ -155,6 +151,6 @@ pub(crate) fn apply(
     let mut candidate = original.clone();
     candidate.edit = Some(Arc::new(edit));
     crate::audio_edit::validate_clip(project, &candidate)?;
-    *project.clip_mut(clip)? = candidate;
+    *project.editable_audio_clip_mut(clip)? = candidate;
     Ok(())
 }

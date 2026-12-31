@@ -133,6 +133,10 @@ impl<'a> MidiSourceSer<'a> {
 
 #[derive(Serialize)]
 struct SessionMidiSer<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_view: Option<ContentWindowDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_length_raw: Option<u64>,
     active: bool,
     playback_offset_raw: u64,
     volume: MidiVolumeDto,
@@ -145,6 +149,8 @@ struct SessionMidiSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionMidiDe {
+    content_view: Option<ContentWindowDto>,
+    return_length_raw: Option<u64>,
     active: bool,
     playback_offset_raw: u64,
     volume: MidiVolumeDto,
@@ -159,6 +165,8 @@ struct SessionMidiDe {
 enum SessionCellContentSer<'a> {
     Midi(SessionMidiSer<'a>),
     Audio(SessionAudioSer<'a>),
+    AudioPlacement(Box<AudioClipDtoSer<'a>>),
+    CyclingAudioPlacement(Box<AudioClipDtoSer<'a>>),
     Stop,
 }
 
@@ -167,6 +175,8 @@ enum SessionCellContentSer<'a> {
 enum SessionCellContentDe {
     Midi(SessionMidiDe),
     Audio(SessionAudioDe),
+    AudioPlacement(Box<AudioClipDtoDe>),
+    CyclingAudioPlacement(Box<AudioClipDtoDe>),
     Stop,
 }
 
@@ -228,42 +238,59 @@ impl<'a> SessionSer<'a> {
             cells: project
                 .session_cells()
                 .iter()
-                .map(|cell| SessionCellSer {
-                    track: cell.track().value(),
-                    scene: cell.scene().value(),
-                    content: match cell.content() {
-                        SessionCellContent::Stop => SessionCellContentSer::Stop,
-                        SessionCellContent::Midi(clip) => {
-                            let aliased = project.clip_alias(clip.id()).is_some();
-                            SessionCellContentSer::Midi(SessionMidiSer {
-                                active: clip.active(),
-                                playback_offset_raw: clip.playback_offset().raw(),
-                                volume: clip.volume().into(),
-                                flavor: clip.flavor().into(),
-                                id: clip.id().value(),
-                                name: clip.name(),
-                                source: MidiSourceSer::from_model(clip.source(), aliased),
-                            })
-                        }
-                        SessionCellContent::Audio(clip) => {
-                            SessionCellContentSer::Audio(SessionAudioSer {
-                                active: clip.active(),
-                                flavor: clip.flavor().into(),
-                                id: clip.id().value(),
-                                name: clip.name(),
-                                asset: clip.asset().value(),
-                                source_start: clip.source_start(),
-                                source_end: clip.source_end(),
-                                loop_range: clip.loop_range().map(|l| SessionAudioLoopDto {
-                                    start: l.start(),
-                                    end: l.end(),
-                                }),
-                                gain_millidb: clip.gain().millidb(),
-                            })
-                        }
-                    },
+                .map(|cell| {
+                    Ok(SessionCellSer {
+                        track: cell.track().value(),
+                        scene: cell.scene().value(),
+                        content: match cell.content() {
+                            SessionCellContent::Stop => SessionCellContentSer::Stop,
+                            SessionCellContent::Midi(clip) => {
+                                let aliased = project.clip_alias(clip.id()).is_some();
+                                SessionCellContentSer::Midi(SessionMidiSer {
+                                    content_view: clip.content_view().map(ContentWindowDto::from),
+                                    return_length_raw: clip
+                                        .return_length()
+                                        .map(|value| value.raw()),
+                                    active: clip.active(),
+                                    playback_offset_raw: clip.playback_offset().raw(),
+                                    volume: clip.volume().into(),
+                                    flavor: clip.flavor().into(),
+                                    id: clip.id().value(),
+                                    name: clip.name(),
+                                    source: MidiSourceSer::from_model(clip.source(), aliased),
+                                })
+                            }
+                            SessionCellContent::Audio(clip) => {
+                                if let Some(body) = clip.placement() {
+                                    let clip_body = Box::new(AudioClipDtoSer::from_model(body)?);
+                                    if clip.launch_repeats() {
+                                        SessionCellContentSer::CyclingAudioPlacement(clip_body)
+                                    } else {
+                                        SessionCellContentSer::AudioPlacement(clip_body)
+                                    }
+                                } else {
+                                    SessionCellContentSer::Audio(SessionAudioSer {
+                                        active: clip.active(),
+                                        flavor: clip.flavor().into(),
+                                        id: clip.id().value(),
+                                        name: clip.name(),
+                                        asset: clip.asset().value(),
+                                        source_start: clip.source_start(),
+                                        source_end: clip.source_end(),
+                                        loop_range: clip.loop_range().map(|l| {
+                                            SessionAudioLoopDto {
+                                                start: l.start(),
+                                                end: l.end(),
+                                            }
+                                        }),
+                                        gain_millidb: clip.gain().millidb(),
+                                    })
+                                }
+                            }
+                        },
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, StorageError>>()?,
         })
     }
 }
@@ -291,6 +318,11 @@ impl SessionDe {
                     SessionCellContentDe::Midi(clip) => {
                         let source_length = BeatTime::from_raw(clip.source.source_length_raw);
                         SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                            content_view: clip
+                                .content_view
+                                .map(ContentWindow::try_from)
+                                .transpose()?,
+                            return_length_raw: clip.return_length_raw,
                             active: clip.active,
                             playback_offset_raw: clip.playback_offset_raw,
                             volume: clip.volume.into_model(source_length)?,
@@ -323,6 +355,14 @@ impl SessionDe {
                                     .collect(),
                             },
                         })
+                    }
+                    SessionCellContentDe::CyclingAudioPlacement(clip) => {
+                        SessionCellContentSnapshot::CyclingAudioPlacement(Box::new(
+                            clip.into_snapshot()?,
+                        ))
+                    }
+                    SessionCellContentDe::AudioPlacement(clip) => {
+                        SessionCellContentSnapshot::AudioPlacement(Box::new(clip.into_snapshot()?))
                     }
                     SessionCellContentDe::Audio(clip) => {
                         SessionCellContentSnapshot::Audio(SessionAudioClipSnapshot {

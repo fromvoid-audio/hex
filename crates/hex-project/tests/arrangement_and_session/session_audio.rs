@@ -98,7 +98,7 @@ fn session_audio_is_available_on_hybrid_tracks_and_protects_referenced_assets() 
 }
 
 #[test]
-fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_refuses_fades() {
+fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_fades() {
     let (mut editor, audio, instrument, scene, asset) = fixture();
     let Created::Clip(clip) = editor
         .execute(
@@ -132,12 +132,58 @@ fn dropping_arrangement_audio_into_console_preserves_the_authored_span_and_refus
             .into(),
         )
         .unwrap();
-    let faded = editor.project().snapshot();
-    let error = editor.execute(drop.clone()).unwrap_err();
-    assert!(error.to_string().contains("fade"));
-    assert_eq!(editor.project().snapshot(), faded);
-
+    let faded = editor.project().clip(clip).unwrap().clone();
+    let Created::SessionClip(id) = editor.execute(drop.clone()).unwrap() else {
+        panic!("faded clip")
+    };
+    let placed = editor
+        .project()
+        .session_audio_clip(id)
+        .unwrap()
+        .placement()
+        .unwrap();
+    let mut expected = editor.project().clip(clip).unwrap().retained_snapshot();
+    expected.id = id.value();
+    assert_eq!(placed.retained_snapshot(), expected);
     assert!(editor.undo());
+    assert_eq!(editor.project().clip(clip), Some(&faded));
+    assert!(editor.project().session_cell(instrument, scene).is_none());
+    assert!(editor.redo());
+    assert_eq!(
+        editor
+            .project()
+            .session_audio_clip(id)
+            .unwrap()
+            .placement()
+            .unwrap()
+            .retained_snapshot(),
+        expected
+    );
+    let start = hex_project::BeatTime::from_quarters(2).unwrap();
+    let Created::Clip(returned) = editor
+        .execute(
+            hex_project::ClipCommand::CopyConsoleClipToArrangement {
+                source_track: instrument,
+                scene,
+                clip: id,
+                track: audio,
+                start,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    expected.id = returned.value();
+    expected.start = editor.project().tempo_map().beat_to_frame(start).unwrap();
+    assert_eq!(
+        editor.project().clip(returned).unwrap().retained_snapshot(),
+        expected
+    );
+    assert!(editor.undo(), "return");
+    assert!(editor.undo(), "drop");
+    assert!(editor.undo(), "fade edit");
     let Created::SessionClip(copied) = editor.execute(drop).unwrap() else {
         panic!("console audio clip");
     };
@@ -731,4 +777,109 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     );
     assert_eq!(cycle.frame_at(3, u64::MAX), Some(7 + (u64::MAX - 10) % 6));
     assert_eq!(cycle.frame_at(13, 0), None);
+}
+
+#[test]
+fn console_one_shot_edits_match_arrangement_and_return_without_touching_the_source() {
+    use hex_project::{AudioEventEdit, ClipCommand as C};
+    let (mut editor, track, other, scene, asset) = fixture();
+    let Created::SessionClip(cell) = editor
+        .execute(
+            C::CreateSessionAudioClip {
+                track,
+                scene,
+                asset,
+                name: "sample".into(),
+                source_start: 2,
+                source_end: 30,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("sample cell")
+    };
+    let Created::Clip(lane) = editor
+        .execute(
+            C::CopyConsoleClipToArrangement {
+                source_track: track,
+                scene,
+                clip: cell,
+                track: other,
+                start: hex_project::BeatTime::from_quarters(0).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("lane")
+    };
+    let edit = |clip, index| match index {
+        0 => C::SetClipFades {
+            clip,
+            fade_in: 3,
+            fade_out: 4,
+        },
+        1 => C::SetAudioClipPitch { clip, cents: 100 },
+        2 => C::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 12 },
+        },
+        3 => C::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Move { event: 1, start: 2 },
+        },
+        4 => C::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Delete { start: 8, end: 16 },
+        },
+        _ => C::ResizeAudioClipView {
+            clip,
+            operation: hex_project::AudioViewResizeOperation::PlayStart { position: 3 },
+        },
+    };
+    for index in 0..6 {
+        let before = editor.project().clone();
+        editor.execute(edit(cell, index).into()).unwrap();
+        assert_eq!(editor.project().clip(lane), before.clip(lane));
+        let edited = editor.project().clone();
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
+        assert!(editor.redo());
+        assert_eq!(editor.project(), &edited);
+        editor.execute(edit(lane, index).into()).unwrap();
+        let mut expected = editor.project().clip(lane).unwrap().retained_snapshot();
+        expected.id = cell.value();
+        assert_eq!(
+            editor
+                .project()
+                .session_audio_clip(cell)
+                .unwrap()
+                .placement()
+                .unwrap()
+                .retained_snapshot(),
+            expected
+        );
+    }
+    let Created::Clip(copy) = editor
+        .execute(
+            C::CopyConsoleClipToArrangement {
+                source_track: track,
+                scene,
+                clip: cell,
+                track,
+                start: hex_project::BeatTime::from_quarters(0).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("return")
+    };
+    let mut expected = editor.project().clip(lane).unwrap().retained_snapshot();
+    expected.id = copy.value();
+    assert_eq!(
+        editor.project().clip(copy).unwrap().retained_snapshot(),
+        expected
+    );
 }

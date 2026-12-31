@@ -240,6 +240,10 @@ pub(crate) fn existing_ids(snapshot: &Snapshot) -> BTreeSet<u64> {
     ids.extend(snapshot.session.scenes.iter().map(|s| s.id));
     for cell in &snapshot.session.cells {
         match &cell.content {
+            SessionCellContentSnapshot::AudioPlacement(clip)
+            | SessionCellContentSnapshot::CyclingAudioPlacement(clip) => {
+                ids.insert(clip.id);
+            }
             SessionCellContentSnapshot::Audio(clip) => {
                 ids.insert(clip.id);
             }

@@ -3,6 +3,7 @@
 use super::*;
 
 pub(crate) struct SessionSourceBankOptions<'a, 'i> {
+    pub(crate) transforms: &'a crate::audio_transform::AudioTransformPreparation,
     pub(crate) sine_table: Arc<SineTable>,
     pub(crate) previous: Option<&'a PreparedSessionInventory>,
     pub(crate) instruments: &'a hex_lattice::NativeInstrumentRegistry<'i>,
@@ -15,6 +16,7 @@ pub(crate) struct SessionSourceBankOptions<'a, 'i> {
 }
 
 struct ScopedResolverOptions<'a, 'i> {
+    transforms: Option<&'a crate::audio_transform::AudioTransformPreparation>,
     sine_table: Arc<SineTable>,
     previous: Option<&'a PreparedSessionInventory>,
     instrument_registry: &'a hex_lattice::NativeInstrumentRegistry<'i>,
@@ -49,6 +51,7 @@ impl PreparedSessionInventory {
             previous,
             &instruments,
             None,
+            None,
             |asset, project_rate| resolve_resident(asset, project_rate, media),
         )
     }
@@ -67,6 +70,7 @@ impl PreparedSessionInventory {
             sine_table,
             previous,
             instruments,
+            None,
             None,
             |asset, project_rate| resolve_resident(asset, project_rate, media),
         )
@@ -90,33 +94,30 @@ impl PreparedSessionInventory {
             previous,
             &instruments,
             None,
+            None,
             |asset, project_rate| {
                 resolve_prepared(asset, project_rate, sources, expected_generation)
             },
         )
     }
 
-    pub(crate) fn prepare_with_prepared_audio_sources_and_shared_contexts(
-        project: &Project,
-        sources: &BTreeMap<AssetId, PreparedAudioSource>,
-        expected_generation: u64,
+    pub(crate) fn prepare_with_prepared_audio_sources_and_shared_contexts<'a>(
+        project: &'a Project,
+        sources: crate::compile::SourceBank<'a>,
+        transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
         sine_table: Arc<SineTable>,
         previous: Option<&Self>,
         instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
         shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
     ) -> Result<Self, crate::Invalid> {
-        if expected_generation == 0 {
-            return Err(crate::Invalid("stream source generation must be positive"));
-        }
         Self::prepare_with_resolver(
             project,
             sine_table,
             previous,
             instruments,
             Some(shared_contexts),
-            |asset, project_rate| {
-                resolve_prepared(asset, project_rate, sources, expected_generation)
-            },
+            transforms,
+            |asset, rate| sources.resolve(asset, rate),
         )
     }
 
@@ -128,6 +129,7 @@ impl PreparedSessionInventory {
         Self::prepare_with_resolver_scoped(
             project,
             ScopedResolverOptions {
+                transforms: Some(options.transforms),
                 sine_table: options.sine_table,
                 previous: options.previous,
                 instrument_registry: options.instruments,
@@ -148,6 +150,7 @@ impl PreparedSessionInventory {
         previous: Option<&Self>,
         instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
         shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+        transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
         resolve_source: impl FnMut(
             &'a hex_project::Asset,
             u32,
@@ -156,6 +159,7 @@ impl PreparedSessionInventory {
         Self::prepare_with_resolver_scoped(
             project,
             ScopedResolverOptions {
+                transforms,
                 sine_table,
                 previous,
                 instrument_registry,
@@ -179,6 +183,7 @@ impl PreparedSessionInventory {
         ) -> Result<PreparedAudioSourceRef<'a>, crate::Invalid>,
     ) -> Result<Self, crate::Invalid> {
         let ScopedResolverOptions {
+            transforms,
             sine_table,
             previous,
             instrument_registry,
@@ -668,7 +673,10 @@ impl PreparedSessionInventory {
             for note in clip.source().notes() {
                 if !crate::midi_template::session_source_note_has_occurrence(
                     clip.source(),
-                    clip.playback_offset(),
+                    clip.content_view().map_or_else(
+                        || clip.playback_offset(),
+                        |window| hex_project::BeatTime::from_raw(window.start),
+                    ),
                     note,
                 ) {
                     continue;
@@ -705,7 +713,10 @@ impl PreparedSessionInventory {
                     .ok_or(crate::Invalid("routed Session MIDI note key limit reached"))?;
                 if crate::midi_template::session_source_note_has_occurrence(
                     clip.source(),
-                    clip.playback_offset(),
+                    clip.content_view().map_or_else(
+                        || clip.playback_offset(),
+                        |window| hex_project::BeatTime::from_raw(window.start),
+                    ),
                     note,
                 ) {
                     crate::midi_note_bank::PreparedMidiNoteBank::add_key(
@@ -806,6 +817,7 @@ impl PreparedSessionInventory {
 
         Self::finalize_prepared(
             finalize::FinalizeSessionInputs {
+                transforms,
                 project,
                 previous,
                 can_reuse,

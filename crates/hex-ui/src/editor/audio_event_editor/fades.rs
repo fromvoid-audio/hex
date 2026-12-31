@@ -307,7 +307,6 @@ impl EditorView {
         }
         if event.keystroke.key != "f"
             || event.keystroke.modifiers.modified()
-            || self.mode != crate::editor::EditorMode::Arrangement
             || !self.audio_detail.focus.is_focused(window)
             || self.recording.computer_keyboard.enabled
             || self.has_blocking_overlay()
@@ -375,7 +374,7 @@ impl EditorView {
             .and_then(|id| {
                 state
                     .project
-                    .clip(id)
+                    .editable_audio_clip(id)
                     .map(|clip| self.displayed_clip_active(id, clip.active()))
             })
             .unwrap_or(true);

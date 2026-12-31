@@ -705,3 +705,264 @@ fn release_bank_refusal_keeps_fresh_candidate_retryable_after_predecessor_drains
     assert_eq!(candidate.performance_frame(), previous.performance_frame());
     assert_eq!(candidate.owner(track), Some(SessionPlaybackOwner::Silence));
 }
+
+#[test]
+fn launched_placement_matches_its_arrangement_reads_at_a_later_launch() {
+    let source = crate::Audio::new(
+        48000,
+        (0..32)
+            .map(|i| [i as f32 / 64., -(i as f32) / 96.])
+            .collect(),
+    )
+    .unwrap();
+    let mut image = audio_project(5, 12, 4).snapshot();
+    let mut body = hex_project::ClipSnapshot {
+        active: true,
+        name: "pulse".into(),
+        flavor: Default::default(),
+        id: image.next_id,
+        asset: 4,
+        start: 7,
+        duration: 21,
+        source_offset: 5,
+        source_length: 7,
+        looping: true,
+        source_phase: 3,
+        edit: None,
+        fade: hex_project::ClipFade::new(21, 0, 4, 6).unwrap(),
+        gain: hex_project::ClipGain::new(-3000).unwrap(),
+    };
+    image.next_id += 1;
+    image.tracks[0].content = TrackContentSnapshot::Audio(vec![body.clone()]);
+    body.id = 3;
+    image.session.cells[0].content = SessionCellContentSnapshot::AudioPlacement(Box::new(body));
+    let project = Project::from_snapshot(image).unwrap();
+    assert_launched_placement_matches(&project, &source, &source);
+    let table = Arc::new(hex_devices::SineTable::new());
+    let prepare = |p: &Project, previous: Option<&PreparedSessionInventory>| {
+        PreparedSessionInventory::prepare_with_media(
+            p,
+            &audio_media(p, &source, &source),
+            table.clone(),
+            previous,
+        )
+        .unwrap()
+    };
+    let first = prepare(&project, None);
+    let next = prepare(&project, Some(&first));
+    assert!(next.audio_clips()[0].source_matches(&first.audio_clips()[0]));
+    let mut image = project.snapshot();
+    let SessionCellContentSnapshot::AudioPlacement(body) = &mut image.session.cells[0].content
+    else {
+        unreachable!()
+    };
+    body.source_phase = 0;
+    let changed = prepare(&Project::from_snapshot(image).unwrap(), Some(&first));
+    assert!(!changed.audio_clips()[0].source_matches(&first.audio_clips()[0]));
+}
+
+fn assert_launched_placement_matches(
+    project: &Project,
+    source: &crate::Audio,
+    other: &crate::Audio,
+) {
+    let media = audio_media(project, source, other);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            project,
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let original = &project.tracks()[0].clips()[0];
+    let id = revision.session().audio_clips()[0].id;
+    let mut arranged = SessionPlayback::new(revision.clone()).unwrap();
+    arranged.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut lead = vec![[0.; 2]; original.start() as usize];
+    arranged.render(&mut lead).unwrap();
+    let mut expected = vec![[0.; 2]; original.duration() as usize + 4];
+    arranged.render(&mut expected).unwrap();
+    assert!(expected.iter().any(|f| f[0] != 0.0));
+    let mut console = SessionPlayback::new(revision).unwrap();
+    console.apply(SessionPlaybackCommand::Play).unwrap();
+    console.render(&mut [[0.; 2]; 39]).unwrap();
+    console
+        .apply(SessionPlaybackCommand::LaunchClip {
+            clip: id,
+            quantization: LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    let mut actual = vec![[0.; 2]; expected.len()];
+    for block in actual.chunks_mut(5) {
+        console.render(block).unwrap();
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn launched_placement_matches_its_arrangement_warped_events_and_grouped_media() {
+    use hex_project::{AudioEventEdit, ClipCommand, WarpMode, default_audio_warp};
+    let mut editor = Editor::new(audio_project(0, 32, 4), 16).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let assets: Vec<_> = editor.project().assets().map(|a| a.id()).collect();
+    let Created::Clip(first) = editor
+        .execute(
+            ClipCommand::PlaceClip {
+                track,
+                asset: assets[0],
+                start: 7,
+                duration: 32,
+                source_offset: 0,
+                source_length: 32,
+                looping: false,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("first")
+    };
+    editor
+        .execute(
+            ClipCommand::EditAudioEvents {
+                clip: first,
+                operation: AudioEventEdit::Split { at: 12 },
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            ClipCommand::EditAudioEvents {
+                clip: first,
+                operation: AudioEventEdit::Move { event: 2, start: 3 },
+            }
+            .into(),
+        )
+        .unwrap();
+    let p = editor.project();
+    let warp =
+        default_audio_warp(p.clip(first).unwrap(), p.tempo_map(), WarpMode::RePitch).unwrap();
+    editor
+        .execute(
+            ClipCommand::SetAudioClipWarp {
+                clip: first,
+                settings: Some(warp),
+            }
+            .into(),
+        )
+        .unwrap();
+    let source = crate::Audio::new(48000, (0..32).map(|i| [i as f32 / 64., 0.]).collect()).unwrap();
+    let other = crate::Audio::new(48000, vec![[0., 0.375]; 32]).unwrap();
+    let check = |p: &Project, id| {
+        let mut image = p.snapshot();
+        let mut body = p.clip(id).unwrap().retained_snapshot();
+        body.id = 3;
+        image.session.cells[0].content = SessionCellContentSnapshot::AudioPlacement(Box::new(body));
+        let project = Project::from_snapshot(image).unwrap();
+        assert_launched_placement_matches(&project, &source, &other);
+    };
+    check(editor.project(), first);
+    let Created::Clip(second) = editor
+        .execute(
+            ClipCommand::PlaceClip {
+                track,
+                asset: assets[1],
+                start: 51,
+                duration: 20,
+                source_offset: 2,
+                source_length: 20,
+                looping: false,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("second")
+    };
+    let Created::Clip(group) = editor
+        .execute(ClipCommand::GroupClips(vec![first, second]).into())
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    check(editor.project(), group);
+}
+
+#[test]
+fn edited_console_cycles_keep_intro_and_offset_over_block_and_loop_boundaries() {
+    use hex_project::{AudioEventEdit, ClipCommand, Editor, SessionAudioLoop};
+    let frames: Vec<Frame> = (0..32).map(|i| [i as f32 / 64.; 2]).collect();
+    let audio = crate::Audio::new(48000, frames.clone()).unwrap();
+    for start in [2, 5, 8] {
+        let project = audio_project(start, 22, 4);
+        let id = project.session_cells()[0].clip_id().unwrap();
+        let mut editor = Editor::new(project, 8).unwrap();
+        let cycle = SessionAudioLoop::new(5, 12).unwrap();
+        editor
+            .execute(
+                ClipCommand::SetSessionAudioClipLoop {
+                    clip: id,
+                    loop_range: Some(cycle),
+                }
+                .into(),
+            )
+            .unwrap();
+        let before = editor.project().clone();
+        editor
+            .execute(
+                ClipCommand::EditAudioEvents {
+                    clip: id,
+                    operation: AudioEventEdit::Split { at: 4 },
+                }
+                .into(),
+            )
+            .unwrap();
+        let project = Project::from_snapshot(editor.project().snapshot()).unwrap();
+        assert_eq!(&project, editor.project());
+        assert_eq!(
+            project
+                .session_audio_clip(id)
+                .unwrap()
+                .first_pass_frames(project.tempo_map())
+                .unwrap(),
+            12 - start
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
+        assert!(editor.redo());
+        let media = audio_media(&project, &audio, &audio);
+        let revision = Arc::new(
+            PreparedRevision::prepare(
+                &project,
+                &media,
+                Arc::new(hex_devices::SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(revision).unwrap();
+        playback
+            .apply(SessionPlaybackCommand::LaunchClip {
+                clip: id,
+                quantization: LaunchQuantization::Immediate,
+            })
+            .unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut elapsed = 0;
+        for width in [3, 11, 1, 25] {
+            let mut out = vec![[0.; 2]; width];
+            playback.render(&mut out).unwrap();
+            for frame in out {
+                assert_eq!(
+                    frame,
+                    frames[cycle.frame_at(start, elapsed).unwrap() as usize],
+                    "start {start} elapsed {elapsed}"
+                );
+                elapsed += 1;
+            }
+        }
+    }
+}

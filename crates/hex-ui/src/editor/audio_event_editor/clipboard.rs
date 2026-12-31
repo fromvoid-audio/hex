@@ -14,7 +14,11 @@ impl EditorView {
         if selection.range.is_some() || !selection.multiple() {
             return Some(vec![self.event_range()?]);
         }
-        let clip = self.state.as_ref()?.project.clip(self.detail_clip_id()?)?;
+        let clip = self
+            .state
+            .as_ref()?
+            .project
+            .editable_audio_clip(self.detail_clip_id()?)?;
         let source = clip.editable_audio_events_view().ok()?;
         let windows: Vec<_> = source
             .events
@@ -45,7 +49,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(source) = state.project.clip(clip) else {
+        let Some(source) = state.project.editable_audio_clip(clip) else {
             return;
         };
         let clipboard = Clipboard {
@@ -232,7 +236,7 @@ impl EditorView {
             let Some(source) = self
                 .state
                 .as_ref()
-                .and_then(|state| state.project.clip(clip))
+                .and_then(|state| state.project.editable_audio_clip(clip))
             else {
                 return;
             };
@@ -287,7 +291,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(clip) = state.project.clip(clip) else {
+        let Some(clip) = state.project.editable_audio_clip(clip) else {
             return;
         };
         let events = match clip.editable_audio_events_view() {

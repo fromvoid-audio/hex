@@ -172,8 +172,7 @@ impl MidiSourcePlayback {
     pub fn playback_offset(self) -> BeatTime {
         self.playback_offset
     }
-    /// Direction of the finite retained read window; ongoing Console playback
-    /// remains forward. This query does not rewrite or materialize note data.
+    /// Direction of the finite read window, without materializing note data.
     pub fn playback_reversed(self) -> bool {
         self.reversed
     }

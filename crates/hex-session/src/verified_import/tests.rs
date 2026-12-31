@@ -425,3 +425,69 @@ fn uses_ordinary_worker_publication_for_command_covers_instrument_tracks_and_pas
     );
     assert!(!crate::service::PluginEffectDestination::Track(audio_track).is_instrument());
 }
+
+#[test]
+fn first_processed_console_copy_requests_ordinary_publication_before_the_edit() {
+    use hex_project::ClipCommand;
+    let mut session = Session::new_with_audio_mode(
+        48_000,
+        8,
+        8_000_000,
+        DocumentAudioMode::VerifiedStreaming,
+        Some(test_reservation()),
+    )
+    .unwrap();
+    let Created::Imported { clip, track, .. } = session
+        .editor
+        .execute(
+            ClipCommand::ImportAudioTrack {
+                name: "source".into(),
+                path: "source.wav".into(),
+                sample_rate: 48_000,
+                frames: 128,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let Created::Scene(scene) = session
+        .editor
+        .execute(ClipCommand::AddScene { name: "row".into() }.into())
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let copy = Command::from(ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene });
+    assert!(!session.uses_ordinary_worker_publication_for_command(&copy));
+    let Created::SessionClip(cell) = session.editor.execute(copy.clone()).unwrap() else {
+        panic!("source window")
+    };
+    assert!(!session.uses_ordinary_worker_publication());
+    let inner = Command::from(ClipCommand::EditAudioEvents {
+        clip: cell,
+        operation: hex_project::AudioEventEdit::Split { at: 64 },
+    });
+    assert!(session.uses_ordinary_worker_publication_for_command(&inner));
+    session.editor.execute(inner).unwrap();
+    assert!(session.uses_ordinary_worker_publication());
+    assert!(session.editor.undo());
+    assert!(!session.uses_ordinary_worker_publication());
+    assert!(session.editor.undo());
+    session
+        .editor
+        .execute(
+            ClipCommand::SetClipFades {
+                clip,
+                fade_in: 8,
+                fade_out: 12,
+            }
+            .into(),
+        )
+        .unwrap();
+    assert!(!session.uses_ordinary_worker_publication());
+    assert!(session.uses_ordinary_worker_publication_for_command(&copy));
+    session.editor.execute(copy).unwrap();
+    assert!(session.uses_ordinary_worker_publication());
+}

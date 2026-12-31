@@ -425,8 +425,8 @@ impl ClipAliases {
                     }
                 }
                 crate::SessionCellContent::Audio(clip) => {
-                    if let Some(source) = lookup(clip.id)?
-                        && *source != Content::ConsoleAudio(clip.asset)
+                    if let Some(source) = lookup(clip.id())?
+                        && *source != Content::ConsoleAudio(clip.asset())
                     {
                         return Err(Invalid("alias console audio member differs from source"));
                     }
@@ -574,7 +574,9 @@ pub(crate) fn placements(project: &Project) -> impl Iterator<Item = (ClipId, Pla
                     arrangement: None,
                 },
             )),
-            crate::SessionCellContent::Audio(c) => Some((c.id, Placement::ConsoleAudio(c.asset))),
+            crate::SessionCellContent::Audio(c) => {
+                Some((c.id(), Placement::ConsoleAudio(c.asset())))
+            }
             crate::SessionCellContent::Stop => None,
         });
     arrangement.chain(session)

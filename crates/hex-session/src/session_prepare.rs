@@ -217,7 +217,16 @@ pub(crate) fn prepare_with_waveforms_using_options(
     let run = || {
         transforms.transaction(|| {
             let prepared = prepare()?;
-            if prepared.arrangement().audio_clip_views().is_empty() && media.verified.is_empty() {
+            // Both editors share a single peak budget. Use the already compiled
+            // launch bodies, including projects with no Arrangement clips left.
+            let views = prepared.arrangement().audio_clip_views().iter().chain(
+                prepared
+                    .session()
+                    .audio_clips()
+                    .iter()
+                    .filter_map(|cell| cell.placement_view()),
+            );
+            if views.clone().next().is_none() && media.verified.is_empty() {
                 return Ok((prepared, BTreeMap::new()));
             }
             // At most 262144 leaf bins per accepted revision (plus bounded pyramid
@@ -226,7 +235,12 @@ pub(crate) fn prepare_with_waveforms_using_options(
             // Index those once; Project::clip scans every Arrangement track.
             let mut preview_clips = Vec::new();
             let mut pitched = Vec::new();
-            for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+            for clip in project
+                .tracks()
+                .iter()
+                .flat_map(|track| track.clips())
+                .chain(project.session_audio_placements())
+            {
                 // Direct file pitch streams have no resident prepared clip view.
                 // Reuse the verified source summary without decoding the file again.
                 if let Some(edit) = clip.audio_edit()
@@ -259,23 +273,15 @@ pub(crate) fn prepare_with_waveforms_using_options(
                     .ok()
                     .map(|index| preview_clips[index])
             };
-            let preview_roots = prepared
-                .arrangement()
-                .audio_clip_views()
-                .iter()
+            let preview_roots = views
+                .clone()
                 .filter(|view| preview_clip(view.clip).is_some())
                 .count();
-            let repeat_roots = prepared
-                .arrangement()
-                .audio_clip_views()
-                .iter()
-                .filter(|view| view.repeat.is_some())
-                .count();
+            let repeat_roots = views.clone().filter(|view| view.repeat.is_some()).count();
             let raw_bins = (262_144
-                / prepared
-                    .arrangement()
-                    .audio_clip_views()
-                    .len()
+                / views
+                    .clone()
+                    .count()
                     .saturating_add(pitched.len())
                     .saturating_add(preview_roots)
                     .saturating_add(repeat_roots)
@@ -302,7 +308,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
             let mut section_views = HashMap::new();
             let mut source_tables: HashMap<usize, Arc<service::AudioEventSourceWaveforms>> =
                 HashMap::new();
-            for view in prepared.arrangement().audio_clip_views() {
+            for view in views {
                 let event_sources = view.event_sources.as_ref().and_then(|prepared| {
                     event_source_waveforms(
                         prepared,

@@ -214,7 +214,7 @@ impl Project {
         }
         for cell in &cells {
             if let SessionCellContent::Audio(clip) = cell.content() {
-                asset_ids.insert(clip.asset());
+                asset_ids.extend(clip.referenced_assets());
             }
         }
         let assets = asset_ids
@@ -614,7 +614,7 @@ pub(crate) fn paste(
         let mut cell = original.clone();
         cell.track = mapped(cell.track);
         match &mut cell.content {
-            SessionCellContent::Audio(clip) => clip.id = ClipId(project.allocate_id()?),
+            SessionCellContent::Audio(clip) => clip.body_mut().id = ClipId(project.allocate_id()?),
             SessionCellContent::Midi(clip) => {
                 (clip.id, clip.source) = project.copy_midi_source(&clip.source)?;
             }

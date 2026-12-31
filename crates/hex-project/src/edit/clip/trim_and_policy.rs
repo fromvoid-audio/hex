@@ -123,13 +123,13 @@ impl Project {
                         .iter_mut()
                         .find_map(|cell| {
                             if let crate::SessionCellContent::Audio(audio) = &mut cell.content {
-                                (audio.id == clip).then_some(audio)
+                                (audio.id() == clip).then_some(audio)
                             } else {
                                 None
                             }
                         })
                         .ok_or(Invalid("audio clip no longer exists"))?;
-                    target.gain = gain;
+                    target.body_mut().gain = gain;
                 }
                 Ok(Created::None)
             }
@@ -140,7 +140,9 @@ impl Project {
                 crate::selection_fades::event(self, clip, start, end)
             }
             ClipCommand::SetClipFadeEnvelope { clip, fade } => {
-                let target = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+                let target = self
+                    .editable_audio_clip(clip)
+                    .ok_or(Invalid("clip no longer exists"))?;
                 if !target.active() {
                     return Err(Invalid("fade edits are disabled for muted clips"));
                 }
@@ -150,7 +152,7 @@ impl Project {
                 if target.edit.is_some() {
                     return crate::audio_edit::set_fade_envelope(self, clip, fade);
                 }
-                self.clip_mut(clip)?.fade = fade;
+                self.editable_audio_clip_mut(clip)?.fade = fade;
                 Ok(Created::None)
             }
             ClipCommand::SetClipFades {
@@ -158,7 +160,9 @@ impl Project {
                 fade_in,
                 fade_out,
             } => {
-                let target = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
+                let target = self
+                    .editable_audio_clip(clip)
+                    .ok_or(Invalid("clip no longer exists"))?;
                 if !target.active() {
                     return Err(Invalid("fade edits are disabled for muted clips"));
                 }
@@ -167,14 +171,17 @@ impl Project {
                 }
                 let duration = target.duration;
                 let fade = ClipFade::new(duration, 0, fade_in, fade_out)?;
-                self.clip_mut(clip)?.fade = fade;
+                self.editable_audio_clip_mut(clip)?.fade = fade;
                 Ok(Created::None)
             }
             ClipCommand::SetClipLooping { clip, looping } => {
-                if self.clip(clip).is_some_and(|clip| clip.edit.is_some()) {
+                if self
+                    .editable_audio_clip(clip)
+                    .is_some_and(|clip| clip.edit.is_some())
+                {
                     return crate::audio_edit::source_policy(self, clip, Some(looping), None);
                 }
-                let target = self.clip_mut(clip)?;
+                let target = self.editable_audio_clip_mut(clip)?;
                 if target.looping != looping {
                     target.looping = looping;
                     if !looping {
@@ -184,10 +191,13 @@ impl Project {
                 Ok(Created::None)
             }
             ClipCommand::SetClipSourcePhase { clip, phase } => {
-                if self.clip(clip).is_some_and(|clip| clip.edit.is_some()) {
+                if self
+                    .editable_audio_clip(clip)
+                    .is_some_and(|clip| clip.edit.is_some())
+                {
                     return crate::audio_edit::source_policy(self, clip, None, Some(phase));
                 }
-                let target = self.clip_mut(clip)?;
+                let target = self.editable_audio_clip_mut(clip)?;
                 if !target.looping {
                     return Err(Invalid("source phase can only be set on a looping clip"));
                 }

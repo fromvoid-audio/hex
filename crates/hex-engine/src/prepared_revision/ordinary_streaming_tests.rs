@@ -2266,24 +2266,33 @@ fn ordinary_tempo_cut_previews_the_committed_stream_pages_after_a_loop_wrap() {
 
 #[test]
 fn closed_main_latency_session_audio_demand_matches_resident_routes() {
-    closed_session_audio_demand_matches_resident(None, false);
+    closed_session_audio_demand_matches_resident(None, false, false);
 }
 
 #[test]
 fn closed_upstream_latency_session_audio_demand_matches_resident_routes() {
     for latency_track in [0, 1] {
-        closed_session_audio_demand_matches_resident(Some(latency_track), false);
+        closed_session_audio_demand_matches_resident(Some(latency_track), false, false);
     }
 }
 
 #[test]
 fn closed_grouped_session_audio_latency_demand_matches_resident_routes() {
     for latency_track in [0, 2] {
-        closed_session_audio_demand_matches_resident(Some(latency_track), true);
+        closed_session_audio_demand_matches_resident(Some(latency_track), true, false);
     }
 }
 
-fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, grouped: bool) {
+#[test]
+fn edited_console_cycles_demand_the_same_pages_as_compensated_playback() {
+    closed_session_audio_demand_matches_resident(Some(0), false, true);
+}
+
+fn closed_session_audio_demand_matches_resident(
+    latency_track: Option<usize>,
+    grouped: bool,
+    edited: bool,
+) {
     use hex_project::{Command, Created};
     let mut f = if latency_track.is_some() {
         crate::signal_graph::tests::fixture(&[&[], &[]], 1024)
@@ -2340,6 +2349,17 @@ fn closed_session_audio_demand_matches_resident(latency_track: Option<usize>, gr
             },
         ))
         .unwrap();
+    if edited {
+        f.editor
+            .execute(
+                hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: hex_project::AudioEventEdit::Split { at: 47 },
+                }
+                .into(),
+            )
+            .unwrap();
+    }
     f.editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,

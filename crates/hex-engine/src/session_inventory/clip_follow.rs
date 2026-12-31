@@ -90,10 +90,22 @@ pub(crate) fn prepare(project: &Project) -> BTreeMap<ClipId, PreparedClipFollow>
                 let first = length(source.source_start(), source.effective_end());
                 (first, cycle, clip.playback_offset().raw())
             }
+            SessionCellContent::Audio(clip) if clip.launch_repeats() => {
+                let Some(cycle) = clip.placement_cycle(project.tempo_map()).ok().flatten() else {
+                    continue;
+                };
+                let Ok(first) = clip.first_pass_frames(project.tempo_map()) else {
+                    continue;
+                };
+                (first, cycle.end() - cycle.start(), 0)
+            }
             SessionCellContent::Audio(clip) => {
                 let cycle = clip.loop_range();
                 let end = cycle.map_or(clip.source_end(), |cycle| cycle.end());
-                let first = end.saturating_sub(clip.source_start());
+                let first = clip.placement().map_or_else(
+                    || end.saturating_sub(clip.source_start()),
+                    hex_project::Clip::duration,
+                );
                 let length = cycle.map_or(0, |cycle| cycle.end().saturating_sub(cycle.start()));
                 (first, length, 0)
             }

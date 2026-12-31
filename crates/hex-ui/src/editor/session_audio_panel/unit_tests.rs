@@ -1,6 +1,5 @@
 use super::{
-    SourceEdge, SourceWindow, adjusted_source_range, source_mapping, source_step,
-    source_window_is_current,
+    SourceEdge, SourceWindow, adjusted_source_range, source_step, source_window_is_current,
 };
 use hex_project::{Command, Created, Editor, Project, SessionCellContent};
 use hex_session::{CachedPeak, CachedWaveform};
@@ -11,7 +10,11 @@ fn outline(waveform: &CachedWaveform, start: u64, end: u64) -> Option<Vec<gpui::
     use gpui::{Bounds, point, px, size};
     let geometry = prepare_waveform_geometry(
         waveform,
-        &source_mapping(hex_project::ClipGain::UNITY),
+        &crate::editor::waveform_geometry::WaveformMapping::GainedSource {
+            timeline_origin: 0,
+            gain: hex_project::ClipGain::UNITY.linear(),
+            detail: true,
+        },
         start,
         end,
         Bounds::new(point(px(0.), px(0.)), size(px(48.), px(100.))),
@@ -47,8 +50,10 @@ fn source_waveform_is_cropped_to_the_half_open_one_shot_window() {
     .expect("valid waveform fixture");
     let signal = outline(&waveform, 3, 7).unwrap();
     let silence = outline(&waveform, 0, 3).unwrap();
-    assert!(silence.iter().all(|y| *y == gpui::px(25.)));
-    assert_eq!(silence, outline(&waveform, 7, 9).unwrap());
+    // At this zoom, exact samples give two outline points per frame.
+    // The two silent windows contain three and two samples respectively.
+    assert_eq!(silence, [gpui::px(25.); 6]);
+    assert_eq!(outline(&waveform, 7, 9).unwrap(), [gpui::px(25.); 4]);
     assert_eq!(signal.len(), 96);
     let (top, bottom) = signal.split_at(48);
     // Each stereo lane has 50 px, with 47% available on either side of zero.

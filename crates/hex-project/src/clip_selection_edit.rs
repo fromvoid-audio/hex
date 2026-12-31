@@ -270,7 +270,7 @@ impl Project {
     /// The edit and its worker still validate the resulting source and map.
     pub fn audio_warp_settings_for_enable(&self, clip: ClipId) -> Result<WarpSettings, Invalid> {
         let source = self
-            .clip(clip)
+            .editable_audio_clip(clip)
             .ok_or(Invalid("selected audio clip no longer exists"))?;
         if let Some(settings) = source
             .audio_edit()

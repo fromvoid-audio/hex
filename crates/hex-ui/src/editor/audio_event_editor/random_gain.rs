@@ -35,7 +35,7 @@ impl EditorView {
         let Some(clip) = self
             .state
             .as_ref()
-            .and_then(|state| state.project.clip(self.detail_clip_id()?))
+            .and_then(|state| state.project.editable_audio_clip(self.detail_clip_id()?))
         else {
             return;
         };

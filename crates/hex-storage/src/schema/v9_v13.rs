@@ -275,6 +275,8 @@ impl DocumentV12 {
                         ),
                         SessionContentDtoV12::Midi { clip } => {
                             SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                                content_view: None,
+                                return_length_raw: None,
                                 active: true,
                                 playback_offset_raw: 0,
                                 volume: hex_project::MidiClipVolume::default(),
@@ -359,7 +361,7 @@ impl DocumentV13 {
                 })
             })
             .collect::<Result<Vec<_>, StorageError>>()?;
-        let session = session_snapshot_to_v12(snapshot.session);
+        let session = session_snapshot_to_v12(snapshot.session)?;
         Ok(Self {
             format: "hex-project".into(),
             version: 13,

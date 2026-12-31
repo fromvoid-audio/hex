@@ -66,16 +66,14 @@ pub(crate) fn compiler_quote(project: &Project) -> Result<(usize, usize), AudioS
         let SessionCellContent::Midi(clip) = cell.content() else {
             continue;
         };
-        let (sr, ss) = PreparedMidiSourceTemplate::current_sampler_quote(if clip.active() {
-            clip.source().notes().len()
+        let notes = if clip.active() {
+            clip.launch_note_count()
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?
         } else {
             0
-        })?;
-        let (ir, is) = PreparedMidiInstrumentTemplate::current_sampler_quote(if clip.active() {
-            clip.source().notes().len()
-        } else {
-            0
-        })?;
+        };
+        let (sr, ss) = PreparedMidiSourceTemplate::current_sampler_quote(notes)?;
+        let (ir, is) = PreparedMidiInstrumentTemplate::current_sampler_quote(notes)?;
         retained = retained
             .checked_add(sr)
             .and_then(|n| n.checked_add(ir))
@@ -193,16 +191,23 @@ impl SessionAssembly {
                     .validate_event_note(note.pitch(), note.velocity())
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             }
+            let launch = clip
+                .launch_projection()
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             let source = PreparedMidiSourceTemplate::prepare_source_window_admitted(
                 cell.track(),
                 clip.id(),
-                clip.source(),
-                clip.playback_offset(),
+                launch.source(),
+                launch.playback_offset(),
                 clip.active(),
                 project.sample_rate(),
                 u64::from(max),
             )
-            .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+            .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            .with_launch_clock(
+                clip.directed_playback()
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+            );
             let (source, source_declaration) =
                 OwnedShared::new_owned(source).into_paired_parts_on_control();
             let (instrument, events) =
@@ -214,7 +219,7 @@ impl SessionAssembly {
             let work =
                 work_for(&source, &instrument).map_err(|_| AudioStorageError::UnsupportedGraph)?;
             let volume =
-                crate::midi_clip_volume::PreparedMidiClipVolume::prepare_session(clip, &timing)
+                crate::midi_clip_volume::PreparedMidiClipVolume::prepare_session(&launch, &timing)
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             let volume_identity = volume.as_ref().map(|p| p.preparation_identity());
             let row = MidiTarget {

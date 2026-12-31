@@ -108,14 +108,17 @@ impl CanonicalAudioSourceSnapshot {
                     .iter()
                     .flat_map(|track| track.clips())
                     .flat_map(hex_project::Clip::referenced_assets);
-                let console =
-                    self.project
-                        .session_cells()
-                        .iter()
-                        .filter_map(|cell| match cell.content() {
-                            hex_project::SessionCellContent::Audio(clip) => Some(clip.asset()),
-                            _ => None,
-                        });
+                let console = self
+                    .project
+                    .session_cells()
+                    .iter()
+                    .filter_map(|cell| match cell.content() {
+                        hex_project::SessionCellContent::Audio(clip) => {
+                            Some(clip.referenced_assets())
+                        }
+                        _ => None,
+                    })
+                    .flatten();
                 for id in arrangement.chain(console) {
                     if self.sources.contains_key(&id) {
                         ids.insert(id);
@@ -129,7 +132,7 @@ impl CanonicalAudioSourceSnapshot {
         });
         required.iter().map(|id| (*id, &self.sources[id]))
     }
-    /// Full-source plain-pitch streams required by verified Arrangement clips.
+    /// Full-source plain-pitch streams required by verified audio placements.
     /// Repeated clips may yield the same requirement. These are immutable facts,
     /// not worker leases or native admission; unsupported edits remain excluded.
     pub fn required_plain_pitch_sources(
@@ -142,19 +145,14 @@ impl CanonicalAudioSourceSnapshot {
             hex_project::WarpResampler,
         ),
     > {
-        self.project
-            .tracks()
-            .iter()
-            .flat_map(|track| track.clips())
-            .filter_map(move |clip| {
-                let pitch = crate::audio_sources::plain_pitch_requirement(&self.project, clip)?;
-                let crate::AudioSourceBinding::VerifiedFile(file) =
-                    self.sources.get(&clip.asset())?
-                else {
-                    return None;
-                };
-                Some((pitch.asset, file, pitch.cents, pitch.law))
-            })
+        crate::audio_sources::audio_placements(&self.project).filter_map(move |clip| {
+            let pitch = crate::audio_sources::plain_pitch_requirement(&self.project, clip)?;
+            let crate::AudioSourceBinding::VerifiedFile(file) = self.sources.get(&clip.asset())?
+            else {
+                return None;
+            };
+            Some((pitch.asset, file, pitch.cents, pitch.law))
+        })
     }
     /// Verified-file Re-Pitch roots in this exact snapshot. The caller must
     /// validate and project each root before treating it as a worker source.
@@ -168,28 +166,23 @@ impl CanonicalAudioSourceSnapshot {
             &hex_project::TempoMap,
         ),
     > {
-        self.project
-            .tracks()
-            .iter()
-            .flat_map(|track| track.clips())
-            .filter_map(move |clip| {
-                let edit = clip.audio_edit()?;
-                if !edit.domain.warp_enabled
-                    || !edit
-                        .domain
-                        .warp
-                        .as_ref()
-                        .is_some_and(|warp| matches!(warp.mode, hex_project::WarpMode::RePitch))
-                {
-                    return None;
-                }
-                let crate::AudioSourceBinding::VerifiedFile(file) =
-                    self.sources.get(&clip.asset())?
-                else {
-                    return None;
-                };
-                Some((clip.asset(), file, edit, self.project.tempo_map()))
-            })
+        crate::audio_sources::audio_placements(&self.project).filter_map(move |clip| {
+            let edit = clip.audio_edit()?;
+            if !edit.domain.warp_enabled
+                || !edit
+                    .domain
+                    .warp
+                    .as_ref()
+                    .is_some_and(|warp| matches!(warp.mode, hex_project::WarpMode::RePitch))
+            {
+                return None;
+            }
+            let crate::AudioSourceBinding::VerifiedFile(file) = self.sources.get(&clip.asset())?
+            else {
+                return None;
+            };
+            Some((clip.asset(), file, edit, self.project.tempo_map()))
+        })
     }
     /// Validated derived facts for each Re-Pitch root. These are not worker leases.
     pub fn required_repitch_metadata(
@@ -233,20 +226,15 @@ impl CanonicalAudioSourceSnapshot {
             hex_engine::Invalid,
         >,
     > {
-        self.project
-            .tracks()
-            .iter()
-            .flat_map(|track| track.clips())
-            .filter_map(move |clip| {
-                let crate::AudioSourceBinding::VerifiedFile(file) =
-                    self.sources.get(&clip.asset())?
-                else {
-                    return None;
-                };
-                crate::audio_sources::granular_source_root(&self.project, clip, file, generation)
-                    .transpose()
-                    .map(|root| root.map(|root| (file, root)))
-            })
+        crate::audio_sources::audio_placements(&self.project).filter_map(move |clip| {
+            let crate::AudioSourceBinding::VerifiedFile(file) = self.sources.get(&clip.asset())?
+            else {
+                return None;
+            };
+            crate::audio_sources::granular_source_root(&self.project, clip, file, generation)
+                .transpose()
+                .map(|root| root.map(|root| (file, root)))
+        })
     }
     pub fn sample_rate(&self) -> u32 {
         self.project.sample_rate()
@@ -285,7 +273,7 @@ impl CanonicalAudioSourceSnapshot {
                 streams.insert(metadata.key(), metadata);
             }
         }
-        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        for clip in crate::audio_sources::audio_placements(project) {
             let Some(pitch) = crate::audio_sources::plain_pitch_requirement(project, clip) else {
                 continue;
             };
@@ -304,7 +292,7 @@ impl CanonicalAudioSourceSnapshot {
                     .ok_or(AudioStorageError::Overflow)?;
             }
         }
-        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        for clip in crate::audio_sources::audio_placements(project) {
             let Some(crate::AudioSourceBinding::VerifiedFile(file)) =
                 self.sources.get(&clip.asset())
             else {
@@ -530,6 +518,22 @@ mod tests {
                 [first, console, child]
             );
         }
+        let mut image = editor.project().snapshot();
+        let body = editor.project().tracks()[0].clips()[0].retained_snapshot();
+        image.tracks[0].content = hex_project::TrackContentSnapshot::Audio(vec![]);
+        image.session.cells[0].content =
+            hex_project::SessionCellContentSnapshot::AudioPlacement(Box::new(body));
+        let only = CanonicalAudioSourceSnapshot {
+            project: Arc::new(Project::from_snapshot(image).unwrap()),
+            required_assets: Default::default(),
+            ..snapshot
+        };
+        assert_eq!(
+            only.required_sources()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
+            [first, child]
+        );
     }
 
     #[test]

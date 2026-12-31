@@ -94,10 +94,7 @@ pub(in crate::service) fn prepare_project_with_file_backing(
             .checked_add(asset_resident_frames(asset)?)
             .ok_or_else(|| "project pcm frame count overflow".to_owned())
     })?;
-    let required_transform_pcm = project
-        .tracks()
-        .iter()
-        .flat_map(|track| track.clips())
+    let required_transform_pcm = crate::audio_sources::audio_placements(&project)
         .filter(|clip| {
             !project.asset_offline(clip.asset())
                 && (clip.has_retained_audio_roots()

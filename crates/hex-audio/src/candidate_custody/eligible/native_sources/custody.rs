@@ -156,7 +156,13 @@ impl Custody {
         let binding = request.preparation.binding;
         let cell = &mut work.sources.cells[index];
         cell.canonical_state = canonical_state;
-        self.construct_source(index, cell, request, make_cancellation, after_reservation);
+        self.construct_source(
+            index,
+            Some(cell),
+            request,
+            make_cancellation,
+            after_reservation,
+        );
         Ok(binding)
     }
 
@@ -192,7 +198,7 @@ impl Custody {
         let mut other = Some(move || {
             self.construct_source(
                 b,
-                right,
+                Some(right),
                 second,
                 native::PreparationCancellation::new_on_control,
                 second_start,
@@ -206,7 +212,7 @@ impl Custody {
             });
             self.construct_source(
                 a,
-                left,
+                Some(left),
                 first,
                 native::PreparationCancellation::new_on_control,
                 first_start,
@@ -332,7 +338,7 @@ impl Custody {
     fn construct_source(
         &self,
         index: usize,
-        cell: &mut Execution,
+        mut cell: Option<&mut Execution>,
         request: NativeSourcePreparationRequest<'_>,
         make_cancellation: impl FnOnce() -> Result<
             native::PreparationCancellation,
@@ -340,6 +346,9 @@ impl Custody {
         >,
         after_reservation: impl FnOnce(),
     ) {
+        if let Some(cell) = cell.as_deref_mut() {
+            cell.pending = true;
+        }
         let NativeSourcePreparationRequest {
             build,
             source,
@@ -349,16 +358,62 @@ impl Custody {
             timings,
             ..
         } = request;
-        cell.pending = true;
-        let cancellation = match make_cancellation() {
-            Ok(cancellation) => cancellation,
+        let result = make_cancellation().map(|cancellation| {
+            let cancel = {
+                let mut bank = lock(&self.bank);
+                let closing = bank.closing;
+                let slot = &mut bank.sources.slots[index];
+                slot.cancellation = Some(cancellation.token_on_control());
+                if closing || slot.retiring {
+                    slot.request_cancellation()
+                } else {
+                    None
+                }
+            };
+            if let Some(cancel) = cancel {
+                cancel.cancel_on_control();
+            }
+            catch_unwind(AssertUnwindSafe(|| {
+                after_reservation();
+                match restore {
+                    Some(state) => Pending::prepare_restored_retained_on_control(
+                        build,
+                        source,
+                        preparation,
+                        state,
+                        cancellation,
+                        trust,
+                    ),
+                    None => Pending::prepare_retained_on_control(
+                        build,
+                        source,
+                        preparation,
+                        cancellation,
+                        trust,
+                        timings,
+                    ),
+                }
+            }))
+        });
+
+        // Synchronous constructors already own their cell. A paused monitor
+        // reserves its slot first and takes execution custody only to commit.
+        // The starting flag excludes retirement and reuse throughout startup.
+        let mut work;
+        let cell = match cell {
+            Some(cell) => cell,
+            None => {
+                work = lock(&self.work);
+                &mut work.sources.cells[index]
+            }
+        };
+        let result = match result {
+            Ok(result) => result,
             Err(error) => {
                 // This exact production factory failed before the native
                 // constructor was invoked. No instance was ever started.
                 cell.error = Some(error);
                 cell.canonical_state = None;
-                drop(source);
-                drop(restore);
                 cell.disposal = Some(PreparationDisposal::NoInstance);
                 cell.pending = false;
                 let mut bank = lock(&self.bank);
@@ -369,41 +424,6 @@ impl Custody {
                 return;
             }
         };
-        let cancel = {
-            let mut bank = lock(&self.bank);
-            let closing = bank.closing;
-            let slot = &mut bank.sources.slots[index];
-            slot.cancellation = Some(cancellation.token_on_control());
-            if closing || slot.retiring {
-                slot.request_cancellation()
-            } else {
-                None
-            }
-        };
-        if let Some(cancel) = cancel {
-            cancel.cancel_on_control();
-        }
-        after_reservation();
-        // Dedicated existing execution custody spans bounded control I/O. No
-        // ordinary bank lock spans construction, native calls or destruction.
-        let result = catch_unwind(AssertUnwindSafe(|| match restore {
-            Some(state) => Pending::prepare_restored_retained_on_control(
-                build,
-                source,
-                preparation,
-                state,
-                cancellation,
-                trust,
-            ),
-            None => Pending::prepare_retained_on_control(
-                build,
-                source,
-                preparation,
-                cancellation,
-                trust,
-                timings,
-            ),
-        }));
         let facts = match result {
             Ok(Ok(owner)) => {
                 let facts = owner.facts();
@@ -741,5 +761,72 @@ impl Custody {
         drop(bank);
         drop(cancellation);
         Some(result)
+    }
+}
+
+impl CandidateRoot {
+    pub(crate) fn begin_paused_source(
+        &self,
+        mut request: NativeSourcePreparationRequest<'_>,
+        after_reservation: impl FnOnce() + Send + 'static,
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        self.require_native_source_control_open()?;
+        if request.timings.is_some() {
+            return Err(NativeControlError::failed(
+                "paused preparation cannot borrow startup timings",
+            ));
+        }
+        let custody = &self.0.eligible;
+        let work = custody
+            .work
+            .try_lock()
+            .map_err(|_| NativeControlError::PreparationBusy)?;
+        let index = custody.reserve_source(&work.sources, &mut request, None)?;
+        let NativeSourcePreparationRequest {
+            identity,
+            graph,
+            build,
+            source,
+            preparation,
+            restore,
+            trust,
+            ..
+        } = request;
+        let binding = preparation.binding;
+        let build = build.clone();
+        let root = self.clone();
+        // One in-flight binding per monitor. The session can cancel it as soon
+        // as we return, including before the cancellation pair is installed.
+        std::thread::Builder::new()
+            .name("hex-paused-vst3".into())
+            .spawn(move || {
+                let request = NativeSourcePreparationRequest {
+                    identity,
+                    graph,
+                    build: &build,
+                    source,
+                    preparation,
+                    restore,
+                    trust,
+                    timings: None,
+                };
+                root.0.eligible.construct_source(
+                    index,
+                    None,
+                    request,
+                    native::PreparationCancellation::new_on_control,
+                    after_reservation,
+                );
+                crate::lifecycle::request_candidate_cleanup(&root);
+            })
+            .map_err(|error| {
+                lock(&custody.bank).sources.slots[index] = Slot::vacant();
+                NativeControlError::failed(format!(
+                    "could not start paused effect preparation: {error}"
+                ))
+            })?;
+        drop(work);
+        Ok(binding)
     }
 }

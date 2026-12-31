@@ -31,7 +31,7 @@ pub(crate) fn console_midi_clip(
         name: clip.name().to_owned(),
         flavor: clip.flavor(),
         id: clip.id().value(),
-        content_view: None,
+        content_view: clip.content_view(),
         one_shot_boundary: source.one_shot_boundary(),
         pattern_mode: source.pattern_mode(),
         pattern_lengths: source.pattern_lengths().to_vec(),
@@ -78,6 +78,15 @@ pub(super) fn content(
             })
         }
         SessionCellContent::Audio(c) => {
+            if let Some(body) = c.placement() {
+                // Retain the tempo context of the original placement during offline rendering.
+                let mut clip = body.retained_snapshot();
+                clip.active = true;
+                return Ok(TrackContentSnapshot::Hybrid {
+                    audio_clips: vec![clip],
+                    midi_clips: Vec::new(),
+                });
+            }
             let mut clips = Vec::new();
             let first_end = c.loop_range().map_or(c.source_end(), |range| range.end());
             let first_length = first_end - c.source_start();

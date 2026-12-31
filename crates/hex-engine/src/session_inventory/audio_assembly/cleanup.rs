@@ -151,6 +151,7 @@ impl SessionAssembly {
                 self.pairs[index].clip.take()
             };
             if let Some(PreparedSessionAudioClip {
+                placement: None,
                 active: _,
                 id: _,
                 track: _,

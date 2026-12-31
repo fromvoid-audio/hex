@@ -99,53 +99,74 @@ pub(super) fn waveform_panel(
             cx.notify();
         }))
     };
-    let toolbar = clip_chrome::toolbar("audio-editor-toolbar", clip_chrome::TOOLBAR_HEIGHT)
-        .gap(px(2.))
-        .border_b_1()
-        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
-        .child(
-            waveform::toggle_button_with_style(
-                "events",
-                "edit audio events",
-                ("audio-events-tab", 0),
-                clip_chrome::mode_style(active_theme, !source_view),
-            )
-            .w(px(56.0))
-            .debug_selector(|| "audio-events-tab".into())
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.audio_detail.event.source_view = false;
-                view.audio_detail.focus.focus(window);
-                cx.notify();
-            })),
+    let console = view.detail_session_audio().is_some();
+    let toolbar = clip_chrome::toolbar(
+        if console {
+            "session-audio-source-panel"
+        } else {
+            "audio-editor-toolbar"
+        },
+        clip_chrome::TOOLBAR_HEIGHT,
+    )
+    .gap(px(2.))
+    .border_b_1()
+    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+    .child(
+        waveform::toggle_button_with_style(
+            "events",
+            "edit audio events",
+            ("audio-events-tab", 0),
+            clip_chrome::mode_style(active_theme, !source_view),
         )
-        .child(control)
-        .child(clip_chrome::divider(active_theme))
-        .child(
-            waveform::button(
-                active_theme,
-                if decibels { "db" } else { "linear" },
-                if decibels {
-                    "waveform scale · switch to linear"
-                } else {
-                    "waveform scale · switch to db"
-                },
-                ("audio-waveform-scale", 0),
-            )
-            .w(px(54.0))
-            .rounded(px(2.))
-            .debug_selector(|| "audio-waveform-scale".into())
-            .on_click(cx.listener(|view, _, _, cx| {
-                let decibels = view.audio_detail.waveform_geometry_cache.amplitude_scale()
-                    != waveform::WaveformAmplitudeScale::Decibel;
-                view.audio_detail
-                    .waveform_geometry_cache
-                    .set_amplitude_scale(waveform::WaveformAmplitudeScale::from_decibels(decibels));
-                cx.notify();
-            })),
+        .w(px(56.0))
+        .debug_selector(|| "audio-events-tab".into())
+        .on_click(cx.listener(|view, _, window, cx| {
+            view.audio_detail.event.source_view = false;
+            view.audio_detail.focus.focus(window);
+            cx.notify();
+        })),
+    )
+    .child(control)
+    .when(console, |bar| {
+        bar.child(
+            div()
+                .text_xs()
+                .min_w_0()
+                .truncate()
+                .debug_selector(|| "session-audio-source-readout".into())
+                .child(theme::text(format!(
+                    "{}–{} / {} frames",
+                    window.source_start, window.source_end, window.asset_frames
+                ))),
         )
-        .when(!source_view, |bar| {
-            bar.child(clip_chrome::divider(active_theme))
-        });
+    })
+    .child(clip_chrome::divider(active_theme))
+    .child(
+        waveform::button(
+            active_theme,
+            if decibels { "db" } else { "linear" },
+            if decibels {
+                "waveform scale · switch to linear"
+            } else {
+                "waveform scale · switch to db"
+            },
+            ("audio-waveform-scale", 0),
+        )
+        .w(px(54.0))
+        .rounded(px(2.))
+        .debug_selector(|| "audio-waveform-scale".into())
+        .on_click(cx.listener(|view, _, _, cx| {
+            let decibels = view.audio_detail.waveform_geometry_cache.amplitude_scale()
+                != waveform::WaveformAmplitudeScale::Decibel;
+            view.audio_detail
+                .waveform_geometry_cache
+                .set_amplitude_scale(waveform::WaveformAmplitudeScale::from_decibels(decibels));
+            cx.notify();
+        })),
+    )
+    .when(!source_view, |bar| {
+        bar.child(clip_chrome::divider(active_theme))
+    });
     if !source_view {
         panel = panel.child(audio_event_editor::view(
             view,

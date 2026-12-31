@@ -14,6 +14,30 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Project {
+    fn validate_audio_body(&self, clip: &crate::Clip) -> Result<(), Invalid> {
+        let media = self
+            .assets
+            .get(&clip.asset)
+            .ok_or(Invalid("clip media reference is missing"))?;
+        interval_valid(
+            clip.start,
+            clip.duration,
+            clip.source_offset,
+            clip.source_length,
+            media,
+        )?;
+        clip.fade.validate_segment(clip.duration)?;
+        if (clip.looping && clip.source_phase >= clip.source_length)
+            || (!clip.looping && clip.source_phase != 0)
+        {
+            return Err(Invalid("clip source phase is outside its source interval"));
+        }
+        if let Some(edit) = &clip.edit {
+            edit.validate(clip, self.tempo_map(), media.playback_frames())?;
+        }
+        Ok(())
+    }
+
     fn validate_content(
         &self,
         content: &crate::TrackContent,
@@ -37,26 +61,7 @@ impl Project {
         for clip in audio_clips {
             insert_id(clip.id.value(), ids, max_id)?;
             name_valid(clip.name())?;
-            let media = self
-                .assets
-                .get(&clip.asset)
-                .ok_or(Invalid("clip media reference is missing"))?;
-            interval_valid(
-                clip.start,
-                clip.duration,
-                clip.source_offset,
-                clip.source_length,
-                media,
-            )?;
-            clip.fade.validate_segment(clip.duration)?;
-            if (clip.looping && clip.source_phase >= clip.source_length)
-                || (!clip.looping && clip.source_phase != 0)
-            {
-                return Err(Invalid("clip source phase is outside its source interval"));
-            }
-            if let Some(edit) = &clip.edit {
-                edit.validate(clip, self.tempo_map(), media.playback_frames())?;
-            }
+            self.validate_audio_body(clip)?;
         }
         for clip in midi_clips {
             insert_id(clip.id.value(), ids, max_id)?;
@@ -572,16 +577,8 @@ impl Project {
                     clip.volume.validate_source_length(source_length)?;
                 }
                 crate::SessionCellContent::Audio(clip) => {
-                    let media = self
-                        .assets
-                        .get(&clip.asset)
-                        .ok_or(Invalid("session audio media reference is missing"))?;
-                    if clip.source_start >= clip.source_end
-                        || clip.source_end > media.playback_frames()
-                    {
-                        return Err(Invalid("session audio source interval is outside media"));
-                    }
-                    insert_id(clip.id.value(), &mut ids, &mut max_id)?;
+                    self.validate_audio_body(&clip.body)?;
+                    insert_id(clip.id().value(), &mut ids, &mut max_id)?;
                     name_valid(clip.name())?;
                     total_clips = total_clips
                         .checked_add(1)
@@ -590,7 +587,10 @@ impl Project {
                         return Err(Invalid("clip limit reached"));
                     }
                     if let Some(range) = clip.loop_range {
-                        range.validate_source(clip.source_start, clip.source_end)?;
+                        if clip.complete {
+                            return Err(Invalid("duplicate console cycle"));
+                        }
+                        range.validate_source(clip.source_start(), clip.source_end())?;
                     }
                 }
             }

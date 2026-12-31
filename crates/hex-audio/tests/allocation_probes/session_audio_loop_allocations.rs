@@ -12,7 +12,12 @@ use hex_project::{
 use std::{collections::BTreeMap, sync::Arc};
 #[test]
 fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop() {
-    for (first, last) in [(7, 13), (7, 8)] {
+    for (first, last, placement, edited) in [
+        (7, 13, false, false),
+        (7, 8, false, false),
+        (3, 9, true, false),
+        (7, 8, false, true),
+    ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = editor
             .execute(Command::from(hex_project::ClipCommand::AddAsset {
@@ -63,13 +68,48 @@ fn console_audio_loop_launch_wrap_and_stop_have_no_callback_allocation_or_drop()
                 },
             ))
             .unwrap();
+        if edited {
+            editor
+                .execute(
+                    ClipCommand::EditAudioEvents {
+                        clip,
+                        operation: hex_project::AudioEventEdit::Split { at: 2 },
+                    }
+                    .into(),
+                )
+                .unwrap();
+        }
+        let project = if placement {
+            let mut image = editor.project().snapshot();
+            image.session.cells[0].content =
+                hex_project::SessionCellContentSnapshot::AudioPlacement(Box::new(
+                    hex_project::ClipSnapshot {
+                        id: clip.value(),
+                        name: "repeated placement".into(),
+                        active: true,
+                        flavor: Default::default(),
+                        asset: asset.value(),
+                        start: 127,
+                        duration: 512,
+                        source_offset: first,
+                        source_length: last - first,
+                        looping: true,
+                        source_phase: 0,
+                        edit: None,
+                        fade: hex_project::ClipFade::neutral(512).unwrap(),
+                        gain: hex_project::ClipGain::UNITY,
+                    },
+                ));
+            Project::from_snapshot(image).unwrap()
+        } else {
+            editor.project().clone()
+        };
         let pcm: Vec<_> = (0..32)
             .map(|i| [i as f32 / 64.0, -(i as f32) / 64.0])
             .collect();
         let media = BTreeMap::from([(asset, Audio::new(48_000, pcm.clone()).unwrap())]);
         let revision = Arc::new(
-            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
-                .unwrap(),
+            PreparedRevision::prepare(&project, &media, Arc::new(SineTable::new()), None).unwrap(),
         );
         let (mut control, mut callback) = prepared::channel(48_000).unwrap();
         control

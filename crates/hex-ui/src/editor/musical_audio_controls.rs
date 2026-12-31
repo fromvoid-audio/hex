@@ -92,7 +92,7 @@ pub(super) fn pitch_command(
 ) -> Result<hex_project::Command, hex_project::Invalid> {
     let cents = pitch_cents(value)?;
     let source = project
-        .clip(clip)
+        .editable_audio_clip(clip)
         .ok_or(hex_project::Invalid("audio clip no longer exists"))?;
     let current = source.audio_edit().map_or(0, |e| e.domain.pitch_cents);
     let delta = cents.checked_sub(current).ok_or(hex_project::Invalid(
@@ -116,7 +116,11 @@ pub(super) fn warp_header(
     let mode = if let Some(target) = event {
         target.mode.filter(|_| target.enabled)?
     } else {
-        let domain = &state.project.clip(clip_id)?.audio_edit()?.domain;
+        let domain = &state
+            .project
+            .editable_audio_clip(clip_id)?
+            .audio_edit()?
+            .domain;
         domain.warp.as_ref().filter(|_| domain.warp_enabled)?.mode
     };
     let capture = Capture {
@@ -226,7 +230,7 @@ pub(super) fn view(
     let Some(state) = view.state.as_ref().cloned() else {
         return controls;
     };
-    let Some(clip) = state.project.clip(clip_id) else {
+    let Some(clip) = state.project.editable_audio_clip(clip_id) else {
         return controls;
     };
     let capture = Capture {

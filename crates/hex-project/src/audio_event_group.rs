@@ -8,7 +8,7 @@
 //! in place on its track while the selected range becomes one `AudioEvent`.
 use crate::{
     AudioClipEdit, AudioClipFadeClock, AudioClipTiming, AudioDomainClock, AudioEvent, AudioEvents,
-    Clip, ClipFade, ClipGain, ClipId, Invalid, MAX_AUDIO_EVENTS, Project, RetainedAudioRoot,
+    Clip, ClipFade, ClipGain, Invalid, MAX_AUDIO_EVENTS, Project, RetainedAudioRoot,
     audio_edit::{MAX_AUDIO_DOMAIN_FRAMES, project_clip, validate_clip},
 };
 use std::{
@@ -19,11 +19,10 @@ use std::{
 /// Prepare the canonical clip after consolidating `[start, end)` into one event.
 pub(crate) fn prepare(
     project: &Project,
-    clip: ClipId,
+    original: &Clip,
     start: u64,
     end: u64,
 ) -> Result<Clip, Invalid> {
-    let original = project.clip(clip).ok_or(Invalid("clip no longer exists"))?;
     let mut edit = original.audio_event_root();
     let length = edit.domain.clock.length();
     if start >= end || end > length {
@@ -637,8 +636,8 @@ pub(crate) fn finish_candidate(
 mod tests {
     use super::*;
     use crate::{
-        AudioEventEdit, AudioEventFade, AudioViewResizeOperation, BeatTime, ClipCommand, Command,
-        Created, Editor, WarpMode,
+        AudioEventEdit, AudioEventFade, AudioViewResizeOperation, BeatTime, ClipCommand, ClipId,
+        Command, Created, Editor, WarpMode,
     };
 
     fn imported(frames: u64) -> (Editor, ClipId) {

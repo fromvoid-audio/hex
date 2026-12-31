@@ -181,13 +181,22 @@ pub(crate) fn granular_source_root(
     .map(Some)
 }
 
+/// Placements that may require transforms. Simple Console windows use raw file bindings.
+pub(crate) fn audio_placements(project: &Project) -> impl Iterator<Item = &hex_project::Clip> {
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .chain(project.session_audio_placements())
+}
+
 impl MediaBank {
     pub(crate) fn required_verified_pitches(
         &self,
         project: &Project,
     ) -> Result<Vec<crate::service::ResidentFilePitch>, hex_engine::Invalid> {
         let mut pitches = Vec::new();
-        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        for clip in crate::audio_sources::audio_placements(project) {
             let Some(pitch) = plain_pitch_requirement(project, clip) else {
                 continue;
             };
@@ -230,7 +239,9 @@ impl MediaBank {
         }
         for cell in project.session_cells() {
             if let hex_project::SessionCellContent::Audio(clip) = cell.content()
-                && self.device_only.contains(&clip.asset())
+                && clip
+                    .referenced_assets()
+                    .any(|id| self.device_only.contains(&id))
             {
                 return Err(hex_engine::Invalid(
                     "device-only source needs an accounted clip derivative",
@@ -278,7 +289,7 @@ impl MediaBank {
         }
         // Each exact map is a separate worker output. Duplicate clips with
         // identical maps share the same immutable metadata, never raw PCM.
-        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+        for clip in crate::audio_sources::audio_placements(project) {
             let Some(file) = self.verified.get(&clip.asset()) else {
                 continue;
             };

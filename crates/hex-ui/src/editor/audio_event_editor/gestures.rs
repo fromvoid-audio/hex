@@ -77,7 +77,7 @@ impl EditorView {
             {
                 if let Some(clip) = self
                     .detail_clip_id()
-                    .and_then(|id| self.state.as_ref()?.project.clip(id))
+                    .and_then(|id| self.state.as_ref()?.project.editable_audio_clip(id))
                     && let Ok(events) = clip.editable_audio_events_view()
                 {
                     self.audio_detail
@@ -139,7 +139,11 @@ impl EditorView {
 
     fn selected_event_gains(&self) -> Option<Vec<(u64, hex_project::ClipGain)>> {
         let selection = &self.audio_detail.event;
-        let clip = self.state.as_ref()?.project.clip(selection.owner?.0)?;
+        let clip = self
+            .state
+            .as_ref()?
+            .project
+            .editable_audio_clip(selection.owner?.0)?;
         let events = clip.editable_audio_events_view().ok()?;
         let gains: Vec<_> = events
             .events
@@ -278,11 +282,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn event_gain_held(&self) -> bool {
-        self.mode == crate::editor::EditorMode::Arrangement
-            && self
-                .state
-                .as_ref()
-                .is_some_and(|state| state.revision == self.audio_detail.event.revision)
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.revision == self.audio_detail.event.revision)
             && self.detail_clip_id().is_some_and(|clip| {
                 self.audio_detail.event.owner == Some((clip, self.project_generation))
             })

@@ -522,6 +522,17 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::ClipTrackMismatch);
         }
         let output = &mut self.scratch.resident_sources[index][..prep.window.frames];
+        if let Some(placement) = &prepared.placement {
+            if !placement.streamed || pages.is_some() {
+                if prepared.active
+                    && let Some(elapsed) = prep.window.performance_frame.checked_sub(launch_frame)
+                {
+                    placement.render(elapsed, output, crate::PreparedTrackMix::identity(), pages);
+                }
+                *is_eligible = true;
+            }
+            return Ok(());
+        }
         match prepared.source() {
             PreparedAudioSource::Resident(audio) => {
                 if prepared.active {

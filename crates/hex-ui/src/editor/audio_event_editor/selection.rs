@@ -145,7 +145,11 @@ impl EditorView {
         let Some((id, root, _)) = self.event_context() else {
             return;
         };
-        let Some(clip) = self.state.as_ref().and_then(|state| state.project.clip(id)) else {
+        let Some(clip) = self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.editable_audio_clip(id))
+        else {
             return;
         };
         let Ok(events) = clip.editable_audio_events_view() else {

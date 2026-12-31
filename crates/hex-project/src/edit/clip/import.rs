@@ -597,7 +597,7 @@ impl Project {
                     .flat_map(Track::clips)
                     .any(|c| c.referenced_assets().any(|asset| asset == id))
                     || self.session.cells.iter().any(|cell| {
-                        matches!(&cell.content, crate::SessionCellContent::Audio(clip) if clip.asset == id)
+                        matches!(&cell.content, crate::SessionCellContent::Audio(clip) if clip.referenced_assets().any(|asset|asset==id))
                     })
                 {
                     return Err(Invalid("media is still referenced by a clip"));

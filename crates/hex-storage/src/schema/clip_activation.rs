@@ -82,6 +82,10 @@ fn visit(
     for cell in &mut snapshot.session.cells {
         match &mut cell.content {
             SessionCellContentSnapshot::Audio(clip) => action(clip.id, &mut clip.active, None)?,
+            SessionCellContentSnapshot::AudioPlacement(clip)
+            | SessionCellContentSnapshot::CyclingAudioPlacement(clip) => {
+                action(clip.id, &mut clip.active, None)?
+            }
             SessionCellContentSnapshot::Midi(clip) => action(
                 clip.id,
                 &mut clip.active,

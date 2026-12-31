@@ -27,7 +27,7 @@ impl EditorView {
             return None;
         }
         let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         if !clip.supports_event_sample_replacement()
             || state.project.clip_alias(clip.id()).is_some()
         {
@@ -70,7 +70,7 @@ impl EditorView {
             && let Some(source) = self
                 .state
                 .as_ref()
-                .and_then(|state| state.project.clip(clip))
+                .and_then(|state| state.project.editable_audio_clip(clip))
         {
             let expected_asset = source.asset();
             let event = Some(AudioEventSampleTarget::Place { start });

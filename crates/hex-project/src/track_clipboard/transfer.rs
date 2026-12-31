@@ -215,6 +215,11 @@ impl Project {
                 binding.edit_detached_devices(|device| rebind_device(device, &map))?;
             }
         }
+        for cell in &mut copy.cells {
+            if let SessionCellContent::Audio(clip) = &mut cell.content {
+                rebind_clip(clip.body_mut(), &map, &mut map_retained)?;
+            }
+        }
         let mut scenes = Vec::new();
         let mut mapping = BTreeMap::new();
         let used: BTreeSet<_> = copy.cells.iter().map(SessionCell::scene).collect();
@@ -247,9 +252,6 @@ impl Project {
             cell.scene = *mapping
                 .get(&cell.scene)
                 .ok_or(Invalid("missing imported scene"))?;
-            if let SessionCellContent::Audio(clip) = &mut cell.content {
-                clip.asset = map(clip.asset)?;
-            }
         }
         copy.transfer = Some(Transfer {
             placement,
@@ -282,10 +284,15 @@ impl TrackClipboard {
                     .iter()
                     .filter_map(|track| track.frozen().map(|f| f.asset)),
             )
-            .chain(self.cells.iter().filter_map(|cell| match cell.content() {
-                SessionCellContent::Audio(clip) => Some(clip.asset()),
-                _ => None,
-            }));
+            .chain(
+                self.cells
+                    .iter()
+                    .filter_map(|cell| match cell.content() {
+                        SessionCellContent::Audio(clip) => Some(clip),
+                        _ => None,
+                    })
+                    .flat_map(crate::SessionAudioClip::referenced_assets),
+            );
         if audio.any(|id| ids.contains(&id)) {
             return Err(Invalid(
                 "device-original media cannot be used as a clip derivative",

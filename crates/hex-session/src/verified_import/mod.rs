@@ -148,7 +148,14 @@ impl Session {
                     | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
                     | MidiCommand::PlaceMidiClipWithSourceWindow { .. }
             ),
+            Command::Clip(clip) if self.project().edits_console_audio_body(clip) => true,
             Command::Clip(clip) => match clip.as_ref() {
+                ClipCommand::CopyArrangementClipToConsoleCell { clip: source, .. }
+                | ClipCommand::CopyArrangementAudioClipToSession { source, .. }
+                | ClipCommand::CopyArrangementAudioClipToNewSessionTrack { source, .. } => self
+                    .project()
+                    .clip(*source)
+                    .is_some_and(hex_project::Clip::requires_console_placement),
                 ClipCommand::CreateSessionMidiClip { .. }
                 | ClipCommand::ConvertAudioClipToMidi(_) => true,
                 ClipCommand::LoopTimeRange { .. } => true,
@@ -644,6 +651,7 @@ fn verified_import_command(
 
 pub(crate) fn project_uses_ordinary_verified_playback(project: &Project) -> bool {
     hex_engine::native_device_resources::requires_private_sampler_sources(project)
+        || project.session_audio_placements().next().is_some()
         || project
             .tracks()
             .iter()

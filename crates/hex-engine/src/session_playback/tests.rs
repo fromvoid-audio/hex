@@ -1140,6 +1140,8 @@ fn mixed_audio_midi_project(source_start: u64, source_end: u64) -> Project {
         track: 6,
         scene: 2,
         content: SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+            content_view: None,
+            return_length_raw: None,
             active: true,
             playback_offset_raw: 0,
             volume: hex_project::MidiClipVolume::default(),
@@ -1348,6 +1350,8 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
                 track: 1,
                 scene: 4,
                 content: SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                    content_view: None,
+                    return_length_raw: None,
                     active: true,
                     playback_offset_raw: 0,
                     volume: hex_project::MidiClipVolume::default(),

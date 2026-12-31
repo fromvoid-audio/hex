@@ -166,6 +166,8 @@ fn insert_scene_copy(
         let content = match &cell.content {
             SessionCellContent::Stop => SessionCellContent::Stop,
             SessionCellContent::Midi(clip) => SessionCellContent::Midi(SessionMidiClip {
+                content_view: clip.content_view,
+                return_length: clip.return_length,
                 active: clip.active,
                 playback_offset: clip.playback_offset,
                 flavor: clip.flavor,
@@ -175,18 +177,7 @@ fn insert_scene_copy(
                 source: Arc::new(clip.source.private_copy()?),
                 follow: clip.follow,
             }),
-            SessionCellContent::Audio(clip) => SessionCellContent::Audio(SessionAudioClip {
-                active: clip.active,
-                flavor: clip.flavor,
-                id: ClipId(0),
-                name: clip.name.clone(),
-                asset: clip.asset,
-                source_start: clip.source_start,
-                source_end: clip.source_end,
-                loop_range: clip.loop_range,
-                gain: clip.gain,
-                follow: clip.follow,
-            }),
+            SessionCellContent::Audio(clip) => SessionCellContent::Audio(clip.clone()),
         };
         duplicated_cells.push(SessionCell {
             track: cell.track,
@@ -223,7 +214,7 @@ fn insert_scene_copy(
                     .ok_or(Invalid("project id space exhausted"))?;
             }
         } else if let SessionCellContent::Audio(clip) = &mut cell.content {
-            clip.id = ClipId(next_id);
+            clip.body_mut().id = ClipId(next_id);
             next_id = next_id
                 .checked_add(1)
                 .ok_or(Invalid("project id space exhausted"))?;
@@ -403,7 +394,6 @@ pub(super) fn copy_arrangement_audio_to_session(
     project: &mut crate::Project,
     source: ClipId,
     scene: SceneId,
-    destination: Option<TrackId>,
 ) -> Result<Created, Invalid> {
     let (track, original) = project
         .tracks
@@ -416,24 +406,12 @@ pub(super) fn copy_arrangement_audio_to_session(
                 .map(|clip| (track.id(), clip.clone()))
         })
         .ok_or(Invalid("arrangement audio clip no longer exists"))?;
-    // The existing source-copy actions bring the retained media interval into
-    // a one-shot, including when its Arrangement placement repeats it.
-    if original.audio_edit().is_some() {
-        return Err(Invalid(
-            "transformed or musically anchored arrangement audio cannot yet transfer to an unwarped session one-shot",
-        ));
-    }
+    // The source-copy action keeps the full retained interval of plain files.
     let source_end = original
         .source_offset()
         .checked_add(original.source_length())
         .ok_or(Invalid("source end overflow"))?;
-    insert_arrangement_audio_cell(
-        project,
-        &original,
-        destination.unwrap_or(track),
-        scene,
-        source_end,
-    )
+    insert_arrangement_audio_cell(project, &original, track, scene, source_end)
 }
 
 pub(super) fn copy_arrangement_audio_placement_to_session(
@@ -446,7 +424,10 @@ pub(super) fn copy_arrangement_audio_placement_to_session(
         .clip(source)
         .ok_or(Invalid("arrangement audio clip no longer exists"))?
         .clone();
-    let source_end = console_audio_copy_end(&original)?;
+    let source_end = original
+        .source_offset()
+        .checked_add(original.duration())
+        .ok_or(Invalid("source end overflow"))?;
     insert_arrangement_audio_cell(project, &original, track, scene, source_end)
 }
 
@@ -462,23 +443,18 @@ pub(super) fn insert_arrangement_audio_cell(
     ensure_clip_room(project, 1)?;
     reserve_cell(project)?;
     let id = ClipId(project.allocate_id()?);
-    let name = original.name.clone();
-    crate::edit::name_valid(&name)?;
+    crate::edit::name_valid(original.name())?;
+    let audio = if original.requires_console_placement() {
+        let mut body = original.clone();
+        body.id = id;
+        SessionAudioClip::from_placement(body)
+    } else {
+        SessionAudioClip::source_window(id, original, source_end)?
+    };
     project.session.cells.push(SessionCell {
         track,
         scene,
-        content: SessionCellContent::Audio(SessionAudioClip {
-            active: original.active,
-            flavor: original.flavor,
-            id,
-            name,
-            loop_range: None,
-            gain: original.gain(),
-            follow: None,
-            asset: original.asset(),
-            source_start: original.source_offset(),
-            source_end,
-        }),
+        content: SessionCellContent::Audio(audio),
     });
     Ok(Created::SessionClip(id))
 }
@@ -489,7 +465,6 @@ pub(super) fn copy_arrangement_midi_to_session(
     destination: Option<TrackId>,
     alias: bool,
 ) -> Result<Created, Invalid> {
-    require_forward_arrangement_midi(project, source)?;
     let (track, original) = project
         .tracks
         .iter()
@@ -530,35 +505,30 @@ pub(super) fn insert_arrangement_midi_cell(
     } else {
         project.copy_midi_source(&original.source)?
     };
+    let mut cell = SessionMidiClip {
+        content_view: original.content_view(),
+        return_length: None,
+        active: original.active,
+        playback_offset: original.playback_offset,
+        flavor: original.flavor,
+        id,
+        name: original.name.clone(),
+        volume: original.volume.clone(),
+        source,
+        follow: None,
+    };
+    if cell.content_view.is_some()
+        || crate::console_to_arrangement::arrangement_midi_duration(&cell)
+            != Ok(original.length().raw())
+    {
+        cell.return_length = Some(original.length());
+    }
     project.session.cells.push(SessionCell {
         track,
         scene,
-        content: SessionCellContent::Midi(SessionMidiClip {
-            active: original.active,
-            playback_offset: original.playback_offset,
-            flavor: original.flavor,
-            id,
-            name: original.name.clone(),
-            volume: original.volume.clone(),
-            source,
-            follow: None,
-        }),
+        content: SessionCellContent::Midi(cell),
     });
     Ok(Created::SessionClip(id))
-}
-pub(super) fn require_forward_arrangement_midi(
-    project: &crate::Project,
-    source: ClipId,
-) -> Result<(), Invalid> {
-    if project
-        .midi_clip(source)
-        .is_some_and(|clip| clip.content_view().is_some())
-    {
-        return Err(Invalid(
-            "directed arrangement midi cannot yet transfer to an ongoing session clip; use a forward clip",
-        ));
-    }
-    Ok(())
 }
 pub(super) fn copy_to_new_session_track(
     project: &mut crate::Project,
@@ -568,10 +538,6 @@ pub(super) fn copy_to_new_session_track(
     midi: bool,
     initial_gain: Option<f32>,
 ) -> Result<Created, Invalid> {
-    // Refuse before allocating a track, scene or fresh source identities.
-    if midi {
-        require_forward_arrangement_midi(project, source)?;
-    }
     scene.validate(project)?;
     let name = if midi {
         project.midi_clip(source).map(|clip| clip.name().to_owned())
@@ -596,7 +562,7 @@ pub(super) fn copy_to_new_session_track(
     if midi {
         copy_arrangement_midi_to_session(project, source, scene, Some(track), false)?;
     } else {
-        copy_arrangement_audio_to_session(project, source, scene, Some(track))?;
+        copy_arrangement_audio_placement_to_session(project, source, scene, track)?;
     }
     Ok(Created::Track(track))
 }

@@ -69,13 +69,14 @@ pub(super) fn view(
     render_window: &gpui::Window,
     cx: &mut Context<EditorView>,
 ) -> Option<Div> {
-    if view.mode != super::EditorMode::Arrangement {
-        return None;
-    }
+    let console = view.mode == super::EditorMode::Session;
+    let raw = view
+        .detail_session_audio()
+        .is_some_and(|cell| cell.placement().is_none());
     let state = view.state.as_ref()?.clone();
     let (track, clip_id, position, length, source_start, source_length) =
         view.detail_audio_clip_data()?;
-    let clip = state.project.clip(clip_id)?;
+    let clip = state.project.editable_audio_clip(clip_id)?;
     let display_gain = view.waveform_clip_gain(clip).unwrap_or(clip.gain());
     let identity = state.project.track(track)?.color();
     let active = view.displayed_clip_active(clip_id, clip.active());
@@ -155,7 +156,11 @@ pub(super) fn view(
         false,
         active,
     );
-    let kind = super::clip_chrome::Content::Audio;
+    let kind = if console {
+        super::clip_chrome::Content::ConsoleAudio
+    } else {
+        super::clip_chrome::Content::Audio
+    };
     let title_bar = view
         .clip_editor_title(kind, fill, active, cx)
         .child(
@@ -205,7 +210,12 @@ pub(super) fn view(
     } else {
         controls::toggle(view, window, true, cx)
     };
-    let loop_toggle = controls::toggle(view, window, false, cx);
+    let (source_controls, loop_toggle) = if raw {
+        let (fields, toggle) = super::session_audio_panel::source_controls(view, cx)?;
+        (Some(fields), toggle)
+    } else {
+        (None, controls::toggle(view, window, false, cx))
+    };
     let switches = div()
         .flex()
         .items_center()
@@ -346,17 +356,21 @@ pub(super) fn view(
             cx,
         )
     };
-    let mut timing = column()
-        .gap(px(if wide { 4. } else { 0. }))
-        .child(timing_field(
-            Field::Position,
-            if wide { "start" } else { "position" },
-        ))
-        .child(timing_field(Field::Length, "length"));
+    let mut timing = column().gap(px(if wide { 4. } else { 0. }));
+    if !console {
+        timing = timing
+            .child(timing_field(
+                Field::Position,
+                if wide { "start" } else { "position" },
+            ))
+            .child(timing_field(Field::Length, "length"));
+    }
     if grouped_audio || event.is_some() || aggregate {
         timing = timing.child(timing_field(Field::Gain, "clip gain"));
     }
-    if !grouped_audio {
+    if let Some(fields) = source_controls {
+        timing = timing.child(fields);
+    } else if !grouped_audio && !console {
         timing = timing
             .child(rule().my(px(1.)))
             .when(wide, |column| {

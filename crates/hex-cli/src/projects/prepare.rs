@@ -76,22 +76,29 @@ pub(super) fn load_and_prepare_project(
         if let Some(frozen) = track.frozen() {
             timeline_assets.insert(frozen.asset);
         }
-        for clip in track.clips() {
-            let clip_assets = clip.referenced_assets();
-            let needs_resident =
-                hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
-                    clip,
-                );
-            for asset_id in clip_assets {
-                timeline_assets.insert(asset_id);
-                if needs_resident {
-                    transformed_assets.insert(asset_id);
-                }
+    }
+    for clip in project
+        .tracks()
+        .iter()
+        .flat_map(|t| t.clips())
+        .chain(project.session_audio_placements())
+    {
+        let clip_assets = clip.referenced_assets();
+        let needs_resident =
+            hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
+                clip,
+            );
+        for asset_id in clip_assets {
+            timeline_assets.insert(asset_id);
+            if needs_resident {
+                transformed_assets.insert(asset_id);
             }
         }
     }
     for cell in project.session_cells() {
-        if let hex_project::SessionCellContent::Audio(clip) = cell.content() {
+        if let hex_project::SessionCellContent::Audio(clip) = cell.content()
+            && clip.placement().is_none()
+        {
             timeline_assets.insert(clip.asset());
         }
     }

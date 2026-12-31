@@ -576,6 +576,8 @@ impl Project {
                                 let (notes, expression_lanes) =
                                     self.snapshot_midi_events(clip.id, &clip.source);
                                 SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                                    content_view: clip.content_view(),
+                                    return_length_raw: clip.return_length().map(|b| b.raw()),
                                     active: clip.active,
                                     playback_offset_raw: clip.playback_offset.raw(),
                                     volume: clip.volume.clone(),
@@ -596,10 +598,20 @@ impl Project {
                                     },
                                 })
                             }
+                            crate::SessionCellContent::Audio(clip) if clip.launch_repeats() => {
+                                SessionCellContentSnapshot::CyclingAudioPlacement(Box::new(
+                                    clip.body.retained_snapshot(),
+                                ))
+                            }
+                            crate::SessionCellContent::Audio(clip) if clip.complete => {
+                                SessionCellContentSnapshot::AudioPlacement(Box::new(
+                                    clip.body.retained_snapshot(),
+                                ))
+                            }
                             crate::SessionCellContent::Audio(clip) => {
                                 SessionCellContentSnapshot::Audio(SessionAudioClipSnapshot {
-                                    active: clip.active,
-                                    flavor: clip.flavor,
+                                    active: clip.active(),
+                                    flavor: clip.flavor(),
                                     id: clip.id().value(),
                                     name: clip.name().to_owned(),
                                     asset: clip.asset().value(),

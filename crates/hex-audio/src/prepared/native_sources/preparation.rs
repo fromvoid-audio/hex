@@ -112,6 +112,14 @@ impl PublicationControl {
             .begin_native_source_preparation_with_canonical(request, canonical_state)
     }
 
+    pub(crate) fn begin_paused_source(
+        &mut self,
+        request: crate::candidate_custody::NativeSourcePreparationRequest<'_>,
+    ) -> Result<Binding, NativeControlError> {
+        let request = self.checked_source_request(request)?;
+        self.candidate_root.begin_paused_source(request, || {})
+    }
+
     pub(crate) fn begin_native_source_pair(
         &mut self,
         [first, second]: [crate::candidate_custody::NativeSourcePreparationRequest<'_>; 2],

@@ -28,8 +28,8 @@ impl SessionAudioClip {
     /// when a repeated region begins before the launch point.
     pub fn normalization_window(&self) -> std::ops::Range<u64> {
         match self.loop_range {
-            Some(cycle) => self.source_start.min(cycle.start())..cycle.end(),
-            None => self.source_start..self.source_end,
+            Some(cycle) => self.source_start().min(cycle.start())..cycle.end(),
+            None => self.source_start()..self.source_end(),
         }
     }
 
@@ -41,10 +41,8 @@ impl SessionAudioClip {
         if let Some(cycle) = self.loop_range {
             self.loop_range = Some(SessionAudioLoop::new(cycle.start() - window.start, frames)?);
         }
-        self.source_start -= window.start;
-        self.source_end = frames;
-        self.asset = asset;
-        self.gain = ClipGain::UNITY;
+        self.replace_window(asset, self.source_start() - window.start..frames)?;
+        self.body_mut().gain = ClipGain::UNITY;
         Ok(())
     }
 }

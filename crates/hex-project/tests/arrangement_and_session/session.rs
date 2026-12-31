@@ -584,7 +584,11 @@ fn note_batches_resolve_session_sources_and_snapshot_ids_are_global() {
     let mut collision = snapshot.clone();
     let session_clip_id = match &collision.session.cells[0].content {
         SessionCellContentSnapshot::Midi(clip) => clip.id,
-        SessionCellContentSnapshot::Audio(_) => unreachable!(),
+        SessionCellContentSnapshot::Audio(_)
+        | SessionCellContentSnapshot::AudioPlacement(_)
+        | SessionCellContentSnapshot::CyclingAudioPlacement(_) => {
+            unreachable!()
+        }
         SessionCellContentSnapshot::Stop => unreachable!(),
     };
     collision.session.scenes[0].id = session_clip_id;
@@ -594,7 +598,11 @@ fn note_batches_resolve_session_sources_and_snapshot_ids_are_global() {
     assert!(Project::from_snapshot(track_collision).is_err());
     let note_id = match &snapshot.session.cells[0].content {
         SessionCellContentSnapshot::Midi(clip) => clip.source.notes[0].id,
-        SessionCellContentSnapshot::Audio(_) => panic!("midi cell expected"),
+        SessionCellContentSnapshot::Audio(_)
+        | SessionCellContentSnapshot::AudioPlacement(_)
+        | SessionCellContentSnapshot::CyclingAudioPlacement(_) => {
+            panic!("midi cell expected")
+        }
         SessionCellContentSnapshot::Stop => panic!("midi cell expected"),
     };
     let mut note_collision = snapshot.clone();

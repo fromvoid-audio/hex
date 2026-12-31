@@ -348,7 +348,7 @@ fn split_move_overwrite_trim_and_range_clipboard_preserve_source_coordinates() {
     assert_eq!(identity.events[0].end, 100);
 }
 #[test]
-fn console_source_windows_refuse_inner_edits_without_changing_project_or_history() {
+fn console_source_windows_accept_inner_edits_and_reject_invalid_edits_atomically() {
     use crate::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
@@ -384,15 +384,61 @@ fn console_source_windows_refuse_inner_edits_without_changing_project_or_history
         panic!("cell")
     };
     let before = editor.project().clone();
-    assert_eq!(
-        editor.execute(Command::from(crate::ClipCommand::EditAudioEvents {
+    let change = |operation| {
+        Command::from(crate::ClipCommand::EditAudioEvents {
             clip: console,
-            operation: AudioEventEdit::Delete { start: 10, end: 20 }
-        })),
-        Err(Invalid(
-            "audio event editing is unavailable for console source windows"
-        ))
+            operation,
+        })
+    };
+    editor
+        .execute(change(AudioEventEdit::Delete { start: 10, end: 20 }))
+        .unwrap();
+    let edited = editor.project().clone();
+    assert_eq!(edited.clip(clip), before.clip(clip));
+    assert_eq!(
+        edited
+            .session_audio_clip(console)
+            .unwrap()
+            .placement()
+            .unwrap()
+            .audio_events()
+            .events
+            .len(),
+        2
     );
+    assert!(editor.undo());
+    assert_eq!(*editor.project(), before);
+    assert!(
+        editor
+            .execute(change(AudioEventEdit::Move {
+                event: 999,
+                start: 5
+            }))
+            .is_err()
+    );
+    assert_eq!(*editor.project(), before);
+    assert!(editor.redo());
+    assert_eq!(*editor.project(), edited);
+    assert!(editor.undo());
+    let mut warp = editor
+        .project()
+        .audio_warp_settings_for_enable(console)
+        .unwrap();
+    assert!(warp.insert_marker(50).unwrap());
+    editor
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
+            clip: console,
+            settings: Some(warp.clone()),
+        }))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .audio_warp_settings_for_enable(console)
+            .unwrap(),
+        warp
+    );
+    assert!(editor.undo());
     assert_eq!(*editor.project(), before);
     assert!(editor.undo());
     let mut expected = before_cell.snapshot();
