@@ -100,7 +100,7 @@ pub(super) struct ProjectSpectrumState {
     awaiting_selection: bool,
     output_identity: Option<u64>,
     plot_cache: Option<PlotCache>,
-    compact_drag: canvas::EdgeDrag,
+    compact_drag: canvas::ListeningDrag,
     response_cache: Option<(MonitorSelection, u32, f32, SpectrumPlotResponse)>,
     insight_cache: Option<InsightCache>,
     main_overlay: Option<MainOverlaySource>,

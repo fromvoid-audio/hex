@@ -82,9 +82,12 @@ pub(crate) struct StreamOutcome {
     pub(crate) action_rejection: Option<(u64, hex_engine::PlaybackActionRejection)>,
     pub(crate) action_applied: Option<u64>,
     pub(crate) activated: Option<u64>,
+    pub(crate) missed_launch: Option<u64>,
 }
 #[derive(Default)]
 pub(crate) struct StreamRenderLanes<'a, 'b, 'c, 'w> {
+    pub(crate) protect_clock: bool,
+    pub(crate) live: Option<hex_engine::LiveTrackAudioInput<'a>>,
     pub(crate) observer: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
     pub(crate) project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
     pub(crate) foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,
@@ -185,6 +188,8 @@ impl ActiveView<'_> {
         lanes: StreamRenderLanes<'_, '_, '_, '_>,
     ) -> StreamOutcome {
         let StreamRenderLanes {
+            protect_clock,
+            live,
             mut observer,
             mut project,
             mut foreign,
@@ -231,6 +236,7 @@ impl ActiveView<'_> {
                     action_rejection: None,
                     action_applied: None,
                     activated: None,
+                    missed_launch: None,
                 };
             }
         };
@@ -238,6 +244,7 @@ impl ActiveView<'_> {
         let mut read_failed = false;
         let mut play_applied = false;
         let mut activated = None;
+        let mut missed_launch = None;
         self.service_launch_prewarm(domains, command_prefix, output.len());
         while committed < output.len() {
             let seek_fade_remaining = self
@@ -302,6 +309,31 @@ impl ActiveView<'_> {
                     .as_mut()
                     .is_some_and(|workspace| std::mem::take(&mut workspace.read_failed));
             }
+            // The outgoing range has committed up to this exact cut. A
+            // recording cannot wait for the incoming page. Drop the whole
+            // launch, then make one bounded request for the original mix.
+            // If that is missing too, keep the ordinary buffering path.
+            if protect_clock
+                && !matches!(planned, Ok(Some(_)))
+                && let Some(ticket) = self.decline_late_launch(request.domains)
+            {
+                missed_launch = Some(ticket);
+                planned = self.state.prepare_stream_window(
+                    None,
+                    &mut request,
+                    ProtectionRole::Transition,
+                );
+                source_changed |= self
+                    .state
+                    .streaming
+                    .as_mut()
+                    .is_some_and(|w| std::mem::take(&mut w.source_changed));
+                read_failed |= self
+                    .state
+                    .streaming
+                    .as_mut()
+                    .is_some_and(|w| std::mem::take(&mut w.read_failed));
+            }
             let window = match planned {
                 Ok(Some(window)) => window,
                 result => {
@@ -347,6 +379,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
             };
@@ -366,6 +399,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
             };
@@ -396,6 +430,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
                 play_applied = true;
@@ -433,6 +468,34 @@ impl ActiveView<'_> {
                     .as_mut()
                     .ok_or(hex_engine::Invalid("stream current owner missing"))
                     .and_then(|runtime| {
+                        if let Some(live) = &live {
+                            // A pending scene may divide this quantum. Input, processor
+                            // offsets and page reads must share the exact same span.
+                            let range = committed..committed + rendered_frames;
+                            let input = live
+                                .input
+                                .get(range.clone())
+                                .ok_or(hex_engine::Invalid("incomplete monitored input block"))?;
+                            let mut refuse = hex_lattice::foreign::RefuseForeign;
+                            let bank: &mut dyn hex_lattice::foreign::ForeignProcessors =
+                                match &mut foreign {
+                                    Some(f) => &mut **f,
+                                    None => &mut refuse,
+                                };
+                            let mut window =
+                                crate::prepared::NativeEffectWindow::new(bank, committed);
+                            return runtime.render_with_live_track_audio(
+                                &mut output[range],
+                                hex_engine::LiveTrackAudioInput {
+                                    track: live.track,
+                                    input,
+                                },
+                                Some(&mut pages),
+                                observer,
+                                project_tap.as_mut(),
+                                &mut window,
+                            );
+                        }
                         let wave = wave
                             .as_mut()
                             .map(|exec| &mut **exec as &mut dyn hex_engine::WaveExecutor);
@@ -471,6 +534,7 @@ impl ActiveView<'_> {
                         action_rejection,
                         action_applied,
                         activated,
+                        missed_launch,
                     };
                 }
                 if let Some(workspace) = self.state.streaming.as_mut() {
@@ -559,6 +623,7 @@ impl ActiveView<'_> {
                                     action_rejection,
                                     action_applied,
                                     activated,
+                                    missed_launch,
                                 };
                             }
                         }
@@ -580,6 +645,7 @@ impl ActiveView<'_> {
             action_rejection,
             action_applied,
             activated,
+            missed_launch,
         }
     }
 }

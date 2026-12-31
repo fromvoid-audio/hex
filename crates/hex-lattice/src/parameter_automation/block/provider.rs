@@ -61,6 +61,11 @@ impl ParameterAutomationBlock<'_> {
 }
 
 impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
+    fn is_live_transient_override(&self, parameter: ParameterId) -> bool {
+        self.provider_input(DeviceAutomationTarget::Parameter(parameter))
+            .is_some()
+    }
+
     fn parameter_ids(&self) -> &[ParameterId] {
         self.program.parameter_ids()
     }

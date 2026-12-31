@@ -6,6 +6,7 @@ use crate::prepared::*;
 use hex_engine::playback::METRONOME_BLOCK_FRAMES;
 
 struct StreamedBlockContext<'a> {
+    protect_clock: bool,
     domain_pages: &'a mut [Option<crate::candidate_custody::DomainEnvelope>; 2],
     wave_pool: &'a mut Option<crate::worker_pool::AudioWorkerPool>,
     pending_play: bool,
@@ -13,6 +14,7 @@ struct StreamedBlockContext<'a> {
 }
 
 struct StreamedBlockTaps<'a, 'b, 'c> {
+    live: Option<hex_engine::LiveTrackAudioInput<'a>>,
     node: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
     project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
     foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,

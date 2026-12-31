@@ -32,28 +32,6 @@ fn rendered_harmonic_stroke_is_atomic_and_shift_preserves_other_columns(cx: &mut
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     open_operator_options(&mut visual, device);
-    let tab = Box::leak(format!("operator-page-{}-oscillator", device.value()).into_boxed_str());
-    let bounds = visual.debug_bounds(tab).unwrap();
-    visual.simulate_click(bounds.center(), Modifiers::default());
-    visual.run_until_parked();
-    let graph_id = Box::leak(format!("operator-harmonics-{}-0", device.value()).into_boxed_str());
-    let bounds = visual
-        .debug_bounds(graph_id)
-        .expect("64-column painter is visible");
-    assert!(bounds.size.height >= px(80.0));
-    assert!(bounds.size.width >= px(180.0));
-    // The painter owns the upper display; optional tools stay inactive.
-    for index in 0..4 {
-        let tool =
-            Box::leak(format!("harmonic-tool-{}-0-{index}", device.value()).into_boxed_str());
-        assert!(visual.debug_bounds(tool).is_none());
-    }
-    let tab_bounds = visual.debug_bounds(tab).unwrap();
-    let cycle = visual.debug_bounds("operator-waveform-cycle").unwrap();
-    assert!(bounds.left() >= tab_bounds.right());
-    assert!(cycle.bottom() <= bounds.top());
-    assert!(visual.debug_bounds("operator-envelope-graph").is_some());
-    assert!(visual.debug_bounds("operator-fixed-anchors").is_none());
     let envelope = visual.debug_bounds("operator-envelope-fields").unwrap();
     let oscillator = visual
         .debug_bounds(Box::leak(
@@ -61,7 +39,7 @@ fn rendered_harmonic_stroke_is_atomic_and_shift_preserves_other_columns(cx: &mut
         ))
         .unwrap();
     assert!(oscillator.right() <= envelope.left());
-    assert!(envelope.top() >= tab_bounds.bottom());
+
     let field = |parameter| {
         Box::leak(format!("operator-field-{}-{parameter}", device.value()).into_boxed_str())
             as &'static str
@@ -129,17 +107,43 @@ fn rendered_harmonic_stroke_is_atomic_and_shift_preserves_other_columns(cx: &mut
             "formatted {text:?} must fit its own value field"
         );
     }
+    let tab = Box::leak(format!("operator-page-{}-oscillator", device.value()).into_boxed_str());
+    let bounds = visual.debug_bounds(tab).unwrap();
+    visual.simulate_click(bounds.center(), Modifiers::default());
+    visual.run_until_parked();
+    let graph_id = Box::leak(format!("operator-harmonics-{}-0", device.value()).into_boxed_str());
+    let bounds = visual
+        .debug_bounds(graph_id)
+        .expect("64-column painter is visible");
+    assert!(bounds.size.height >= px(80.0));
+    assert!(bounds.size.width >= px(420.0));
+    // Optional tools stay inactive.
+    for index in 0..4 {
+        let tool =
+            Box::leak(format!("harmonic-tool-{}-0-{index}", device.value()).into_boxed_str());
+        assert!(visual.debug_bounds(tool).is_none());
+    }
+    let tab_bounds = visual.debug_bounds(tab).unwrap();
+    let cycle = visual.debug_bounds("operator-waveform-cycle").unwrap();
+    assert_eq!(bounds.left(), cycle.left());
+    assert_eq!(bounds.right(), cycle.right());
+    assert!(bounds.top() >= tab_bounds.bottom());
+    assert!(cycle.bottom() <= bounds.top());
+    assert!(visual.debug_bounds("operator-envelope-graph").is_none());
+    assert!(visual.debug_bounds("operator-envelope-fields").is_none());
+    assert!(oscillator.right() <= bounds.left());
+    assert!(visual.debug_bounds("operator-fixed-anchors").is_none());
     let range = |count| {
         Box::leak(format!("operator-range-{}-0-{count}", device.value()).into_boxed_str())
             as &'static str
     };
     let ranges = [16, 32, 64].map(|count| visual.debug_bounds(range(count)).unwrap());
     for button in ranges {
-        assert!(button.left() >= bounds.right());
-        assert!(button.top() >= bounds.top() && button.bottom() <= bounds.bottom());
+        assert!(button.left() >= tab_bounds.right() && button.right() <= bounds.right());
+        assert!(button.top() >= cycle.bottom() && button.bottom() <= bounds.top());
     }
-    assert!(ranges[0].bottom() <= ranges[1].top());
-    assert!(ranges[1].bottom() <= ranges[2].top());
+    assert!(ranges[0].right() <= ranges[1].left());
+    assert!(ranges[1].right() <= ranges[2].left());
     let from = point(
         bounds.origin.x + px(1.0),
         bounds.origin.y + bounds.size.height * 0.75,
@@ -300,6 +304,11 @@ fn rendered_harmonic_stroke_is_atomic_and_shift_preserves_other_columns(cx: &mut
         phase
     );
     assert_eq!(visual.debug_bounds(field(74)).unwrap(), velocity);
+    assert_eq!(
+        visual.debug_bounds("operator-envelope-fields"),
+        Some(envelope)
+    );
+    assert!(envelope.top() >= tab_bounds.bottom());
     assert_eq!(visual.debug_bounds(tab).unwrap(), tab_bounds);
     visual.simulate_click(tab_bounds.center(), Modifiers::default());
     visual.run_until_parked();

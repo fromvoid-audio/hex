@@ -38,7 +38,7 @@ struct ConsoleLayout {
     frame: ColumnFrame,
     bounds: gpui::Bounds<gpui::Pixels>,
     page: Arc<TrackPage>,
-    column_width: f32,
+    edges: Arc<[f32]>,
     scroll_sub_px: f32,
     scene_width: f32,
 }
@@ -474,16 +474,24 @@ impl EditorView {
             return None;
         }
         let local = x - left + layout.scroll_sub_px;
-        let display_index = (local / layout.column_width).floor() as usize;
+        let display_index = layout
+            .edges
+            .partition_point(|edge| *edge <= local)
+            .saturating_sub(1);
         let index = layout.page.track_index(display_index)?;
-        let within = local - display_index as f32 * layout.column_width;
+        let origin = *layout.edges.get(display_index)?;
+        let within = local - origin;
+        let width = layout
+            .edges
+            .get(display_index + 1)
+            .map_or(0., |right| right - origin);
         let project = &self.state.as_ref()?.project;
         if let Some(column) = layout.page.columns.get(index) {
             let track = project
                 .tracks()
                 .get(column.index)
                 .filter(|t| t.id() == column.id)?;
-            if track.is_group() && within >= 12.0 && within < layout.column_width - 12.0 {
+            if track.is_group() && within >= 12.0 && within < width - 12.0 {
                 return source
                     .permits_group(column.id)
                     .then_some(Destination::Group {
@@ -493,7 +501,7 @@ impl EditorView {
             }
         }
         let boundary = if let Some(column) = layout.page.columns.get(index) {
-            if within < layout.column_width / 2.0 {
+            if within < width / 2.0 {
                 Some(column.id)
             } else {
                 layout
@@ -524,7 +532,7 @@ impl EditorView {
         &self,
         page: Arc<TrackPage>,
         frame: ColumnFrame,
-        column_width: f32,
+        edges: Arc<[f32]>,
         scroll_sub_px: f32,
         scene_width: f32,
         cx: &mut Context<Self>,
@@ -566,7 +574,7 @@ impl EditorView {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(px(index as f32 * column_width - scroll_sub_px));
+                .left(px(edges[index] - scroll_sub_px));
             match destination {
                 Destination::Gap(_) => base
                     .debug_selector(|| "console-track-insertion-line".into())
@@ -574,7 +582,9 @@ impl EditorView {
                     .bg(secondary),
                 Destination::Group { .. } => base
                     .debug_selector(|| "console-track-group-target".into())
-                    .w(px(column_width))
+                    .w(px(edges
+                        .get(index + 1)
+                        .map_or(0., |right| right - edges[index])))
                     .border_2()
                     .border_color(secondary),
             }
@@ -637,7 +647,7 @@ impl EditorView {
                                 frame,
                                 bounds,
                                 page: page.clone(),
-                                column_width,
+                                edges: edges.clone(),
                                 scroll_sub_px,
                                 scene_width,
                             };
@@ -658,7 +668,6 @@ impl EditorView {
                                         old.frame.current_transition(view, window, expected_page)
                                             && frame.current(view, window)
                                             && old.bounds == bounds
-                                            && old.column_width == column_width
                                             && old.scene_width == scene_width
                                     });
                                 view.tracks.reorder.console_layout = Some(layout.clone());

@@ -8,6 +8,15 @@ use hex_project::{
     BeatTime, ClipId, Command, Created, Editor, MidiClip, Project, Tempo, TempoMap, TrackId,
 };
 
+fn prepare_instrument(
+    source: &PreparedMidiSourceTemplate,
+    timing: &PreparedTempoMap,
+) -> Result<PreparedMidiInstrumentTemplate, MidiTemplateError> {
+    let instrument = hex_devices::prepare_test_instrument(timing.sample_rate())
+        .expect("fixture rate supports the test instrument");
+    PreparedMidiInstrumentTemplate::prepare_with_instrument(source, instrument.as_ref())
+}
+
 fn beat(value: u64) -> BeatTime {
     BeatTime::from_quarters(value).unwrap()
 }
@@ -308,8 +317,7 @@ fn intro_before_loop_start_plays_once_then_loop_source_repeats() {
     let timing =
         PreparedTempoMap::prepare(project.tempo_map().clone(), project.sample_rate()).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let intro_id = clip
         .notes()
         .iter()
@@ -381,7 +389,7 @@ fn ongoing_instrument_spans_and_render_match_finite_compiler_with_loop_release_t
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
     let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let launch = clip.start();
 
     let loop_seam = timing.beat_to_frame(beat(5)).unwrap();
@@ -566,7 +574,7 @@ fn additive_instrument_mixing_matches_finite_track_with_coefficients_and_master_
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
     let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let context = MidiInstrumentRenderContext::new(clip.start(), &timing, &table);
     let compiled =
         hex_engine::compile::project(project, &std::collections::BTreeMap::new()).unwrap();
@@ -685,7 +693,7 @@ fn additive_instrument_validates_muted_queries_and_preserves_destination_on_erro
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
     let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let context = MidiInstrumentRenderContext::new(clip.start(), &timing, &table);
     let mut spans = MidiSpanBuffer::default();
 
@@ -786,7 +794,7 @@ fn ongoing_instrument_admits_repeating_32_note_chord_and_matches_finite_pcm() {
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
     let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table)
+    let instrument = prepare_instrument(&source, &timing)
         .expect("a 32-note chord has 64 voices at its first seam");
     let compiled =
         hex_engine::compile::project(project, &std::collections::BTreeMap::new()).unwrap();
@@ -877,8 +885,7 @@ fn ongoing_instrument_keeps_distinct_onsets_that_share_a_rounded_frame() {
     let clip = project.midi_clip(quantized_fixture.clip).unwrap();
     let source =
         PreparedMidiSourceTemplate::prepare(quantized_fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let bucket_end = timing.beat_lower_bound_for_frame(2).unwrap();
     let latest_raw = u64::try_from(bucket_end - 1).unwrap();
     assert_eq!(
@@ -963,9 +970,8 @@ fn ongoing_instrument_preparation_reuses_nyquist_validation() {
         PreparedTempoMap::prepare(project.tempo_map().clone(), project.sample_rate()).unwrap();
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
     assert!(matches!(
-        PreparedMidiInstrumentTemplate::prepare(&source, &table),
+        prepare_instrument(&source, &timing),
         Err(MidiTemplateError::InvalidSource(_))
     ));
 }
@@ -985,8 +991,7 @@ fn ongoing_instrument_ignores_unplayed_nyquist_notes_before_source_start() {
     let clip = project.midi_clip(fixture.clip).unwrap();
     assert_eq!(clip.notes().len(), 1);
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let mut spans = MidiSpanBuffer::default();
     instrument
         .query(clip.start(), &timing, 0, 256, &mut spans)
@@ -1012,9 +1017,8 @@ fn ongoing_instrument_admission_rejects_voice_pileups() {
         PreparedTempoMap::prepare(project.tempo_map().clone(), project.sample_rate()).unwrap();
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
     assert_eq!(
-        PreparedMidiInstrumentTemplate::prepare(&source, &table).err(),
+        prepare_instrument(&source, &timing).err(),
         Some(MidiTemplateError::TooManyVoices)
     );
 }
@@ -1050,9 +1054,8 @@ fn ongoing_instrument_admission_counts_repeat_voices_that_start_during_intro_rel
         PreparedTempoMap::prepare(project.tempo_map().clone(), project.sample_rate()).unwrap();
     let clip = project.midi_clip(fixture.clip).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
     assert_eq!(
-        PreparedMidiInstrumentTemplate::prepare(&source, &table).err(),
+        prepare_instrument(&source, &timing).err(),
         Some(MidiTemplateError::TooManyVoices)
     );
 }
@@ -1082,8 +1085,7 @@ fn ongoing_instrument_interval_index_keeps_earlier_right_subtree_onsets() {
     let target = clip.notes().iter().find(|note| note.pitch() == 52).unwrap();
     let target_frame = timing.beat_to_frame(target.start()).unwrap();
     let source = PreparedMidiSourceTemplate::prepare(fixture.track, clip, &timing).unwrap();
-    let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let mut spans = MidiSpanBuffer::default();
     instrument
         .query(
@@ -1118,9 +1120,8 @@ fn repeat_voice_density_rejects_short_periods_and_empty_repeats_skip_iteration_w
     let active_clip = active_project.midi_clip(active.clip).unwrap();
     let active_source =
         PreparedMidiSourceTemplate::prepare(active.track, active_clip, &active_timing).unwrap();
-    let table = hex_devices::SineTable::new();
     assert_eq!(
-        PreparedMidiInstrumentTemplate::prepare(&active_source, &table).err(),
+        prepare_instrument(&active_source, &active_timing).err(),
         Some(MidiTemplateError::TooManyVoices)
     );
 
@@ -1141,7 +1142,7 @@ fn repeat_voice_density_rejects_short_periods_and_empty_repeats_skip_iteration_w
     let empty_clip = empty_project.midi_clip(empty.clip).unwrap();
     let empty_source =
         PreparedMidiSourceTemplate::prepare(empty.track, empty_clip, &empty_timing).unwrap();
-    assert!(PreparedMidiInstrumentTemplate::prepare(&empty_source, &table).is_ok());
+    assert!(prepare_instrument(&empty_source, &empty_timing).is_ok());
 }
 
 #[test]
@@ -1372,8 +1373,7 @@ fn beat_domain_boundary_query_keeps_last_edges_and_reports_exhaustion() {
         &timing,
     )
     .unwrap();
-    let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let mut spans = MidiSpanBuffer::default();
     assert_eq!(
         instrument.query(
@@ -1530,8 +1530,7 @@ fn origin_cue_reuses_canonical_intro_loop_and_unreachable_source_projection() {
         .find(|e| e.kind == MidiEventKind::NoteOn)
         .unwrap();
     assert_eq!((onset.frame, onset.pitch, onset.iteration), (start, 64, 2));
-    let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let mut spans = MidiSpanBuffer::default();
     instrument
         .query_with_origin(origin, &timing, start, start + 256, &mut spans)
@@ -1624,7 +1623,7 @@ fn origin_filters_chased_tails_and_orphan_offs_before_global_tempo_conversion_an
         anchor: origin.performance_anchor,
     };
     let table = hex_devices::SineTable::new();
-    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let instrument = prepare_instrument(&source, &timing).unwrap();
     let start = timing.beat_to_frame(beat(1)).unwrap();
     let end = timing.beat_to_frame(beat(4)).unwrap();
     let mut edges = MidiEdgeBuffer::default();
