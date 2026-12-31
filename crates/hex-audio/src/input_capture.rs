@@ -19,7 +19,7 @@ mod monitor_stream;
 pub use monitor_stream::{MonitorBlock, MonitorStream, MonitorStreamError};
 mod monitor;
 mod pairs;
-pub use pairs::{MAX_INPUT_PAIRS, PairCapture};
+pub use pairs::{MAX_INPUT_PAIRS, PairCapture, SceneInput};
 mod setup;
 mod take;
 mod take_alignment;

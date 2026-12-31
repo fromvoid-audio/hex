@@ -3,6 +3,9 @@
 use super::*;
 use crate::input_devices::InputFormat;
 
+mod scene;
+pub use scene::SceneInput;
+
 pub const MAX_INPUT_PAIRS: usize = 4;
 const MAX_CHANNELS: u16 = 32;
 
@@ -183,7 +186,7 @@ impl PairCapture {
 mod tests {
     use super::*;
 
-    fn fixture(
+    pub(super) fn fixture(
         pairs: &[u16],
         monitor: bool,
     ) -> (Writer<cpal::StreamInstant>, PairCapture, Vec<InputMonitor>) {
@@ -313,3 +316,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod scene_tests;

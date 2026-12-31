@@ -19,6 +19,20 @@ impl Take {
         self.audio_lane().is_some()
     }
 
+    pub(in crate::sample_recording) fn has_scene_inputs(&self) -> bool {
+        self.additional.iter().any(|s| s.take.gains.is_empty())
+    }
+
+    pub(in crate::sample_recording) fn cancelled_before_seal(&self) -> bool {
+        self.cancelled.load(Acquire) && !self.sealed.load(Acquire)
+    }
+
+    pub(in crate::sample_recording) fn abort_scene(&self) {
+        for lane in self.lanes() {
+            lane.cancel();
+        }
+    }
+
     pub(super) fn released(&self) -> bool {
         self.lanes().all(|t| t.cancelled.load(Acquire))
     }
@@ -157,6 +171,7 @@ impl Control {
             audio.next();
         }
         reader.scene_inputs = audio.cloned().collect();
+        reader.scene_owner = Some(root);
         Ok(cells)
     }
 }
@@ -178,9 +193,7 @@ impl Callback {
         if delivered.is_some() && take.boundary().map(|b| b.0) == delivered {
             return;
         }
-        for lane in take.lanes() {
-            lane.cancel();
-        }
+        take.abort_scene();
         if let Some(state) = &take.recording {
             request_stop(state);
         }
