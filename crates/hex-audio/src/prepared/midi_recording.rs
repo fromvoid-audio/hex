@@ -248,12 +248,7 @@ impl Callback {
             .map(|active| active.playback.midi_capture_render(target.capture.take_id));
         match result {
             Some(Ok(Some(render))) => {
-                let take = self.capture.sample_recording().console_take();
-                let start = take.and_then(|take| take.midi_punch(target.capture.take_id));
-                let due = take.and_then(|take| take.boundary()).map(|b| b.0);
-                self.capture
-                    .midi_recording_mut()
-                    .deliver_window(render, start, due);
+                self.capture.deliver_midi(render);
             }
             // Streamed audio waited for its pages, so playback stood still and
             // no note was accepted. The take continues from the same position.

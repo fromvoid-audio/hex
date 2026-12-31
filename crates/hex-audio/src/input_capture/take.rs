@@ -4,7 +4,7 @@
 use super::{Block, FRAMES, InputCapture, InputConfig, InputEnd};
 use crate::input_devices::InputDeviceId;
 use crate::sample_recording::takes::{
-    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header,
+    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header, write_open_header,
 };
 #[cfg(test)]
 use std::thread;
@@ -186,7 +186,7 @@ impl Source for InputCapture {
     }
 }
 
-trait Output: Write + Seek {
+trait Output: Write + Seek + Send + 'static {
     fn truncate(&mut self, bytes: u64) -> io::Result<()>;
     fn sync(&mut self) -> io::Result<()>;
 }
@@ -233,10 +233,16 @@ fn run_from<S: Source, W: Output>(
             "invalid input sample rate",
         ));
     }
-    if let Err(error) = write_header(&mut file, rate, 0) {
+    if let Err(error) = write_open_header(&mut file, rate) {
         source.stop();
         return Err(error);
     }
+    let live = match &preview {
+        Some(PreviewSender::Console { take, .. }) => Some(take),
+        _ => None,
+    };
+    let mut sink = crate::sample_recording::live_writer::Sink::new(file, live)
+        .inspect_err(|_| source.stop())?;
     source.start();
     let mut prior = None;
     let mut skipped = 0_u64;
@@ -336,7 +342,9 @@ fn run_from<S: Source, W: Output>(
             source.stop();
             break InputTakeEnd::Storage(io::Error::other("could not reserve input timing index"));
         }
-        if let Err(error) = file.write_all(encode_frames(&block.pcm[..count], &mut encoded)) {
+        if let Err(error) = sink.submit(frames, &block.pcm[..count], |file| {
+            file.write_all(encode_frames(&block.pcm[..count], &mut encoded))
+        }) {
             source.stop();
             break InputTakeEnd::Storage(error);
         }
@@ -350,10 +358,9 @@ fn run_from<S: Source, W: Output>(
         } else if let Some(last) = timing.last_mut() {
             last.frames += count as u32;
         }
-        // The committed WAV prefix is authoritative. Never wait for display space.
+        // The Console waveform follows live coverage, independently of disk.
         match &mut preview {
-            Some(PreviewSender::Console { take, wave, .. }) => {
-                take.write(frames, &block.pcm[..count]);
+            Some(PreviewSender::Console { wave, .. }) => {
                 wave.append(&block.pcm[..count]);
             }
             Some(PreviewSender::Arrangement(queue)) => {
@@ -367,6 +374,17 @@ fn run_from<S: Source, W: Output>(
             break InputTakeEnd::Stopped;
         }
         sequence += 1;
+    };
+    let (mut file, saved, result) = sink.finish(frames)?;
+    let end = if let Err(error) = result {
+        frames = saved;
+        timing.retain(|span| span.take_start < saved);
+        if let Some(last) = timing.last_mut() {
+            last.frames = last.frames.min((saved - last.take_start) as u32);
+        }
+        InputTakeEnd::Storage(error)
+    } else {
+        end
     };
     file.truncate(HEADER + frames * FRAME_BYTES)?;
     file.seek(SeekFrom::Start(0))?;

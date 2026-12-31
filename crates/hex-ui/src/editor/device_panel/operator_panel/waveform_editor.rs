@@ -164,19 +164,21 @@ pub(super) fn render(
     device: DeviceId,
     operator: usize,
     parameters: &[NativeDeviceParameterView],
-) -> Div {
+) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let (graph, waveform) = harmonics::graph(view, cx, device, operator, parameters);
     let harmonic_range_control = harmonics::ranges(view, cx, device, operator, parameters);
     let tuning = OscillatorTuning::from_parameters(view, device, operator, parameters);
     let readout = tuning.format_readout();
     let badge_color = theme::device_identity_style(active_theme, operator, true, false).surface;
-    let graph = graph.flex_1().min_w_0();
-    hex_widgets::device_display(super::super::device_layout_style(active_theme))
+    div()
+        .id((
+            "operator-osc-detail",
+            (device.value() << 3) | operator as u64,
+        ))
         .debug_selector(move || format!("operator-waveform-editor-{}", device.value()))
-        .w(px(crate::device_composition::VECTOR_WAVEFORM_WIDTH))
+        .w_full()
         .h_full()
-        .flex_shrink_0()
         .flex()
         .flex_col()
         .p(px(2.0))
@@ -221,20 +223,14 @@ pub(super) fn render(
                 .id("operator-waveform-cycle")
                 .debug_selector(|| "operator-waveform-cycle".into())
                 .w_full()
-                .h(px(48.0))
+                .h(px(68.0))
                 .flex_shrink_0()
                 .child(waveform),
         )
-        .child(
-            div()
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .gap(px(2.0))
-                .child(graph)
-                .child(harmonic_range_control),
-        )
+        // The shared page tabs occupy the left side of this row at y = 86.
+        // Leave the entire width below them available for painting.
+        .child(harmonic_range_control)
+        .child(graph.flex_1().min_h_0())
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]

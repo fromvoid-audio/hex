@@ -25,8 +25,8 @@ pub struct Take {
     pub path: PathBuf,
     pub frames: u64,
     pub sample_rate: u32,
-    /// Original playing spans in this recorder session. Gaps are unknown, e.g.
-    /// stopped audio or capture beyond the bounded timing index.
+    /// Original playing spans in this recorder session. Gaps indicate
+    /// unknown musical time, such as audio recorded while stopped.
     pub timing: Arc<[TimingSpan]>,
 }
 
@@ -184,9 +184,18 @@ fn preview_input(
 }
 
 fn write_takes_with_preview(
+    reader: Reader,
+    directory: &Path,
+    preview: Option<&LiveWaveform>,
+) -> io::Result<Takes> {
+    write_bounded(reader, directory, preview, timing::MAX_SPANS)
+}
+
+fn write_bounded(
     mut reader: Reader,
     directory: &Path,
     preview: Option<&LiveWaveform>,
+    timing_limit: usize,
 ) -> io::Result<Takes> {
     std::fs::create_dir(directory)?;
     let rate = reader.sample_rate();
@@ -202,8 +211,9 @@ fn write_takes_with_preview(
             .write(true)
             .create_new(true)
             .open(&path)?;
-        write_header(&mut file, rate, 0)?;
-        files.push((source, path, file));
+        write_open_header(&mut file, rate)?;
+        let sink = super::live_writer::Sink::new(file, reader.console.as_ref())?;
+        files.push((source, path, sink));
     }
     reader.ready();
     // A Console clip plays the complete file from zero, across any loop wraps.
@@ -231,33 +241,50 @@ fn write_takes_with_preview(
                 ));
                 return;
             }
-            for (layer, (_, _, file)) in files.iter_mut().enumerate() {
+            for (layer, (_, _, sink)) in files.iter_mut().enumerate() {
                 let Some(samples) = Reader::source_frames(pcm, frames, layer) else {
                     write_error = Some(io::Error::other("sample recording packet is incomplete"));
                     return;
                 };
-                let bytes = encode_frames(samples, &mut encoded);
-                #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-                let result = write_fault::packet(file, layer, written, bytes);
-                #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-                let result = file.write_all(bytes);
+                let result = sink.submit(written, samples, |file| {
+                    let bytes = encode_frames(samples, &mut encoded);
+                    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+                    {
+                        write_fault::packet(file, layer, written, bytes)
+                    }
+                    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+                    {
+                        file.write_all(bytes)
+                    }
+                });
                 if let Err(error) = result {
                     write_error = Some(error);
                     return;
                 }
             }
+            let previous_len = timing_index.len();
+            let previous_last = timing_index.last().copied();
             for span in clock {
-                timing::append(
+                if !timing::append(
                     &mut timing_index,
                     TimingSpan {
                         take_start: written + span.take_start,
                         take_end: written + span.take_end,
                         ..*span
                     },
-                    timing::MAX_SPANS,
-                );
+                    timing_limit,
+                ) {
+                    // A coalesced first span can already have extended the
+                    // previous packet. Roll it back along with any new entries.
+                    timing_index.truncate(previous_len);
+                    if let (Some(last), Some(original)) = (timing_index.last_mut(), previous_last) {
+                        *last = original;
+                    }
+                    write_error = Some(io::Error::other("recording timing index full"));
+                    return;
+                }
             }
-            // Only publish after every file accepted this packet.
+            // Console previews follow confirmed samples even while disk is behind.
             if let Some(preview) = preview
                 && let Some(layer) = files.len().checked_sub(1)
                 && let Some(samples) = Reader::source_frames(pcm, frames, layer)
@@ -280,10 +307,25 @@ fn write_takes_with_preview(
         }
         reader.wait_for_activity(seen, Duration::from_millis(1));
     };
+    let mut finished = Vec::with_capacity(files.len());
+    let mut end = end;
+    for (source, path, sink) in files {
+        let (file, saved, result) = sink.finish(written)?;
+        if let Err(error) = result {
+            written = written.min(saved);
+            write_error = Some(error);
+            end = End::StorageFailed;
+        }
+        finished.push((source, path, file));
+    }
+    timing_index.retain(|span| span.take_start < written);
+    if let Some(last) = timing_index.last_mut() {
+        last.take_end = last.take_end.min(written);
+    }
     let timing: Arc<[TimingSpan]> = timing_index.into();
-    let mut takes = Vec::with_capacity(files.len());
+    let mut takes = Vec::with_capacity(finished.len());
     let mut failure = None;
-    for (source, path, mut file) in files {
+    for (source, path, mut file) in finished {
         // One failed header or sync must not strand sibling PCM behind empty headers.
         if let Err(error) = finalize(&mut file, rate, written) {
             failure.get_or_insert(error);
@@ -404,6 +446,13 @@ pub(super) mod write_fault {
     }
 }
 
+/// Until finalization the sizes signal an unfinished recording. Ordinary
+/// import refuses it. Explicit WAV recovery reads only whole frames into a
+/// new copy, even when the last write was interrupted in the middle of a frame.
+pub(crate) fn write_open_header(file: &mut impl Write, rate: u32) -> io::Result<()> {
+    write_layout(file, rate, u32::MAX, u32::MAX)
+}
+
 pub(crate) fn write_header(file: &mut impl Write, rate: u32, frames: u64) -> io::Result<()> {
     let bytes = frames
         .checked_mul(FRAME_BYTES)
@@ -412,6 +461,10 @@ pub(crate) fn write_header(file: &mut impl Write, rate: u32, frames: u64) -> io:
     let riff_size = bytes
         .checked_add(36)
         .ok_or_else(|| io::Error::other("invalid sample recording WAV size"))?;
+    write_layout(file, rate, riff_size, bytes)
+}
+
+fn write_layout(file: &mut impl Write, rate: u32, riff_size: u32, bytes: u32) -> io::Result<()> {
     let byte_rate = rate
         .checked_mul(8)
         .ok_or_else(|| io::Error::other("invalid sample recording WAV sample rate"))?;
@@ -510,6 +563,63 @@ mod tests {
         let wrapped = preview.snapshot().unwrap();
         assert_eq!((wrapped.timeline_start(), wrapped.frames()), (Some(80), 2));
         assert_eq!(wrapped.extrema(0..1), Some([-0.8, 0.1]));
+    }
+
+    #[test]
+    fn unfinished_take_recovers_only_whole_frames_without_touching_the_source() {
+        let path = crate::test_temp::unique_path("hex-unterminated-take");
+        let frames = [[0.25, -0.5], [-0.75, 1.0]];
+        let mut bytes = Vec::new();
+        write_open_header(&mut bytes, 48_000).unwrap();
+        bytes.extend_from_slice(encode_frames(&frames, &mut [0; 16]));
+        bytes.extend_from_slice(&[1, 2, 3]);
+        std::fs::write(&path, &bytes).unwrap();
+        let limits = hex_media::Limits::new(8192, 512);
+        let normal = hex_media::decode_wav_file(&path, limits);
+        let recovered = hex_media::recover_wav_file(&path, limits);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(normal, Err(hex_media::ImportError::Truncated(_))));
+        let (decoded, report) = recovered.unwrap();
+        assert_eq!(decoded.audio().frames(), &frames);
+        assert_eq!(report.unwrap().partial_frame_bytes, 3);
+    }
+
+    #[test]
+    fn discontinuous_clock_at_the_limit_ends_on_the_last_common_packet() {
+        let (mut control, mut callback) = crate::sample_recording::channel(48_000);
+        let reader = control.start(1, &[], true).unwrap();
+        assert!(reader.ready());
+        let project = hex_project::Project::new(48_000).unwrap();
+        let map =
+            hex_engine::PreparedTempoMap::prepare(project.tempo_map().clone(), 48_000).unwrap();
+        for start in [0, 8, 16] {
+            callback.begin(8);
+            let (layout, stage) = callback.observation().unwrap();
+            stage.observe(
+                layout,
+                hex_engine::ProjectSignal::Master,
+                0,
+                &[[0.25; 2]; 8],
+            );
+            stage.observe_timing(0, start, 4, &map);
+            stage.observe_timing(4, if start == 16 { 0 } else { start + 4 }, 4, &map);
+            callback.finish(true);
+        }
+        control.stop();
+        callback.begin(0);
+        let directory = crate::test_temp::unique_path("hex-take-index-limit");
+        let batch = write_bounded(reader, &directory, None, 1).unwrap();
+        let take = &batch.takes[0];
+        let decoded =
+            hex_media::decode_wav_file(&take.path, hex_media::Limits::new(8192, 512)).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(batch.end, End::StorageFailed);
+        assert!(batch.write_error.unwrap().to_string().contains("timing"));
+        assert_eq!(decoded.audio().frames(), &[[0.25; 2]; 16]);
+        assert_eq!(take.frames, 16);
+        assert_eq!(take.timing.len(), 1);
+        assert_eq!(take.timing[0].take_end, 16);
     }
 
     #[test]
