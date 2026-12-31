@@ -506,15 +506,20 @@ impl Callback {
         }
     }
 
-    pub(crate) fn begin_console(
-        &mut self,
-        generation: u64,
-        epoch: u64,
-        frame: u64,
-        playing: bool,
-        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
-        reserved: impl FnOnce(u64) -> bool,
-    ) {
+    /// The output can fail before the first block or after a finish has
+    /// been scheduled. In either case revoke both visible owners without
+    /// waiting for another render or dropping their storage in the callback.
+    pub(super) fn revoke_console_output(&mut self) {
+        self.poll_console_slot();
+        if let Some(take) = self.console_take() {
+            take.cancel();
+        }
+        if let Ok(queued) = self.console.incoming.peek() {
+            queued.take.cancel();
+        }
+    }
+
+    fn poll_console_slot(&mut self) {
         let state = &mut self.console;
         if (state
             .active
@@ -531,6 +536,19 @@ impl Callback {
             }
             state.active = state.incoming.pop().ok();
         }
+    }
+
+    pub(crate) fn begin_console(
+        &mut self,
+        generation: u64,
+        epoch: u64,
+        frame: u64,
+        playing: bool,
+        resolve: impl Fn(LaunchQuantization) -> Option<(u64, u64)>,
+        reserved: impl FnOnce(u64) -> bool,
+    ) {
+        self.poll_console_slot();
+        let state = &mut self.console;
         let Some(take) = state
             .active
             .as_ref()
@@ -638,6 +656,30 @@ pub(crate) fn scheduled_input_at(start: u64, length: u64) -> Arc<Take> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn output_loss_revokes_both_kinds_of_queued_take_before_render() {
+        let (mut control, mut callback) = super::super::channel(48_000);
+        for first in [Some(UNSET), None, Some(23)] {
+            control.arm_console(4, 5, 6, 7, first, None).unwrap();
+            let cell = control.queue_console(LaunchQuantization::Quarter).unwrap();
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Queued
+            ));
+            callback.end(End::OutputFailed);
+            assert!(matches!(
+                control.console_finish(cell),
+                ConsoleFinish::Stopped
+            ));
+            assert!(
+                control
+                    .queue_console(LaunchQuantization::Immediate)
+                    .is_err()
+            );
+            assert!(callback.console_take().is_none());
+        }
+    }
+
     #[test]
     fn only_the_current_recording_can_join_its_reserved_cell() {
         let (mut control, mut callback) = super::super::channel(48_000);
