@@ -55,6 +55,22 @@ impl Callback {
                     )
                 })
                 .map(|target| target.capture.take_id);
+            let plan = self
+                .capture
+                .sample_recording()
+                .console_take()
+                .and_then(|take| take.pending_grid())
+                .map(|grid| playback.recording_start(grid, epoch));
+            let print_ready = plan.is_none()
+                || self
+                    .capture
+                    .sample_recording_mut()
+                    .align_scene_print(|track| {
+                        Some((
+                            playback.main_output_latency_frames()?,
+                            playback.track_capture_arrival_frames(track)?,
+                        ))
+                    });
             let successor = self
                 .capture
                 .sample_recording()
@@ -74,12 +90,6 @@ impl Callback {
                     });
                     (next, projection, ready)
                 });
-            let plan = self
-                .capture
-                .sample_recording()
-                .console_take()
-                .and_then(|take| take.pending_grid())
-                .map(|grid| playback.recording_start(grid, epoch));
             let mut transfer = |tracks: &[u64], grid| {
                 self.custody
                     .active_mut()
@@ -111,13 +121,14 @@ impl Callback {
                     .sample_recording()
                     .console_take()
                     .is_some_and(|t| t.has_audio());
-                let ready = self.capture.sample_recording_mut().punch_console(
-                    frame,
-                    capture_offset..capture_offset + output.len(),
-                    midi_id,
-                    |_| projection.map(|at| (at.frame, at.beat.raw())),
-                    transfer,
-                );
+                let ready = print_ready
+                    && self.capture.sample_recording_mut().punch_console(
+                        frame,
+                        capture_offset..capture_offset + output.len(),
+                        midi_id,
+                        |_| projection.map(|at| (at.frame, at.beat.raw())),
+                        transfer,
+                    );
                 if !ready {
                     if midi_id.is_some() {
                         self.invalidate_midi_recording(

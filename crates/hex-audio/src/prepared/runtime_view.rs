@@ -99,6 +99,12 @@ impl RuntimeRef<'_> {
         }
     }
 
+    pub(super) fn track_capture_arrival_frames(&self, track: u64) -> Option<u32> {
+        match self {
+            Self::Ordinary(p) => p.track_capture_arrival_frames(track),
+            Self::Eligible(p) => p.track_capture_arrival_frames(track),
+        }
+    }
     pub(super) fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
         match self {
             Self::Ordinary(p) => p.capture_to_pre_main_frames(track),

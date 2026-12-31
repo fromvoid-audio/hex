@@ -726,17 +726,87 @@ fn first_midi_repeats_play_the_quantized_note_with_a_live_key_still_available() 
 }
 
 #[test]
+fn unavailable_print_timing_stops_the_writer_before_the_punch() {
+    use crate::sample_recording::{End, OutputCaptureId::Track};
+    let (control, _, _, mut target, _, editor) =
+        fixture_with_setup(48_000, TestLatency::None, 1.0, |editor, _, _| {
+            editor
+                .execute(Command::from(Mix::AddTrack {
+                    name: "print".into(),
+                }))
+                .unwrap();
+        });
+    target.capture.route =
+        hex_engine::midi_capture::MidiCaptureRoute::SessionCell { clock_anchor: None };
+    let source = control.status.recording_source().unwrap();
+    let print = editor.project().tracks()[1].id();
+    for delay in [None, Some((u32::MAX, u32::MAX))] {
+        let (mut recorder, mut callback) = crate::sample_recording::channel(48_000);
+        let mut reader = recorder
+            .start_bound_input(source, Track(print), &[(Track(target.capture.track), 1.)])
+            .unwrap();
+        let replay = hex_engine::midi_capture::replay::Replay::prepare(
+            editor.project().tempo_map().clone(),
+            None,
+            hex_project::ResolvedInputGrid::off(),
+        )
+        .unwrap();
+        recorder
+            .prepare_scene(
+                1,
+                Grid::ThirtySecond,
+                target.transport_epoch,
+                Some((target, replay)),
+                &mut reader,
+                &[],
+            )
+            .unwrap();
+        assert!(reader.ready());
+        callback.begin(64);
+        callback.begin_console(
+            target.project_generation,
+            target.transport_epoch,
+            START,
+            true,
+            |_| Some((3000, 100)),
+            |_| true,
+        );
+        assert!(!callback.align_scene_print(|_| delay));
+        assert_eq!(recorder.console_punch(), None);
+        assert_eq!(
+            reader.drain(|_, _, _| panic!("rejected print wrote a packet")),
+            Some(End::SourceChanged)
+        );
+    }
+}
+
+#[test]
 fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
     use crate::sample_recording::{End, OutputCaptureId::Track, Reader};
-    for (quantum, cancel) in [(64, true), (37, false), (64, false), (128, false)] {
-        let (mut control, mut callback, input, mut target, _, editor) =
-            fixture_with_setup(48_000, TestLatency::None, 1.0, |editor, _, _| {
+    for (quantum, cancel, delay) in [
+        (64, true, 0),
+        (37, false, 0),
+        (64, false, 0),
+        (128, false, 0),
+        (37, false, 7),
+        (61, false, 7),
+        (64, false, 7),
+        (128, false, 7),
+    ] {
+        let latency = if delay == 0 {
+            TestLatency::None
+        } else {
+            TestLatency::SevenFrames
+        };
+        let (mut control, mut callback, input, mut target, actual_delay, editor) =
+            fixture_with_setup(48_000, latency, 1.0, |editor, _, _| {
                 editor
                     .execute(Command::from(Mix::AddTrack {
                         name: "print".into(),
                     }))
                     .unwrap();
             });
+        assert_eq!(delay, actual_delay);
         let keys = target.capture.track;
         let print = editor.project().tracks()[1].id();
         target.capture.first_frame = START;
@@ -793,7 +863,10 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
             );
             continue;
         }
-        trace.play_to(&mut callback, quantum, 3100);
+        // The extra partition puts the first compensated attack exactly
+        // at the head. It must not be captured again by the departing take.
+        let attack = if quantum == 61 { 3000 + delay } else { 3100 };
+        trace.play_to(&mut callback, quantum, attack);
         let mut cuts = Vec::new();
         assert!(
             !control
@@ -807,7 +880,7 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         trace.play_to(&mut callback, quantum, 3200);
         input.set_key(0, None).unwrap();
         assert_eq!(control.sample_recording.queue_console(grid).unwrap(), midi);
-        trace.play_to(&mut callback, quantum, 6256);
+        trace.play_to(&mut callback, quantum, 6256 + delay);
         let boundary = control.sample_recording.console_boundary_for(midi).unwrap();
         assert_eq!(boundary.0, 6000);
         assert_eq!(
@@ -847,10 +920,19 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         };
         assert_eq!(recorded.len(), 3000);
         let pos = |n: u64| (n - START) as usize;
-        assert_eq!(recorded, &trace.main[pos(3000)..pos(6000)]);
+        // The live signal first traverses the instrument delay. Both
+        // repeated parts then traverse the same aligned route to Main.
+        let shift = 2 * delay;
+        let mut expected = trace.main[pos(3000 + shift)..pos(6000 + delay)].to_vec();
+        expected.resize(3000, [0.; 2]);
+        assert_eq!(
+            mismatch(&recorded, &expected),
+            None,
+            "print drifted with {delay} frames of latency in blocks of {quantum}"
+        );
         assert!(recorded[100..200].iter().flatten().any(|v| v.abs() > 0.001));
         for (frame, expected) in recorded[..256].iter().enumerate() {
-            let out = trace.main[pos(6000) + frame];
+            let out = trace.main[pos(6000 + delay) + frame];
             for channel in 0..2 {
                 assert!(
                     (out[channel] - 2.0 * expected[channel]).abs() < 1e-5,
@@ -875,7 +957,10 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
             control.sample_recording.console_boundary_for(audio),
             Some(boundary)
         );
-        assert_eq!(&trace.main[pos(9100)..pos(9200)], &recorded[100..200]);
+        assert_eq!(
+            &trace.main[pos(9100 + delay)..pos(9200 + delay)],
+            &recorded[100..200]
+        );
         control.sample_recording.cancel_console_cell(audio);
         trace.play_to(&mut callback, quantum, 9400);
         assert!(trace.main[pos(9250)..].iter().flatten().all(|v| *v == 0.0));
