@@ -66,6 +66,7 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     pub(super) end_frame: u64,
     completed: &'a [RecordedMidiNote],
     overview: Option<&'a overview::CellOverview>,
+    overdub: Option<&'a MidiTakeBinding>,
     take: Option<&'a MidiTake>,
     performance: Option<u64>,
     cursor: u64,
@@ -181,5 +182,7 @@ pub(super) use console_cell::CellRecording;
 mod console_cell_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod lifecycle_tests;
+#[cfg(all(test, feature = "ui-test-support"))]
+mod overdub_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;

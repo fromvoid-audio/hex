@@ -101,14 +101,12 @@ enum MidiTakeTarget {
         clip_end_frame: u64,
         extend: bool,
     },
-    /// One explicitly supported finite pass on an existing active Console
-    /// (Session) MIDI clip. Overdubs via `Command::AddMidiNotes` with
-    /// canonical same-pitch overwrite; stops cleanly at `pass_source_end`
-    /// (the clip's `effective_end` if non-looping, or `loop_end` for one
-    /// finite loop pass if looping). Uses the anchored performance clock,
-    /// never Arrangement frame coordinates.
+    /// One source-bound Console capture on the anchored performance clock.
+    /// The binding describes the initial pass. Looping overdubs may reserve
+    /// further passes with the same launch, grid and source identity.
     ExistingSession {
         clip: ClipId,
+        scene: SceneId,
         source: MidiSourceIdentity,
         origin: hex_engine::SessionMidiOrigin,
         clock_anchor: Option<hex_engine::SessionClockAnchor>,

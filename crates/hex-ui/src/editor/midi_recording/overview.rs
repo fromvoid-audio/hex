@@ -1,7 +1,7 @@
 //! Dense takes use a pitch mask per time column. The scale expands in powers
 //! of two like the cell. Released gates are appended once, independently of
 //! how often the tile repaints. Held gates and editor notes remain exact.
-use super::{RecordedMidiNote, Recorder};
+use super::{MidiTakeBinding, RecordedMidiNote, Recorder};
 use hex_engine::midi_capture::MidiCaptureRoute;
 
 const COLUMNS: usize = 128;
@@ -23,11 +23,21 @@ impl CellOverview {
         }
     }
 
-    fn append(&mut self, notes: &[RecordedMidiNote]) {
+    fn append(&mut self, notes: &[RecordedMidiNote], overdub: Option<&MidiTakeBinding>) {
         for note in &notes[self.seen..] {
-            let from = note.start_frame.saturating_sub(self.start);
-            let last = note
-                .end_frame
+            let frames = match overdub {
+                Some(binding) => {
+                    let Some((span, _)) = binding.overdub_preview(note.start_frame, note.end_frame)
+                    else {
+                        continue;
+                    };
+                    span
+                }
+                None => note.start_frame..note.end_frame,
+            };
+            let from = frames.start.saturating_sub(self.start);
+            let last = frames
+                .end
                 .saturating_sub(self.start)
                 .saturating_sub(1)
                 .max(from);
@@ -105,10 +115,14 @@ impl Recorder {
         } else {
             binding.end_frame().saturating_sub(start)
         };
+        let (start, span, overdub) = match binding.overdub_preview(start, start) {
+            Some((_, limit)) => (0, limit, Some(binding.as_ref())),
+            None => (start, span, None),
+        };
         let cache = self
             .overview
             .get_or_insert_with(|| Box::new(CellOverview::new(start, span)));
-        cache.append(notes);
+        cache.append(notes, overdub);
     }
 }
 
@@ -129,7 +143,7 @@ mod tests {
         };
         let mut notes = vec![gate; 1024];
         let mut overview = CellOverview::new(start, 96_000);
-        overview.append(&notes);
+        overview.append(&notes, None);
         let cursor = start + 1_000_000;
         fn view<'a>(
             notes: &'a [RecordedMidiNote],
@@ -145,6 +159,7 @@ mod tests {
                 completed: notes,
                 take: None,
                 overview: Some(overview),
+                overdub: None,
             }
         }
         let live = view(&notes, &overview, cursor);
@@ -158,7 +173,7 @@ mod tests {
             ..gate
         };
         notes.push(last);
-        overview.append(&notes);
+        overview.append(&notes, None);
         let live = view(&notes, &overview, cursor);
         let spans = live.cell_notes().collect::<Vec<_>>();
         assert_eq!(spans.len(), 2);
