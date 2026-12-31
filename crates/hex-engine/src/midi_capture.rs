@@ -5,6 +5,8 @@
 //! runtime stages actual accepted transitions across every render subspan; only the
 //! successful whole Session transaction exposes them. The audio owner must still
 //! validate transport/source identity and successful host delivery before recording.
+pub mod replay;
+
 use crate::{
     Invalid,
     live_keyboard_runtime::{LiveNoteActivation, MidiKeyActivation},
