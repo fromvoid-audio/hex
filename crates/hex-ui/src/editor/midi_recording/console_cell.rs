@@ -1,6 +1,7 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
+mod join;
 use super::*;
-use hex_engine::{LaunchQuantization, SessionPlaybackCommand};
+use hex_engine::SessionPlaybackCommand;
 use hex_project::{SceneId, SessionCellContent, TrackId};
 
 /// A cell recording step that waits for the transport, an edit or the audio.
@@ -18,6 +19,18 @@ enum Step {
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
     Launch(hex_engine::session_playback::RecordedCell),
+    /// The exact commit was observed. Keep it until audio acknowledges it.
+    Join(join::Join),
+}
+
+impl Step {
+    fn reservation(self) -> Option<hex_engine::session_playback::RecordedCell> {
+        match self {
+            Self::Begin { .. } => None,
+            Self::Launch(cell) => Some(cell),
+            Self::Join(join) => Some(join.cell),
+        }
+    }
 }
 
 impl EditorView {
@@ -60,7 +73,7 @@ impl EditorView {
             if self
                 .session_grid
                 .cell_recording
-                .is_some_and(|take| matches!(take.step, Step::Launch(_)))
+                .is_some_and(|take| take.step.reservation().is_some())
             {
                 return;
             }
@@ -107,7 +120,7 @@ impl EditorView {
         if self
             .session_grid
             .cell_recording
-            .is_some_and(|take| matches!(take.step, Step::Launch(_)))
+            .is_some_and(|take| take.step.reservation().is_some())
             && self.audio.as_ref().is_some_and(|audio| {
                 audio
                     .control
@@ -133,7 +146,15 @@ impl EditorView {
     }
 
     fn cell_take_prepares(&self) -> bool {
-        self.midi_editor.recorder.preparing() || self.recording.audio.preparing()
+        let midi = &self.midi_editor.recorder;
+        midi.preparing()
+            || self.recording.audio.preparing()
+            || (midi.mode == Mode::Capturing
+                && midi.take.is_none()
+                && midi
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| b.new_session_cell().is_some()))
     }
 
     /// End the running take. One that is already ending keeps going.
@@ -154,7 +175,24 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn starting_cell_transport(&self) -> bool {
+        self.session_grid.cell_recording.is_some_and(|take| {
+            take.generation == self.project_generation
+                && matches!(take.step, Step::Begin { playing: true })
+        })
+    }
+
+    fn release_cell_start(&mut self) {
+        if let Some((output, ticket)) = self.session_grid.cell_start.take()
+            && let Some(audio) = self.audio.as_ref()
+            && audio.control.output_identity() == Some(output)
+        {
+            audio.control.release_console_start(ticket);
+        }
+    }
+
     pub(in crate::editor) fn cancel_cell_launch(&mut self) {
+        self.release_cell_start();
         if self.session_grid.cell_recording.is_some() {
             self.cancel_pre_roll();
         }
@@ -168,6 +206,10 @@ impl EditorView {
         self.cancel_cell_launch();
         if self.midi_editor.recorder.preparing() {
             self.midi_editor.recorder.clear();
+        } else if self.midi_editor.recorder.mode == Mode::Capturing
+            && self.midi_editor.recorder.take.is_none()
+        {
+            self.finish_midi_recording();
         }
         if self.recording.audio.preparing() {
             self.toggle_audio_take(None);
@@ -176,6 +218,12 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_cell_recording(&mut self) -> bool {
+        if self.session_grid.cell_start.is_some()
+            && !self.starting_cell_transport()
+            && !self.cell_take_prepares()
+        {
+            self.release_cell_start();
+        }
         if self.session_grid.cell_recording.is_none()
             && let Some((track, scene)) = self.recording.audio.cell()
             && let Some(cell) = self
@@ -195,9 +243,23 @@ impl EditorView {
             self.cancel_cell_launch();
             return true;
         }
-        if let Step::Launch(cell) = take.step
-            && let Some(audio) = self.audio.as_ref()
-        {
+        if let Some(cell) = take.step.reservation() {
+            if self.has_output_fault_requiring_recovery()
+                || self
+                    .audio_status()
+                    .is_none_or(|status| status.shutdown_complete.load(Acquire))
+            {
+                self.cancel_cell_launch();
+                return true;
+            }
+            // The render can retire the temporary source on the same callback
+            // that applies the join. Preserve its pending receipt until polled.
+            if matches!(take.step, Step::Join(join) if join.ticket.is_some()) {
+                return false;
+            }
+            let Some(audio) = self.audio.as_ref() else {
+                return false;
+            };
             use hex_audio::sample_recording::ConsoleFinish;
             match audio.control.console_finish(cell) {
                 ConsoleFinish::Recording => {
@@ -215,7 +277,7 @@ impl EditorView {
         }
         // The recorder, file writer and project edit can each outlive a tick.
         // An empty slot is only conclusive after all three have settled.
-        if matches!(take.step, Step::Launch(_))
+        if take.step.reservation().is_some()
             && (self.cell_take_runs() || self.recording.audio.pending_commit_path.is_some())
         {
             return false;
@@ -236,35 +298,17 @@ impl EditorView {
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         match take.step {
-            Step::Launch(cell) => {
-                // An empty take leaves the cell empty, and Stop also cancels.
-                let boundary = self
-                    .audio
-                    .as_ref()
-                    .and_then(|audio| audio.control.console_boundary());
-                let Some((clip, (launch_frame, beat))) =
-                    clip.zip(boundary).filter(|_| self.desired_playing(playing))
-                else {
+            Step::Launch(_) => {
+                // Capture settled without a matching commit (e.g. no notes).
+                self.cancel_cell_launch();
+                true
+            }
+            Step::Join(join) => {
+                if clip != Some(join.clip) || !self.desired_playing(playing) {
                     self.cancel_cell_launch();
                     return true;
-                };
-                if self.normal_start_source().is_none()
-                    || self.applied_project_revision() != Some(revision)
-                {
-                    return false;
                 }
-                self.session_grid.cell_recording = None;
-                self.queue_session_command(
-                    SessionPlaybackCommand::JoinRecordedClip {
-                        cell,
-                        revision,
-                        clip,
-                        launch_frame,
-                        launch_beat: hex_project::BeatTime::from_raw(beat),
-                    },
-                    revision,
-                );
-                true
+                self.try_join_cell(take, join, revision)
             }
             Step::Begin { playing: requested } => {
                 if !self.is_track_armed(take.track) {
@@ -313,9 +357,6 @@ impl EditorView {
                 } else {
                     self.toggle_midi_take(Some(take.track), Some(take.scene));
                 }
-                if self.cell_take_prepares() {
-                    self.silence_track_for_take(take.track, revision);
-                }
                 true
             }
         }
@@ -335,17 +376,6 @@ impl EditorView {
                     source.context,
                 )
             })
-    }
-
-    /// The new clip takes the track over, like any other launch on it.
-    fn silence_track_for_take(&mut self, track: TrackId, revision: u64) {
-        self.queue_playback_action(
-            hex_engine::PlaybackAction::Session(SessionPlaybackCommand::StopTrack {
-                track,
-                quantization: LaunchQuantization::Immediate,
-            }),
-            Some(revision),
-        );
     }
 
     fn play_start_waiting(&self) -> bool {

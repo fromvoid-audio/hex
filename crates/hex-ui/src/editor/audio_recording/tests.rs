@@ -247,7 +247,12 @@ fn monitored_fixture(
         if let Some(scene) = cell {
             audio
                 .control
-                .arm_console_audio(track.value(), scene.value(), &mut reader)
+                .arm_console_audio(
+                    track.value(),
+                    scene.value(),
+                    &mut reader,
+                    hex_engine::LaunchQuantization::Immediate,
+                )
                 .unwrap();
         }
         view.recording.audio.clock = super::loop_switch::TakeClock::new(
@@ -699,7 +704,23 @@ fn a_console_cell_keeps_the_whole_input_across_arrangement_loops(cx: &mut TestAp
         assert!(Instant::now() < deadline, "the input was not captured");
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    // The writer is now ready. Drive the next real output quantum so the
+    // device can acknowledge the punch before the control thread stops it.
+    fixture
+        .backend
+        .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+        .unwrap();
+    offset += 64;
     editor.update(cx, |view, _| {
+        view.tick_audio_recording();
+        assert!(
+            view.audio
+                .as_ref()
+                .unwrap()
+                .control
+                .console_punch()
+                .is_some()
+        );
         assert!(!view.recording.audio.preparing());
         view.toggle_audio_recording();
     });

@@ -5,6 +5,8 @@
 //! runtime stages actual accepted transitions across every render subspan; only the
 //! successful whole Session transaction exposes them. The audio owner must still
 //! validate transport/source identity and successful host delivery before recording.
+pub mod replay;
+
 use crate::{
     Invalid,
     live_keyboard_runtime::{LiveNoteActivation, MidiKeyActivation},
@@ -311,6 +313,7 @@ pub struct MidiCaptureRender<'a> {
     pub events: &'a [AcceptedMidiNote],
 }
 pub(crate) struct CaptureStorage {
+    pub(crate) replay: crate::live_keyboard_runtime::ReplayFrame,
     pub(crate) key_batch: Option<crate::live_keyboard_runtime::ordered_keys::KeyBatch>,
     pub(crate) keys_consumed: usize,
     pub(crate) next_keys: bool,
@@ -343,6 +346,7 @@ impl Default for CaptureStorage {
             event: MidiCaptureEvent::Off,
         };
         Self {
+            replay: Default::default(),
             key_batch: None,
             keys_consumed: 0,
             next_keys: false,
