@@ -1,6 +1,48 @@
 //! Contiguous streamed source span rendering shared by Arrangement and Session.
 use crate::{Frame, MediaPages, PreparedTrackMix, STREAM_PAGE_FRAMES, StreamedSourceMetadata};
 
+/// Interpolate first. A missing neighbour is one missed output sample,
+/// regardless of how many source taps were read on either side of the seam.
+pub(crate) fn read_recorded_sample(
+    source: &StreamedSourceMetadata,
+    pages: &mut (impl MediaPages + ?Sized),
+    at: u64,
+    cycle: Option<crate::session_playback::recording_clock::AudioCycle>,
+    position: u64,
+    gain: f32,
+) -> Option<Frame> {
+    let key = source.key();
+    let mut read = |index: u64| {
+        let number = index / STREAM_PAGE_FRAMES as u64;
+        let offset = (index % STREAM_PAGE_FRAMES as u64) as usize;
+        let value = pages
+            .page(key, number)
+            .filter(|page| page.page_index == number)
+            .and_then(|page| page.frames.get(offset).copied());
+        if value.is_none() {
+            pages.request_page(key, number);
+        }
+        value
+    };
+    let value = match cycle {
+        Some(c) => c.read(at, read),
+        None => read(position),
+    }
+    .map(|sample| sample.map(|v| v * gain));
+    let (_, fades) = pages.page_and_miss_fades(key, position / STREAM_PAGE_FRAMES as u64);
+    if let Some(fades) = fades {
+        // The performance cursor advances exactly once per output sample,
+        // even at fractional rate and through wraps.
+        let mut voice = fades.directed_voice(key, at, false);
+        Some(match value {
+            Some(sample) => voice.present(sample),
+            None => voice.missing(),
+        })
+    } else {
+        value
+    }
+}
+
 /// Keep the applied envelope upstream of miss concealment so a missing
 /// page holds the actual last audible sample, even during a live edit.
 #[derive(Clone, Copy)]

@@ -625,6 +625,7 @@ impl SessionPlayback {
                         pre_fader[1] += plane[index][1];
                     }
                     self.route_compensated_track_output(post_source::TrackOutputRouting {
+                        performance_frame,
                         daw,
                         owner,
                         index,
@@ -697,8 +698,19 @@ impl SessionPlayback {
                         let sent = compensation
                             .edge(edge, [frame[0] * gain, frame[1] * gain])
                             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                        compensation.inputs[target][0] += sent[0];
-                        compensation.inputs[target][1] += sent[1];
+                        if muted_input(
+                            &revision.arrangement().tracks()[target],
+                            &self.scratch.routes[target],
+                            capture.as_deref(),
+                            performance_frame,
+                            compensation.track_input_delay(target),
+                            1,
+                        )
+                        .is_empty()
+                        {
+                            compensation.inputs[target][0] += sent[0];
+                            compensation.inputs[target][1] += sent[1];
+                        }
                     }
                     for feed_index in 0..compensation.graph.returns[index].feeds.len() {
                         let feed = &compensation.graph.returns[index].feeds[feed_index];

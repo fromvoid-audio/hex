@@ -524,8 +524,9 @@ impl EditorView {
                             }),
                         );
                     }
-                    let recording = self.recording_cell() == Some((track_id, scene_id));
-                    let mut notes = None;
+                    let recording = self.recording_cell() == Some((track_id, scene_id))
+                        || self.is_scene_destination(track_id, scene_id);
+                    let mut preview = None;
                     if recording && details {
                         let fill = theme::clip_activity_fill(
                             active_theme,
@@ -534,8 +535,10 @@ impl EditorView {
                             selected_cell,
                             true,
                         );
-                        notes = self.console_recording_notes(track_id, scene_id, None, fill, cx);
-                        if notes.is_some() {
+                        preview = self
+                            .console_recording_notes(track_id, scene_id, None, fill, cx)
+                            .or_else(|| self.console_recording_peaks(track_id, scene_id, fill, cx));
+                        if preview.is_some() {
                             cell = cell.gap(px(4.0)).px(px(6.0)).child(session_clip_backdrop(
                                 active_theme,
                                 None,
@@ -556,14 +559,8 @@ impl EditorView {
                         } else if track.is_group() {
                             theme::text("·").into_any_element()
                         } else if self.cell_records(track) || recording {
-                            self.console_record_button(
-                                track_id,
-                                scene_id,
-                                generation,
-                                notes.is_some() || !details,
-                                cx,
-                            )
-                            .into_any_element()
+                            self.console_record_button(track_id, scene_id, generation, cx)
+                                .into_any_element()
                         } else {
                             self.console_stop_button(
                                 track_id,
@@ -586,7 +583,7 @@ impl EditorView {
                                 .folded(track_id);
                             cell.child(group_preview(track_id, scene_id, folded, colors))
                         })
-                        .children(notes)
+                        .children(preview)
                         .on_click(cx.listener(
                             move |view, event: &gpui::ClickEvent, window, cx| {
                                 if view.session_callback_current(revision, generation)
@@ -627,6 +624,29 @@ impl EditorView {
             // the cell body. Neighboring edges carry the same stable anchor.
             let top = self.console_insertion_strip(track_id, Some(scene_id), true, scene_id, cx);
             let bottom = self.console_insertion_strip(track_id, next_scene, false, scene_id, cx);
+            let cell = cell.when_some(self.cell_feedback(track_id, scene_id), |cell, cue| {
+                let text = if details {
+                    Some(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .debug_selector(move || cue.selector().into())
+                            .child(theme::text(cue.label())),
+                    )
+                } else {
+                    None
+                };
+                let progress = cue.phase().map(|phase| {
+                    div()
+                        .absolute()
+                        .bottom(px(3.))
+                        .left(px(2.))
+                        .h(px(2.))
+                        .w(px((column_width - 4.) * phase))
+                        .bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
+                });
+                cell.children(text).children(progress)
+            });
             let cell = cell.children([top, bottom]);
             let cell = self.console_drop_surface(
                 cell,
@@ -751,6 +771,53 @@ impl EditorView {
                     }),
                 )
                 .debug_selector(move || format!("console-launch-scene-{}", scene_id.value())),
+            )
+            .when(
+                self.recording_scene() == Some(scene_id)
+                    || self
+                        .recording
+                        .mode
+                        .armed_tracks_for(self.project_generation)
+                        .nth(1)
+                        .is_some(),
+                |row| {
+                    let active = self.recording_scene() == Some(scene_id);
+                    row.child(
+                        self.session_icon(
+                            active_theme,
+                            if active { "■" } else { "●" },
+                            if active {
+                                "finish armed scene recording"
+                            } else {
+                                "record armed tracks into this scene"
+                            },
+                            ("session-record-scene", scene_id.value()),
+                            cx.listener(move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                // Finishing the current take must still work while
+                                // the recording itself holds the edit lock.
+                                let current = view.project_generation == generation
+                                    && view.recording_scene() == Some(scene_id);
+                                if current
+                                    || (view.session_callback_current(revision, generation)
+                                        && view.focus_empty_details(window, cx))
+                                {
+                                    view.focus.focus(window);
+                                    view.toggle_scene_recording(scene_id);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .size(px(19.))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Recording,
+                        )))
+                        .debug_selector(move || {
+                            format!("console-record-scene-{}", scene_id.value())
+                        }),
+                    )
+                },
             )
             .child(
                 div()

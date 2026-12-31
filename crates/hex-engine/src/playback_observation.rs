@@ -575,6 +575,20 @@ impl PreparedMidiActivity {
             .map_err(|_| Invalid("midi activity performance beat is unavailable"))
     }
 
+    /// Map the playback cursor of a grid-bound recording through the audible clock.
+    pub fn recorded_audio_frame(
+        &self,
+        clip: &hex_project::SessionAudioClip,
+        launch: u64,
+        frame: u64,
+        clock_anchor: Option<SessionClockAnchor>,
+    ) -> Option<u64> {
+        let timing = self.activity_timing(clock_anchor).ok()?;
+        crate::session_playback::recording_clock::AudioCycle::recorded_frame(
+            &timing, clip, launch, frame,
+        )
+    }
+
     fn activity_timing(
         &self,
         clock_anchor: Option<SessionClockAnchor>,
