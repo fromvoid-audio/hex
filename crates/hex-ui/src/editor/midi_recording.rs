@@ -55,6 +55,8 @@ pub(super) struct Recorder {
     stop_frame: Option<u64>,
     commit_deferred: bool,
     last_live_preview_frame: Option<u64>,
+    console_onsets: u64,
+    overview: Option<Box<overview::CellOverview>>,
 }
 
 /// Borrowed display snapshot of an in-progress or pending-commit MIDI take.
@@ -63,6 +65,7 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     pub(super) start_frame: u64,
     pub(super) end_frame: u64,
     completed: &'a [RecordedMidiNote],
+    overview: Option<&'a overview::CellOverview>,
     take: Option<&'a MidiTake>,
     performance: Option<u64>,
     cursor: u64,
@@ -139,6 +142,8 @@ impl Recorder {
     }
     fn complete(&mut self, payload: CompletedMidiTake) {
         self.stop_frame = Some(payload.stop_frame);
+        // Commit sorts by position and closes any remaining gates.
+        self.overview = None;
         self.notes = Some(payload.notes.into());
         self.author_order = payload.author_order.map(Arc::new);
         self.expressions = Some(payload.expressions.into());
@@ -167,6 +172,7 @@ pub(super) fn cell_preview_span(rate: u32, frames: u64) -> u64 {
 
 mod console_cell;
 mod lifecycle;
+mod overview;
 mod poll;
 mod preview;
 

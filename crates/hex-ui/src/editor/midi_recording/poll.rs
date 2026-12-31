@@ -189,6 +189,7 @@ impl EditorView {
             self.commit_midi_take();
             return true;
         }
+        let previous_count = self.midi_editor.recorder.console_onsets;
         let mut changed = false;
         // The callback's bounded ring is drained on control, without taking any
         // project/audio owner into GPUI. Terminal has independent queue capacity.
@@ -249,10 +250,21 @@ impl EditorView {
                     content_frame,
                     ..
                 } => {
-                    if let Some(take) = &mut self.midi_editor.recorder.take
-                        && let Err(reason) = take.push(note, content_frame)
-                    {
-                        self.cancel_invalid_midi_delivery(reason);
+                    let recorder = &mut self.midi_editor.recorder;
+                    if let Some(take) = &mut recorder.take {
+                        if let Err(reason) = take.push(note, content_frame) {
+                            self.cancel_invalid_midi_delivery(reason);
+                        } else if matches!(
+                            note.event,
+                            hex_engine::midi_capture::MidiCaptureEvent::On { .. }
+                        ) && recorder.target.is_some_and(|target| {
+                            !matches!(
+                                target.capture.route,
+                                hex_engine::midi_capture::MidiCaptureRoute::Arrangement
+                            )
+                        }) {
+                            recorder.console_onsets += 1;
+                        }
                     }
                 }
                 Receipt::Finished { clock, .. } => {
@@ -316,6 +328,20 @@ impl EditorView {
                     last_delivered,
                     crate::editor::user_errors::midi_abort(reason),
                 ),
+            }
+        }
+        if changed {
+            let recorder = &mut self.midi_editor.recorder;
+            recorder.update_overview();
+            let remaining =
+                hex_audio::midi_recording::MAX_TAKE_NOTES.saturating_sub(recorder.console_onsets);
+            if recorder.mode == Mode::Capturing
+                && previous_count != recorder.console_onsets
+                && remaining <= 512
+            {
+                self.status =
+                    format!("midi recording · {remaining} notes remaining · finish the clip")
+                        .into();
             }
         }
         if self.midi_editor.recorder.mode == Mode::Capturing
