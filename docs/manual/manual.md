@@ -724,7 +724,11 @@ click **terrain** beside the spectrum to compare how a sound changes over time. 
 
 ## listening to part of the range
 
-click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands, or drag the edges on the spectrum to change them. **full** returns to everything. recordings and exports are not affected.
+click **sub**, **low**, **mid**, **presence** or **high** to hear only that band. hold `command` to combine bands.
+
+drag the short handle at the bottom of a band to sweep it left or right without changing its width. neighboring bands move together. for separate bands, use the outer edges to adjust the range.
+
+drag either edge to resize. the edited buttons change color. click one to restore the preset cutoffs. **full** returns to everything. recordings and exports are not affected.
 
 **mono** sums left and right. it is saved with the project and does affect the main export.
 
