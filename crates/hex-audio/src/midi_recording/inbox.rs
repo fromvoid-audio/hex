@@ -23,16 +23,37 @@ enum State {
     Closing,
 }
 
+/// Ordinary receipts only. Arm and terminal events have separate capacity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MidiBacklog {
+    pub pending: usize,
+    pub peak: usize,
+    pub capacity: usize,
+}
+
 struct Reader {
+    console: bool,
+    peak: usize,
     source: Consumer<Receipt>,
     saved: VecDeque<Receipt>,
     state: State,
 }
 
 impl Reader {
+    fn observe(&mut self) -> MidiBacklog {
+        let pending = self.saved.len() + self.source.slots();
+        self.peak = self.peak.max(pending);
+        MidiBacklog {
+            pending,
+            peak: self.peak,
+            capacity: super::EVENT_CAPACITY + if self.console { LIMIT } else { 0 },
+        }
+    }
+
     // At most one bounded batch per lock acquisition. Never hold the guard
     // while parking, waiting for another thread, or delivering to the editor.
     fn transfer(&mut self) -> usize {
+        self.observe();
         let count = BATCH.min(LIMIT - self.saved.len());
         for i in 0..count {
             let Ok(event) = self.source.pop() else {
@@ -84,6 +105,8 @@ impl Inbox {
             reader: Arc::new(Mutex::new(Reader {
                 source,
                 saved: VecDeque::new(),
+                console: false,
+                peak: 0,
                 state: State::Idle,
             })),
             worker: None,
@@ -111,6 +134,19 @@ impl Inbox {
         Ok(())
     }
 
+    pub(super) fn backlog(&self) -> MidiBacklog {
+        lock(&self.reader).observe()
+    }
+
+    pub(super) fn begin(&self, console: bool) {
+        {
+            let mut reader = lock(&self.reader);
+            reader.peak = 0;
+            reader.console = console;
+        }
+        self.set_recording(console);
+    }
+
     pub(super) fn set_recording(&self, recording: bool) {
         if let Some(worker) = &self.worker {
             lock(&self.reader).state = if recording {
@@ -126,6 +162,7 @@ impl Inbox {
         // This read also serves the interval before the worker gets scheduled.
         // Taking both sources under one guard keeps the terminal recheck valid.
         let mut queue = lock(&self.reader);
+        queue.observe();
         queue.saved.pop_front().or_else(|| queue.source.pop().ok())
     }
 }
