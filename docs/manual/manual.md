@@ -825,6 +825,8 @@ an instrument turns midi notes into sound. a track has one. drag it from the bro
 
 a four-operator fm synthesizer. each operator is an oscillator that can be heard, or bend the pitch of another one.
 
+click **a**, **b**, **c** or **d** on the right to edit that oscillator. the filled button and matching outline show which oscillator is selected. the strip on the left turns it on or off.
+
 - **op 1–4**: **coarse** and **fine** set the pitch of an operator against the note, **wave** its shape and **level** its strength. **osc options** has the rest.
 - **routing**: pick a layout, or set how much each operator modulates every other one.
 - **envelopes**: every operator has its own. on a modulating operator, the envelope shapes brightness instead of volume.
