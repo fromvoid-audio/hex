@@ -1,3 +1,5 @@
+mod console_clock;
+
 use super::{
     runner::{POLL, spawn_with_timeouts, spawn_with_writer, spawn_with_writer_start},
     types::PrerollOrder,

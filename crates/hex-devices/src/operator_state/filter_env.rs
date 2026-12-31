@@ -187,11 +187,11 @@ impl Settings {
     }
 
     pub(super) fn needs_clock(self, filter_armed: bool) -> bool {
-        filter_armed && self.amount() != 0.0 && matches!(self.words[11], 2 | 3)
+        filter_armed && matches!(self.words[11], 2 | 3)
     }
 
     pub(super) fn needs_running(self, filter_armed: bool) -> bool {
-        filter_armed && self.amount() != 0.0 && self.words[11] == 3
+        filter_armed && self.words[11] == 3
     }
 
     pub(super) fn spec(self) -> mod_env::Spec {

@@ -140,6 +140,14 @@ impl Client {
         self.endpoints.owner_ref()?.sample_recording.limit_finish()
     }
 
+    /// A replay burst exceeded its voice budget. All confirmed notes are
+    /// still available for the committed clip.
+    pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|owner| owner.sample_recording.console_voice_pressure(cell))
+    }
+
     pub fn console_finish(
         &self,
         cell: hex_engine::session_playback::RecordedCell,
