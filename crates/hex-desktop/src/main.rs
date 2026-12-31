@@ -8,7 +8,7 @@
 //! Reads hex-plugin-catalog's copied source metadata at hex-preferences' existing
 //! application-support location; neither grants native source admission.
 //! Uses fs2, sha2 and nix on control workers for local update custody, receipt identity,
-//! startup open-file limits, executable read-ahead and bounded owned-helper cancellation; none is used by
+//! startup open-file limits, executable page residency and bounded owned-helper cancellation; none is used by
 //! an audio callback.
 //!
 //! # Does not own
@@ -144,12 +144,14 @@ fn main() -> ExitCode {
         record_startup_warning(log_handle.as_ref().ok(), &warning);
     }
     #[cfg(target_os = "macos")]
-    if let Err(error) = executable_cache::prefetch() {
-        record_startup_warning(
-            log_handle.as_ref().ok(),
-            &format!("executable read-ahead unavailable: {error}"),
-        );
-    }
+    let executable_cache = executable_cache::start()
+        .inspect_err(|error| {
+            record_startup_warning(
+                log_handle.as_ref().ok(),
+                &format!("executable cache worker unavailable: {error}"),
+            );
+        })
+        .ok();
     let midi_worker = match hex_midi::Worker::start() {
         Ok(mut worker) => {
             if let Err(error) = worker.watch_ports() {
@@ -211,6 +213,8 @@ fn main() -> ExitCode {
         }
     };
     exit.attach_runtime(DesktopRuntime {
+        #[cfg(target_os = "macos")]
+        executable_cache,
         update_supervisor,
         report_worker: report_worker_handle,
         mts_worker,
@@ -339,6 +343,8 @@ fn install_panic_hook(log: Arc<Mutex<Result<hex_diagnostics::SessionLog, String>
 /// every background worker joins before the update lease is released.
 #[derive(Default)]
 struct DesktopRuntime {
+    #[cfg(target_os = "macos")]
+    executable_cache: Option<managed_worker::ManagedWorker>,
     update_supervisor: Option<update_supervisor::UpdateSupervisorHandle>,
     report_worker: Option<report_worker::ReportWorkerHandle>,
     mts_worker: Option<hex_mts::Worker>,
@@ -412,6 +418,11 @@ impl StartupExit {
             .ok()
             .and_then(|mut slot| slot.take());
         let update_lease = if let Some(mut runtime) = runtime {
+            #[cfg(target_os = "macos")]
+            if let Some(cache) = runtime.executable_cache.take() {
+                drop(cache);
+                observe("executable_cache");
+            }
             if let Some(mut supervisor) = runtime.update_supervisor.take() {
                 let _ = supervisor.shutdown();
                 drop(supervisor);
@@ -602,6 +613,8 @@ mod startup_exit_tests {
         let exit = StartupExit::new(log);
         exit.opened.set(true);
         exit.attach_runtime(DesktopRuntime {
+            #[cfg(target_os = "macos")]
+            executable_cache: super::executable_cache::start().ok(),
             update_supervisor: Some(supervisor),
             report_worker: None,
             mts_worker: None,
@@ -620,6 +633,8 @@ mod startup_exit_tests {
             }
             order.push(step);
         });
+        #[cfg(target_os = "macos")]
+        assert_eq!(order.remove(0), "executable_cache");
         assert_eq!(order, ["update_supervisor", "session_log", "update_lease"]);
         fs2::FileExt::try_lock_exclusive(&installer)
             .expect("exclusive lock must be available after ordered shutdown");
@@ -652,6 +667,8 @@ mod startup_exit_tests {
         let exit = StartupExit::new(log);
         // Editor never opened -> failed startup exit code 1.
         exit.attach_runtime(DesktopRuntime {
+            #[cfg(target_os = "macos")]
+            executable_cache: None,
             update_supervisor: Some(supervisor),
             report_worker: None,
             mts_worker: mts,
@@ -708,6 +725,8 @@ mod startup_exit_tests {
         let exit = StartupExit::new(Ok(log));
         exit.opened.set(true);
         exit.attach_runtime(DesktopRuntime {
+            #[cfg(target_os = "macos")]
+            executable_cache: None,
             update_supervisor: Some(supervisor),
             report_worker: None,
             mts_worker: hex_mts::Worker::start().ok(),
