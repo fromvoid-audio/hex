@@ -196,7 +196,7 @@ impl EditorView {
         }
         let mut import_receipt = None;
         let mut recorded_audio_failed_path = None;
-        if event
+        let completed_batch = event
             .audio_batch_complete
             .as_ref()
             .is_some_and(|completed| {
@@ -204,8 +204,12 @@ impl EditorView {
                     .audio_batch
                     .as_ref()
                     .is_some_and(|active| Arc::ptr_eq(active, completed))
-            })
-        {
+            });
+        self.observe_cell_commit(
+            &event,
+            completed_batch && self.recording.audio.pending_commit_path.is_some(),
+        );
+        if completed_batch {
             if event.error.is_some() {
                 recorded_audio_failed_path = self.recording.audio.pending_commit_path.take();
             } else {
