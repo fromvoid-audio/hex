@@ -35,7 +35,8 @@ struct Probe {
     generation: u64,
     document: Option<PathBuf>,
     rate: u32,
-    physical: bool,
+    physical: usize,
+    scene: bool,
     input: Option<InputDeviceId>,
 }
 
@@ -51,12 +52,20 @@ impl Probe {
             .ok()
             .and_then(|root| hex_session::service::recording_space(&root).ok());
         #[cfg(not(test))]
-        let input_ready = !self.physical
-            || hex_audio::input_capture::check_selected_input(self.rate, self.input.as_ref())
-                .is_ok();
+        let input_ready = if self.physical == 0 {
+            true
+        } else if !self.scene {
+            hex_audio::input_capture::check_selected_input(self.rate, self.input.as_ref()).is_ok()
+        } else if self.physical <= hex_audio::input_capture::MAX_INPUT_PAIRS {
+            let pairs: Vec<_> = (0..self.physical as u16).collect();
+            hex_audio::input_capture::check_scene_input(self.rate, self.input.as_ref(), &pairs)
+                .is_ok()
+        } else {
+            false
+        };
         // Headless editor fixtures never enumerate a real interface.
         #[cfg(test)]
-        let input_ready = !self.physical;
+        let input_ready = self.physical == 0;
         Availability { free, input_ready }
     }
 }
@@ -77,7 +86,8 @@ struct Readings {
     rate: u32,
     audio: usize,
     midi: usize,
-    physical: bool,
+    physical: usize,
+    scene_monitor_failed: bool,
     controller_missing: bool,
     unavailable_instrument: bool,
     degraded: bool,
@@ -110,7 +120,8 @@ impl EditorView {
                     r.unavailable_instrument |= device.bypassed();
                 } else if !track.is_group() {
                     r.audio += 1;
-                    r.physical |= track_io::audio_inputs(project, track.id()).next().is_none();
+                    r.physical +=
+                        usize::from(track_io::audio_inputs(project, track.id()).next().is_none());
                 }
             }
             r.degraded = self.has_degraded_vst3_output()
@@ -127,6 +138,7 @@ impl EditorView {
                 document: state.document_path.clone(),
                 rate: r.rate,
                 physical: r.physical,
+                scene: r.audio + r.midi >= 2,
                 input: self.recording.audio.selected_input_id(),
             });
         if let Some((key, available, _)) = &self.recording.health.storage
@@ -136,6 +148,7 @@ impl EditorView {
         }
         r.controller_missing = self.recording.controller_input.missing_record_input()
             && !self.recording.computer_keyboard.enabled;
+        r.scene_monitor_failed = self.scene_monitor_failed();
         r.notes_left = self.midi_editor.recorder.remaining_console_notes();
         if let Some(audio) = self.audio.as_mut() {
             r.counters.output = audio.control.output_identity();
@@ -310,7 +323,13 @@ impl Readings {
                 "reconnect the selected controller or enable computer keys",
             ));
         }
-        if self.physical
+        if self.scene_monitor_failed {
+            return Some((
+                "check monitor",
+                "an interface monitor stopped · recording continues",
+            ));
+        }
+        if self.physical > 0
             && matches!(
                 self.monitor,
                 Some(
@@ -355,10 +374,14 @@ impl Readings {
                     "checking recording storage and the selected audio input",
                 ));
             };
-            if self.physical && !space.input_ready {
+            if self.physical > 0 && !space.input_ready {
                 return Some((
                     "check input",
-                    "select an available input at the project rate",
+                    if self.audio + self.midi >= 2 {
+                        "select an interface with a stereo pair for each armed input at the project rate"
+                    } else {
+                        "select an available input at the project rate"
+                    },
                 ));
             }
             match (space.free, self.required()) {
@@ -369,7 +392,10 @@ impl Readings {
                 _ => return Some(("check folder", "select an available recording folder")),
             }
         }
-        if room.free_loops == 0 || room.free_cells == 0 {
+        if room.free_loops == 0
+            || room.free_cells == 0
+            || (room.current.is_none() && room.free_loops < self.audio + self.midi)
+        {
             return Some((
                 "loop bank full",
                 "let pending clips finish saving before the next take",
@@ -422,6 +448,13 @@ impl Readings {
             "{loops} free loops · {} more cells",
             room.map_or(0, |r| r.free_cells)
         );
+        if self.physical > 0 && self.audio + self.midi >= 2 {
+            let _ = write!(
+                detail,
+                " · scene inputs 1–{} in track order",
+                self.physical * 2
+            );
+        }
         if self.midi > 0 {
             let _ = write!(detail, " · {} notes left", self.notes_left);
         }
@@ -454,7 +487,7 @@ impl Readings {
             c.output,
             self.audio,
             self.midi,
-            self.physical,
+            self.physical > 0,
             self.space.map(|s| s.input_ready),
             self.controller_missing,
             self.degraded || self.unavailable_instrument,
@@ -466,6 +499,11 @@ impl Readings {
             c.xruns,
             c.starved,
             c.refused
+        );
+        let _ = write!(
+            text,
+            " input_pairs={} scene_monitor_failed={}",
+            self.physical, self.scene_monitor_failed
         );
         if let Some(status) = view.audio_status() {
             let _ = write!(
@@ -541,6 +579,25 @@ mod tests {
     }
 
     #[test]
+    fn preflight_counts_all_scene_reservations_before_the_punch() {
+        let mut r = ready();
+        r.audio = 5;
+        r.midi = 1;
+        r.space = Some(Availability {
+            free: r.required(),
+            input_ready: true,
+        });
+        r.room.as_mut().unwrap().free_loops = 5;
+        assert_eq!(r.badge(None).label, "loop bank full");
+        r.room.as_mut().unwrap().free_loops = 6;
+        r.physical = 4;
+        assert!(!r.badge(None).warning);
+        assert!(r.badge(None).detail.contains("1–8 in track order"));
+        r.scene_monitor_failed = true;
+        assert_eq!(r.badge(None).label, "check monitor");
+    }
+
+    #[test]
     fn preflight_counts_real_destinations_and_keeps_midi_independent_of_storage() {
         let mut r = ready();
         r.midi = 1;
@@ -549,13 +606,13 @@ mod tests {
         assert_eq!(r.badge(None).label, "check midi");
         r.controller_missing = false;
         r.audio = 2;
-        r.physical = true;
+        r.physical = 1;
         r.space = Some(Availability {
             free: Some(console_file_bytes(r.rate).unwrap() * 2 - 1),
             input_ready: false,
         });
         assert_eq!(r.badge(None).label, "check input");
-        r.physical = false;
+        r.physical = 0;
         assert_eq!(r.badge(None).label, "low space");
         r.space.as_mut().unwrap().free = r.required();
         assert!(!r.badge(None).warning);
@@ -568,7 +625,7 @@ mod tests {
     #[test]
     fn partial_failures_identify_the_owner_and_retired_counters_do_not_latch() {
         let mut r = ready();
-        r.physical = true;
+        r.physical = 1;
         let old = r.counters;
         r.counters.deadline = 2;
         assert_eq!(r.badge(Some(old)).label, "output overload");

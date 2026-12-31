@@ -129,6 +129,7 @@ impl EditorView {
         let binding = self.midi_editor.recorder.binding.as_ref();
         binding
             .and_then(|binding| binding.new_session_cell())
+            .or_else(|| self.audio_scene_cell())
             .or_else(|| self.recording.audio.cell())
             .or(waiting)
     }
@@ -274,6 +275,13 @@ impl EditorView {
     fn cell_take_prepares(&self) -> bool {
         let midi = &self.midi_editor.recorder;
         midi.preparing()
+            || (self.audio_scene_only()
+                && midi.mode == Mode::Capturing
+                && self
+                    .audio
+                    .as_ref()
+                    .and_then(|a| a.control.console_punch())
+                    .is_none())
             || self.recording.audio.preparing()
             || (midi.mode == Mode::Capturing
                 && midi.take.is_none()
@@ -496,8 +504,22 @@ impl EditorView {
                 {
                     return false;
                 }
+                match self.prepare_scene_inputs() {
+                    Ok(true) => {}
+                    Ok(false) => return false,
+                    Err(why) => {
+                        self.cancel_cell_recording();
+                        self.error = Some(why.into());
+                        return true;
+                    }
+                }
                 self.session_grid.cell_recording = None;
-                if audio {
+                if self.audio_scene_only() {
+                    if let Err(why) = self.arm_audio_scene() {
+                        self.clear_unused_scene();
+                        self.error = Some(why.into())
+                    }
+                } else if audio {
                     self.toggle_audio_take(Some((take.track, take.scene)));
                 } else {
                     self.toggle_midi_take(Some(take.track), Some(take.scene));

@@ -546,6 +546,7 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
 fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut TestAppContext) {
     use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("hex-console-take");
+    std::fs::write(root.join(".hex-project"), []).unwrap();
     let mut fixture =
         crate::editor::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
             let project = edit(Command::from(TrackCommand::AddTrack {

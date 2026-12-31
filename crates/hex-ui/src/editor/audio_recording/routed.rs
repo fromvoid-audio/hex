@@ -14,7 +14,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub(super) fn inputs(project: &Project, track: TrackId) -> Vec<(OutputCaptureId, f32)> {
+pub(in crate::editor) fn inputs(project: &Project, track: TrackId) -> Vec<(OutputCaptureId, f32)> {
     super::super::track_io::audio_inputs(project, track)
         .filter_map(|(source, gain)| {
             let output = match source {

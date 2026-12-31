@@ -21,17 +21,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(PartialEq)]
-struct Plan {
-    generation: u64,
-    scene: SceneId,
-    instrument: TrackId,
-    print: TrackId,
-    gain: f32,
-}
+mod plan;
+use hex_audio::input_capture::{PreparedSceneInput, SceneInputSetup};
+use plan::Plan;
 
 pub(in crate::editor::midi_recording) struct SceneTake {
     plan: Plan,
+    setup: Option<SceneInputSetup>,
+    prepared: Option<PreparedSceneInput>,
+    period: Option<hex_project::BeatTime>,
     cells: Vec<RecordedCell>,
     job: Option<TakeWriteJob>,
     files: Option<Takes>,
@@ -52,27 +50,43 @@ impl SceneTake {
         client: &mut Client,
         source: AppliedAudioSource,
         grid: LaunchQuantization,
-        target: Target,
-        replay: Replay,
+        midi: Option<(Target, Replay)>,
         document: Option<PathBuf>,
     ) -> Result<(), &'static str> {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "recording clock unavailable")?;
         let name = format!("scene-take-{}-{}", stamp.as_nanos(), std::process::id());
-        let mut reader = client
-            .start_bound_input_recording(
+        let mut reader = match &self.plan.print {
+            Some(print) => client.start_bound_input_recording(
                 source,
-                OutputCaptureId::Track(self.plan.print),
-                &[(OutputCaptureId::Track(self.plan.instrument), self.plan.gain)],
-            )
-            .map_err(|_| "could not open the armed track input")?;
+                OutputCaptureId::Track(print.track),
+                &print.inputs,
+            ),
+            None => client.start_bound_output_recording(source),
+        }
+        .map_err(|_| "could not reserve the scene audio inputs")?;
+        let physical: Vec<_> = self.plan.physical.iter().map(|p| p.0.value()).collect();
+        let input = if let Some(prepared) = self.prepared.take() {
+            for (&track, monitor) in physical.iter().zip(prepared.monitors) {
+                if let Some(stream) = monitor {
+                    reader
+                        .monitor_scene_input(track, stream)
+                        .map_err(|error| error.0)?;
+                }
+            }
+            Some(prepared.input)
+        } else if physical.is_empty() {
+            None
+        } else {
+            return Err("prepare every interface input before recording");
+        };
         self.cells = match client.arm_console_scene(
             self.plan.scene.value(),
             grid,
-            Some((target, replay)),
+            midi,
             &mut reader,
-            &[],
+            &physical,
         ) {
             Ok(cells) => cells,
             Err(error) => {
@@ -82,13 +96,15 @@ impl SceneTake {
         };
         match spawn_scene_writer(
             reader,
-            None,
+            input,
             move || hex_session::service::sample_take_root(document.as_deref()),
             name,
         ) {
             Ok(job) => self.job = Some(job),
             Err(_) => {
-                client.midi_cancel();
+                if self.plan.midi {
+                    client.midi_cancel();
+                }
                 client.cancel_console_capture();
                 return Err("could not start the scene recording writer");
             }
@@ -159,64 +175,6 @@ impl Recorder {
 }
 
 impl EditorView {
-    fn scene_plan(&self, scene: SceneId) -> Result<Plan, &'static str> {
-        let state = self.state.as_ref().ok_or("open a project to record")?;
-        let p = &state.project;
-        if !p.scenes().iter().any(|row| row.id() == scene) {
-            return Err("the recording scene changed");
-        }
-        let mut instrument = None;
-        let mut print = None;
-        for id in self
-            .recording
-            .mode
-            .armed_tracks_for(self.project_generation)
-        {
-            let t = p
-                .track(id)
-                .filter(|t| !t.is_group())
-                .ok_or("choose armed instrument and audio tracks")?;
-            if p.session_cell(id, scene).is_some() {
-                return Err("select a scene with empty cells on every armed track");
-            }
-            let slot = if t.instrument().is_some() {
-                &mut instrument
-            } else {
-                &mut print
-            };
-            if slot.replace(id).is_some() {
-                return Err("arm one instrument and one routed audio track");
-            }
-        }
-        let (instrument, print) = instrument
-            .zip(print)
-            .ok_or("arm an instrument and its audio print")?;
-        let mut inputs = crate::editor::track_io::audio_inputs(p, print);
-        let Some((hex_project::RoutingOwner::Track(source), gain)) = inputs.next() else {
-            return Err("route the armed instrument into the audio track");
-        };
-        if source != instrument || inputs.next().is_some() {
-            return Err("select only the armed instrument as the audio input");
-        }
-        if self.session_grid.cell_joins.len() + 2
-            > hex_engine::session_playback::MAX_RECORDED_TRACKS
-            || self
-                .audio
-                .as_ref()
-                .and_then(|a| a.control.console_capacity())
-                .is_none_or(|c| c.free_loops < 2)
-        {
-            return Err("wait for two recording slots before starting this scene");
-        }
-        Ok(Plan {
-            generation: self.project_generation,
-            scene,
-            instrument,
-            print,
-            gain,
-        })
-    }
-
     pub(in crate::editor::midi_recording) fn validate_recording_scene(
         &self,
     ) -> Result<(), &'static str> {
@@ -240,7 +198,7 @@ impl EditorView {
                 .recorder
                 .scene
                 .as_ref()
-                .is_some_and(|take| take.plan.instrument == track || take.plan.print == track)
+                .is_some_and(|take| take.plan.tracks().any(|id| id == track))
     }
 
     pub(in crate::editor) fn scene_waveform(
@@ -267,7 +225,7 @@ impl EditorView {
             if self.midi_editor.recorder.mode == Mode::Ready {
                 self.commit_midi_take();
             } else {
-                self.toggle_cell_recording(take.plan.instrument, scene);
+                self.toggle_cell_recording(take.plan.leader, scene);
             }
             return;
         }
@@ -286,9 +244,15 @@ impl EditorView {
                 return;
             }
         };
-        let track = plan.instrument;
+        let track = plan.leader;
         self.midi_editor.recorder.scene = Some(SceneTake {
             plan,
+            #[cfg(test)]
+            setup: self.midi_editor.recorder.test_scene_input.take(),
+            #[cfg(not(test))]
+            setup: None,
+            prepared: None,
+            period: None,
             cells: Vec::new(),
             job: None,
             files: None,
@@ -313,15 +277,17 @@ impl EditorView {
         }
     }
 
-    pub(in crate::editor::midi_recording) fn commit_scene_take(&mut self, midi: SceneMidiTake) {
+    pub(in crate::editor::midi_recording) fn commit_scene_take(
+        &mut self,
+        midi: Option<SceneMidiTake>,
+    ) {
         let recorder = &self.midi_editor.recorder;
         let Some(scene) = &recorder.scene else { return };
         // Only audio reservations own the resampling period. The instrument
         // has the same punch but its note clock is stored in the MIDI binding.
         let period = scene
             .cells
-            .iter()
-            .find(|c| c.track == scene.plan.print.value())
+            .get(usize::from(scene.plan.midi))
             .and_then(|cell| self.audio.as_ref()?.control.console_period(*cell))
             .map(hex_project::BeatTime::from_raw);
         let context = AudioBatchContext {
@@ -333,6 +299,7 @@ impl EditorView {
         let Some(take) = recorder.scene.as_mut() else {
             return;
         };
+        take.period = take.period.or(period);
         match take.poll_writer(
             self.audio
                 .as_mut()
@@ -354,19 +321,30 @@ impl EditorView {
             Ok(true) => {}
         }
         let Some(files) = &take.files else { return };
-        let Some(print) = files.takes.first() else {
-            self.error = Some("no scene audio was captured · midi take retained".into());
+        let Some(first) = files.takes.first() else {
+            self.error = Some("no scene audio was captured".into());
             recorder.mode = Mode::Interrupted;
             self.cancel_cell_launch();
             return;
         };
-        let path = print.path.clone();
-        let frames = print.frames;
-        if files.takes.len() != 1
-            || print.source != Source::Track(take.plan.print.value())
-            || print.sample_rate != midi.binding.sample_rate()
-            || frames == 0
-            || midi.stop_frame.checked_sub(midi.binding.first_frame()) != Some(frames)
+        let path = first.path.clone();
+        let frames = first.frames;
+        if frames == 0
+            || files.takes.len() != take.plan.audio().count()
+            || !files
+                .takes
+                .iter()
+                .zip(take.plan.audio())
+                .all(|(file, track)| {
+                    file.source == Source::Track(track.value())
+                        && file.sample_rate == take.plan.rate
+                        && file.frames == frames
+                })
+            || midi.is_some() != take.plan.midi
+            || midi.as_ref().is_some_and(|m| {
+                m.binding.sample_rate() != take.plan.rate
+                    || m.stop_frame.checked_sub(m.binding.first_frame()) != Some(frames)
+            })
         {
             self.error = Some(
                 format!(
@@ -385,12 +363,15 @@ impl EditorView {
             return;
         }
         let (request, control) = match Request::recorded_console_scene(
-            vec![(take.plan.print, path.clone())],
+            take.plan
+                .audio()
+                .zip(files.takes.iter().map(|t| t.path.clone()))
+                .collect(),
             take.plan.scene,
             context,
-            period,
+            take.period,
             frames,
-            Some(midi),
+            midi,
         ) {
             Ok(request) => request,
             Err(reason) => {
@@ -431,12 +412,87 @@ impl EditorView {
             .recorder
             .scene
             .as_ref()
-            .filter(|take| take.plan.print == track)
-            .map_or(track, |take| take.plan.instrument)
+            .filter(|take| take.plan.tracks().any(|id| id == track))
+            .map_or(track, |take| take.plan.leader)
     }
-    pub(super) fn scene_print(&self) -> Option<(TrackId, SceneId)> {
-        let plan = &self.midi_editor.recorder.scene.as_ref()?.plan;
-        Some((plan.print, plan.scene))
+
+    pub(super) fn scene_followers(&self) -> impl Iterator<Item = (TrackId, SceneId)> + '_ {
+        self.midi_editor
+            .recorder
+            .scene
+            .iter()
+            .flat_map(|s| s.plan.tracks().skip(1).map(|id| (id, s.plan.scene)))
+    }
+
+    pub(in crate::editor) fn scene_monitor_failed(&self) -> bool {
+        self.midi_editor.recorder.scene.as_ref().is_some_and(|s| {
+            self.audio.as_ref().is_some_and(|a| {
+                s.cells
+                    .iter()
+                    .any(|&cell| a.control.scene_monitor_failed(cell))
+            })
+        })
+    }
+
+    pub(super) fn audio_scene_cell(&self) -> Option<(TrackId, SceneId)> {
+        let scene = self.midi_editor.recorder.scene.as_ref()?;
+        (!scene.plan.midi && !scene.cells.is_empty())
+            .then_some((scene.plan.leader, scene.plan.scene))
+    }
+
+    pub(in crate::editor::midi_recording) fn audio_scene_only(&self) -> bool {
+        self.midi_editor
+            .recorder
+            .scene
+            .as_ref()
+            .is_some_and(|s| !s.plan.midi)
+    }
+
+    pub(super) fn arm_audio_scene(&mut self) -> Result<(), &'static str> {
+        let state = self.state.as_ref().ok_or("open a project to record")?;
+        let audio = self.audio.as_mut().ok_or("connect an audio output")?;
+        let source = audio
+            .control
+            .status()
+            .and_then(|s| s.recording_source())
+            .ok_or("wait for a recording output")?;
+        if !crate::editor::record_mode::recording_source_is_current(
+            state,
+            self.project_generation,
+            source.context,
+        ) {
+            return Err("the scene recording source changed");
+        }
+        let recorder = &mut self.midi_editor.recorder;
+        let scene = recorder
+            .scene
+            .as_mut()
+            .ok_or("the recording scene changed")?;
+        scene.arm(
+            &mut audio.control,
+            source,
+            self.session_grid.quantization,
+            None,
+            state.document_path.clone(),
+        )?;
+        recorder.generation = self.project_generation;
+        recorder.output_identity = Some(source.output_identity);
+        recorder.revision = state.revision;
+        recorder.mode = Mode::Capturing;
+        self.status = "waiting for the scene recording grid".into();
+        Ok(())
+    }
+
+    pub(in crate::editor::midi_recording) fn stop_audio_scene(&mut self) -> bool {
+        let recorder = &mut self.midi_editor.recorder;
+        let Some(take) = recorder.scene.as_ref().filter(|s| !s.plan.midi) else {
+            return false;
+        };
+        if let Some(job) = &take.job {
+            job.request_stop()
+        }
+        recorder.mode = Mode::Finishing;
+        true
     }
 
     pub(in crate::editor::midi_recording) fn poll_scene_writer(&mut self) -> bool {
@@ -447,14 +503,21 @@ impl EditorView {
         let Some(scene) = &mut recorder.scene else {
             return false;
         };
-        if let Err(why) = scene.poll_writer(
+        let result = scene.poll_writer(
             self.audio
                 .as_mut()
                 .filter(|a| a.control.output_identity() == recorder.output_identity)
                 .map(|a| &mut a.control),
-        ) {
-            if let Some(audio) = &self.audio {
-                audio.control.midi_cancel();
+        );
+        if let Err(why) = result {
+            if let Some(audio) = self
+                .audio
+                .as_ref()
+                .filter(|a| a.control.output_identity() == recorder.output_identity)
+            {
+                if scene.plan.midi {
+                    audio.control.midi_cancel();
+                }
                 scene.cancel(&audio.control);
             }
             recorder.seal();
@@ -467,6 +530,11 @@ impl EditorView {
             }
             self.cancel_cell_launch();
             self.error = Some(why.into());
+            return true;
+        }
+        if !scene.plan.midi && result == Ok(true) {
+            recorder.mode = Mode::Ready;
+            self.commit_midi_take();
             return true;
         }
         false
@@ -504,15 +572,12 @@ impl EditorView {
         let pending = intent.filter(|t| {
             t.generation == generation
                 && t.scene == scene
-                && t.track == take.plan.instrument
+                && t.track == take.plan.leader
                 && t.step.reservation().is_some()
                 && t.step.reservation() == take.cells.first().copied()
         });
         let undo = pending.is_some_and(|t| matches!(t.step, Step::UndoAfterCommit(_)));
-        for (track, &cell) in [take.plan.instrument, take.plan.print]
-            .into_iter()
-            .zip(&take.cells)
-        {
+        for (track, &cell) in take.plan.tracks().zip(&take.cells) {
             let clip = event
                 .state
                 .project

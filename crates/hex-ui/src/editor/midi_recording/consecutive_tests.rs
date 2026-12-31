@@ -394,7 +394,28 @@ fn scene_trigger_retains_the_notes_when_the_writer_fails(cx: &mut TestAppContext
 }
 
 #[cfg(target_os = "macos")]
+#[gpui::test]
+fn scene_trigger_includes_four_interface_pairs_in_the_same_undo(cx: &mut TestAppContext) {
+    record_scene(cx, SceneEnd::Physical)
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn scene_trigger_audio_pairs_without_an_instrument(cx: &mut TestAppContext) {
+    record_scene(cx, SceneEnd::AudioOnly)
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn scene_trigger_refuses_an_incomplete_interface_without_starting(cx: &mut TestAppContext) {
+    record_scene(cx, SceneEnd::ShortInput)
+}
+
+#[cfg(target_os = "macos")]
 enum SceneEnd {
+    AudioOnly,
+    ShortInput,
+    Physical,
     Play,
     CancelAndRetry,
     Stop,
@@ -404,6 +425,12 @@ enum SceneEnd {
 #[cfg(target_os = "macos")]
 fn record_scene(cx: &mut TestAppContext, end: SceneEnd) {
     use hex_project::{RoutingCommand, RoutingOwner, SessionCellContent};
+    let physical = matches!(
+        end,
+        SceneEnd::Physical | SceneEnd::AudioOnly | SceneEnd::ShortInput
+    );
+    let with_keys = !matches!(end, SceneEnd::AudioOnly);
+    let mut observer = None;
     let root = crate::test_temp::TestTempDir::new("console-recorded-scene");
     std::fs::write(root.join(".hex-project"), []).unwrap();
     let mut set = open_with_setup(cx, false, true, None, false, |edit| {
@@ -429,6 +456,16 @@ fn record_scene(cx: &mut TestAppContext, end: SceneEnd) {
             }
             .into(),
         );
+        if physical {
+            for index in 1..=4 {
+                edit(
+                    TrackCommand::AddTrack {
+                        name: format!("pair {index}"),
+                    }
+                    .into(),
+                );
+            }
+        }
         if p.scenes().is_empty() {
             edit(
                 ClipCommand::AddScene {
@@ -468,8 +505,36 @@ fn record_scene(cx: &mut TestAppContext, end: SceneEnd) {
         visual.run_until_parked();
     };
     editor.update(cx, |v, _| {
-        v.toggle_track_arm(keys, v.project_generation, false);
-        v.toggle_track_arm(print, v.project_generation, true);
+        if with_keys {
+            v.toggle_track_arm(keys, v.project_generation, false);
+            v.toggle_track_arm(print, v.project_generation, true);
+        }
+        if physical {
+            v.recording.audio.software_monitor = true;
+            let n = if matches!(end, SceneEnd::ShortInput) {
+                1
+            } else {
+                4
+            };
+            let pairs: Vec<_> = (0..n).map(|p| (p, true)).collect();
+            let (setup, watch) = hex_audio::worker_fixture::monitored_scene_input(&pairs).unwrap();
+            observer = Some(watch);
+            v.midi_editor.recorder.test_scene_input = Some(setup);
+            let project = std::sync::Arc::clone(&v.state.as_ref().unwrap().project);
+            for t in project.tracks().iter().skip(2).rev() {
+                v.toggle_track_arm(t.id(), v.project_generation, true);
+            }
+            v.toggle_scene_recording(row);
+            assert!(
+                v.error.is_none(),
+                "six armed destinations were refused: {:?}",
+                v.error
+            );
+            for t in project.tracks().iter().skip(if with_keys { 0 } else { 2 }) {
+                assert!(v.is_scene_destination(t.id(), row))
+            }
+            return;
+        }
         if matches!(end, SceneEnd::CancelAndRetry) {
             v.toggle_scene_recording(row);
             assert!(v.is_scene_destination(print, row));
@@ -482,6 +547,45 @@ fn record_scene(cx: &mut TestAppContext, end: SceneEnd) {
             v.toggle_scene_recording(row);
         }
     });
+    if physical {
+        let observer = observer.unwrap();
+        if matches!(end, SceneEnd::ShortInput) {
+            let limit = crate::test_wait::hang_deadline();
+            loop {
+                render(&mut set, 64);
+                if editor.update(cx, |v, cx| {
+                    v.tick(cx);
+                    assert!(Instant::now() < limit);
+                    if let Some(why) = &v.error {
+                        assert!(why.contains("interface"), "{why}");
+                        assert!(v.recording_scene().is_none());
+                        assert!(!v.edit_pending());
+                        assert_eq!(
+                            v.audio
+                                .as_ref()
+                                .unwrap()
+                                .control
+                                .console_capacity()
+                                .unwrap()
+                                .free_loops,
+                            16
+                        );
+                        assert!(v.state.as_ref().unwrap().project.session_cells().is_empty());
+                        return true;
+                    }
+                    false
+                }) {
+                    break;
+                }
+                std::thread::yield_now()
+            }
+            assert!(!observer.started());
+        } else {
+            finish_interface_scene(&mut set, cx, row, with_keys, observer);
+        }
+        set.finish(cx);
+        return;
+    }
     if matches!(end, SceneEnd::Play) {
         press(cx)
     }
@@ -716,4 +820,168 @@ fn record_scene(cx: &mut TestAppContext, end: SceneEnd) {
         idle(v) && v.state.as_ref().unwrap().project.session_cells().is_empty()
     });
     set.finish(cx);
+}
+
+#[cfg(target_os = "macos")]
+fn finish_interface_scene(
+    set: &mut WorkerUiFixture,
+    cx: &mut TestAppContext,
+    row: hex_project::SceneId,
+    with_keys: bool,
+    observer: hex_audio::worker_fixture::InputObserver,
+) {
+    use hex_project::SessionCellContent;
+    let editor = set.editor.clone();
+    let mut offset = 0;
+    let render_clock = |set: &mut WorkerUiFixture, offset: &mut u32, frames: usize| {
+        set.backend
+            .render_recording_fixture(&mut [[0.0; 2]; 256][..frames], *offset)
+            .unwrap();
+        *offset += frames as u32;
+    };
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        let mode = editor.update(cx, |v, cx| {
+            v.tick(cx);
+            assert!(v.error.is_none(), "arming physical scene: {:?}", v.error);
+            v.midi_editor.recorder.mode
+        });
+        if mode == Mode::Capturing {
+            break;
+        }
+        render(set, 64);
+        assert!(Instant::now() < deadline, "preparing scene {mode:?}");
+        std::thread::yield_now();
+    }
+    while !observer.started() {
+        assert!(
+            Instant::now() < deadline,
+            "writer never started the interface"
+        );
+        std::thread::yield_now();
+    }
+    let mut punched = None;
+    while punched.is_none() {
+        render_clock(set, &mut offset, 64);
+        punched = editor.update(cx, |v, cx| {
+            v.tick(cx);
+            assert!(v.error.is_none(), "punch: {:?}", v.error);
+            let audio = &v.audio.as_ref().unwrap().control;
+            audio
+                .console_punch()
+                .filter(|(at, _)| v.audio_status().unwrap().performance_frame.load(Acquire) >= *at)
+        });
+        assert!(
+            offset <= 4096,
+            "input did not punch on the first ready grid"
+        );
+        std::thread::yield_now();
+    }
+    let first = punched.unwrap().0;
+    let input = editor.read_with(cx, |v, _| v.midi_editor.recorder.input.clone());
+    if with_keys {
+        input
+            .as_ref()
+            .unwrap()
+            .set_key(0, Some((67, 100, 1)))
+            .unwrap()
+    }
+    render_clock(set, &mut offset, 256);
+    if with_keys {
+        input.as_ref().unwrap().set_key(0, None).unwrap()
+    }
+    render_clock(set, &mut offset, 256);
+    editor.update(cx, |v, cx| {
+        v.tick(cx);
+        assert!(v.error.is_none(), "live performance: {:?}", v.error);
+        v.toggle_scene_recording(row);
+        assert!(v.error.is_none(), "finish: {:?}", v.error);
+        assert!(v.session_grid.cell_recording.is_some());
+    });
+    let head = editor.read_with(cx, |v, _| {
+        v.audio_status().unwrap().performance_frame.load(Acquire)
+    });
+    let mut remaining = first + 6100 - head;
+    while remaining > 0 {
+        let n = remaining.min(128) as usize;
+        render_clock(set, &mut offset, n);
+        remaining -= n as u64;
+        std::thread::yield_now();
+    }
+    let expected = if with_keys { 6 } else { 4 };
+    editor.read_with(cx, |v, _| {
+        let room = v
+            .audio
+            .as_ref()
+            .unwrap()
+            .control
+            .console_capacity()
+            .unwrap();
+        assert_eq!(
+            room.free_loops,
+            16 - expected,
+            "every cell should be looping before publication"
+        );
+    });
+    wait(set, cx, "publish interface scene", |v| {
+        !v.edit_pending()
+            && v.recording_cell().is_none()
+            && v.session_grid.cell_joins.is_empty()
+            && v.state.as_ref().unwrap().project.session_cells().len() == expected
+    });
+    editor.read_with(cx, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let routes = v.current_route_snapshot().unwrap();
+        for (i, t) in p
+            .tracks()
+            .iter()
+            .enumerate()
+            .skip(if with_keys { 0 } else { 2 })
+        {
+            let cell = p.session_cell(t.id(), row).unwrap();
+            let id = cell.clip_id().unwrap();
+            assert!(v.is_track_armed(t.id()));
+            let entry = v
+                .session_grid
+                .routes
+                .entry_for_track(routes, true, t.id().value())
+                .unwrap();
+            assert_eq!(
+                entry.owner,
+                hex_audio::prepared::SessionRouteOwner::Session {
+                    clip_id: id.value()
+                }
+            );
+            if i == 0 {
+                let midi = p.midi_source(id).unwrap();
+                assert_eq!(midi.notes().len(), 1);
+                assert_eq!(midi.notes()[0].pitch(), 67);
+                continue;
+            }
+            let SessionCellContent::Audio(clip) = cell else {
+                panic!("missing audio destination")
+            };
+            assert_eq!((clip.source_start(), clip.source_end()), (0, 3000));
+            assert!(clip.loop_range().unwrap().period().is_some());
+            let pcm = hex_media::decode_wav_file(
+                p.asset(clip.asset()).unwrap().path(),
+                hex_media::Limits::new(65536, 4096),
+            )
+            .unwrap();
+            let frames = pcm.audio().frames();
+            assert_eq!(frames.len(), 3000);
+            if i >= 2 {
+                let first_channel = (i - 2) * 2 + 1;
+                let sample = [first_channel as f32 / 16., (first_channel + 1) as f32 / 16.];
+                assert!(
+                    frames.iter().all(|&f| f == sample),
+                    "pair in project column {i}"
+                );
+            }
+        }
+    });
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    wait(set, cx, "undo interface scene", |v| {
+        !v.edit_pending() && v.state.as_ref().unwrap().project.session_cells().is_empty()
+    });
 }

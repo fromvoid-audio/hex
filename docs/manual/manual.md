@@ -407,6 +407,12 @@ the cell shows **setup** while the input opens, **in** for a count or queued sta
 
 the start and finish follow the launch quantization in the toolbar. if an input is still getting ready at the line, recording waits for the next one. choose **none** for an immediate start or finish. a grid-aligned audio loop stays in time with the set and keeps the original recording. audio uses the track’s chosen input from another track or an audio interface. the arrangement loop does not end a cell recording.
 
+## recording a scene
+
+arm two or more tracks and choose a row with an empty cell on each one. click **●** beside the scene launch button. hex waits for every input and starts the tracks on the same line. click the row’s **■** to finish together and play the loops. one undo removes the recorded pass.
+
+a scene can record one instrument, one audio track routed from the mix and up to four stereo pairs from the selected interface. interface tracks take channels 1–2, 3–4, 5–6 and 7–8 in project order, regardless of which track you armed first. check the channel count and sample rate before starting. if you hear the input through your interface, turn off software monitoring on that track.
+
 ## following clips and scenes
 
 - right-click a clip and choose **follow with…** to pick the next clip on its track. open the menu again to set the number of passes. the clip shows ↓ and the pass count. launching or stopping something on that track cancels the wait.

@@ -36,6 +36,8 @@ enum Mode {
 pub(super) struct Recorder {
     mode: Mode,
     scene: Option<console_cell::scene::SceneTake>,
+    #[cfg(test)]
+    test_scene_input: Option<hex_audio::input_capture::SceneInputSetup>,
     serial: u64,
     commit_serial: u64,
     pending_commit: Option<u64>,

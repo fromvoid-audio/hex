@@ -16,7 +16,7 @@ mod input_menu;
 mod loop_switch;
 mod paused_input;
 mod recording_lifecycle;
-mod routed;
+pub(super) mod routed;
 mod sequence;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
