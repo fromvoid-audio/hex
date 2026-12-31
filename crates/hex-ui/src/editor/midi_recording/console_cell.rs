@@ -130,10 +130,10 @@ impl EditorView {
     /// outstanding grid action may be withdrawn, never the take itself.
     pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
         if self.recording_cell().is_some_and(|(id, _)| id == track)
-            && !self
+            && self
                 .session_grid
                 .cell_recording
-                .is_some_and(|take| take.step.reservation().is_some())
+                .is_none_or(|take| take.step.reservation().is_none())
             && (!self.cell_take_runs() || self.cell_take_prepares())
         {
             self.cancel_cell_recording();
