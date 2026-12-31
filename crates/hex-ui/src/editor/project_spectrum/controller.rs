@@ -23,11 +23,12 @@ impl EditorView {
             };
             // The controls reflect the accepted audio setting on the next paint.
             let single = MonitorSelection::from(band);
-            let selection = if combine || current == single {
-                current.toggle(band)
-            } else {
-                single
-            };
+            let selection =
+                if combine || current == single || (current.modified() && current.contains(band)) {
+                    current.toggle(band)
+                } else {
+                    single
+                };
             let _ = audio.control.set_monitor_selection(selection);
             cx.notify();
         }
