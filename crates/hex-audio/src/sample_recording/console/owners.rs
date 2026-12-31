@@ -45,7 +45,7 @@ impl Sender {
             if take.owns(next.cell.track, next.cell.scene) {
                 return Err(Invalid("this clip is still saving"));
             }
-            if take.midi && next.midi && take.cell.track != next.cell.track {
+            if take.midi && next.midi && take.current_track() != next.cell.track {
                 return Err(Invalid(
                     "wait for the previous instrument clip to finish saving",
                 ));
@@ -98,7 +98,7 @@ impl Receiver {
             if !loops
                 .tracks()
                 .iter()
-                .any(|t| t.track() == source.take.cell.track)
+                .any(|t| t.track() == source.take.current_track())
             {
                 loops.tracks[loops.count] = source;
                 loops.count += 1;
@@ -137,7 +137,7 @@ impl Receiver {
 
     pub(super) fn replace_at(&self, track: u64, frame: u64) {
         for old in self.sealed.iter().flatten().map(|s| s.take.as_ref()) {
-            if old.cell.track == track && !old.cancelled.load(Acquire) {
+            if old.current_track() == track && !old.cancelled.load(Acquire) {
                 // Acknowledged punch is irreversible, like immediate Stop.
                 old.stop_at.fetch_min(frame, Release);
                 old.immediate_stop.store(true, Release);

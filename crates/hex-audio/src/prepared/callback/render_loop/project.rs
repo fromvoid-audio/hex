@@ -55,72 +55,85 @@ impl Callback {
                     )
                 })
                 .map(|target| target.capture.take_id);
-            if let Some(take) = self.capture.sample_recording().console_take() {
-                take.advance_console(
-                    frame,
-                    output.len(),
-                    midi_id,
-                    |grid| {
-                        playback
-                            .recording_start(grid, epoch)
-                            .map(|at| (at.frame, at.beat.raw()))
-                    },
-                    |track| {
-                        (0..playback.session_route_count()).any(|i| {
-                            playback.session_route_status(i).is_some_and(|route| {
-                                route.track.value() == track
-                                    && route.pending.is_none()
-                                    && route.owner == hex_engine::SessionPlaybackOwner::Silence
-                            })
+            let successor = self
+                .capture
+                .sample_recording()
+                .console_take()
+                .and_then(|take| take.successor())
+                .map(|next| {
+                    let projection = playback
+                        .recording_start(next.grid, epoch)
+                        .map(|at| (at.frame, at.beat.raw()));
+                    let source = next.source_track();
+                    let ready = (0..playback.session_route_count()).any(|i| {
+                        playback.session_route_status(i).is_some_and(|route| {
+                            route.track.value() == source
+                                && route.pending.is_none()
+                                && route.owner == hex_engine::SessionPlaybackOwner::Silence
                         })
-                    },
-                );
-            }
+                    });
+                    (next, projection, ready)
+                });
             let plan = self
                 .capture
                 .sample_recording()
                 .console_take()
                 .and_then(|take| take.pending_grid())
                 .map(|grid| playback.recording_start(grid, epoch));
+            let mut transfer = |track, grid| {
+                // Re-read the route at the cut. A launch queued by the
+                // performer takes priority over an older reservation.
+                let Some(mut active) = self
+                    .custody
+                    .active_mut()
+                    .and_then(ActivePublication::current_mut)
+                else {
+                    return false;
+                };
+                let playback = active.playback.read();
+                let Some(route) = (0..playback.session_route_count())
+                    .filter_map(|i| playback.session_route_status(i))
+                    .find(|route| route.track.value() == track)
+                else {
+                    return false;
+                };
+                if route.pending.is_some() {
+                    return false;
+                }
+                if route.owner == hex_engine::SessionPlaybackOwner::Silence {
+                    return true;
+                }
+                active
+                    .playback
+                    .try_apply_declicked_action(hex_engine::PlaybackAction::Session(
+                        hex_engine::SessionPlaybackCommand::StopTrack {
+                            track: route.track,
+                            quantization: grid,
+                        },
+                    ))
+                    .is_ok()
+            };
+            if let Some((next, projection, ready)) = successor
+                && let Some((track, at)) = next.advance(
+                    frame,
+                    output.len(),
+                    midi_id,
+                    projection,
+                    ready,
+                    &mut transfer,
+                )
+            {
+                self.capture
+                    .sample_recording()
+                    .replace_console_at(track, at);
+            }
             if let Some(projection) = plan {
                 let ready = self.capture.sample_recording_mut().punch_console(
                     frame,
                     capture_offset..capture_offset + output.len(),
                     midi_id,
                     |_| projection.map(|at| (at.frame, at.beat.raw())),
-                    |track, grid| {
-                        // Re-read the route at the cut. A launch queued by the
-                        // performer takes priority over an older reservation.
-                        let Some(mut active) = self
-                            .custody
-                            .active_mut()
-                            .and_then(ActivePublication::current_mut)
-                        else {
-                            return false;
-                        };
-                        let playback = active.playback.read();
-                        let Some(route) = (0..playback.session_route_count())
-                            .filter_map(|i| playback.session_route_status(i))
-                            .find(|route| route.track.value() == track)
-                        else {
-                            return false;
-                        };
-                        if route.pending.is_some() {
-                            return false;
-                        }
-                        if route.owner == hex_engine::SessionPlaybackOwner::Silence {
-                            return true;
-                        }
-                        active
-                            .playback
-                            .try_apply_declicked_action(hex_engine::PlaybackAction::Session(
-                                hex_engine::SessionPlaybackCommand::StopTrack {
-                                    track: route.track,
-                                    quantization: grid,
-                                },
-                            ))
-                            .is_ok()
-                    },
+                    transfer,
                 );
                 if !ready {
                     if midi_id.is_some() {

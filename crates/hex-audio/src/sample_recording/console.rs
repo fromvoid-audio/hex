@@ -134,12 +134,12 @@ impl Take {
             | Cmd::ReturnTrackToArrangement {
                 track,
                 quantization,
-            } if track.value() == self.cell.track => grid_code(quantization),
+            } if track.value() == self.current_track() => grid_code(quantization),
             Cmd::StopAllClips { quantization } | Cmd::BackToArrangement { quantization } => {
                 grid_code(quantization)
             }
             Cmd::CancelPending { track }
-                if track.is_none_or(|id| id.value() == self.cell.track) =>
+                if track.is_none_or(|id| id.value() == self.current_track()) =>
             {
                 Some(CANCEL)
             }
@@ -468,7 +468,7 @@ pub(crate) struct Source {
 
 impl hex_engine::session_playback::RecordedTrackSource for Source {
     fn track(&self) -> u64 {
-        self.take.cell.track
+        self.take.current_track()
     }
     fn is_instrument(&self) -> bool {
         self.replay.is_some()
@@ -713,7 +713,7 @@ impl Callback {
             if old.generation != generation
                 || old.epoch != epoch
                 || !playing
-                || !reserved(old.cell.track)
+                || !reserved(old.current_track())
             {
                 old.cancel();
             } else {
@@ -733,7 +733,7 @@ impl Callback {
             || !playing
             || take.writer_abandoned()
             || (take.boundary().is_some()
-                && !reserved(take.cell.track)
+                && !reserved(take.current_track())
                 && !take.immediate_stop.load(Acquire))
         {
             take.cancel();
@@ -760,6 +760,10 @@ impl Callback {
             take.sealed.store(true, Release);
         }
     }
+    pub(crate) fn replace_console_at(&self, track: u64, frame: u64) {
+        self.console.replace_at(track, frame);
+    }
+
     pub(crate) fn console_take_for(&self, cell: RecordedCell) -> Option<&Take> {
         self.console.takes().find(|t| t.current_cell() == cell)
     }
