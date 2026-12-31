@@ -66,6 +66,12 @@ pub(super) fn record_outcome(
     status
         .stream_readiness_refused
         .store(outcome.readiness_refused, Release);
+    if let Some(ticket) = outcome.missed_launch {
+        // Scheduling already emitted the one command receipt. This is the
+        // subsequent loss of its cue, never a second terminal receipt.
+        status.publish_rejected_action(ticket, PlaybackActionRejection::StreamPagesNotReady);
+        status.stream_invalidated_schedule.store(ticket, Release);
+    }
     if let Some(ticket) = outcome.activated {
         status.stream_activated_command.store(ticket, Release);
     }
@@ -566,6 +572,7 @@ mod tests {
             action_rejection: None,
             action_applied: None,
             activated: None,
+            missed_launch: None,
         }
     }
 

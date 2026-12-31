@@ -12,6 +12,8 @@ use hex_lattice_contract::{ParameterDescriptor, ParameterId, ParameterSemantics,
 use std::any::Any;
 
 mod filter;
+mod live_edit;
+use live_edit::{Controls, LiveEdits};
 mod modulation;
 mod quality;
 mod voices;
@@ -215,7 +217,7 @@ impl Factory {
         } else {
             None
         };
-        let filter_env = if settings.filter.armed && settings.filter_env.amount() != 0.0 {
+        let filter_env = if settings.filter.armed {
             Some(mod_env::Machine::prepare(
                 settings.filter_env.spec(),
                 self.rate,
@@ -440,6 +442,7 @@ pub(super) struct Runtime {
     expression: [f32; 3],
     channel_pitch_bend: i16,
     cc_timbre: u8,
+    edits: LiveEdits,
     last_targets: [f32; automation::TARGET_COUNT],
     tone_filter: performance::ToneFilter,
     last_note_pitch: Option<f64>,
@@ -613,6 +616,7 @@ impl PreparedMutableInstrumentRuntime for Factory {
             expression: [0.0; 3],
             channel_pitch_bend: 0,
             cc_timbre: 0,
+            edits: LiveEdits::EMPTY,
             last_targets: automation::base_target_values(&self.settings),
             tone_filter: performance::ToneFilter::default(),
             last_note_pitch: None,
