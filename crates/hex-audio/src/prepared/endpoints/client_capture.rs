@@ -1,5 +1,6 @@
 //! Monitoring, recording, spectrum, gain/MIDI capture, and route transitions on `Client`.
 use super::*;
+use crate::sample_recording::console::punch::{Input as PunchInput, Request as PunchRequest};
 
 impl ClientEndpoints {
     pub(super) fn sync_spectrum_worker_active(&self) {
@@ -30,19 +31,21 @@ impl Client {
         &mut self,
         target: crate::midi_recording::Target,
         scene: u64,
+        grid: hex_engine::LaunchQuantization,
+        replay: hex_engine::midi_capture::replay::Replay,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
             .owner_mut()
             .ok_or(Invalid("audio client is closed"))?;
-        control.sample_recording.arm_console(
-            target.capture.track.value(),
+        control.sample_recording.prepare_console(PunchRequest {
+            track: target.capture.track.value(),
             scene,
-            target.project_generation,
-            target.transport_epoch,
-            Some(target.capture.first_frame),
-            None,
-        )
+            generation: target.project_generation,
+            epoch: target.transport_epoch,
+            grid,
+            input: PunchInput::Midi(target.capture.take_id, Box::new(replay)),
+        })
     }
 
     pub fn arm_console_audio(
@@ -50,6 +53,7 @@ impl Client {
         track: u64,
         scene: u64,
         reader: &mut crate::sample_recording::Reader,
+        grid: hex_engine::LaunchQuantization,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
@@ -58,14 +62,23 @@ impl Client {
         let source = reader
             .source_binding()
             .ok_or(Invalid("missing recording source"))?;
-        control.sample_recording.arm_console(
+        control.sample_recording.prepare_console(PunchRequest {
             track,
             scene,
-            source.context.project_generation,
-            control.status.transport_epoch.load(Acquire),
-            None,
-            Some(reader),
-        )
+            generation: source.context.project_generation,
+            epoch: control.status.transport_epoch.load(Acquire),
+            grid,
+            input: PunchInput::Audio(reader),
+        })
+    }
+
+    /// The first frame and exact beat acknowledged on the device.
+    pub fn console_punch(&self) -> Option<(u64, u64)> {
+        self.endpoints.owner_ref()?.sample_recording.console_punch()
+    }
+    /// Most recent projection while capture and route admission are pending.
+    pub fn pending_console_punch(&self) -> Option<u64> {
+        self.endpoints.owner_ref()?.sample_recording.pending_punch()
     }
 
     pub fn queue_console_finish(
@@ -92,6 +105,14 @@ impl Client {
         self.endpoints
             .owner_ref()
             .is_some_and(|control| control.sample_recording.console_action(command))
+    }
+
+    /// A replay burst exceeded its voice budget. All confirmed notes are
+    /// still available for the committed clip.
+    pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|owner| owner.sample_recording.console_voice_pressure(cell))
     }
 
     pub fn console_finish(
