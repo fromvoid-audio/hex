@@ -19,7 +19,7 @@ impl EditorView {
             .and_then(|id| {
                 state
                     .project
-                    .clip(id)
+                    .editable_audio_clip(id)
                     .map(|clip| self.displayed_clip_active(id, clip.active()))
             })
             .unwrap_or(true);

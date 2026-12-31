@@ -83,7 +83,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(source) = state.project.clip(clip) else {
+        let Some(source) = state.project.editable_audio_clip(clip) else {
             return;
         };
         let placement = match self.placement_preview_result(&operation) {

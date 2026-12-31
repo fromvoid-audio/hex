@@ -1,4 +1,4 @@
-//! Read-only accepted Arrangement cursor. The project projection owns source
+//! Read-only accepted clip cursor. The project projection owns source
 //! timing; callback revision and route ownership prevent optimistic/stale paint.
 use super::*;
 use hex_audio::prepared::SessionRouteOwner;
@@ -8,12 +8,7 @@ impl EditorView {
     pub(in crate::editor) fn audio_playhead_root_position(&self) -> Option<u64> {
         let state = self.state.as_ref()?;
         let (track, clip_id, ..) = self.detail_audio_clip_data()?;
-        let clip = state
-            .project
-            .track(track)?
-            .clips()
-            .iter()
-            .find(|c| c.id() == clip_id)?;
+        let clip = state.project.editable_audio_clip(clip_id)?;
         if !clip.active() {
             return None;
         }
@@ -46,12 +41,34 @@ impl EditorView {
             .session_grid
             .routes
             .entry_for_track(snapshot, true, track.value())?;
-        if route.owner != SessionRouteOwner::Arrangement {
+        let frame = if let Some(cell) = self.detail_session_audio() {
+            if route.owner
+                != (SessionRouteOwner::Session {
+                    clip_id: clip_id.value(),
+                })
+            {
+                return None;
+            }
+            let elapsed = status
+                .performance_frame
+                .load(Acquire)
+                .checked_sub(route.audio_launch_frame?)?;
+            let local = if cell.placement().is_none() {
+                crate::editor::session_audio_panel::playhead::raw_position(cell, elapsed)?
+            } else if let Some(cycle) = cell.placement_cycle(state.project.tempo_map()).ok()? {
+                cycle.frame_at(0, elapsed)?
+            } else {
+                elapsed
+            };
+            clip.start().checked_add(local)?
+        } else if route.owner == SessionRouteOwner::Arrangement {
+            status.position.load(Acquire)
+        } else {
             return None;
-        }
+        };
         let position = hex_project::AudioViewProjection::new(clip, state.project.tempo_map())
             .ok()?
-            .root_position_for_frame(status.position.load(Acquire))
+            .root_position_for_frame(frame)
             .ok()??;
         let (position, _) = raw_repeat_range(clip, position, position.checked_add(1)?)?;
         (status.applied_revision.load(Acquire) == audible.audio_revision).then_some(position)
@@ -97,62 +114,49 @@ impl EditorView {
         if !self.audio_detail.clip_view_open || self.device_panel.active {
             return None;
         }
-        match self.mode {
-            super::super::EditorMode::Session => {
-                let (track, scene) = self.session_grid.selected_cell?;
-                let state = self.state.as_ref()?;
-                let hex_project::SessionCellContent::Audio(clip) =
-                    state.project.session_cell(track, scene)?
-                else {
-                    return None;
-                };
-                self.session_audio_playhead(track, clip)
+
+        let state = self.state.as_ref()?;
+        if self.audio_detail.event.source_view {
+            let (_, clip_id, ..) = self.detail_audio_clip_data()?;
+            let clip = state.project.editable_audio_clip(clip_id)?;
+            let asset_frames = state.project.asset(clip.asset())?.playback_frames();
+            let frame = self
+                .audio_playhead_media_frame()
+                .filter(|frame| *frame < asset_frames)?;
+            let viewport = self.audio_source_viewport();
+            if !viewport.contains(i128::from(frame)) {
+                return None;
             }
-            super::super::EditorMode::Arrangement => {
-                let state = self.state.as_ref()?;
-                if self.audio_detail.event.source_view {
-                    let (_, clip_id, ..) = self.detail_audio_clip_data()?;
-                    let clip = state.project.clip(clip_id)?;
-                    let asset_frames = state.project.asset(clip.asset())?.playback_frames();
-                    let frame = self
-                        .audio_playhead_media_frame()
-                        .filter(|frame| *frame < asset_frames)?;
-                    let viewport = self.audio_source_viewport();
-                    if !viewport.contains(i128::from(frame)) {
-                        return None;
-                    }
-                    return viewport.fraction(i128::from(frame)).map(|f| f as f32);
-                }
-                let (clip_id, canonical_root, _) = self.event_context()?;
-                let owner = (clip_id, self.project_generation);
-                let pending = self
-                    .audio_detail
-                    .event
-                    .pending
-                    .as_ref()
-                    .filter(|p| p.owner == owner);
-                let placement = pending.and_then(|p| p.placement.as_ref()).or_else(|| {
-                    self.audio_detail
-                        .event
-                        .gesture
-                        .as_ref()
-                        .and_then(|g| g.placement.as_ref())
-                });
-                let root = placement
-                    .map_or_else(|| canonical_root.clone(), |p| p.clip().audio_event_root());
-                let root_window = self
-                    .event_root_window(&canonical_root)?
-                    .shifted(placement.map_or(0, |p| p.frame_shift()))?;
-                let position = self.audio_playhead_root_position()?;
-                let display_pos = placement.map_or(Some(position), |p| p.position(position))?;
-                let frame = root
-                    .root_frame_at(display_pos, state.project.tempo_map())
-                    .ok()?;
-                if !root_window.contains(i128::from(frame)) {
-                    return None;
-                }
-                root_window.fraction(i128::from(frame)).map(|f| f as f32)
-            }
+            return viewport.fraction(i128::from(frame)).map(|f| f as f32);
         }
+        let (clip_id, canonical_root, _) = self.event_context()?;
+        let owner = (clip_id, self.project_generation);
+        let pending = self
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .filter(|p| p.owner == owner);
+        let placement = pending.and_then(|p| p.placement.as_ref()).or_else(|| {
+            self.audio_detail
+                .event
+                .gesture
+                .as_ref()
+                .and_then(|g| g.placement.as_ref())
+        });
+        let root =
+            placement.map_or_else(|| canonical_root.clone(), |p| p.clip().audio_event_root());
+        let root_window = self
+            .event_root_window(&canonical_root)?
+            .shifted(placement.map_or(0, |p| p.frame_shift()))?;
+        let position = self.audio_playhead_root_position()?;
+        let display_pos = placement.map_or(Some(position), |p| p.position(position))?;
+        let frame = root
+            .root_frame_at(display_pos, state.project.tempo_map())
+            .ok()?;
+        if !root_window.contains(i128::from(frame)) {
+            return None;
+        }
+        root_window.fraction(i128::from(frame)).map(|f| f as f32)
     }
 }

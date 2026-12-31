@@ -1,7 +1,7 @@
 //! Command mapping, formatting, step sizing, and freshness validation for Arrangement audio Clip View.
 
 use super::{ClipWindow, Field};
-use crate::editor::{EditorMode, EditorView};
+use crate::editor::EditorView;
 use hex_project::Command;
 
 pub(super) fn format_frame_time(frames: i128, sample_rate: u32) -> String {
@@ -153,8 +153,7 @@ pub(super) fn command_for(
 }
 
 pub(super) fn clip_window_is_current(view: &EditorView, captured: ClipWindow) -> bool {
-    if view.mode != EditorMode::Arrangement
-        || view.project_generation != captured.generation
+    if view.project_generation != captured.generation
         || view.processing_event(captured.clip) != captured.event
         || view
             .detail_audio_clip_data()
@@ -164,24 +163,27 @@ pub(super) fn clip_window_is_current(view: &EditorView, captured: ClipWindow) ->
     }
     view.state.as_ref().is_some_and(|state| {
         state.revision == captured.revision
-            && state.project.clip(captured.clip).is_some_and(|clip| {
-                clip.asset() == captured.asset
-                    && clip.start() == captured.position
-                    && clip.duration() == captured.length
-                    && clip.source_offset() == captured.source_start
-                    && clip.source_length() == captured.source_length
-                    && clip.gain() == captured.gain
-                    && (captured.event.is_some()
-                        || clip.audio_edit().map_or(0, |e| e.domain.pitch_cents)
-                            == captured.pitch_cents)
-                    && clip.looping() == captured.source_looping
-                    && clip
-                        .audio_edit()
-                        .and_then(|edit| edit.placement)
-                        .map(|p| p.mode)
-                        == captured.placement_mode
-                    && clip.source_phase() == captured.source_phase
-            })
+            && state
+                .project
+                .editable_audio_clip(captured.clip)
+                .is_some_and(|clip| {
+                    clip.asset() == captured.asset
+                        && clip.start() == captured.position
+                        && clip.duration() == captured.length
+                        && clip.source_offset() == captured.source_start
+                        && clip.source_length() == captured.source_length
+                        && clip.gain() == captured.gain
+                        && (captured.event.is_some()
+                            || clip.audio_edit().map_or(0, |e| e.domain.pitch_cents)
+                                == captured.pitch_cents)
+                        && clip.looping() == captured.source_looping
+                        && clip
+                            .audio_edit()
+                            .and_then(|edit| edit.placement)
+                            .map(|p| p.mode)
+                            == captured.placement_mode
+                        && clip.source_phase() == captured.source_phase
+                })
             && state
                 .project
                 .asset(captured.asset)

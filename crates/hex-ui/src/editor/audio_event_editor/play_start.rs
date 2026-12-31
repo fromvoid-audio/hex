@@ -52,7 +52,7 @@ impl EditorView {
         }
         let clip = self
             .pending_clip_loop_audio(id)
-            .or_else(|| state.project.clip(id))?;
+            .or_else(|| state.project.editable_audio_clip(id))?;
         let root = clip.audio_event_root();
         let position = root.clip_end_position();
         let looping = root.is_view_looping(clip.looping());
@@ -107,7 +107,7 @@ impl EditorView {
             .event_snap_position(raw, platform)
             .unwrap_or(raw)
             .clamp(first_pos, clock_len);
-        let source = state.project.clip(self.detail_clip_id()?)?;
+        let source = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let resolved = hex_project::preview_view_resize(
             source,
             tempo,
@@ -144,7 +144,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(source) = state.project.clip(clip) else {
+        let Some(source) = state.project.editable_audio_clip(clip) else {
             return;
         };
         if let Err(error) = hex_project::preview_view_resize(
@@ -190,7 +190,7 @@ impl EditorView {
         }
         let state = self.state.as_ref()?;
         let id = self.detail_clip_id()?;
-        let clip = self.audio_scope_display_clip(state.project.clip(id)?, state);
+        let clip = self.audio_scope_display_clip(state.project.editable_audio_clip(id)?, state);
         hex_project::AudioViewProjection::new(&clip, state.project.tempo_map())
             .ok()?
             .play_start_position()
@@ -245,7 +245,7 @@ impl EditorView {
         let tempo = state.project.tempo_map();
         // The live musical phase can change its processing clock. Reuse the
         // owner's scalar resolution for held, pending and canonical markers.
-        let source = state.project.clip(self.detail_clip_id()?)?;
+        let source = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let preview = |position| {
             hex_project::preview_view_resize(
                 source,
@@ -311,7 +311,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(source) = state.project.clip(clip) else {
+        let Some(source) = state.project.editable_audio_clip(clip) else {
             return;
         };
         if let Err(error) = hex_project::preview_view_resize(
@@ -396,7 +396,7 @@ impl EditorView {
         {
             return;
         }
-        let Some(source) = project.clip(clip) else {
+        let Some(source) = project.editable_audio_clip(clip) else {
             return;
         };
         let accepted_position = hex_project::AudioViewProjection::new(source, project.tempo_map())
@@ -453,7 +453,7 @@ impl EditorView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let position = self.audio_play_start_position()?;
         let display_position =
             u64::try_from(i128::from(position) + i128::from(origin_shift)).ok()?;

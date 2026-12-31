@@ -6125,3 +6125,91 @@ fn normalize_separated_events_creates_independent_files_and_reopens_as_one_edit(
     run(&mut visual, Request::Open(path));
     verify(&visual);
 }
+
+#[gpui::test]
+fn console_sample_uses_shared_event_selection_deletion_and_history(cx: &mut TestAppContext) {
+    console_events(cx, false);
+}
+
+#[gpui::test]
+fn cycling_console_sample_keeps_its_loop_through_event_edit_and_history(cx: &mut TestAppContext) {
+    console_events(cx, true);
+}
+
+fn console_events(cx: &mut TestAppContext, cycling: bool) {
+    use hex_project::ClipCommand;
+    let (_files, mut visual, editor, source) = open(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(
+            ClipCommand::AddScene { name: "row".into() }.into()
+        )))
+    });
+    pump(&editor, &mut visual);
+    let (track, scene) = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        (p.tracks()[0].id(), p.scenes()[0].id())
+    });
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(
+            ClipCommand::CopyArrangementAudioClipToSession { source, scene }.into()
+        )))
+    });
+    pump(&editor, &mut visual);
+    let (id, original) = editor.update(&mut visual, |v, cx| {
+        let p = v.state.as_ref().unwrap().project.clone();
+        let id = p.session_cell(track, scene).unwrap().clip_id().unwrap();
+        v.mode = crate::editor::EditorMode::Session;
+        v.session_grid.selected_cell = Some((track, scene));
+        v.selected_clip = Some(id);
+        cx.notify();
+        (id, p)
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("audio-event-editor").is_some());
+    assert!(visual.debug_bounds("audio-event-1-active").is_some());
+    let original = if cycling {
+        let center = visual
+            .debug_bounds("session-audio-loop-toggle")
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        pump(&editor, &mut visual);
+        let p = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+        assert!(p.session_audio_clip(id).unwrap().loop_range().is_some());
+        p
+    } else {
+        original
+    };
+    select(&mut visual, 0.25, 0.75);
+    visual.simulate_keystrokes("backspace");
+    pump(&editor, &mut visual);
+    let edited = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+    assert_eq!(edited.clip(source), original.clip(source));
+    assert_eq!(
+        edited.session_audio_clip(id).unwrap().launch_repeats(),
+        cycling
+    );
+    assert!(visual.debug_bounds("audio-event-2-active").is_some());
+    assert_eq!(
+        edited
+            .session_audio_clip(id)
+            .unwrap()
+            .placement()
+            .unwrap()
+            .audio_events()
+            .events
+            .len(),
+        2
+    );
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, original)
+    });
+    visual.simulate_keystrokes("cmd-shift-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, edited)
+    });
+}

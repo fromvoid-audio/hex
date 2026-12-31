@@ -270,7 +270,7 @@ impl EditorView {
         let Some(state) = self.state() else {
             return;
         };
-        let Some(clip) = state.project.clip(clip_id) else {
+        let Some(clip) = state.project.editable_audio_clip(clip_id) else {
             return;
         };
         if direct_event(&root, clip).is_none() || self.audio_detail.clip_controls.has_pending() {
@@ -301,7 +301,9 @@ impl EditorView {
     }
 
     fn warp_event_clip(&self) -> Option<&hex_project::Clip> {
-        self.state()?.project.clip(self.detail_clip_id()?)
+        self.state()?
+            .project
+            .editable_audio_clip(self.detail_clip_id()?)
     }
 
     pub(super) fn drag_scoped_marker(
@@ -370,7 +372,10 @@ impl EditorView {
         let Some((clip_id, root, _)) = self.event_context() else {
             return;
         };
-        let Some(clip) = self.state().and_then(|s| s.project.clip(clip_id)) else {
+        let Some(clip) = self
+            .state()
+            .and_then(|s| s.project.editable_audio_clip(clip_id))
+        else {
             return;
         };
         if self.audio_detail.clip_controls.has_pending()

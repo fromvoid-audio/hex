@@ -431,7 +431,7 @@ impl EditorView {
     fn event_context(&self) -> Option<(ClipId, AudioClipEdit, u64)> {
         let state = self.state.as_ref()?;
         let clip = self.detail_clip_id()?;
-        let source = state.project.clip(clip)?;
+        let source = state.project.editable_audio_clip(clip)?;
         Some((clip, source.audio_event_root(), state.revision))
     }
     pub(super) fn held_audio_edge_delta(&self) -> Option<i128> {
@@ -444,7 +444,7 @@ impl EditorView {
             return None;
         }
         let project = &self.state.as_ref()?.project;
-        let clip = project.clip(self.detail_clip_id()?)?;
+        let clip = project.editable_audio_clip(self.detail_clip_id()?)?;
         let frame = |pos: u64| match clip.audio_edit() {
             Some(edit) => edit
                 .signed_root_frame_at(i128::from(pos), project.tempo_map())
@@ -545,7 +545,7 @@ impl EditorView {
             return None;
         }
         let mut id = detail.selected?;
-        let clip = self.state.as_ref()?.project.clip(clip)?;
+        let clip = self.state.as_ref()?.project.editable_audio_clip(clip)?;
         let events = clip.editable_audio_events_view().ok()?;
         let event = events.events.iter().find(|item| item.id == id)?;
         let mut ancestors = [0; hex_project::MAX_RETAINED_AUDIO_DEPTH];
@@ -698,7 +698,7 @@ impl EditorView {
             return Some(range);
         }
         let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let selected = self.audio_detail.event.selected?;
         clip.editable_audio_events_view()
             .ok()?

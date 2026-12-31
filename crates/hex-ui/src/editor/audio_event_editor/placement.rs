@@ -178,7 +178,7 @@ impl Preview {
         operation: &AudioEventEdit,
         model: AudioEventPlacementPreview,
     ) -> Option<Self> {
-        let original = state.project.clip(clip)?;
+        let original = state.project.editable_audio_clip(clip)?;
         let before = original.audio_event_root();
         let after = model.clip().audio_event_root();
         let transformed =
@@ -671,7 +671,7 @@ impl EditorView {
         platform: bool,
     ) -> Option<i128> {
         let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let frame = i128::from(clip.start()) + raw;
         let snapped = self
             .audio_detail

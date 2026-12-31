@@ -261,7 +261,7 @@ pub(super) fn button(
             if let Action::Page(direction) = action {
                 let count = state
                     .project
-                    .clip(capture.clip)
+                    .editable_audio_clip(capture.clip)
                     .and_then(|clip| clip.audio_edit())
                     .map_or(0, |edit| {
                         edit.domain

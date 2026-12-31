@@ -51,7 +51,7 @@ pub(in crate::editor) fn field(
     let Some(state) = view.state.as_ref() else {
         return div();
     };
-    let Some(clip) = state.project.clip(id) else {
+    let Some(clip) = state.project.editable_audio_clip(id) else {
         return div();
     };
     let domain = clip.audio_edit().map(|edit| edit.domain.as_ref());
