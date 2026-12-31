@@ -17,7 +17,7 @@ impl EditorView {
             return None;
         }
         let project = &self.state.as_ref()?.project;
-        let clip = project.clip(id)?;
+        let clip = project.editable_audio_clip(id)?;
         let track = project
             .tracks()
             .iter()
@@ -120,7 +120,7 @@ impl EditorView {
     /// Root zero stays at clip.start() even when playback skips source material.
     fn event_project_frame(&self, root: &AudioClipEdit, position: u64) -> Option<i128> {
         let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let tempo = state.project.tempo_map();
         let frame = root.root_frame_at(position, tempo).ok()?;
         Some(i128::from(clip.start()) + i128::from(frame))
@@ -135,7 +135,7 @@ impl EditorView {
         }
         let (_, root, _) = self.event_context()?;
         let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let tempo = state.project.tempo_map();
         let origin = root
             .root_frame_at(event_playback_origin(clip, &root, tempo), tempo)
@@ -196,7 +196,7 @@ impl EditorView {
     ) -> Option<u64> {
         let state = self.state.as_ref()?;
         let tempo = state.project.tempo_map();
-        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let clip = state.project.editable_audio_clip(self.detail_clip_id()?)?;
         let (a, b) = content_bounds(root);
         let first = root.root_frame_at(a, tempo).ok()?;
         let end = root.root_frame_at(b, tempo).ok()?;

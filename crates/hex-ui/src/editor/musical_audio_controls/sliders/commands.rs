@@ -164,7 +164,7 @@ pub(in crate::editor::musical_audio_controls) fn warp_param_command(
         return Err(Invalid("warp parameter value must be finite"));
     }
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     let mode = clip
         .audio_edit()
@@ -195,7 +195,7 @@ pub(in crate::editor::musical_audio_controls) fn point_command(
         return Err(Invalid("point value must be finite"));
     }
     let clip = project
-        .clip(id)
+        .editable_audio_clip(id)
         .ok_or(Invalid("audio clip no longer exists"))?;
     match key {
         SliderKey::MarkerFrame(index) => {

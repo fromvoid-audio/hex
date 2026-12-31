@@ -296,7 +296,7 @@ pub(super) fn transformed(
         let mut budget = waveform_frame::RANGE_BUDGET;
         let original = state
             .project
-            .clip(clip)
+            .editable_audio_clip(clip)
             .and_then(|clip| clip.editable_audio_events_view().ok());
         let original_event = |id| original.as_ref()?.events.iter().find(|e| e.id == id);
         return events
@@ -379,7 +379,7 @@ pub(super) fn transformed(
         AudioEventEdit::Reverse { events: ids } => {
             let Some(events) = state
                 .project
-                .clip(clip)
+                .editable_audio_clip(clip)
                 .and_then(|clip| clip.editable_audio_events_view().ok())
             else {
                 return Vec::new();
@@ -450,7 +450,7 @@ impl Source {
         if count == 0 {
             return None;
         }
-        let clip_data = state.project.clip(clip)?;
+        let clip_data = state.project.editable_audio_clip(clip)?;
         let prepared = state.audio_clip_waveforms.get(&clip);
         let original = state.waveforms.get(&clip_data.asset());
         // An ordinary split often has only asset peaks. Resolve the event's

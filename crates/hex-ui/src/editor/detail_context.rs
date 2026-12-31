@@ -28,6 +28,9 @@ pub(super) struct DetailContext {
 impl EditorView {
     /// The clip editor subject: the whole-clip selection, else a current context.
     pub(super) fn detail_clip_id(&self) -> Option<ClipId> {
+        if let Some(cell) = self.detail_session_audio() {
+            return Some(cell.id());
+        }
         self.selected_clip.or_else(|| {
             self.audio_detail
                 .detail_context

@@ -157,7 +157,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
                                         hex_project::Editor::new((*state.project).clone(), 1)
                                             .ok()?;
                                     editor.execute(cmd).ok()?;
-                                    editor.project().clip(window.clip).cloned()
+                                    editor.project().editable_audio_clip(window.clip).cloned()
                                 });
                                 Some((window, edit, preview))
                             });
@@ -258,7 +258,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
                 || !view
                     .state
                     .as_ref()
-                    .and_then(|s| s.project.clip(window.clip))
+                    .and_then(|s| s.project.editable_audio_clip(window.clip))
                     .and_then(|c| c.audio_edit())
                     .is_some_and(|e| {
                         e.domain.warp_enabled
@@ -336,7 +336,7 @@ pub(in crate::editor::arrangement_audio_panel) fn toggle(
     } else if warp {
         view.state
             .as_ref()
-            .and_then(|s| s.project.clip(window.clip))
+            .and_then(|s| s.project.editable_audio_clip(window.clip))
             .and_then(|c| c.audio_edit())
             .is_some_and(|e| e.domain.warp_enabled)
     } else {

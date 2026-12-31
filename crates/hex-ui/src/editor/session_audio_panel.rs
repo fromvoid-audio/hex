@@ -1,22 +1,11 @@
 //! Clip editor source-window and cycle controls for the selected Console audio cell.
-//! The waveform also shows the accepted Session playback position of that cell.
 #[path = "session_audio_panel/playhead.rs"]
-mod playhead;
+pub(super) mod playhead;
 
-use super::{EditorView, clip_chrome, waveform, waveform_geometry::WaveformMapping};
+use super::{EditorView, clip_chrome};
 use crate::theme;
-use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, relative, rgb};
-use hex_audio::prepared::SessionRouteOwner;
-use hex_project::{AssetId, ClipId, Command, SessionAudioClip, SessionCellContent, TrackId};
-use playhead::playhead_fraction;
-
-fn source_mapping(gain: hex_project::ClipGain) -> WaveformMapping {
-    WaveformMapping::GainedSource {
-        timeline_origin: 0,
-        gain: gain.linear(),
-        detail: true,
-    }
-}
+use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use hex_project::{AssetId, ClipId, Command, SessionAudioClip, SessionCellContent};
 
 impl EditorView {
     pub(super) fn detail_session_audio(&self) -> Option<&SessionAudioClip> {
@@ -31,11 +20,10 @@ impl EditorView {
     }
 }
 
-pub(super) fn view(
+pub(super) fn source_controls(
     view: &EditorView,
-    window: &gpui::Window,
     cx: &mut Context<EditorView>,
-) -> Option<Div> {
+) -> Option<(Div, Div)> {
     let clip = view.detail_session_audio()?;
     let edit_pending = view.edit_pending();
     let (track, scene) = view.session_grid.selected_cell?;
@@ -47,10 +35,7 @@ pub(super) fn view(
     let asset_frames = state.project.asset(asset_id)?.playback_frames();
     let revision = state.revision;
     let project_generation = view.project_generation;
-    let name = clip.name().to_lowercase();
-    let gain = clip.gain();
     let loop_range = clip.loop_range();
-    let playhead = view.session_audio_playhead(track, clip);
     let captured = SourceWindow {
         clip: id,
         asset: asset_id,
@@ -63,25 +48,6 @@ pub(super) fn view(
         project_generation,
     };
     let palette = theme::ActiveTheme::get(cx);
-    let border = rgb(palette.color(theme::PaletteRole::Border));
-    let identity = state.project.track(track)?.color();
-    let active = view.displayed_clip_active(id, clip.active());
-    let fill = theme::clip_activity_fill(
-        palette,
-        identity,
-        view.displayed_clip_flavor(id, clip.flavor()),
-        false,
-        active,
-    );
-    let kind = clip_chrome::Content::ConsoleAudio;
-    let width = view
-        .audio_detail
-        .detail_resize
-        .inspector_width(view.workspace_body_width(window));
-    let title = view
-        .clip_editor_title(kind, fill, active, cx)
-        .child(div().min_w_0().flex_1().truncate().child(theme::text(name)))
-        .child(theme::text("audio"));
     let line = |label| {
         div()
             .flex()
@@ -127,14 +93,9 @@ pub(super) fn view(
     };
     use SourceEdge::{EndEarlier, EndLater, StartEarlier, StartLater};
     let mut fields = div()
-        .id("session-audio-fields")
         .flex()
         .flex_col()
-        .min_h_0()
-        .flex_1()
-        .overflow_y_scroll()
-        .px(px(6.))
-        .py(px(3.))
+        .flex_shrink_0()
         .child(source(
             "source in",
             start,
@@ -150,30 +111,14 @@ pub(super) fn view(
             EndLater,
             ["move source end earlier", "move source end later"],
             cx,
-        ))
-        .child(
-            line("gain")
-                .child(value(format!(
-                    "{:+.1} db",
-                    f64::from(gain.millidb()) / 1000.
-                )))
-                .child(gain_adjust_button(cx, captured, gain, -1, edit_pending))
-                .child(gain_adjust_button(cx, captured, gain, 1, edit_pending)),
-        )
-        .child(div().h(px(1.)).bg(border).my(px(3.)).flex_shrink_0())
-        .child(
-            line("loop")
-                .child(value(
-                    if loop_range.is_some() { "on" } else { "off" }.into(),
-                ))
-                .child(session_audio_loop_button(
-                    cx,
-                    captured,
-                    loop_range,
-                    None,
-                    edit_pending,
-                )),
-        );
+        ));
+    let toggle = div().child(session_audio_loop_button(
+        cx,
+        captured,
+        loop_range,
+        None,
+        edit_pending,
+    ));
     if let Some(range) = loop_range {
         let mut edges = div()
             .flex()
@@ -205,187 +150,7 @@ pub(super) fn view(
         }
         fields = fields.child(edges);
     }
-    let inspector = view
-        .clip_editor_inspector(kind, width, cx)
-        .child(title)
-        .child(fields);
-    let header = clip_chrome::toolbar("session-audio-source-panel", clip_chrome::TOOLBAR_HEIGHT)
-        .px(px(6.))
-        .gap(px(8.))
-        .border_b_1()
-        .border_color(border)
-        .child(clip_chrome::label(palette, "source"))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_xs()
-                .debug_selector(|| "session-audio-source-readout".into())
-                .child(theme::text(format!(
-                    "{start}–{end} / {asset_frames} frames"
-                ))),
-        )
-        .child(clip_chrome::divider(palette))
-        .child(div().flex_shrink_0().text_xs().child(theme::text(format!(
-            "{:.3}s",
-            (end - start) as f64 / f64::from(state.project.sample_rate())
-        ))));
-    let mut bars = div()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .overflow_hidden()
-        .debug_selector(|| "session-audio-waveform".into());
-    if let Some(waveform) = state.waveforms.get(&asset_id) {
-        let ink = theme::clip_waveform_ink(
-            palette,
-            identity,
-            theme::ClipWaveformBackground::Source,
-            active,
-        );
-        bars = bars.child(waveform::waveform_canvas(
-            std::sync::Arc::clone(waveform),
-            source_mapping(gain),
-            start,
-            end,
-            Some(std::rc::Rc::clone(
-                &view.audio_detail.waveform_geometry_cache,
-            )),
-            None,
-            ink,
-        ));
-        if let Some(range) = loop_range {
-            let at = |frame: u64| {
-                (frame.saturating_sub(start) as f32 / end.saturating_sub(start).max(1) as f32)
-                    .min(1.)
-            };
-            bars = bars.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(relative(at(range.start())))
-                    .right(relative(1. - at(range.end())))
-                    .h(px(4.))
-                    .bg(rgb(palette.color(theme::PaletteRole::Primary))),
-            );
-        }
-        if view.uses_sibling_playback_overlay() {
-            let slots = std::rc::Rc::clone(&view.audio_pub.playback_subviews.slots);
-            let color = palette.color(theme::PaletteRole::Secondary);
-            bars = bars.child(
-                gpui::canvas(
-                    move |bounds, window, _| {
-                        if let Ok(mut slots) = slots.try_borrow_mut() {
-                            slots.audio_detail_playhead =
-                                Some(super::playback_subviews::AudioDetailPlayheadSlot {
-                                    selector: "session-audio-playback-position",
-                                    bounds,
-                                    clip_mask: window.content_mask().bounds,
-                                    color,
-                                    clamp_right_edge: false,
-                                });
-                        }
-                    },
-                    |_, _, _, _| (),
-                )
-                .absolute()
-                .inset_0(),
-            );
-        } else if let Some(fraction) = playhead {
-            bars = bars.child(
-                div()
-                    .debug_selector(|| "session-audio-playback-position".into())
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(fraction))
-                    .w(px(1.0))
-                    .bg(rgb(palette.color(theme::PaletteRole::Secondary))),
-            );
-        }
-    } else {
-        bars = bars
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(clip_chrome::label(palette, "waveform unavailable"));
-    }
-    let timeline = div()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .flex_1()
-        .h_full()
-        .child(header)
-        .child(bars);
-    Some(view.clip_editor_frame(
-        kind,
-        view.audio_detail.detail_body_height,
-        inspector,
-        timeline,
-        cx,
-    ))
-}
-
-impl EditorView {
-    /// Accepted Session playback of this cell only: the same revision, fault
-    /// and route-owner guards as the piano roll's Session cursor, reading the
-    /// launch published with the route snapshot. Never an optimistic launch.
-    pub(super) fn session_audio_playhead(
-        &self,
-        track: TrackId,
-        clip: &SessionAudioClip,
-    ) -> Option<f32> {
-        use std::sync::atomic::Ordering::Acquire;
-        if !clip.active() {
-            return None;
-        }
-        let state = self.state.as_ref()?;
-        let audible = self.audio_pub.audible_playback.as_ref()?;
-        if audible.project_generation != self.project_generation
-            || audible.state.revision != state.revision
-        {
-            return None;
-        }
-        let audio = self.audio.as_ref()?;
-        let status = audio.control.status()?;
-        if status.applied_revision.load(Acquire) != audible.audio_revision
-            || status.device_fault.load(Acquire)
-            || status.render_fault.load(Acquire)
-            || status.shutdown_complete.load(Acquire)
-        {
-            return None;
-        }
-        let snapshot = self.session_grid.routes.matching_snapshot(
-            audio.control.output_identity()?,
-            Some((
-                audible.audio_revision,
-                state.revision,
-                self.project_generation,
-            )),
-            state.revision,
-            self.project_generation,
-        )?;
-        let route = self
-            .session_grid
-            .routes
-            .entry_for_track(snapshot, true, track.value())?;
-        if route.owner
-            != (SessionRouteOwner::Session {
-                clip_id: clip.id().value(),
-            })
-        {
-            return None;
-        }
-        let fraction = playhead_fraction(
-            clip,
-            route.audio_launch_frame?,
-            status.performance_frame.load(Acquire),
-        )?;
-        // A publication can change during scalar reads; never paint it against
-        // another compiled revision's launch.
-        (status.applied_revision.load(Acquire) == audible.audio_revision).then_some(fraction)
-    }
+    Some((fields, toggle))
 }
 
 fn session_audio_loop_button(
@@ -478,56 +243,6 @@ fn session_audio_loop_button(
             }
             cx.notify();
         }))
-}
-
-fn gain_adjust_button(
-    cx: &mut Context<EditorView>,
-    window: SourceWindow,
-    gain: hex_project::ClipGain,
-    direction: i32,
-    pending: bool,
-) -> Stateful<Div> {
-    hex_widgets::action(
-        theme::text(if direction < 0 { "−" } else { "+" }),
-        theme::action_style(&*cx),
-    )
-    .id(ElementId::Name(
-        format!("session-audio-gain-{}-{direction}", window.clip.value()).into(),
-    ))
-    .size(px(18.0))
-    .debug_selector(move || format!("session-audio-gain-{direction}"))
-    .tooltip(|_, cx| {
-        cx.new(|_| super::transport::MiniTooltip {
-            kind: crate::tooltips::Kind::control("clip gain"),
-            description: "adjust clip gain by 1 db · alt: 0.1 db".into(),
-        })
-        .into()
-    })
-    .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
-        let current = view.state.as_ref().is_some_and(|state| {
-            source_window_is_current(
-                window,
-                view.project_generation,
-                view.session_grid.selected_cell,
-                state.revision,
-                &state.project,
-            )
-        });
-        if current && view.mode == super::EditorMode::Session && !pending && !view.edit_pending() {
-            let step = if event.modifiers().alt { 100 } else { 1_000 };
-            if let Some(millidb) = gain.millidb().checked_add(direction * step)
-                && hex_project::ClipGain::new(millidb).is_ok()
-            {
-                view.enqueue(hex_session::service::Request::Edit(Command::from(
-                    hex_project::ClipCommand::SetAudioClipGain {
-                        clip: window.clip,
-                        millidb,
-                    },
-                )));
-            }
-        }
-        cx.notify();
-    }))
 }
 
 #[derive(Clone, Copy)]

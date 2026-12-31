@@ -173,7 +173,7 @@ impl EditorView {
         )
     }
 
-    /// Clip editor Arrangement audio subject (`detail_clip_id`) and
+    /// Clip editor audio subject (`detail_clip_id`) and
     /// start/duration/source offset/length in project frames. Workspace
     /// selection remains a separate query.
     pub(super) fn detail_audio_clip_data(
@@ -186,6 +186,19 @@ impl EditorView {
         u64,
         u64,
     )> {
+        if self.mode == EditorMode::Session {
+            let (track, _) = self.session_grid.selected_cell?;
+            let id = self.detail_session_audio()?.id();
+            let clip = self.state.as_ref()?.project.editable_audio_clip(id)?;
+            return Some((
+                track,
+                id,
+                clip.start(),
+                clip.duration(),
+                clip.source_offset(),
+                clip.source_length(),
+            ));
+        }
         if self.selected_clip.is_some() {
             return self.selected_clip_data();
         }
@@ -383,12 +396,10 @@ impl EditorView {
                 )
             } else if let Some(lane) = self.midi_automation_panel(cx) {
                 Some(lane)
-            } else if plan.has_session_audio {
-                super::session_audio_panel::view(self, window, cx)
-            } else if plan.selected_midi {
+            } else if plan.selected_midi && !plan.has_session_audio {
                 self.midi_editor(window, cx)
                     .map(|element| div().child(element))
-            } else if self.mode == EditorMode::Arrangement {
+            } else if plan.has_session_audio || self.mode == EditorMode::Arrangement {
                 super::arrangement_audio_panel::view(self, clip_detail_state, window, cx)
                     .map(|element| div().child(element))
             } else {

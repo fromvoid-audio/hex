@@ -30,7 +30,7 @@ pub(super) fn attach_pointer_handlers(
             let Some(state) = view.state.as_ref() else {
                 return;
             };
-            let Some(clip) = state.project.clip(clip_id) else {
+            let Some(clip) = state.project.editable_audio_clip(clip_id) else {
                 return;
             };
             let Some(bounds) = view.audio_detail.event.bounds else {

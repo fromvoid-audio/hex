@@ -78,7 +78,10 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
+        let Some(clip) = self
+            .detail_clip_id()
+            .and_then(|id| state.project.editable_audio_clip(id))
+        else {
             return false;
         };
         let Ok(events) = clip.editable_audio_events_view() else {
@@ -143,7 +146,10 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
+        let Some(clip) = self
+            .detail_clip_id()
+            .and_then(|id| state.project.editable_audio_clip(id))
+        else {
             return;
         };
         let Ok(events) = clip.editable_audio_events_view() else {
@@ -204,11 +210,10 @@ impl EditorView {
         let Some((mut path, selected)) = self.audio_detail.event.retained_selection.clone() else {
             return;
         };
-        let Some(clip) = self
-            .state
-            .as_ref()
-            .and_then(|state| self.detail_clip_id().and_then(|id| state.project.clip(id)))
-        else {
+        let Some(clip) = self.state.as_ref().and_then(|state| {
+            self.detail_clip_id()
+                .and_then(|id| state.project.editable_audio_clip(id))
+        }) else {
             return;
         };
         let Some(current) = retained_events(clip, &path) else {
@@ -270,7 +275,7 @@ impl EditorView {
             let Some(clip) = self
                 .state
                 .as_ref()
-                .and_then(|state| state.project.clip(self.detail_clip_id()?))
+                .and_then(|state| state.project.editable_audio_clip(self.detail_clip_id()?))
             else {
                 return;
             };
@@ -321,7 +326,10 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
+        let Some(clip) = self
+            .detail_clip_id()
+            .and_then(|id| state.project.editable_audio_clip(id))
+        else {
             return;
         };
         if selection.multiple() {
@@ -391,7 +399,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        let Some(clip) = state.project.clip(clip_id) else {
+        let Some(clip) = state.project.editable_audio_clip(clip_id) else {
             return;
         };
         let Ok(events) = clip.editable_audio_events_view() else {
