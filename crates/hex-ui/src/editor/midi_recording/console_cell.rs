@@ -23,27 +23,67 @@ pub(in crate::editor) enum Step {
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
     Launch(hex_engine::session_playback::RecordedCell),
+    /// The cut was delivered. Wait for this take's own acceptance.
+    UndoAfterCommit(hex_engine::session_playback::RecordedCell),
+    /// The worker accepted this exact clip. Wait for publication to settle.
+    Undo {
+        revision: u64,
+        clip: hex_project::ClipId,
+    },
 }
 
 impl Step {
     fn reservation(self) -> Option<hex_engine::session_playback::RecordedCell> {
         match self {
-            Self::Begin { .. } => None,
-            Self::Launch(cell) => Some(cell),
+            Self::Begin { .. } | Self::Undo { .. } => None,
+            Self::Launch(cell) | Self::UndoAfterCommit(cell) => Some(cell),
         }
     }
 }
 
 impl EditorView {
+    // An Undo issued after the cut belongs to the new clip. Keep the
+    // reservation until its own reply so the writer can finish and an
+    // empty or refused take can never consume an older history entry.
+    pub(in crate::editor) fn undo_sealed_cell(&mut self) -> bool {
+        let Some(take) = self.session_grid.cell_recording.as_mut() else {
+            return false;
+        };
+        if take.generation != self.project_generation {
+            return false;
+        }
+        let cell = match take.step {
+            Step::Begin { .. } => return false,
+            Step::UndoAfterCommit(_) | Step::Undo { .. } => return true,
+            Step::Launch(cell) => cell,
+        };
+        let Some(audio) = &self.audio else {
+            return false;
+        };
+        let Some((cut, _)) = audio.control.console_boundary_for(cell) else {
+            return false;
+        };
+        if audio
+            .control
+            .status()
+            .is_none_or(|s| s.performance_frame.load(Acquire) < cut)
+        {
+            return false;
+        }
+        take.step = Step::UndoAfterCommit(cell);
+        self.error = None;
+        self.status = "undoing recorded clip".into();
+        self.wake_poll();
+        true
+    }
+
     pub(in crate::editor) fn cell_audio_period(
         &self,
         track: TrackId,
         scene: SceneId,
     ) -> Option<hex_project::BeatTime> {
         let take = self.session_grid.cell_recording?;
-        let Step::Launch(cell) = take.step else {
-            return None;
-        };
+        let cell = take.step.reservation()?;
         if (take.track, take.scene) != (track, scene) || take.generation != self.project_generation
         {
             return None;
@@ -273,8 +313,10 @@ impl EditorView {
         }
         if let Some(audio) = &self.audio {
             match pending.map(|take| take.step) {
-                Some(Step::Launch(cell)) => audio.control.cancel_console_cell(cell),
-                Some(Step::Begin { .. }) => {}
+                Some(Step::Launch(cell) | Step::UndoAfterCommit(cell)) => {
+                    audio.control.cancel_console_cell(cell)
+                }
+                Some(Step::Begin { .. } | Step::Undo { .. }) => {}
                 None if self.active_recording_cell().is_some() => {
                     audio.control.cancel_console_capture()
                 }
@@ -369,7 +411,23 @@ impl EditorView {
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         match take.step {
-            Step::Launch(_) => {
+            Step::Undo { revision, clip } => {
+                self.session_grid.cell_recording = None;
+                if self.state.as_ref().is_some_and(|s| {
+                    s.revision == revision
+                        && s.project
+                            .session_cell(take.track, take.scene)
+                            .and_then(SessionCellContent::clip_id)
+                            == Some(clip)
+                }) {
+                    self.enqueue(Request::Undo);
+                } else {
+                    self.error =
+                        Some("the project changed before the recorded clip could be undone".into());
+                }
+                true
+            }
+            Step::Launch(_) | Step::UndoAfterCommit(_) => {
                 // Capture settled without a matching commit (e.g. no notes).
                 self.cancel_cell_launch();
                 true
