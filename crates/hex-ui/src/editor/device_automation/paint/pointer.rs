@@ -77,7 +77,7 @@ impl EditorView {
         }
         actions.push(("clear automation", Action::Clear(target)));
         actions.push((
-            "hide lane",
+            if main { "hide preview" } else { "hide lane" },
             if main {
                 Action::HidePreview(target)
             } else {

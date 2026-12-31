@@ -426,7 +426,7 @@ fn continuous_audio_keeps_all_pcm_but_only_plays_the_last_cell() {
     samples[4000..].fill([0.75; 2]);
     assert!(source.write(0, &samples));
     let end = control.queue_console(Quarter).unwrap();
-    source.schedule(|_| Some((8000, 2 * beat)));
+    source.schedule(0, |_| Some((8000, 2 * beat)));
     assert_eq!(source.length(), Some(8000));
     assert_eq!(control.console_period(end), Some(beat));
     let mut prefix = vec![[0.; 2]; 8000];
@@ -536,7 +536,7 @@ fn alternating_tracks_keep_earlier_cells_and_the_last_dry_output() {
     let mut samples = vec![[0.125; 2]; end as usize];
     samples[(15 * WIDTH) as usize..].fill([0.75; 2]);
     assert!(source.write(0, &samples));
-    source.schedule(|_| Some((end, 16 * beat)));
+    source.schedule(0, |_| Some((end, 16 * beat)));
     assert!(source.permits_join(last, 6, 7, (end, 16 * beat)));
     let clock = hex_engine::PreparedTempoMap::prepare(
         hex_project::TempoMap::constant(8000, hex_project::Tempo::DEFAULT).unwrap(),
@@ -649,7 +649,7 @@ fn a_new_route_can_refuse_a_switch_without_losing_the_previous_owner() {
     assert!(!wrong.pending());
     assert_eq!(control.console_cell(), Some(fresh.cell()));
     let final_cell = control.queue_console(Immediate).unwrap();
-    source.schedule(|_| Some((8000, 20)));
+    source.schedule(0, |_| Some((8000, 20)));
     let stop = |track| hex_engine::SessionPlaybackCommand::StopTrack {
         track,
         quantization: Immediate,

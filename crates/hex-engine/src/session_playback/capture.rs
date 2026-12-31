@@ -60,6 +60,11 @@ pub type ProjectTimingObserver<'observer> =
 pub trait RecordedTrackSource {
     fn track(&self) -> u64;
     fn is_instrument(&self) -> bool;
+    /// Exact half-open performance interval in which the recorded audio
+    /// replaces an Auto feed. The capture prefix and live input do not count.
+    fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
+        None
+    }
     /// An overdub stays attached to the original launch, even when the
     /// same clip is triggered again in a later scene.
     fn overdub_target(&self) -> Option<(hex_project::ClipId, crate::SessionMidiOrigin)> {

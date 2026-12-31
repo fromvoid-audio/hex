@@ -18,7 +18,7 @@ use gpui::{Context, Entity, Subscription, Window};
 use hex_project::{BeatTime, GainPoint, TrackId};
 use hex_session::service::{GainLaneEdit, Request};
 use hex_widgets::NumericControl;
-pub(super) use paint::{inline, view};
+pub(super) use paint::{inline, row, view};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct GainSnapTarget {
@@ -329,14 +329,10 @@ impl EditorView {
         if !self.tracks.automation_view.enabled {
             return;
         }
-        if self
-            .tracks
+        self.tracks
             .automation_view
             .devices
-            .replace_main(super::device_panel::DevicePanelOwner::Track(track), None)
-        {
-            self.tracks.scroll.remeasure();
-        }
+            .clear_main(super::device_panel::DevicePanelOwner::Track(track));
         let changed = self.tracks.gain_lane.track != Some(track);
         self.tracks.gain_lane.track = Some(track);
         if changed {
@@ -384,14 +380,10 @@ impl EditorView {
         // This compact editor replaces the open detail body, leaving real track rows at minimum size.
         self.audio_detail.clip_view_open = false;
         self.select_track(track, window);
-        if self
-            .tracks
+        self.tracks
             .automation_view
             .devices
-            .replace_main(super::device_panel::DevicePanelOwner::Track(track), None)
-        {
-            self.tracks.scroll.remeasure();
-        }
+            .clear_main(super::device_panel::DevicePanelOwner::Track(track));
         self.tracks.gain_lane.track = Some(track);
         self.tracks.gain_lane.selected = self
             .state

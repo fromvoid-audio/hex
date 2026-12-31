@@ -840,9 +840,9 @@ pub(super) fn plot(
         })
         .when(main, |plot| {
             let text: gpui::SharedString = if overridden {
-                format!("{label} · overridden").into()
+                format!("preview · {label} · overridden").into()
             } else {
-                label.clone()
+                format!("preview · {label}").into()
             };
             plot.child(
                 div()

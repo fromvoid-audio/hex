@@ -19,6 +19,8 @@ mod monitor_stream;
 pub use monitor_stream::{MonitorBlock, MonitorStream, MonitorStreamError};
 mod monitor;
 mod pairs;
+#[cfg(all(test, feature = "allocation-probe"))]
+pub(crate) use pairs::SceneInterface;
 pub use pairs::{
     MAX_INPUT_PAIRS, PairCapture, PreparedSceneInput, SceneInput, SceneInputSetup,
     check_scene_input, spawn_scene_input_setup,

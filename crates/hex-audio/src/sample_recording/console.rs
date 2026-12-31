@@ -254,7 +254,11 @@ impl Take {
         end.checked_sub(self.start.load(Acquire))
     }
 
-    fn schedule(&self, resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>) {
+    fn schedule(
+        &self,
+        print_delay: u64,
+        resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
+    ) {
         if self.end.load(Relaxed) != UNSET {
             return;
         }
@@ -268,7 +272,14 @@ impl Take {
             self.cancel();
             return;
         };
-        if frame <= self.loop_start() {
+        // The aligned prefix must exist before playback can read it. For
+        // unusually short cells keep recording until the first usable edge.
+        let min_frames = if print_delay == 0 {
+            1
+        } else {
+            print_delay + FRAMES as u64
+        };
+        if frame.saturating_sub(self.loop_start()) < min_frames {
             return;
         }
         self.beat.store(beat, Relaxed);
@@ -490,6 +501,11 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
     }
     fn is_instrument(&self) -> bool {
         self.replay.is_some()
+    }
+    fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
+        let (start, _) = self.take.boundary()?;
+        let end = self.take.stop_at.load(Acquire);
+        (self.replay.is_none() && start < end).then_some(start..end)
     }
     fn render(&self, frame: u64, dry: &mut [Frame], timing: &dyn hex_engine::MidiTiming) {
         if self.replay.is_none() {
@@ -812,7 +828,12 @@ impl Callback {
         // Resolve an earlier finish even when a later grid stop arrived
         // before this block. A queued cancellation can still withdraw it.
         if take.action.load(Acquire) != CANCEL && !take.immediate_stop.load(Acquire) {
-            take.schedule(&resolve);
+            let delay = self
+                .active
+                .as_ref()
+                .filter(|c| take.records(c))
+                .map_or(0, |c| c.print_delay);
+            take.schedule(delay, &resolve);
         }
         take.apply_action(frame, &resolve);
         take.close_at_limit(frame, resolve);
@@ -921,6 +942,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn paired_print_waits_for_a_playable_prefix_without_losing_the_finish() {
+        let start = 700;
+        let take = Take::new(48000, 1, 1, 1, 1, Some(start)).unwrap();
+        take.grid.store(
+            grid_code(LaunchQuantization::ThirtySecond).unwrap(),
+            Release,
+        );
+        let first = start + 1024 + FRAMES as u64;
+        take.schedule(1024, |_| Some((first - 1, 100)));
+        assert_eq!(take.boundary(), None);
+        take.schedule(1024, |_| Some((first, 200)));
+        assert_eq!(take.boundary(), Some((first, 200)));
+    }
+
+    #[test]
     fn first_recorded_audio_pass_follows_the_grid_until_publication() {
         use hex_project::{BeatTime, Tempo, TempoMap};
         let rate = 44_100;
@@ -935,7 +971,7 @@ mod tests {
         take.admission.grid = Some(LaunchQuantization::Quarter);
         take.grid
             .store(grid_code(LaunchQuantization::Quarter).unwrap(), Release);
-        take.schedule(|_| Some((start, period.raw())));
+        take.schedule(0, |_| Some((start, period.raw())));
         let mut source = vec![[0.; 2]; start as usize];
         source[0] = [0.75, -0.5];
         assert!(take.write(0, &source));

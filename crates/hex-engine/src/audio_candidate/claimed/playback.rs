@@ -355,6 +355,9 @@ impl ClaimedAudioCandidateRuntime {
             output, pages, observer, project, foreign, wave,
         )
     }
+    pub fn track_capture_arrival_frames(&self, track: u64) -> Option<u32> {
+        self.current_playback()?.track_capture_arrival_frames(track)
+    }
     pub fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
         self.current_playback()
             .map_or(0, |p| p.capture_to_pre_main_frames(track))

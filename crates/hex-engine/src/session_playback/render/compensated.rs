@@ -9,6 +9,8 @@ use crate::compensation::{
 
 mod block;
 mod frame;
+mod monitor;
+use monitor::{mix_feed, muted_input};
 mod sources;
 
 pub(super) use block::{CompensatedBlockCall, CompensatedMainWindow, PipelinedBlocksCall};
