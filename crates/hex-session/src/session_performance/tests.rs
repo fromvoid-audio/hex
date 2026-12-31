@@ -470,7 +470,7 @@ fn a_changed_tempo_or_a_removed_clip_refuses_the_take() {
 
 #[test]
 fn a_jam_starting_on_a_later_pass_retains_the_running_audio_phase() {
-    let (_dir, mut session, _, _, track, _, _, _, clip) = setup_two_track_session();
+    let (_dir, mut session, _, _, track, asset, _, _, clip) = setup_two_track_session();
     session
         .editor
         .execute(Command::from(
@@ -501,7 +501,10 @@ fn a_jam_starting_on_a_later_pass_retains_the_running_audio_phase() {
     assert!(capture.observe(cursor(3000)));
     let take = capture.resolve(session.project()).unwrap();
     session.editor.execute(take.command()).unwrap();
-    let placed = &session.project().track(track).unwrap().clips()[0];
+    let clips = session.project().track(track).unwrap().clips();
+    let placed = clips.iter().find(|c| c.asset() == asset).unwrap();
+    let remainder = clips.iter().find(|c| c.asset() != asset).unwrap();
+    assert_eq!((remainder.start(), remainder.duration()), (3000, 13_000));
     let view =
         hex_project::AudioViewProjection::new(placed, session.project().tempo_map()).unwrap();
     assert_eq!(view.occurrence(1).unwrap().destination_start, 2000);
