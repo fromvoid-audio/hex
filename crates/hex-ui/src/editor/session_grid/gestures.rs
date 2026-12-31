@@ -474,7 +474,12 @@ impl EditorView {
         let Some((track_index, scene_index)) = positions else {
             return;
         };
-        if let Some(index) = track_index.filter(|_| !self.track_reorder_active()) {
+        if self.session_grid.mixer_resize.mixed()
+            && !self.track_reorder_active()
+            && track_index.is_some()
+        {
+            self.tracks.layout.pending_reveal_track = track;
+        } else if let Some(index) = track_index.filter(|_| !self.track_reorder_active()) {
             let page_size = self.session_grid.visible_columns.max(1);
             if index < self.session_grid.track_start
                 || index >= self.session_grid.track_start.saturating_add(page_size)
@@ -511,6 +516,10 @@ impl EditorView {
         }) else {
             return;
         };
+        if self.session_grid.mixer_resize.mixed() {
+            self.tracks.layout.pending_reveal_track = Some(track);
+            return;
+        }
         let columns = self.session_grid.visible_columns.max(1);
         let range = crate::editor::console_track_page::visible_track_range(
             visible.len(),

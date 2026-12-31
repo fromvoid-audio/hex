@@ -120,7 +120,7 @@ pub(super) struct ColumnFrame {
     size: gpui::Size<gpui::Pixels>,
     page: usize,
     scroll_sub_px_bits: u32,
-    column_width_bits: u32,
+    width_revision: u64,
     fold_revision: u64,
 }
 impl ColumnFrame {
@@ -132,7 +132,7 @@ impl ColumnFrame {
             size: window.bounds().size,
             page: view.session_grid.track_start,
             scroll_sub_px_bits: view.session_grid.scroll_sub_px.to_bits(),
-            column_width_bits: view.console_column_width().to_bits(),
+            width_revision: view.session_grid.mixer_resize.width_revision,
             fold_revision: view
                 .timeline_nav
                 .arrangement_focus
@@ -149,10 +149,10 @@ impl ColumnFrame {
         self.current_view_without_page(view)
             && self.page == view.session_grid.track_start
             && self.scroll_sub_px_bits == view.session_grid.scroll_sub_px.to_bits()
-            && self.column_width_bits == view.console_column_width().to_bits()
     }
     fn current_view_without_page(self, view: &EditorView) -> bool {
         view.mode == EditorMode::Session
+            && self.width_revision == view.session_grid.mixer_resize.width_revision
             && self.generation == view.project_generation
             && view
                 .state
