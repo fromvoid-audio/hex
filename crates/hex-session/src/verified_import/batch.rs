@@ -93,6 +93,7 @@ pub(crate) struct VerifyAudioRequest<'a> {
 
 /// Complete inputs for [`Session::import_verified_batch_with`].
 pub(crate) struct VerifiedBatchImport<'a> {
+    pub(crate) recording: Option<&'a crate::import_batch::ConsoleRecording>,
     pub(crate) sources: Vec<VerifiedAudioFile>,
     pub(crate) destination: crate::import_batch::AudioBatchDestination,
     pub(crate) expected: &'a Project,
@@ -111,6 +112,7 @@ impl Session {
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
         let VerifiedBatchImport {
+            recording,
             sources,
             destination,
             expected,
@@ -167,7 +169,7 @@ impl Session {
                     VerifiedImportDestination::Session {
                         track: cell.track,
                         scene: cell.scene,
-                        looping: options.loop_console_clip,
+                        repeat: options.console_repeat,
                     }
                 }
                 AudioBatchDestination::Track { track, .. } => VerifiedImportDestination::Track {
@@ -186,7 +188,7 @@ impl Session {
                 verified_import_command(source, target, || {
                     options.new_track_name(self.project(), source.path(), sources.len())
                 })
-                .with_auto_group_color(options.auto_color_group_tracks),
+                .with_auto_group_color(options.auto_color_group_tracks && recording.is_none()),
             );
             if matches!(following, AudioBatchDestination::Track { .. }) {
                 cursor = cursor
@@ -210,12 +212,14 @@ impl Session {
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
         let wake = &self.wake_signal;
-        let (_, (created, prepared)) = self.editor.execute_grouped_audio_imports_prepared(
+        let (created, prepared) = crate::import_batch::execute_import(
+            &mut self.editor,
             commands,
-            hex_project::AudioImportWarp::Off,
-            options.new_track_gain,
-            options.history_group,
-            options.recording_offset,
+            crate::import_batch::AudioImportOptions {
+                warp: hex_project::AudioImportWarp::Off,
+                ..options
+            },
+            recording,
             |candidate, results| {
                 let created = crate::import_batch::normalize_imports(
                     candidate,

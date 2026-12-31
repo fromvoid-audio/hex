@@ -755,6 +755,7 @@ fn final_admission_refusal_preserves_exact_current_waveform_owners() {
         let mut calls = 0;
         let refused = s.import_prepared_batch_with(
             PreparedBatchImport {
+                recording: None,
                 prepared: vec![pending],
                 destination: empty_destination(),
                 expected_project: &before,
@@ -825,6 +826,7 @@ fn sequence_in_gap_creates_one_track_with_converted_contiguous_members() {
     let original = s.project().clone();
     s.import_prepared_batch_with(
         PreparedBatchImport {
+            recording: None,
             prepared: vec![media(24_000, 3, 8192), media(48_000, 7, -4096)],
             destination: AudioBatchDestination::NewTracks {
                 before_track: Some(before),

@@ -88,9 +88,7 @@ fn recorded_source<'a>(
     capture: Option<&'a dyn CaptureSink>,
     route: &TrackRoute,
 ) -> Option<&'a dyn RecordedTrackSource> {
-    let source = capture?
-        .recorded_source()
-        .filter(|source| source.track() == route.id.value())?;
+    let source = capture?.recorded_tracks()?.get(route.id.value())?;
     match (route.owner, source.overdub_target()) {
         (RouteOwner::Silence, None) => Some(source),
         (RouteOwner::Session { clip, origin, .. }, Some(target)) if (clip, origin) == target => {

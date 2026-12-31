@@ -94,7 +94,16 @@ impl MidiTakeBinding {
             .input_grid
             .snap_beat(&self.tempo, BeatTime::from_raw(first))
             .map_err(|_| "midi input grid cannot project this note")?;
-        let start = snapped.raw().clamp(clip_start.raw(), latest);
+        let start = if matches!(&self.target, MidiTakeTarget::NewSession { .. }) {
+            hex_engine::midi_capture::replay::cell_onset(
+                first,
+                snapped.raw(),
+                clip_start.raw(),
+                latest,
+            )
+        } else {
+            snapped.raw().clamp(clip_start.raw(), latest)
+        };
         let mut end = start
             .checked_add(duration)
             .map_or(clip_end, |end| end.min(clip_end));

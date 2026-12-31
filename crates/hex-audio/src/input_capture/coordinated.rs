@@ -4,6 +4,7 @@
 //! A provisional display uses confirmed shared-clock spans. Only the completed
 //! take can authorize a candidate placement for the editor.
 
+pub(super) mod console_clock;
 mod preview;
 mod runner;
 mod types;

@@ -767,7 +767,6 @@ mod tests {
     fn only_the_current_confirmed_performance_is_visible_to_the_instrument() {
         use crate::sample_recording::console::punch::{Input, Request};
         use hex_engine::LaunchQuantization::Quarter;
-        use hex_engine::session_playback::RecordedTrackSource;
         let mut target = target();
         target.capture.route = MidiCaptureRoute::SessionCell { clock_anchor: None };
         let (mut owner, mut capture) = crate::sample_recording::channel(48_000);
@@ -840,7 +839,8 @@ mod tests {
                 );
                 let source = capture.console_observation().0;
                 if !cancelled {
-                    let scheduled = source.unwrap().midi_loop().unwrap();
+                    let loops = source.unwrap();
+                    let scheduled = loops.tracks()[0].midi_loop().unwrap();
                     assert_eq!(
                         (scheduled.serial, scheduled.launch_frame),
                         (cell.serial, 64)
@@ -881,7 +881,19 @@ mod tests {
             } else {
                 assert_eq!(receipts.len(), 5);
                 assert!(matches!(receipts.last(), Some(Receipt::Finished { .. })));
+                // A second reservation must not displace a still-owned cell.
+                assert!(owner.prepare_console(source(id + 1)).is_err());
+                assert_eq!(
+                    capture.console_observation().0.unwrap().tracks()[0]
+                        .midi_loop()
+                        .unwrap()
+                        .serial,
+                    cell.serial
+                );
             }
+            // Each case starts on the same cell at frame zero.
+            owner.cancel_console_cell(cell);
+            assert!(capture.console_observation().0.is_none());
         }
     }
 

@@ -52,12 +52,28 @@ impl<'a> SourceStage<'a> {
 pub(in crate::session_playback::render) fn render_resident_session_audio(
     prepared: &crate::session_inventory::PreparedSessionAudioClip,
     audio: &crate::Audio,
+    timing: &dyn crate::MidiTiming,
     launch_frame: u64,
     performance_frame: u64,
     output: &mut [Frame],
     source_mix: crate::PreparedTrackMix,
 ) -> Result<(), SessionPlaybackError> {
     let frames = audio.frames();
+    if let Some(window) = prepared.recorded_window(launch_frame) {
+        let sample = |i: u64| frames.get(usize::try_from(i).ok()?).copied();
+        return window
+            .render(
+                timing,
+                performance_frame,
+                output,
+                |at, cycle, position| match cycle {
+                    Some(c) => c.read(at, sample),
+                    None => sample(position),
+                },
+                |dest, frame| source_mix.add_frame(dest, frame.map(|x| x * prepared.gain)),
+            )
+            .map_err(|_| SessionPlaybackError::TempoConversion);
+    }
     for (offset, frame) in output.iter_mut().enumerate() {
         let offset = u64::try_from(offset).map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
         let absolute = performance_frame
@@ -99,6 +115,7 @@ pub(in crate::session_playback::render) fn render_route_source_chunk<
 ) -> Result<(), SessionPlaybackError> {
     let (revision, route, index, raw) =
         (context.revision, context.route, context.index, context.raw);
+    let timing = context.timing;
     render_route_owner_chunk(
         context,
         spans,
@@ -155,6 +172,7 @@ pub(in crate::session_playback::render) fn render_route_source_chunk<
             SessionAudioClipRender {
                 revision,
                 track: route.id,
+                timing,
                 clip: release.clip,
                 launch_frame: release.launch_frame,
                 performance_frame: start,
@@ -397,6 +415,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
             render_session_audio_clip(
                 SessionAudioClipRender {
                     revision,
+                    timing,
                     track: route.id,
                     clip,
                     launch_frame,
@@ -413,6 +432,7 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
 
 #[derive(Clone, Copy)]
 pub(in crate::session_playback::render) struct SessionAudioClipRender<'a> {
+    pub(in crate::session_playback::render) timing: &'a dyn crate::MidiTiming,
     pub(in crate::session_playback::render) revision: &'a PreparedRevision,
     pub(in crate::session_playback::render) track: TrackId,
     pub(in crate::session_playback::render) clip: ClipId,
@@ -428,6 +448,7 @@ pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPag
     pages: Option<&mut P>,
 ) -> Result<(), SessionPlaybackError> {
     let SessionAudioClipRender {
+        timing,
         revision,
         track,
         clip,
@@ -459,6 +480,7 @@ pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPag
             render_resident_session_audio(
                 prepared,
                 audio,
+                timing,
                 launch_frame,
                 performance_frame,
                 output,
@@ -467,6 +489,26 @@ pub(in crate::session_playback::render) fn render_session_audio_clip<P: MediaPag
         }
         PreparedAudioSource::Streamed(source) => {
             let page_provider = pages.ok_or(SessionPlaybackError::MediaPagesUnavailable)?;
+            if let Some(window) = prepared.recorded_window(launch_frame) {
+                return window
+                    .render(
+                        timing,
+                        performance_frame,
+                        output,
+                        |at, cycle, position| {
+                            crate::streamed_span::read_recorded_sample(
+                                source,
+                                page_provider,
+                                at,
+                                cycle,
+                                position,
+                                prepared.gain,
+                            )
+                        },
+                        |dest, frame| source_mix.add_frame(dest, frame),
+                    )
+                    .map_err(|_| SessionPlaybackError::TempoConversion);
+            }
             let Some(mut elapsed) = performance_frame.checked_sub(launch_frame) else {
                 return Ok(());
             };

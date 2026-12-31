@@ -44,25 +44,20 @@ pub(super) const OPERATOR_FRAME_WIDTH: f32 = crate::device_composition::VECTOR_W
 const SHELL_WIDTH: f32 = crate::device_composition::VECTOR_SHELL_WIDTH;
 
 pub(super) fn detail_width(page: OperatorPage) -> f32 {
-    if matches!(
-        page,
-        OperatorPage::Routing | OperatorPage::Lfo | OperatorPage::Pitch
-    ) {
-        crate::device_composition::VECTOR_ADVANCED_DETAIL_WIDTH
-    } else {
-        crate::device_composition::VECTOR_DETAIL_WIDTH
+    use crate::device_composition::{
+        VECTOR_ADVANCED_DETAIL_WIDTH, VECTOR_DETAIL_WIDTH, VECTOR_WAVEFORM_WIDTH,
+    };
+    match page {
+        OperatorPage::Oscillator => VECTOR_DETAIL_WIDTH + VECTOR_WAVEFORM_WIDTH,
+        OperatorPage::Routing | OperatorPage::Lfo | OperatorPage::Pitch => {
+            VECTOR_ADVANCED_DETAIL_WIDTH
+        }
+        OperatorPage::Envelope | OperatorPage::Filter => VECTOR_DETAIL_WIDTH,
     }
 }
 
 pub(super) fn frame_width(state: OperatorPanelState) -> f32 {
-    OPERATOR_FRAME_WIDTH
-        + if state.page == OperatorPage::Oscillator {
-            crate::device_composition::VECTOR_WAVEFORM_WIDTH
-        } else {
-            0.0
-        }
-        + detail_width(state.page)
-        - crate::device_composition::VECTOR_DETAIL_WIDTH
+    OPERATOR_FRAME_WIDTH + detail_width(state.page) - crate::device_composition::VECTOR_DETAIL_WIDTH
         + if state.options_open {
             crate::device_composition::VECTOR_OPTIONS_WIDTH
         } else {
@@ -112,7 +107,7 @@ pub(super) struct OperatorPanelState {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum OperatorPage {
-    /// The oscillator envelope plus the optional right-side waveform workspace.
+    /// The expanded waveform preview and harmonic painter.
     Oscillator,
     #[default]
     Envelope,

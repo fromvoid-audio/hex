@@ -177,7 +177,11 @@ impl SessionPlayback {
             }
 
             if let Some(source) = take.filter(|source| !source.is_instrument()) {
-                source.render(ctx.performance_frame, &mut scratch.audio[..count]);
+                source.render(
+                    ctx.performance_frame,
+                    &mut scratch.audio[..count],
+                    &ctx.timing,
+                );
             }
             if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
                 let audio = &mut scratch.audio[..count];
@@ -685,7 +689,7 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
 
             if let Some(source) = take.filter(|source| source.is_instrument()) {
-                source.render(ctx.performance_frame, generator);
+                source.render(ctx.performance_frame, generator, &ctx.timing);
             }
             if has_source_effects {
                 let clock = OriginWindow::from_incoming(
