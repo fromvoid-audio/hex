@@ -222,7 +222,8 @@ impl SessionPlayback {
                         midi: crate::session_inventory::EffectiveSessionMidi::new(
                             self.revision.session(),
                             self.midi_admission.as_ref(),
-                        ),
+                        )
+                        .with_overdub(overdub(take)),
                         route: effective_midi_route(&self.revision, &self.scratch.routes, index)?,
                         historical_floor: self.historical_floor_for(index),
                         interactive_onset_floor: (ctx.loop_pass == 0)
@@ -412,7 +413,8 @@ impl SessionPlayback {
                         midi: crate::session_inventory::EffectiveSessionMidi::new(
                             self.revision.session(),
                             self.midi_admission.as_ref(),
-                        ),
+                        )
+                        .with_overdub(overdub(take)),
                         sources: inputs.sources,
                         routes: &self.scratch.routes,
                         runtimes: &mut self.mutable_instruments,
@@ -526,7 +528,8 @@ impl SessionPlayback {
                             midi: crate::session_inventory::EffectiveSessionMidi::new(
                                 self.revision.session(),
                                 self.midi_admission.as_ref(),
-                            ),
+                            )
+                            .with_overdub(overdub(take)),
                             timing: &ctx.timing,
                             spans: &mut self.spans,
                         },
@@ -641,7 +644,8 @@ impl SessionPlayback {
                                 midi: crate::session_inventory::EffectiveSessionMidi::new(
                                     self.revision.session(),
                                     self.midi_admission.as_ref(),
-                                ),
+                                )
+                                .with_overdub(overdub(take)),
                                 timing: &ctx.timing,
                                 spans: &mut self.spans,
                             },
