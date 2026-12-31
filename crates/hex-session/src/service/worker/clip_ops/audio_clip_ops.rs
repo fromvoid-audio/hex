@@ -228,6 +228,7 @@ pub(crate) fn import_to_new_track_with_gain(
         return session
             .import_verified_batch_with(
                 crate::verified_import::VerifiedBatchImport {
+                    recording: None,
                     sources: vec![source],
                     destination,
                     expected: &expected,
@@ -251,6 +252,7 @@ pub(crate) fn import_to_new_track_with_gain(
     session
         .import_prepared_batch_with(
             crate::import_batch::PreparedBatchImport {
+                recording: None,
                 prepared: vec![prepared],
                 destination,
                 expected_project: &expected,
@@ -286,7 +288,7 @@ pub(crate) fn import_to_session(
                 VerifiedImportDestination::Session {
                     track,
                     scene,
-                    looping: false,
+                    repeat: hex_project::SessionAudioRepeat::Once,
                 },
                 previous,
             )
