@@ -89,6 +89,20 @@ impl Client {
         self.endpoints.owner_ref()?.sample_recording.pending_punch()
     }
 
+    /// Control-side observations only. Neither call consumes a receipt.
+    pub fn console_capacity(&self) -> Option<crate::sample_recording::ConsoleCapacity> {
+        let owner = self.endpoints.owner_ref()?;
+        let frame = owner
+            .status
+            .performance_frame
+            .load(std::sync::atomic::Ordering::Acquire);
+        Some(owner.sample_recording.console_capacity(frame))
+    }
+
+    pub fn midi_backlog(&self) -> Option<crate::midi_recording::MidiBacklog> {
+        Some(self.endpoints.owner_ref()?.midi_recording.backlog())
+    }
+
     /// Identity of the current foreground reservation on this output.
     pub fn console_recording_cell(&self) -> Option<hex_engine::session_playback::RecordedCell> {
         self.endpoints.owner_ref()?.sample_recording.console_cell()

@@ -4,7 +4,7 @@
 //! the launch grid and reads the take while it belongs to its track.
 mod owners;
 mod sequence;
-pub use sequence::ConsoleCut;
+pub use sequence::{ConsoleCapacity, ConsoleCut};
 pub(crate) mod punch;
 #[cfg(test)]
 mod retention_tests;
@@ -37,7 +37,14 @@ pub enum ConsoleFinish {
 /// this duration closes it. Reserve the final quantum to avoid truncation.
 pub const AUDIO_LOOP_SECONDS: usize = 60;
 
+pub(super) fn audio_frames(rate: u32) -> Option<usize> {
+    (rate as usize)
+        .checked_mul(AUDIO_LOOP_SECONDS)?
+        .checked_add(FRAMES)
+}
+
 pub(crate) struct Take {
+    pub(super) writer: super::live_writer::WriterProgress,
     cell: RecordedCell,
     sequence: sequence::Sequence,
     generation: u64,
@@ -74,10 +81,7 @@ impl Take {
         let n = if midi {
             0
         } else {
-            (rate as usize)
-                .checked_mul(AUDIO_LOOP_SECONDS)
-                .and_then(|n| n.checked_add(FRAMES))
-                .ok_or(Invalid("invalid loop buffer size"))?
+            audio_frames(rate).ok_or(Invalid("invalid loop buffer size"))?
         };
         let mut samples = Vec::new();
         samples
@@ -108,6 +112,7 @@ impl Take {
             cancelled: AtomicBool::new(false),
             sealed: AtomicBool::new(false),
             samples: samples.into_boxed_slice(),
+            writer: Default::default(),
             published: AtomicU64::new(0),
             limit_reached: AtomicBool::new(false),
             voice_pressure: None,

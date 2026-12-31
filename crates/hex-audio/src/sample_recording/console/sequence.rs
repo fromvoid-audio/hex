@@ -90,11 +90,18 @@ impl ConsoleCut {
 
 impl Take {
     pub(super) fn current_cell(&self) -> RecordedCell {
-        self.sequence.last().map_or(self.cell, |s| RecordedCell {
-            track: self.cell.track,
-            scene: s.scene.load(Relaxed),
-            serial: s.serial.load(Relaxed),
-        })
+        self.cell_at(self.sequence.len())
+    }
+
+    fn cell_at(&self, count: usize) -> RecordedCell {
+        count
+            .checked_sub(1)
+            .and_then(|i| self.sequence.slots.get(i))
+            .map_or(self.cell, |s| RecordedCell {
+                track: self.cell.track,
+                scene: s.scene.load(Relaxed),
+                serial: s.serial.load(Relaxed),
+            })
     }
 
     pub(super) fn current_punch(&self) -> Option<(u64, u64)> {
@@ -192,7 +199,65 @@ impl Take {
     }
 }
 
+/// Headroom in the loop bank and the current sequence. Available space
+/// does not override admission checks for occupied or incompatible routes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConsoleCapacity {
+    pub free_loops: usize,
+    pub current: Option<RecordedCell>,
+    pub confirmed_cells: usize,
+    pub queued: bool,
+    pub free_cells: usize,
+    pub remaining_audio_frames: Option<u64>,
+    pub writer: Option<ConsoleWriterStatus>,
+}
+
 impl Control {
+    pub(crate) fn console_capacity(&self, frame: u64) -> ConsoleCapacity {
+        let mut capacity = ConsoleCapacity {
+            free_loops: (SLOTS + 1).saturating_sub(self.console.live().count()),
+            current: None,
+            confirmed_cells: 0,
+            queued: false,
+            free_cells: SLOTS + 1,
+            remaining_audio_frames: None,
+            writer: None,
+        };
+        let Some(take) = self
+            .console
+            .active
+            .as_ref()
+            .filter(|t| !t.cancelled.load(Acquire))
+        else {
+            return capacity;
+        };
+        // One acquire fixes the foreground identity and the extent of the
+        // immutable prefix even if a switch is confirmed while we read it.
+        let count = take.sequence.len();
+        capacity.current = Some(take.cell_at(count));
+        let start = take.start.load(Acquire);
+        capacity.confirmed_cells = count + usize::from(start != UNSET);
+        capacity.queued = start == UNSET
+            || take
+                .sequence
+                .slots
+                .get(count)
+                .is_some_and(|s| s.request.load(Acquire) != 0);
+        capacity.free_cells = SLOTS + 1 - capacity.confirmed_cells - usize::from(capacity.queued);
+        if !take.midi {
+            let elapsed = frame.saturating_sub(start);
+            capacity.remaining_audio_frames = Some(if take.sealed.load(Acquire) {
+                0
+            } else {
+                take.reserved_audio_frames()
+                    .saturating_sub(FRAMES as u64)
+                    .saturating_sub(elapsed)
+            });
+            capacity.writer = Some(take.writer.snapshot(take));
+        }
+        capacity
+    }
+
     pub(crate) fn console_cell(&self) -> Option<RecordedCell> {
         let take = self.console.active.as_ref()?;
         (!take.cancelled.load(Acquire)).then(|| take.current_cell())

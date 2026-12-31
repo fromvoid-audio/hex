@@ -9,17 +9,49 @@ use std::{
         Arc,
         atomic::{
             AtomicBool, AtomicU64,
-            Ordering::{Acquire, Release},
+            Ordering::{Acquire, Relaxed, Release},
         },
     },
     thread::{self, JoinHandle},
     time::Duration,
 };
 
+/// Complete frames accepted by the writer, distinct from the prefix
+/// available to playback. A write is not a guarantee of durable storage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleWriterStatus {
+    pub captured_frames: u64,
+    pub written_frames: u64,
+    pub peak_backlog_frames: u64,
+    pub failed: bool,
+}
+
+#[derive(Default)]
+pub(super) struct WriterProgress {
+    written: AtomicU64,
+    peak: AtomicU64,
+    failed: AtomicBool,
+}
+
+impl WriterProgress {
+    pub(super) fn snapshot(&self, take: &Take) -> ConsoleWriterStatus {
+        let failed = self.failed.load(Acquire);
+        let written_frames = self.written.load(Acquire);
+        let captured_frames = take.available();
+        let backlog = captured_frames.saturating_sub(written_frames);
+        let peak_backlog_frames = self.peak.fetch_max(backlog, Relaxed).max(backlog);
+        ConsoleWriterStatus {
+            captured_frames,
+            written_frames,
+            peak_backlog_frames,
+            failed,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Progress {
     submitted: AtomicU64,
-    failed: AtomicBool,
     done: AtomicBool,
 }
 
@@ -58,7 +90,7 @@ impl<W: Write + Send + 'static> Sink<W> {
                 let mut written = 0;
                 let result = persist(&mut file, &source, &progress, &mut written);
                 if result.is_err() {
-                    progress.failed.store(true, Release);
+                    source.writer.failed.store(true, Release);
                 }
                 (file, written, result)
             })?;
@@ -78,7 +110,7 @@ impl<W: Write + Send + 'static> Sink<W> {
         match &mut self.0 {
             Destination::Direct(file) => direct(file),
             Destination::Console { take, sender, .. } => {
-                if sender.0.failed.load(Acquire) {
+                if take.writer.failed.load(Acquire) {
                     return Err(io::Error::other("Console WAV writer stopped"));
                 }
                 // Routed capture publishes before enqueuing the packet.
@@ -86,7 +118,10 @@ impl<W: Write + Send + 'static> Sink<W> {
                 if start != sender.0.submitted.load(Acquire) || !take.write(start, pcm) {
                     return Err(io::Error::other("incomplete Console recording buffer"));
                 }
-                sender.0.submitted.store(start + pcm.len() as u64, Release);
+                let end = start + pcm.len() as u64;
+                let backlog = end.saturating_sub(take.writer.written.load(Acquire));
+                take.writer.peak.fetch_max(backlog, Relaxed);
+                sender.0.submitted.store(end, Release);
                 Ok(())
             }
         }
@@ -131,6 +166,7 @@ fn persist(
         }
         file.write_all(encode_frames(&pcm[..count], &mut encoded))?;
         *written += count as u64;
+        take.writer.written.store(*written, Release);
     }
 }
 
@@ -187,10 +223,31 @@ mod tests {
             take.mix(length + i, &mut out);
             assert_eq!(out, packet);
         }
+        let paused = take.writer.snapshot(&take);
         resume.send(()).unwrap();
         let (file, saved, result) = sink.finish(length).unwrap();
         result.unwrap();
+        assert_eq!(
+            paused.written_frames, 0,
+            "the blocked writer had not completed a single write"
+        );
         assert_eq!((saved, file.bytes), (length, length * 8));
+        assert_eq!(
+            paused,
+            ConsoleWriterStatus {
+                captured_frames: length,
+                written_frames: 0,
+                peak_backlog_frames: length,
+                failed: false,
+            }
+        );
+        assert_eq!(
+            take.writer.snapshot(&take),
+            ConsoleWriterStatus {
+                written_frames: length,
+                ..paused
+            }
+        );
     }
 
     #[test]
@@ -204,5 +261,11 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(saved, FRAMES as u64);
         assert_eq!(take.available(), 300);
+        let status = take.writer.snapshot(&take);
+        assert!(status.failed);
+        assert_eq!(
+            (status.written_frames, status.captured_frames),
+            (saved, 300)
+        );
     }
 }

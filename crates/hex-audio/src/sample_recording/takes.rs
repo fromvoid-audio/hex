@@ -17,6 +17,18 @@ use std::{
 
 pub(crate) const HEADER: u64 = 44;
 pub(crate) const FRAME_BYTES: u64 = 8;
+fn file_bytes(frames: u64) -> Option<u64> {
+    frames.checked_mul(FRAME_BYTES)?.checked_add(HEADER)
+}
+
+/// Space reserved by admission for one open-ended stereo recording.
+pub fn console_file_bytes(rate: u32) -> Option<u64> {
+    if !(1..=hex_lattice_contract::MAX_DEVICE_SAMPLE_RATE).contains(&rate) {
+        return None;
+    }
+    file_bytes(super::console::audio_frames(rate)? as u64)
+}
+
 pub(crate) const MAX_FRAMES: u64 = (u32::MAX as u64 - (HEADER - 8)) / FRAME_BYTES;
 
 #[derive(Clone, Debug)]
@@ -141,10 +153,7 @@ impl Reader {
         // A physical input uses a timing-only output reader with no taps.
         // Its input worker writes one stereo file.
         let files = self.sources().len().max(1) as u64;
-        let need = take
-            .reserved_audio_frames()
-            .checked_mul(FRAME_BYTES)
-            .and_then(|bytes| bytes.checked_add(HEADER))
+        let need = file_bytes(take.reserved_audio_frames())
             .and_then(|bytes| bytes.checked_mul(files))
             .ok_or("recording is too large for this volume")?;
         let free = available(&root).map_err(|error| {
@@ -706,6 +715,9 @@ mod tests {
                 .arm_console(1, 1, 2, 3, None, Some(&mut reader))
                 .unwrap();
             let bytes = (44 + (60 * 8_000 + 256) * 8) * files;
+            assert_eq!(console_file_bytes(8_000).unwrap() * files, bytes);
+            assert_eq!(console_file_bytes(0), None);
+            assert_eq!(console_file_bytes(u32::MAX), None);
             let short = reader
                 .recording_root(path.clone(), |root| {
                     assert_eq!(root, path);
