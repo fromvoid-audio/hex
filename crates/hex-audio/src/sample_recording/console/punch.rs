@@ -237,6 +237,9 @@ mod tests {
             Some(End::Stopped)
         );
         assert_eq!(samples, (20..30).map(|i| [i as f32; 2]).collect::<Vec<_>>());
+        drop(reader);
+        callback.begin_console(2, 3, 32, true, |_| Some((40, 4000)), |_| true);
+        assert_eq!(control.console_boundary(), Some((30, 3000)));
     }
 
     #[test]

@@ -195,3 +195,63 @@ fn stopped_and_unplugged_loops_retire_on_control() {
     }
     assert_eq!(control.console.retired.slots(), 3);
 }
+
+#[test]
+fn failed_writer_releases_its_own_reservation_even_without_an_editor_tick() {
+    use super::punch::{Input, Request};
+    use hex_engine::LaunchQuantization::{Immediate, Quarter};
+    for failure in [
+        None,
+        Some(End::Stopped),
+        Some(End::StorageFailed),
+        Some(End::TransportChanged),
+    ] {
+        let (mut control, mut callback) = super::super::channel(8_000);
+        control.arm_console(1, 3, 6, 7, Some(10), None).unwrap();
+        let old = control.queue_console(Immediate).unwrap();
+        callback.begin_console(6, 7, 12, true, |_| Some((12, 120)), |_| true);
+        let mut reader = control.start(6, &[], true).unwrap();
+        let arm = |control: &mut Control, reader: &mut Reader| {
+            control.prepare_console(Request {
+                track: 1,
+                scene: 4,
+                generation: 6,
+                epoch: 7,
+                grid: Quarter,
+                input: Input::Audio(reader),
+            })
+        };
+        arm(&mut control, &mut reader).unwrap();
+        let line = |_| Some((20, 200));
+        if let Some(reason) = failure {
+            callback.begin(4);
+            callback.begin_console(6, 7, 12, true, line, |_| true);
+            assert!(callback.punch_console(12, 0..4, None, line, |_, _| panic!("unready writer")));
+            callback.finish(true);
+            if reason != End::Stopped {
+                callback.end(reason);
+            }
+        }
+        drop(reader);
+        callback.begin(4);
+        callback.begin_console(6, 7, 16, true, line, |_| true);
+        assert!(callback.punch_console(16, 0..4, None, line, |_, _| panic!("abandoned writer")));
+        callback.finish(true);
+        let mut retry = control.start(6, &[], true).unwrap();
+        arm(&mut control, &mut retry).expect("retry after failed setup");
+        assert!(retry.ready());
+        callback.begin(4);
+        callback.begin_console(6, 7, 20, true, line, |_| true);
+        assert!(
+            callback
+                .console_take_for(old)
+                .unwrap()
+                .permits_join(old, 6, 7, (12, 120))
+        );
+        assert!(
+            callback.punch_console(20, 0..4, None, line, |track, grid| (track, grid)
+                == (1, Quarter))
+        );
+        assert_eq!(control.console_punch(), Some((20, 200)));
+    }
+}

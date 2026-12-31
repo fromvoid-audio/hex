@@ -337,6 +337,16 @@ impl Take {
         self.limit_reached.store(true, Release);
     }
 
+    // The writer can exit before the callback even sees its reservation.
+    // A normal last packet, by contrast, can retire the capture before the
+    // next render span seals the loop. Its published cut still owns playback.
+    fn writer_abandoned(&self) -> bool {
+        self.recording.as_ref().is_some_and(|state| {
+            let state = state.load(Acquire);
+            state > End::Stopped as u8 || (state >= STOP && self.end.load(Relaxed) == UNSET)
+        })
+    }
+
     pub(super) fn records(&self, capture: &Capture) -> bool {
         !self.cancelled.load(Acquire)
             && self
@@ -682,6 +692,7 @@ impl Callback {
         if generation != take.generation
             || epoch != take.epoch
             || !playing
+            || take.writer_abandoned()
             || (take.boundary().is_some()
                 && !reserved(take.cell.track)
                 && !take.immediate_stop.load(Acquire))
