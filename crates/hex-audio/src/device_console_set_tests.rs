@@ -820,12 +820,31 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         assert!(
             matches!(events[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
         );
-        let mut recorded = Vec::new();
-        assert_eq!(
-            reader.drain(|n, _, packet| recorded
-                .extend_from_slice(Reader::source_frames(packet, n, 0).unwrap())),
-            Some(End::Stopped)
-        );
+        let recorded = if quantum == 128 {
+            let folder = crate::test_temp::TestTempDir::uncreated("hex-keys-and-print");
+            let takes = crate::sample_recording::write_takes(reader, folder.path()).unwrap();
+            assert!(takes.write_error.is_none());
+            assert_eq!(takes.end, End::Stopped);
+            assert_eq!(takes.takes.len(), 1);
+            let take = &takes.takes[0];
+            assert_eq!(
+                take.source,
+                crate::sample_recording::Source::Track(print.value())
+            );
+            assert_eq!(take.frames, 3000);
+            let decoded =
+                hex_media::decode_wav_file(&take.path, hex_media::Limits::new(32768, 4096))
+                    .unwrap();
+            decoded.audio().frames().to_vec()
+        } else {
+            let mut recorded = Vec::new();
+            assert_eq!(
+                reader.drain(|n, _, packet| recorded
+                    .extend_from_slice(Reader::source_frames(packet, n, 0).unwrap())),
+                Some(End::Stopped)
+            );
+            recorded
+        };
         assert_eq!(recorded.len(), 3000);
         let pos = |n: u64| (n - START) as usize;
         assert_eq!(recorded, &trace.main[pos(3000)..pos(6000)]);

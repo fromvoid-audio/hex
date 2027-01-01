@@ -32,7 +32,8 @@ mod timing;
 mod waveform;
 pub use output_clock_index::{OutputClockIndex, OutputClockIndexError, OutputClockPacket};
 pub use takes::{
-    Take, TakeWriteError, TakeWriteJob, Takes, spawn_take_writer, write_take_in_root, write_takes,
+    Take, TakeWriteError, TakeWriteJob, Takes, spawn_scene_writer, spawn_take_writer,
+    write_take_in_root, write_takes,
 };
 pub use timing::TimingSpan;
 pub(crate) use waveform::LiveWaveform;

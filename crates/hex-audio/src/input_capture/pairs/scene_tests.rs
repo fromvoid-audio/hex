@@ -133,6 +133,10 @@ fn routed_print_keeps_the_output_clock_before_a_physical_pair_is_ready() {
 }
 use super::{scene::SceneInput, tests::fixture};
 use crate::input_capture::{CoordinatedFailure as Failure, DEVICE_FAILED, Writer};
+use crate::{
+    sample_recording::takes::scene::{SceneFiles, previews},
+    test_temp::TestTempDir,
+};
 
 const PAIRS: [u16; 4] = [3, 0, 2, 1];
 
@@ -146,13 +150,16 @@ fn record(writer: &mut Writer<cpal::StreamInstant>, first: u64, n: usize, delaye
 #[test]
 fn four_pairs_and_print_cut_on_the_same_performance_frames() {
     let (control, mut callback, output, feed, map) = setup();
+    let dir = TestTempDir::uncreated("hex-scene-waveforms");
+    let waves = previews(&output);
+    let mut files = SceneFiles::open(&output, dir.path(), waves.clone()).unwrap();
     let (mut writer, input, _) = fixture(&PAIRS, false);
     let mut scene =
         SceneInput::with_origin(input, output, OutputClockOrigin::CoreAudioHostTime).unwrap();
     record(&mut writer, 0, 37, 0);
-    assert_eq!(scene.poll_on_worker().unwrap(), None);
+    assert_eq!(files.poll(&mut scene).unwrap(), None);
     render(&mut callback, feed, &map, 0, 64, clock(0));
-    assert_eq!(scene.poll_on_worker().unwrap(), None);
+    assert_eq!(files.poll(&mut scene).unwrap(), None);
     render(&mut callback, feed, &map, 64, 90, clock(64));
     assert_eq!(control.console_punch(), Some((ORIGIN + START, 100)));
     control.queue_console(Quarter).unwrap();
@@ -166,7 +173,7 @@ fn four_pairs_and_print_cut_on_the_same_performance_frames() {
             record(&mut writer, first, 81, 0);
             first += 81;
         }
-        assert_eq!(scene.poll_on_worker().unwrap(), None);
+        assert_eq!(files.poll(&mut scene).unwrap(), None);
     }
     let frames = END - START;
     assert_eq!(scene.confirmed_frames(), frames);
@@ -188,8 +195,34 @@ fn four_pairs_and_print_cut_on_the_same_performance_frames() {
     drop(writer);
     scene.finish_input();
     callback.begin(64);
+    let done = files.poll(&mut scene);
     assert_eq!(scene.poll_on_worker().unwrap(), Some(frames));
-    assert_eq!(scene.poll_on_worker().unwrap(), Some(frames));
+    let batch = files.finish(done).unwrap();
+    assert!(batch.write_error.is_none());
+    assert_eq!(batch.end, sample_recording::End::Stopped);
+    assert_eq!(batch.takes.len(), 5);
+    for ((file, lane), (track, wave)) in batch
+        .takes
+        .iter()
+        .zip(
+            scene
+                .output
+                .console
+                .iter()
+                .chain(scene.output.scene_inputs.iter()),
+        )
+        .zip(waves)
+    {
+        assert_eq!(file.source, sample_recording::Source::Track(track));
+        assert_eq!(file.path, dir.join(format!("track-{track}.wav")));
+        assert_eq!(file.sample_rate, RATE);
+        assert_eq!(file.frames, frames);
+        assert!(lane.copy_confirmed(0, &mut pcm));
+        let decoded =
+            hex_media::decode_wav_file(&file.path, hex_media::Limits::new(8192, 1024)).unwrap();
+        assert_eq!(decoded.audio().frames(), pcm);
+        assert_eq!(wave.snapshot().unwrap().frames(), frames);
+    }
 }
 
 #[test]
@@ -278,4 +311,190 @@ fn check_failure(case: &str) {
             .all(|lane| lane.available() == 46)
     );
     assert!(control.queue_console(Quarter).is_err());
+}
+
+#[test]
+fn a_scene_must_not_be_reduced_to_its_untrimmed_print() {
+    let (control, mut callback, output, feed, map) = setup();
+    let dir = TestTempDir::uncreated("hex-scene-wrong-writer");
+    assert!(output.ready());
+    render(&mut callback, feed, &map, 0, 64, clock(0));
+    output.stop();
+    callback.begin(64);
+    let result = sample_recording::write_takes(output, dir.path());
+    assert!(!dir.path().exists());
+    assert!(
+        result.is_err(),
+        "a single-output sink accepted a five-track scene: {result:?}"
+    );
+    assert!(control.queue_console(Quarter).is_err());
+}
+
+#[test]
+fn disconnected_scene_preserves_every_confirmed_prefix_without_a_complete_result() {
+    let (control, mut callback, output, feed, map) = setup();
+    let dir = TestTempDir::uncreated("hex-scene-disconnect");
+    let mut files = SceneFiles::open(&output, dir.path(), previews(&output)).unwrap();
+    let (mut writer, input, _) = fixture(&PAIRS, false);
+    let mut scene =
+        SceneInput::with_origin(input, output, OutputClockOrigin::CoreAudioHostTime).unwrap();
+    record(&mut writer, 0, 37, 0);
+    render(&mut callback, feed, &map, 0, 64, clock(0));
+    assert_eq!(files.poll(&mut scene).unwrap(), None);
+    render(&mut callback, feed, &map, 64, 128, clock(64));
+    record(&mut writer, 37, 146, 0);
+    writer.shared.fail(DEVICE_FAILED);
+    let end = files.poll(&mut scene);
+    assert!(end.is_err());
+    assert_eq!(scene.confirmed_frames(), 46);
+    assert!(files.finish(end).is_err());
+    assert!(control.queue_console(Quarter).is_err());
+    for (track, _) in previews(&scene.output) {
+        let path = dir.join(format!("track-{track}.wav"));
+        let decoded =
+            hex_media::decode_wav_file(&path, hex_media::Limits::new(8192, 1024)).unwrap();
+        assert_eq!(decoded.audio().frames().len(), 46);
+        assert_ne!(decoded.audio().frames()[0], [0.; 2]);
+    }
+}
+
+#[test]
+fn existing_destination_refuses_the_whole_worker_before_input() {
+    use std::time::Duration;
+    let (control, _callback, output, _, _) = setup();
+    let root = TestTempDir::new("hex-scene-preserve");
+    let file = root.join("existing");
+    std::fs::write(&file, b"original").unwrap();
+    let (writer, input, _) = fixture(&PAIRS, false);
+    let folder = root.path().to_owned();
+    let mut job = sample_recording::spawn_scene_writer(
+        output,
+        Some(input),
+        move || Ok(folder),
+        "existing".into(),
+    )
+    .unwrap();
+    assert!(job.shutdown(Duration::from_millis(800)));
+    assert!(
+        matches!(job.try_recv(),Ok(Err(sample_recording::TakeWriteError::Io{directory,..})) if directory==file)
+    );
+    assert!(
+        writer
+            .shared
+            .stop
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert!(control.queue_console(Quarter).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"original");
+}
+
+#[test]
+fn refuse_an_incomplete_destination_list_before_opening_a_file() {
+    let (_control, _callback, output, _, _) = setup();
+    let dir = TestTempDir::uncreated("hex-scene-incomplete");
+    let mut tracks = previews(&output);
+    tracks.pop();
+    assert!(SceneFiles::open(&output, dir.path(), tracks).is_err());
+    assert!(!dir.path().exists());
+}
+
+#[test]
+fn stop_releases_the_interface_even_while_storage_is_stalled() {
+    use std::{
+        sync::{atomic::Ordering::Acquire, mpsc},
+        time::Duration,
+    };
+    let (control, _callback, output, _, _) = setup();
+    let root = TestTempDir::new("hex-scene-pending");
+    let (writer, input, _) = fixture(&PAIRS, false);
+    let (send, recv) = mpsc::sync_channel(1);
+    let mut job = sample_recording::spawn_scene_writer(
+        output,
+        Some(input),
+        move || recv.recv().map_err(|e| e.to_string()),
+        "new".into(),
+    )
+    .unwrap();
+    job.request_stop();
+    let stopped = writer.shared.stop.load(Acquire);
+    send.send(root.path().to_owned()).unwrap();
+    assert!(job.shutdown(Duration::from_millis(800)));
+    assert!(job.try_recv().unwrap().is_err());
+    assert!(stopped, "the stopped worker still owns a live interface");
+    assert!(!root.join("new").exists());
+    assert!(control.queue_console(Quarter).is_err());
+}
+
+#[test]
+fn no_clock_progress_releases_the_scene_and_closes_every_file() {
+    let (control, _callback, output, _, _) = setup();
+    let dir = TestTempDir::uncreated("hex-scene-stalled");
+    let waves = previews(&output);
+    let files = SceneFiles::open(&output, dir.path(), waves.clone()).unwrap();
+    let (writer, input, _) = fixture(&PAIRS, false);
+    let scene =
+        SceneInput::with_origin(input, output, OutputClockOrigin::CoreAudioHostTime).unwrap();
+    let error = files.run(scene, std::time::Duration::ZERO).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        writer
+            .shared
+            .stop
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert!(control.queue_console(Quarter).is_err());
+    for (track, _) in waves {
+        let wav = std::fs::read(dir.join(format!("track-{track}.wav"))).unwrap();
+        assert_eq!(wav.len(), 44);
+        assert_eq!(wav[40..], [0; 4]);
+    }
+}
+
+#[test]
+fn the_coordinator_waits_for_both_callbacks_and_finalizes_the_exact_window() {
+    use crate::input_capture::{Custody, finish_worker};
+    use std::{
+        sync::atomic::Ordering::Acquire,
+        thread,
+        time::{Duration, Instant},
+    };
+    let (control, mut callback, output, feed, map) = setup();
+    let dir = TestTempDir::uncreated("hex-scene-coordinator");
+    let waves = previews(&output);
+    let mut files = SceneFiles::open(&output, dir.path(), waves.clone()).unwrap();
+    let (mut writer, input, _) = fixture(&PAIRS, false);
+    let shared = writer.shared.clone();
+    let mut scene =
+        SceneInput::with_origin(input, output, OutputClockOrigin::CoreAudioHostTime).unwrap();
+    record(&mut writer, 0, 37, 0);
+    render(&mut callback, feed, &map, 0, 64, clock(0));
+    assert_eq!(files.poll(&mut scene).unwrap(), None);
+    let timeout = Duration::from_millis(800);
+    let worker = thread::spawn(move || files.run(scene, timeout));
+    render(&mut callback, feed, &map, 64, 128, clock(64));
+    control.queue_console(Quarter).unwrap();
+    record(&mut writer, 37, 800, 0);
+    for at in [192, 320, 448, 576, 704] {
+        render(&mut callback, feed, &map, at, 128, clock(at));
+    }
+    let deadline = Instant::now() + timeout;
+    while !shared.stop.load(Acquire) || control.phase() != Some(sample_recording::Phase::Finishing)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "worker did not request the two terminals"
+        );
+        thread::yield_now();
+    }
+    callback.begin(64);
+    assert!(!worker.is_finished(), "input terminal has not arrived");
+    drop(writer);
+    finish_worker(Custody::default(), None, &shared);
+    let batch = worker.join().unwrap().unwrap();
+    assert_eq!(batch.takes.len(), 5);
+    for (take, (track, wave)) in batch.takes.iter().zip(waves) {
+        assert_eq!(take.frames, END - START);
+        assert_eq!(take.source, sample_recording::Source::Track(track));
+        assert_eq!(wave.snapshot().unwrap().frames(), END - START);
+    }
 }
