@@ -175,7 +175,7 @@ impl EditorView {
             }
             if !event.is_held {
                 let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                self.toggle_play_with_clip_cursor(clip_cursor);
+                self.toggle_mix_playback(clip_cursor, cx);
                 cx.notify();
             }
             return true;
@@ -303,13 +303,13 @@ impl EditorView {
     pub(in crate::editor) fn handle_plugin_editor_shortcut(
         &mut self,
         shortcut: crate::EditorShortcut,
-        cx: &gpui::App,
+        cx: &mut Context<Self>,
     ) -> bool {
         use crate::EditorShortcut;
         let solo = match shortcut {
             EditorShortcut::TransportToggle => {
                 let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                self.toggle_play();
+                self.toggle_mix_playback(None, cx);
                 return true;
             }
             EditorShortcut::SoloIsolate => SoloShortcut::Isolate,
