@@ -161,12 +161,10 @@ fn external_audio_drop_in_empty_or_trailing_space_appends_one_track(cx: &mut Tes
     }
 }
 
-pub(super) struct BatchFiles(std::path::PathBuf);
+pub(super) struct BatchFiles(crate::test_temp::TestTempDir);
 impl BatchFiles {
     pub(super) fn new() -> Self {
-        let p = crate::test_temp::unique_path("hex-batch-ui");
-        std::fs::create_dir(&p).expect("create batch fixture directory");
-        Self(p)
+        Self(crate::test_temp::TestTempDir::new("hex-batch-ui"))
     }
     pub(super) fn wav(&self, name: &str, rate: u32, count: u32) -> PathBuf {
         let n = count * 2;
@@ -189,11 +187,6 @@ impl BatchFiles {
         let p = self.0.join(name);
         std::fs::write(&p, bytes).unwrap();
         p
-    }
-}
-impl Drop for BatchFiles {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 fn receive_worker(
