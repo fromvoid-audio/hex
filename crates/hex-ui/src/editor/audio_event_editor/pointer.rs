@@ -75,7 +75,13 @@ impl EditorView {
                     }
                     // Existing pointer operations validate canonical source/revision.
                     // This boundary guards the captured display owner and focus.
-                    if !view.audio_detail.focus.is_focused(window) {
+                    let inline = view
+                        .audio_detail
+                        .event
+                        .inline
+                        .as_ref()
+                        .is_some_and(|v| v.drag.is_some() && v.focus.is_focused(window));
+                    if !inline && !view.audio_detail.focus.is_focused(window) {
                         if view.audio_detail.event.gesture.take().is_some() {
                             view.sync_held_play_start_audition();
                             view.reconcile_gain_audition();
@@ -152,6 +158,9 @@ impl EditorView {
                                 f32::from(event.position.x),
                                 event.modifiers,
                             );
+                            if let Some(inline) = &mut view.audio_detail.event.inline {
+                                inline.drag = None;
+                            }
                             cx.notify();
                         }
                     }
@@ -163,6 +172,9 @@ impl EditorView {
                         && view.audio_detail.event.revision == revision
                         && view.audio_detail.event.gesture.take().is_some()
                     {
+                        if let Some(inline) = &mut view.audio_detail.event.inline {
+                            inline.drag = None;
+                        }
                         view.sync_held_play_start_audition();
                         view.reconcile_gain_audition();
                         if !view.audio_detail.focus.is_focused(window) {

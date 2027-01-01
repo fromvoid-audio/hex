@@ -17,6 +17,7 @@ struct Slot {
     // Zero is vacant. Control releases a fresh serial after writing the
     // request. The callback claims that exact serial or loses to Cancel.
     request: AtomicU64,
+    track: AtomicU64,
     scene: AtomicU64,
     serial: AtomicU64,
     grid: AtomicU8,
@@ -98,7 +99,7 @@ impl Take {
             .checked_sub(1)
             .and_then(|i| self.sequence.slots.get(i))
             .map_or(self.cell, |s| RecordedCell {
-                track: self.cell.track,
+                track: s.track.load(Relaxed),
                 scene: s.scene.load(Relaxed),
                 serial: s.serial.load(Relaxed),
             })
@@ -124,78 +125,138 @@ impl Take {
         )
     }
 
-    pub(super) fn owns(&self, track: u64, scene: u64) -> bool {
-        track == self.cell.track
-            && (scene == self.cell.scene
-                || self
-                    .sequence
-                    .slots
-                    .iter()
-                    .take(self.sequence.len())
-                    .any(|s| s.scene.load(Relaxed) == scene))
+    pub(super) fn current_track(&self) -> u64 {
+        self.sequence
+            .last()
+            .map_or(self.cell.track, |s| s.track.load(Relaxed))
     }
 
-    /// Project only from the actual render span. A route change takes
-    /// precedence, and a missed precondition leaves the first take intact.
+    pub(super) fn owns(&self, track: u64, scene: u64) -> bool {
+        (track, scene) == (self.cell.track, self.cell.scene)
+            || self
+                .sequence
+                .slots
+                .iter()
+                .take(self.sequence.len())
+                .any(|s| s.track.load(Relaxed) == track && s.scene.load(Relaxed) == scene)
+    }
+
+    /// The callback can project the grid while control withdraws and
+    /// reuses a slot. No route changes until we claim the original serial.
+    pub(crate) fn successor(&self) -> Option<Successor<'_>> {
+        let index = self.sequence.len();
+        let slot = self.sequence.slots.get(index)?;
+        let id = slot.request.load(Acquire);
+        if id == 0 || id == UNSET {
+            return None;
+        }
+        let grid = slot
+            .grid
+            .load(Relaxed)
+            .checked_sub(1)
+            .and_then(|i| LaunchQuantization::GLOBAL_CHOICES.get(usize::from(i)))
+            .copied()?;
+        Some(Successor {
+            take: self,
+            slot,
+            id,
+            index,
+            grid,
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn advance_console(
         &self,
         frame: u64,
         frames: usize,
         midi_id: Option<u64>,
         project: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
-        reserved: impl FnOnce(u64) -> bool,
+        reserved: impl Fn(u64) -> bool,
     ) {
-        let index = self.sequence.len();
-        let Some(slot) = self.sequence.slots.get(index) else {
-            return;
-        };
-        let id = slot.request.load(Acquire);
-        if id == 0 || id == UNSET {
-            return;
+        if let Some(next) = self.successor() {
+            let at = project(next.grid);
+            next.advance(
+                frame,
+                frames,
+                midi_id,
+                at,
+                reserved(self.current_track()),
+                |track, _| reserved(track),
+            );
         }
+    }
+}
+
+pub(crate) struct Successor<'a> {
+    take: &'a Take,
+    slot: &'a Slot,
+    id: u64,
+    index: usize,
+    pub(crate) grid: LaunchQuantization,
+}
+
+impl Successor<'_> {
+    pub(crate) fn source_track(&self) -> u64 {
+        self.take.current_track()
+    }
+
+    /// On a different track, reserve its dry route after the serial
+    /// claim and before publication. A racing explicit launch wins.
+    /// Return the exact replacement edge for a previous temporary loop.
+    pub(crate) fn advance(
+        self,
+        frame: u64,
+        frames: usize,
+        midi_id: Option<u64>,
+        projection: Option<(u64, u64)>,
+        source_ready: bool,
+        transfer: impl FnOnce(u64, LaunchQuantization) -> bool,
+    ) -> Option<(u64, u64)> {
+        let Self {
+            take,
+            slot,
+            id,
+            index,
+            grid,
+        } = self;
         let decline = || {
             let _ = slot.request.compare_exchange(id, 0, AcqRel, Acquire);
+            None
         };
-        let Some(grid) = slot
-            .grid
-            .load(Relaxed)
-            .checked_sub(1)
-            .and_then(|i| LaunchQuantization::GLOBAL_CHOICES.get(usize::from(i)))
-            .copied()
-        else {
+        let Some((at, beat)) = projection else {
             return decline();
         };
-        let Some((at, beat)) = project(grid) else {
-            return decline();
-        };
-        if self.cancelled.load(Acquire)
-            || self.grid.load(Acquire) != 0
-            || self.boundary().is_some()
-            || self.stopping()
-            || self.midi && midi_id.and_then(|id| self.midi_punch(id)).is_none()
-            || !reserved(self.cell.track)
+        if !source_ready
+            || take.cancelled.load(Acquire)
+            || take.grid.load(Acquire) != 0
+            || take.boundary().is_some()
+            || take.stopping()
+            || take.midi && midi_id.and_then(|id| take.midi_punch(id)).is_none()
         {
             return decline();
         }
-        if at <= self.loop_start() || at < frame || at - frame >= frames as u64 {
-            return;
+        if at <= take.loop_start() || at < frame || at - frame >= frames as u64 {
+            return None;
         }
-        if !self.midi
-            && at.saturating_sub(self.start.load(Acquire)) >= (self.samples.len() - FRAMES) as u64
+        if !take.midi
+            && at.saturating_sub(take.start.load(Acquire)) >= (take.samples.len() - FRAMES) as u64
         {
             return decline();
         }
-        // Cancellation can recycle this slot, but never this serial. The
-        // count releases only complete entries and never moves backwards.
-        if slot
-            .request
+        slot.request
             .compare_exchange(id, UNSET, AcqRel, Acquire)
-            .is_ok()
-        {
-            slot.frame.store(at, Relaxed);
-            slot.beat.store(beat, Relaxed);
-            self.sequence.count.store((index + 1) as u8, Release);
+            .ok()?;
+        let track = slot.track.load(Relaxed);
+        let changing = track != take.current_track();
+        if changing && !transfer(track, grid) {
+            slot.request.store(0, Release);
+            return None;
         }
+        slot.frame.store(at, Relaxed);
+        slot.beat.store(beat, Relaxed);
+        take.sequence.count.store((index + 1) as u8, Release);
+        changing.then_some((track, at))
     }
 }
 
@@ -215,7 +276,7 @@ pub struct ConsoleCapacity {
 impl Control {
     pub(crate) fn console_capacity(&self, frame: u64) -> ConsoleCapacity {
         let mut capacity = ConsoleCapacity {
-            free_loops: (SLOTS + 1).saturating_sub(self.console.live().count()),
+            free_loops: self.console.free_slots(),
             current: None,
             confirmed_cells: 0,
             queued: false,
@@ -244,7 +305,10 @@ impl Control {
                 .get(count)
                 .is_some_and(|s| s.request.load(Acquire) != 0);
         capacity.free_cells = SLOTS + 1 - capacity.confirmed_cells - usize::from(capacity.queued);
-        if !take.midi {
+        if !take.additional.is_empty() {
+            capacity.free_cells = 0;
+        }
+        if let Some(take) = take.audio_lane() {
             let elapsed = frame.saturating_sub(start);
             capacity.remaining_audio_frames = Some(if take.sealed.load(Acquire) {
                 0
@@ -269,12 +333,23 @@ impl Control {
         scene: u64,
         grid: LaunchQuantization,
     ) -> Result<ConsoleCut, Invalid> {
+        self.queue_destination(from, from.track, scene, grid)
+    }
+
+    pub(crate) fn queue_destination(
+        &mut self,
+        from: RecordedCell,
+        track: u64,
+        scene: u64,
+        grid: LaunchQuantization,
+    ) -> Result<ConsoleCut, Invalid> {
         let take = self
             .console
             .active
             .as_ref()
             .filter(|t| {
                 !t.cancelled.load(Acquire)
+                    && t.additional.is_empty()
                     && t.punch().is_some()
                     && t.grid.load(Acquire) == 0
                     && !t.stopping()
@@ -295,15 +370,16 @@ impl Control {
         if take.current_cell() != from {
             return Err(Invalid("the recording destination has changed"));
         }
-        if scene == 0 || self.console.live().any(|t| t.owns(from.track, scene)) {
+        if track == 0 || scene == 0 || self.console.live().any(|t| t.owns(track, scene)) {
             return Err(Invalid("choose an empty scene on this track"));
         }
         let code = grid_code(grid).ok_or(Invalid("unsupported launch grid"))?;
         let cell = RecordedCell {
             serial: serial()?,
-            track: from.track,
+            track,
             scene,
         };
+        slot.track.store(track, Relaxed);
         slot.scene.store(scene, Relaxed);
         slot.grid.store(code, Relaxed);
         slot.serial.store(cell.serial, Relaxed);

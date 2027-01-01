@@ -72,6 +72,49 @@ impl Client {
         })
     }
 
+    /// Reserve one scene in capture order (instrument, routed print, then
+    /// interface pairs). The worker opens every sink before readying the
+    /// supplied reader. The callback alone can transfer the tracks.
+    pub fn arm_console_scene(
+        &mut self,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+        midi: Option<(
+            crate::midi_recording::Target,
+            hex_engine::midi_capture::replay::Replay,
+        )>,
+        reader: &mut crate::sample_recording::Reader,
+        physical: &[u64],
+    ) -> Result<Vec<hex_engine::session_playback::RecordedCell>, Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        let epoch = control.status.transport_epoch.load(Acquire);
+        for (_, stream) in &mut reader.scene_monitors {
+            control.input_monitor.configure_stream(stream)
+        }
+        let target = midi.as_ref().map(|(target, _)| *target);
+        let cells = control
+            .sample_recording
+            .prepare_scene(scene, grid, epoch, midi, reader, physical)?;
+        if let Some(target) = target
+            && let Err(reason) = control.midi_recording.begin(target)
+        {
+            control.sample_recording.cancel_console_capture();
+            reader.stop();
+            return Err(Invalid(reason));
+        }
+        Ok(cells)
+    }
+
+    /// A failed monitor is silent but never stops an independent recorder.
+    pub fn scene_monitor_failed(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|o| o.sample_recording.scene_monitor_failed(cell))
+    }
+
     /// Exact beat duration in project ticks for a grid-bound audio cell.
     pub fn console_period(&self, cell: hex_engine::session_playback::RecordedCell) -> Option<u64> {
         self.endpoints
@@ -121,6 +164,23 @@ impl Client {
             .ok_or(Invalid("audio client is closed"))?
             .sample_recording
             .queue_next_cell(from, scene, grid)
+    }
+
+    /// Change the destination of the same continuous input. Control must
+    /// validate an empty, armed cell with compatible routing and content.
+    /// Playback rechecks both track owners when the grid line arrives.
+    pub fn queue_console_destination(
+        &mut self,
+        from: hex_engine::session_playback::RecordedCell,
+        track: u64,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<crate::sample_recording::ConsoleCut, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_destination(from, track, scene, grid)
     }
 
     pub fn queue_console_finish(

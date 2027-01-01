@@ -485,7 +485,7 @@ impl EditorView {
                         return;
                     }
                     let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                    view.toggle_play_with_clip_cursor(cursor);
+                    view.toggle_mix_playback(cursor, cx);
                     cx.notify();
                 });
                 cx.stop_propagation();
@@ -516,17 +516,11 @@ impl EditorView {
             // `alt-s` track-solo hotkeys so soloing or clearing solo always
             // works even after a drag or transient popup leaves no mounted
             // editor surface focused, while still yielding to automation
-            // snapping, keyboard audition, active text editing, and blocking
-            // modals.
+            // snapping, active text editing, and blocking modals.
             if let Some(shortcut) = super::render::classify_solo_keystroke(&event.keystroke)
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
-                && entity.read(cx).solo_key_available(
-                    &event.keystroke,
-                    &event.context_stack,
-                    window,
-                    cx,
-                )
+                && entity.read(cx).solo_key_available(&event.context_stack)
             {
                 entity.update(cx, |view, cx| {
                     if matches!(
@@ -902,4 +896,45 @@ impl EditorView {
         view.start_controller_preferences_load(cx);
         view
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn focusless_space_returns_to_mix_and_restores_editor_focus(cx: &mut gpui::TestAppContext) {
+    use super::rendered_test_fixture::{audio_project, editor_window};
+    use hex_project::{Command, Editor, TrackCommand};
+
+    cx.update(super::bind_editor_keys);
+    let (project, _, _, _) = audio_project();
+    let asset = project.assets().next().unwrap().id();
+    let mut project = Editor::new(project, 8).unwrap();
+    project
+        .execute(Command::from(TrackCommand::SetReferenceTrack {
+            asset,
+            name: "reference".into(),
+        }))
+        .unwrap();
+    let (handle, editor) = editor_window(cx, project.project().clone(), Default::default());
+    let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+    visual.update(|window, cx| {
+        window.activate_window();
+        editor.update(cx, |view, cx| view.toggle_reference_audition(cx));
+        window.blur();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        let view = editor.read(cx);
+        assert!(view.device_panel.reference_player.monitor_reference);
+        assert!(!view.contains_focused_surface(window, cx));
+    });
+    visual.simulate_keystrokes("space");
+    visual.update(|window, cx| {
+        let view = editor.read(cx);
+        assert!(view.contains_focused_surface(window, cx));
+        assert!(!view.device_panel.reference_player.monitor_reference);
+        assert!(matches!(
+            view.test_probes.last_transport_command,
+            Some(hex_engine::PlaybackCommand::PlayFrom(_))
+        ));
+    });
 }
