@@ -226,7 +226,7 @@ impl EditorView {
         self.cancel_cell_launch();
         self.cancel_cell_joins();
         self.recording.capture_midi.stop_auto_play();
-        self.settings.playback.pending = None;
+        self.cancel_waiting_play();
         self.recording.mode.end_record_attempt();
         self.interaction.escape_stop_armed = false;
         if self.finish_audio_recording_before_stop() {
@@ -288,7 +288,7 @@ impl EditorView {
         self.cancel_cell_joins();
         self.exit_comparison();
         self.exit_transition();
-        self.settings.playback.pending = None;
+        self.cancel_waiting_play();
         self.recording.mode.end_record_attempt();
         self.audio_pub.paused_republish = None;
         if !self.finish_automation_pass_before_stop() {
@@ -411,8 +411,6 @@ impl EditorView {
         self.session_grid.pending_session_ticket = None;
         self.audio_pub.play_intent.priority_stop();
         self.audio_pub.deferred_record_pause = None;
-        self.audio_pub.deferred_play = None;
-        self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.deferred_metadata_seek = None;
         self.status = if self.interaction.play_start_at_beginning {
             "stopped · play start at beginning"

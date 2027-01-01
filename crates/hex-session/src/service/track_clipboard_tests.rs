@@ -492,7 +492,9 @@ fn saved_group_drop_refusal_releases_both_banks_and_restores_the_epoch() {
     )
     .unwrap();
     let epoch = session.semantic_source_epoch;
-    let command = group.command(session.project(), None).unwrap();
+    let command = group
+        .command(session.project(), None, None, None, || false)
+        .unwrap();
     let refused = saved_track::with_media(&mut session, command, Vec::new(), |candidate, _, _| {
         assert_eq!(candidate.media.len(), 1);
         assert_eq!(candidate.verified_sources.len(), 1);
@@ -617,6 +619,11 @@ fn library_clip_auditions_from_one_file_then_transfers_with_media_and_history() 
     let saved = run(&service, save(Some(clip)));
     assert_eq!(saved.state.revision, initial.state.revision);
     assert!(path.exists(), "browser save must create an editable clip");
+    assert_eq!(
+        std::fs::read_dir(&library).unwrap().count(),
+        1,
+        "clip must be self-contained"
+    );
     run(&service, save(None));
     run(&service, save(Some(clip)));
     assert!(library.join("take 2.hexclip").exists());
@@ -639,14 +646,30 @@ fn library_clip_auditions_from_one_file_then_transfers_with_media_and_history() 
         .unwrap();
     assert!(pcm.frames().iter().any(|frame| frame[0].abs() > 0.05));
     let moved = dir.0.join("moved");
-    std::fs::rename(&library, &moved).unwrap();
+    std::fs::create_dir(&moved).unwrap();
+    collect_library_item_media(&path, &moved).unwrap();
+    assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 0);
+    std::fs::rename(&path, moved.join("take.hexclip")).unwrap();
     let path = moved.join("take.hexclip");
+    let packed = std::fs::read(&path).unwrap();
+    assert_eq!(&packed[..8], b"HEXCLP02");
+    assert!(packed.ends_with(&bytes));
+    let (_, token) = hex_storage::library_item::load_with_token(&path).unwrap();
+    assert_eq!(token.overview().len(), 4096);
+    assert_eq!(token.overview()[4095][0], [3000. / 32768.; 2]);
     let source = saved_project_tracks(path.clone()).unwrap().remove(0);
+    let mut damaged = packed.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, damaged).unwrap();
     let destination = Service::new(48000, 32, 8000000).unwrap();
     next_event(&destination);
     let empty = run(
         &destination,
-        Request::SaveNew(dir.0.join("destination.hex")),
+        Request::SaveProjectAs {
+            path: dir.0.join("destination.hex"),
+            include_bpm: false,
+            extension_added: false,
+        },
     );
     destination
         .submit(request(
@@ -661,7 +684,7 @@ fn library_clip_auditions_from_one_file_then_transfers_with_media_and_history() 
     assert!(refused.error.is_some());
     assert_eq!(refused.state.revision, empty.state.revision);
     assert!(refused.state.project.tracks().is_empty());
-    std::fs::rename(&offline, moved.join("samples")).unwrap();
+    std::fs::write(&path, &packed).unwrap();
     let placed = run(
         &destination,
         request(
@@ -676,7 +699,56 @@ fn library_clip_auditions_from_one_file_then_transfers_with_media_and_history() 
     let asset = project
         .asset(project.tracks()[0].clips()[0].asset())
         .unwrap();
-    assert!(asset.path().starts_with(moved.join("samples")));
+    assert!(!moved.join("samples").exists());
+    assert!(
+        asset.path().starts_with(
+            empty
+                .state
+                .document_path
+                .as_ref()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("samples")
+        )
+    );
+    let draft = Service::with_recovery(
+        48000,
+        32,
+        8000000,
+        dir.0.join("recovery/untitled.hex-journal"),
+    )
+    .unwrap();
+    let blank = next_event(&draft);
+    let imported = run(
+        &draft,
+        request(
+            &blank,
+            TrackClipboardAction::Import {
+                source: saved_project_tracks(path.clone()).unwrap().remove(0),
+                before: None,
+            },
+        ),
+    );
+    let staged = imported.state.project.assets().next().unwrap().path();
+    assert_eq!(std::fs::read(staged).unwrap(), bytes);
+    let collected = run(
+        &draft,
+        Request::SaveProjectAs {
+            path: dir.0.join("collected.hex"),
+            include_bpm: false,
+            extension_added: false,
+        },
+    );
+    let document = collected.state.document_path.as_ref().unwrap();
+    let image = hex_storage::load(document).unwrap();
+    let relative = image.assets().next().unwrap().path();
+    assert!(relative.starts_with("samples/clips"));
+    assert_eq!(
+        std::fs::read(document.parent().unwrap().join(relative)).unwrap(),
+        bytes
+    );
+    std::fs::remove_file(&path).unwrap();
     assert_eq!(std::fs::read(asset.path()).unwrap(), bytes);
     assert!(
         run(&destination, Request::Undo)
