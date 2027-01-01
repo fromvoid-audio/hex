@@ -4,9 +4,7 @@ use super::*;
 #[test]
 #[ignore = "requires verified local SDK receipts and the controlled keyboard fixture"]
 fn live_hosted_mix() {
-    for (rate, quantum) in [(44_100, 128), (48_000, 64)] {
-        hosted_mix(rate, quantum, 1000);
-    }
+    deadline::qualify(hosted_mix);
 }
 
 use crate::{
@@ -22,7 +20,7 @@ struct Worker {
     data: Guard<NativeCallbackOwner>,
     root: crate::candidate_custody::CandidateRoot,
     binding: Binding,
-    times: Vec<u128>,
+    times: Vec<deadline::Sample>,
     waits: Vec<u128>,
 }
 
@@ -38,12 +36,14 @@ impl Worker {
     ) {
         let mut host = [0.0f32; 256];
         let mut frames = None;
-        let start = Instant::now();
+        let mut timer = Timer::begin(at);
         let counts = allocation_counter::measure(|| {
             self.data.owner_mut().unwrap().run(|callback, _| {
                 callback.begin_block();
                 callback.begin_native_effect_callback(out.len()).unwrap();
+                timer.begun = timer.start.elapsed().as_nanos();
                 let result = callback.render(out);
+                timer.rendered = timer.start.elapsed().as_nanos();
                 assert!(result.is_ok(), "{result:?}");
                 if let Some(clock) = clock {
                     callback.set_sample_recording_output_clock(Some(clock));
@@ -55,7 +55,7 @@ impl Worker {
                     2,
                     &result,
                     at,
-                    start
+                    timer.start
                 ));
                 frames = callback
                     .plugins
@@ -63,7 +63,7 @@ impl Worker {
                     .test_committed_frames(self.binding);
             });
         });
-        let elapsed = start.elapsed().as_nanos();
+        let mut sample = timer.finish();
         assert_eq!(counts, Default::default());
         let wait = Instant::now();
         if let Some(frames) = frames {
@@ -80,8 +80,9 @@ impl Worker {
         }
         if clock.is_some() {
             assert!(frames.is_some(), "inactive processor at {at}");
-            self.times.push(elapsed);
-            self.waits.push(wait.elapsed().as_nanos());
+            sample.wait = wait.elapsed().as_nanos();
+            self.waits.push(sample.wait);
+            self.times.push(sample);
         }
     }
 }
@@ -164,7 +165,7 @@ fn prepare(control: &mut Control, quantum: usize) -> (Set, Playback, Binding) {
     (set, graph, binding)
 }
 
-fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
+fn hosted_mix(rate: u32, quantum: usize, changes: u64) -> usize {
     assert_eq!(
         std::env::var("HEX_ORIGINAL_INSTANCE_VARIANT").as_deref(),
         Ok("127")
@@ -187,12 +188,13 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
         .configure_native_source_preparation(2, fixture::source_reservation())
         .unwrap();
     let (set, mut graph, binding) = prepare(&mut control, quantum);
+    let capacity = line(rate, changes) as usize / quantum;
     let mut worker = Worker {
         data,
         root: control.native_candidate_root(),
         binding,
-        times: Vec::new(),
-        waits: Vec::new(),
+        times: Vec::with_capacity(capacity),
+        waits: Vec::with_capacity(capacity),
     };
     let step = quantum as u64;
     // The bridge reserves two full quanta. The controlled instrument has
@@ -388,7 +390,7 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
         waits[waits.len() * 99 / 100],
         waits.last().unwrap()
     );
-    report(rate, quantum, changes, std::mem::take(&mut worker.times));
+    let misses = report(rate, quantum, changes, std::mem::take(&mut worker.times));
     control.stop();
     worker.render(out, at, None);
     assert!(!control.status.playing.load(Acquire));
@@ -413,4 +415,5 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
     );
     drop(control);
     finish(&mut retirement);
+    misses
 }
