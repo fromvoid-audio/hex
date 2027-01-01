@@ -527,7 +527,34 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
             px(lane.top + lane.height / 2.),
         )
     });
-    drag_row(visual, 0, target);
+    let from = visual.debug_bounds("browser-entry-0").unwrap().center();
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        from + point(px(12.), px(0.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let preview = visual
+        .debug_bounds("library-clip-waveform")
+        .expect("saved audio should paint its waveform while held");
+    let outline = visual.debug_bounds("library-clip-preview").unwrap();
+    assert!(preview.size.width > px(5.));
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, before.0);
+        let lane = view.painted_track_drop_lane(track).unwrap();
+        assert!((f32::from(outline.top()) - lane.top).abs() < 3.);
+    });
+    visual.simulate_mouse_move(from, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("library-clip-preview").is_none());
+    visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("library-clip-preview"), Some(outline));
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("library-clip-preview").is_none());
     let deadline = crate::test_wait::hang_deadline();
     loop {
         settle(&editor, visual);
@@ -541,6 +568,105 @@ fn arrangement_clip_bounces_to_folder_and_place_using_clip_or_track_name(cx: &mu
         }
         assert!(std::time::Instant::now() < deadline, "no added clip");
     }
+}
+
+#[gpui::test]
+fn saved_midi_drag_shows_notes_and_matches_the_new_track_drop(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, Command, Editor, MidiCommand, Project, TrackCommand};
+    let (handle, editor, _environment, _) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle_catalog(&editor, visual);
+    let mut image = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
+    image
+        .execute(Command::from(TrackCommand::AddTrack {
+            name: "pulse".into(),
+        }))
+        .unwrap();
+    let track = image.project().tracks()[0].id();
+    image
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(2).unwrap(),
+        }))
+        .unwrap();
+    let clip = image.project().tracks()[0].midi_clips()[0].id();
+    image
+        .execute(Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }))
+        .unwrap();
+    let folder = editor.read_with(visual, |view, _| view.library_folder());
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("pulse.hexclip");
+    hex_storage::library_item::save_new(&path, image.project(), &[]).unwrap();
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Instruments, cx);
+    });
+    settle_catalog(&editor, visual);
+    let row = row_for(&editor, visual, &path);
+    let (lane, viewport) = editor.read_with(visual, |view, _| {
+        (
+            view.painted_arrangement_timeline().unwrap(),
+            view.visible_viewport(view.state.as_ref().unwrap().timeline_frames),
+        )
+    });
+    begin_folder_drag(visual, row);
+    let target = point(px(lane.left + lane.width * 0.41), px(lane.top + 16.));
+    visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let outline = visual
+        .debug_bounds("library-clip-preview")
+        .expect("held MIDI clip");
+    assert!(visual.debug_bounds("library-clip-notes").is_some());
+    visual.simulate_modifiers_change(Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    });
+    visual.run_until_parked();
+    let free = visual.debug_bounds("library-clip-preview").unwrap();
+    assert!((f32::from(free.left() - target.x)).abs() <= 2.);
+    visual.simulate_modifiers_change(Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("library-clip-preview"), Some(outline));
+    visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        settle(&editor, visual);
+        if editor.read_with(visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            let project = &view.state.as_ref().unwrap().project;
+            let Some(track) = project.tracks().first() else {
+                return false;
+            };
+            let placed = &track.midi_clips()[0];
+            let start = project.tempo_map().beat_to_frame(placed.start()).unwrap();
+            let end = project
+                .tempo_map()
+                .beat_to_frame(BeatTime::from_raw(
+                    placed.start().raw() + placed.length().raw(),
+                ))
+                .unwrap();
+            let x = |frame| {
+                lane.left + (frame - viewport.start) as f32 * lane.width / viewport.length as f32
+            };
+            assert!((f32::from(outline.left()) - x(start)).abs() <= 2.);
+            assert!((f32::from(outline.right()) - x(end)).abs() <= 2.);
+            true
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "MIDI drop did not arrive"
+        );
+    }
+    assert!(visual.debug_bounds("library-clip-preview").is_none());
 }
 
 #[cfg(unix)]

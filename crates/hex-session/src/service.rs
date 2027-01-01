@@ -41,7 +41,7 @@ pub use hex_storage::project_name;
 /// Verbatim spans keep paths case-sensitive in lowercase status and error text.
 pub use hex_storage::text;
 use hex_tuning::ProjectTuning;
-pub use saved_track::{SavedTrack, saved_project_tracks};
+pub use saved_track::{LibraryClipPreview, SavedTrack, saved_project_tracks};
 mod arrangement_edit_views;
 mod arrangement_sections;
 mod clip_paint;

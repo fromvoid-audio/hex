@@ -84,7 +84,75 @@ pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
         .collect())
 }
 
+/// Detached drawing data. Clip and asset IDs belong to the saved file,
+/// so they must never be looked up in the open song's caches.
+pub struct LibraryClipPreview {
+    pub content: hex_project::ClipGroupContent,
+    pub color: hex_project::ElementColor,
+    pub waveform: Option<Arc<crate::CachedWaveform>>,
+}
+
 impl SavedTrack {
+    /// Run once on a background executor. Older clips may need their sidecar.
+    pub fn clip_preview(&self, tempo: &hex_project::TempoMap) -> Option<LibraryClipPreview> {
+        let project = &self.source.project;
+        let content = project.library_clip_for_tempo(tempo).ok()?;
+        let color = project.track(self.id)?.color();
+        let waveform = match &content {
+            hex_project::ClipGroupContent::Midi(_) => None,
+            hex_project::ClipGroupContent::Audio(clip) => {
+                self.clip_waveform(clip, tempo.sample_rate())
+            }
+        };
+        Some(LibraryClipPreview {
+            content,
+            color,
+            waveform,
+        })
+    }
+
+    fn clip_waveform(
+        &self,
+        clip: &hex_project::Clip,
+        rate: u32,
+    ) -> Option<Arc<crate::CachedWaveform>> {
+        let project = &self.source.project;
+        let asset = project.asset(clip.asset())?;
+        if !self.source.token.is_embedded() {
+            return Some(
+                PreviewSources::default()
+                    .prepare_waveform(asset.path(), rate, &AtomicBool::new(false))
+                    .ok()?
+                    .waveform,
+            );
+        }
+        let (original, frames) = if clip.audio_edit().is_some() {
+            (project.clip(clip.id())?.duration(), clip.duration())
+        } else {
+            let frames = hex_project::converted_frame_count(
+                asset.source_frames(),
+                asset.source_sample_rate(),
+                rate,
+            )
+            .ok()?;
+            (asset.playback_frames(), frames)
+        };
+        let bins = self
+            .source
+            .token
+            .overview()
+            .iter()
+            .map(|bin| bin.map(|[min, max]| crate::CachedPeak { min, max }))
+            .collect();
+        crate::CachedWaveform::from_preview_peaks(
+            usize::try_from(original).ok()?,
+            usize::try_from(frames).ok()?,
+            bins,
+        )
+        .ok()
+        .map(Arc::new)
+    }
+
     pub fn id(&self) -> TrackId {
         self.id
     }
