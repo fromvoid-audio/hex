@@ -174,7 +174,7 @@ impl EditorView {
                     .px(px(5.))
                     .truncate()
                     .cursor(CursorStyle::OpenHand)
-                    .child(format!("{} · {}", clip.name(), id));
+                    .child(theme::text(format!("{} · {}", clip.name(), id)));
                 tile = tile.child(header);
                 for (left, enabled) in [
                     (
