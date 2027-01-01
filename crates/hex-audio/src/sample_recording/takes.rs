@@ -160,7 +160,7 @@ impl Reader {
     /// Worker only. Check the full stereo loop reserve before admitting
     /// packets. Free space can still change while writing the take.
     pub(crate) fn prepare_recording_root(&self, root: PathBuf) -> Result<PathBuf, String> {
-        self.recording_root(root, hex_storage::project_folder::recording_space)
+        self.recording_root(root, hex_stream::recording_space)
     }
 
     fn recording_root(
