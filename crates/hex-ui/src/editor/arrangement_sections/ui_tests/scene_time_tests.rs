@@ -306,7 +306,15 @@ fn painted(visual: &mut VisualTestContext) -> Vec<String> {
 fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
     let (mut visual, editor, _) = selected_with_clips(cx, range);
     let (scene, end) = editor.read_with(&visual, |view, _| frames(view, 4, 6));
+    let pattern = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        project.tracks().last().unwrap().id()
+    });
     for command in [
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[pattern]).unwrap(),
+            name: "patterns".into(),
+        }),
         Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: end }),
         Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: scene,
@@ -319,6 +327,31 @@ fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
         });
         settle(&editor, &mut visual);
     }
+    // The group row draws its own summary, header bars and muted section.
+    let group = editor.update(&mut visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project.track(pattern).unwrap().parent_group().unwrap();
+        let range = hex_project::TimeRange::new(vec![group], scene, end).unwrap();
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetTimeRangeActive {
+                range,
+                active: false,
+            },
+        ))));
+        group
+    });
+    settle(&editor, &mut visual);
+    editor.update(&mut visual, |_, cx| cx.notify());
+    visual.run_until_parked();
+    let id = group.value();
+    for row in [
+        format!("group-overview-{id}"),
+        format!("group-head-top-bar-{id}-0"),
+        format!("group-output-mute-{id}-0"),
+    ] {
+        let row: &'static str = Box::leak(row.into_boxed_str());
+        assert!(visual.debug_bounds(row).is_some(), "{row} is not painted");
+    }
     if header {
         visual.simulate_keystrokes("escape");
         let first = editor.read_with(&visual, |view, _| position(view, 2));
@@ -326,6 +359,12 @@ fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
         editor.read_with(&visual, |view, _| {
             assert!(view.timeline_nav.sections.selected.is_some());
             assert_eq!(view.scene_time_range(), None);
+        });
+    } else {
+        // Grouping selected the group row; the range is still the one duplicated.
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.selection.contains(group));
+            assert!(view.scene_time_range().is_some());
         });
     }
     let viewport = |visual: &VisualTestContext| {
