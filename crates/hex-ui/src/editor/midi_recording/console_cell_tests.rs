@@ -8,13 +8,31 @@ use std::time::Instant;
 fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     cx: &mut TestAppContext,
 ) {
+    exercise_armed_midi_cell(cx, false);
+}
+
+#[gpui::test]
+fn a_console_overdub_keeps_the_held_chord_when_the_arrangement_loop_is_switched_off(
+    cx: &mut TestAppContext,
+) {
+    exercise_armed_midi_cell(cx, true);
+}
+
+fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
     let instrument = hex_project::TrackCommand::InsertTrackWithDevice {
         name: "keys".into(),
         before_track: None,
         slot: hex_project::TrackDeviceSlot::Instrument,
         state: hex_project::test_instrument_state().unwrap(),
     };
-    let commands = vec![Command::from(instrument)];
+    let mut commands = vec![Command::from(instrument)];
+    if wrap {
+        commands.push(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 12_288,
+            enabled: true,
+        }));
+    }
     let mut fixture =
         crate::editor::worker_ui_fixture::open_with_section_support(cx, commands, false, true);
     let editor = fixture.editor.clone();
@@ -378,6 +396,28 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
     wait(&mut visual, cx, "a held chord", &|view| {
         performance(view) > overdub + 6_000
     });
+    if wrap {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.midi_editor.recorder.permits_loop_toggle());
+            view.toggle_loop();
+            assert!(view.error.is_none(), "{:?}", view.error);
+        });
+        wait(
+            &mut visual,
+            cx,
+            "switch the saved loop during overdub",
+            &|view| {
+                assert!(recording(view), "{:?}", view.error);
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .loop_region()
+                    .is_some_and(|r| !r.enabled())
+                    && !view.audio_publication_pending()
+            },
+        );
+    }
     let existing = visual
         .debug_bounds(Box::leak(
             format!("console-clip-{}", id.value()).into_boxed_str(),
@@ -416,6 +456,20 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
             && !view.edit_pending()
             && !view.audio_publication_pending()
     });
+    if wrap {
+        // Undo removed just the layer and left the prior loop switch in place.
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .loop_region()
+                    .is_some_and(|r| !r.enabled())
+            );
+        });
+        return;
+    }
     // One undo removes it, and a cancelled or empty take adds nothing.
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
     wait(&mut visual, cx, "the undo", &|view| {
