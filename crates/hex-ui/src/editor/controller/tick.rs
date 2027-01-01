@@ -257,6 +257,7 @@ impl EditorView {
             visible_change |= self.observe_cell_join(&mut [], false, consumed);
         }
         visible_change |= self.tick_jam_recording();
+        visible_change |= self.refresh_cell_feedback();
         let playing = self
             .audio_status()
             .map(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));

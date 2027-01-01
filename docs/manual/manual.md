@@ -403,7 +403,9 @@ arm a track to turn **■** in its empty cells into **●**. click **●** to st
 
 select an empty cell on an armed track and press `shift`-`return` to record. press it again during the take to queue playback. `option`-`shift`-`return` cancels a waiting start or withdraws a queued finish on that track. `option`-`return` stops the selected track. these shortcuts and mapped pads leave text entry alone.
 
-midi clips round to whole beats. audio clips keep the exact recorded length and use the track's chosen input, from another track or your audio interface. the arrangement loop does not end a cell recording.
+the cell shows **setup** while the input opens, **in** for a count or queued start, and **rec** once recording begins. the notes or waveform show what has arrived. **queued** changes to **end** with the time left once the audio clock confirms the line. keep playing until then. **▶ saving** means the loop is playing while hex stores it. the line below shows its position. **saved** confirms the clip has taken over playback. if **check** appears, read the status message before trying again. a saved clip can be launched again after restoring the output.
+
+the start and finish follow the launch quantization in the toolbar. if an input is still getting ready at the line, recording waits for the next one. choose **none** for an immediate start or finish. a grid-aligned audio loop stays in time with the set and keeps the original recording. audio uses the track’s chosen input from another track or an audio interface. the arrangement loop does not end a cell recording.
 
 ## following clips and scenes
 
