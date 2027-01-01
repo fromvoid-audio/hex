@@ -750,6 +750,8 @@ drag either edge to resize. the edited buttons change color. click one to restor
 4. click **match** to bring the reference to the loudness of your mix.
 5. click **cmp** to draw both spectra together.
 
+the waveform is amber while you hear the reference and grey when it is paused or running silently for comparison. press `space` or click the main **play** button to return to your mix. if the mix is already playing, it continues from its current position.
+
 drag across the waveform to loop a passage. drag either edge to resize it. `shift`-drag inside the loop or drag its lower grip to move it. scroll to zoom at the pointer and `shift`-scroll or middle-drag to pan.
 
 click an empty slot from **1** to **4** to store the loop. click a filled slot to recall it. the reference is saved with the project.
