@@ -75,7 +75,20 @@ impl Sample {
     }
 }
 
-pub(super) fn report(rate: u32, quantum: usize, changes: u64, mut blocks: Vec<Sample>) {
+/// Only the opt-in performance tests impose elapsed-time deadlines. Always
+/// finish both rates and retire the workers before failing a measurement.
+pub(super) fn qualify(play: impl Fn(u32, usize, u64) -> usize) {
+    // The compressed headless test runs on a libtest thread. Request the
+    // same latency-sensitive class as our transport worker, without claiming
+    // the realtime policy or cadence of a physical device callback.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    qos_threads::set_current_thread(qos_threads::Qos::High)
+        .expect("live mix requires the transport worker scheduling class");
+    let misses = play(44_100, 128, 1_000) + play(48_000, 64, 1_000);
+    assert_eq!(misses, 0, "live mix missed callback deadlines");
+}
+
+pub(super) fn report(rate: u32, quantum: usize, changes: u64, mut blocks: Vec<Sample>) -> usize {
     let first = blocks[0].wall;
     let budget = quantum as u128 * 1_000_000_000 / u128::from(rate);
     let mut misses = 0;
@@ -97,4 +110,24 @@ pub(super) fn report(rate: u32, quantum: usize, changes: u64, mut blocks: Vec<Sa
         percentile(999),
         peak.wall
     );
+    misses
+}
+
+#[test]
+fn every_late_block_counts_including_tied_peaks() {
+    let budget = 64 * 1_000_000_000u128 / 48_000;
+    let blocks = [budget, budget + 7, budget - 1, budget + 3, budget + 7]
+        .into_iter()
+        .enumerate()
+        .map(|(i, wall)| Sample {
+            frame: (i as u64 + 1) * 64,
+            cpu: Some(50_000),
+            pages: Some(0),
+            wall,
+            begun: 1,
+            rendered: wall - 1,
+            wait: 0,
+        })
+        .collect();
+    assert_eq!(report(48_000, 64, 1, blocks), 3);
 }

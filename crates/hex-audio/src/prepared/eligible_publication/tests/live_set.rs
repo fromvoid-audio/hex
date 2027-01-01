@@ -358,7 +358,7 @@ fn verify_take(control: &mut Control, rate: u32, on: u64, off: u64, pitch: u8, p
     );
 }
 
-fn play(rate: u32, quantum: usize, changes: u64) {
+fn play(rate: u32, quantum: usize, changes: u64) -> usize {
     let _serial = serial();
     let Set {
         wav: _file,
@@ -610,7 +610,7 @@ fn play(rate: u32, quantum: usize, changes: u64) {
     assert_eq!(punch, BTreeSet::from([keys, print, monitor]));
     verify_take(&mut control, rate, on, off, 67, &printed);
     assert_eq!(peak_routes, backing.len() + 3);
-    report(rate, quantum, changes, samples);
+    let misses = report(rate, quantum, changes, samples);
     control.stop();
     assert!(control.retire_audio_candidate_domain(token));
     control.request_shutdown();
@@ -637,23 +637,22 @@ fn play(rate: u32, quantum: usize, changes: u64) {
     }
     drop((data, errors, control));
     finish(&mut retirement);
+    misses
 }
 
 #[test]
 fn live_set_routes_44100() {
-    play(44_100, 128, 10)
+    play(44_100, 128, 10);
 }
 #[test]
 fn live_set_routes_48000() {
-    play(48_000, 64, 10)
+    play(48_000, 64, 10);
 }
 
 #[test]
 #[ignore = "extended optimized live set profile"]
 fn live_set_thousand_scenes() {
-    for (rate, quantum) in [(44_100, 128), (48_000, 64)] {
-        play(rate, quantum, 1_000);
-    }
+    deadline::qualify(play);
 }
 
 crate::include_vst3_sdk_tests! {
