@@ -360,6 +360,12 @@ fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
             assert!(view.timeline_nav.sections.selected.is_some());
             assert_eq!(view.scene_time_range(), None);
         });
+    } else {
+        // Grouping selected the group row; the range is still the one duplicated.
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.selection.contains(group));
+            assert!(view.scene_time_range().is_some());
+        });
     }
     let viewport = |visual: &VisualTestContext| {
         editor.read_with(visual, |view, _| {
