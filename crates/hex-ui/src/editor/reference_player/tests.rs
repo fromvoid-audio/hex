@@ -1160,8 +1160,9 @@ fn explicit_play_and_space_return_to_mix_without_interrupting_a_running_transpor
     editor.update(&mut visual, |view, cx| {
         let (tx, rx) = std::sync::mpsc::channel();
         view.audio_pub.audio_events = rx;
-        tx.send(crate::EditorAudioEvent::PluginTransportToggle {
+        tx.send(crate::EditorAudioEvent::PluginEditorShortcut {
             project_generation: view.project_generation,
+            shortcut: crate::EditorShortcut::TransportToggle,
         })
         .unwrap();
         assert!(view.poll_editor_audio_events(cx));
