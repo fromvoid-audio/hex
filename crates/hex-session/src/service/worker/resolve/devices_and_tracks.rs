@@ -12,6 +12,8 @@ impl WorkerLoop {
             doc:
                 CoreDocumentState {
                     session,
+                    document,
+                    recovery,
                     document_intent,
                     revision,
                     track_clipboard,
@@ -279,9 +281,13 @@ impl WorkerLoop {
                 } else {
                     match action {
                         TrackClipboardAction::Copy(_) => None,
-                        TrackClipboardAction::Import { source, before } => {
-                            Some(source.command(session.project(), *before))
-                        }
+                        TrackClipboardAction::Import { source, before } => Some(source.command(
+                            session.project(),
+                            *before,
+                            document.as_ref(),
+                            recovery.as_deref(),
+                            || session.shutdown.load(Ordering::Acquire),
+                        )),
                         TrackClipboardAction::Cut(tracks) => Some((|| {
                             let cancellation = RequestCancellation::new(
                                 Arc::clone(&session.shutdown),

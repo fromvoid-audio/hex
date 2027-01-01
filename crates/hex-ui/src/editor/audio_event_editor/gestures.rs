@@ -364,9 +364,12 @@ impl EditorView {
         let Some((_, root, _)) = self.event_context() else {
             return;
         };
-        let Some(raw) =
-            self.event_pointer_position(x, self.audio_detail.event.grid != SnapGrid::Off)
-        else {
+        let grid = if self.audio_detail.event.inline_drag().is_some() {
+            self.timeline_nav.snap_grid
+        } else {
+            self.audio_detail.event.grid
+        };
+        let Some(raw) = self.event_pointer_position(x, grid != SnapGrid::Off) else {
             return;
         };
         let position = self.event_pointer_position(x, platform).unwrap_or(raw);

@@ -185,6 +185,11 @@ impl EditorView {
         });
         if next.is_some() || self.scene_time_ready() {
             let (start, end) = next.unwrap_or((start, end));
+            // The copy's range leaves no track selected. Deselect now, so a
+            // selected row does not change again when the edit completes.
+            if let Some(range) = self.interaction.time_selection {
+                self.enter_scene_range(range);
+            }
             self.duplicate_time_span(start, end);
         }
         true
@@ -258,7 +263,7 @@ impl EditorView {
                         .then_some(&pending.command)
                 })
         }?;
-        Self::scene_time_frames(&self.state.as_ref()?.project, command)
+        Self::scene_time_frames(&self.arrangement_timeline_state()?.project, command)
     }
 
     /// The range follows the scenes that a finished edit placed.

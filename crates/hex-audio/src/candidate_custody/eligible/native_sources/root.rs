@@ -188,28 +188,28 @@ impl CandidateRoot {
         .unwrap_or(false)
     }
 
-    pub(crate) fn take_native_source_transport_space(&self, binding: Binding) -> bool {
+    pub(crate) fn take_native_source_editor_shortcut(
+        &self,
+        binding: Binding,
+    ) -> Option<hex_plugin_host::EditorShortcut> {
         let cancellation = {
             let Ok(bank) = self.0.eligible.bank.try_lock() else {
-                return false;
+                return None;
             };
-            let Some(slot) = bank
+            let slot = bank
                 .sources
                 .index(binding)
-                .and_then(|i| bank.sources.slots.get(i))
-            else {
-                return false;
-            };
+                .and_then(|i| bank.sources.slots.get(i))?;
             if bank.closing
                 || slot.phase != Phase::Accepted
                 || slot.retiring
                 || slot.cancellation_requested
             {
-                return false;
+                return None;
             }
             slot.cancellation.clone()
         };
-        cancellation.is_some_and(|token| token.take_transport_space_on_control())
+        cancellation.and_then(|token| token.take_editor_shortcut_on_control())
     }
 
     pub(crate) fn take_native_source_failure_diagnostic(&self, binding: Binding) -> Option<String> {
