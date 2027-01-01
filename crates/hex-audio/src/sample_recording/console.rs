@@ -28,9 +28,9 @@ pub enum ConsoleFinish {
     Stopped,
 }
 
-// A short loop can repeat indefinitely. For longer takes retain eight seconds
-// of stereo, independent of recording length (3 MiB at 48 kHz).
-const PREFIX_SECONDS: usize = 8;
+/// Maximum open-ended Console audio take. The first callback boundary at
+/// this duration closes it. Reserve the final quantum to avoid truncation.
+pub const AUDIO_LOOP_SECONDS: usize = 60;
 
 pub(crate) struct Take {
     cell: RecordedCell,
@@ -48,8 +48,10 @@ pub(crate) struct Take {
     end: AtomicU64,
     beat: AtomicU64,
     cancelled: AtomicBool,
+    samples: Box<[AtomicU64]>,
+    published: AtomicU64,
+    limit_reached: AtomicBool,
     voice_pressure: Option<hex_engine::midi_capture::replay::VoicePressure>,
-    prefix: Box<[AtomicU64]>,
 }
 
 impl Take {
@@ -66,14 +68,15 @@ impl Take {
             0
         } else {
             (rate as usize)
-                .checked_mul(PREFIX_SECONDS)
+                .checked_mul(AUDIO_LOOP_SECONDS)
+                .and_then(|n| n.checked_add(FRAMES))
                 .ok_or(Invalid("invalid loop buffer size"))?
         };
-        let mut prefix = Vec::new();
-        prefix
+        let mut samples = Vec::new();
+        samples
             .try_reserve_exact(n)
             .map_err(|_| Invalid("could not reserve recording playback"))?;
-        prefix.resize_with(n, || AtomicU64::new(0));
+        samples.resize_with(n, || AtomicU64::new(0));
         // Control reserves a process-wide identity, also across output replacement.
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let serial = NEXT
@@ -99,8 +102,10 @@ impl Take {
             end: AtomicU64::new(UNSET),
             beat: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
+            samples: samples.into_boxed_slice(),
+            published: AtomicU64::new(0),
+            limit_reached: AtomicBool::new(false),
             voice_pressure: None,
-            prefix: prefix.into_boxed_slice(),
         })
     }
 
@@ -245,16 +250,88 @@ impl Take {
         self.end.store(frame, Release);
     }
 
-    pub(crate) fn write(&self, offset: u64, frames: &[Frame]) {
-        let Some(dst) = self.prefix.get(offset as usize..) else {
-            return;
+    pub(crate) fn available(&self) -> u64 {
+        self.published.load(Acquire)
+    }
+
+    /// One producer writes a contiguous prefix. The generator alone can
+    /// overwrite a speculative render. A gap never becomes recorded silence.
+    pub(crate) fn write(&self, offset: u64, frames: &[Frame]) -> bool {
+        let Some(end) = offset
+            .checked_add(frames.len() as u64)
+            .filter(|&end| end <= self.samples.len() as u64)
+        else {
+            return false;
         };
-        for (pair, &[l, r]) in dst.iter().zip(frames) {
+        let published = self.available();
+        if !self.midi && offset > published {
+            return false;
+        }
+        if !self.midi && offset < published {
+            return end <= published;
+        }
+        for (pair, &[l, r]) in self.samples[offset as usize..end as usize]
+            .iter()
+            .zip(frames)
+        {
             pair.store(
                 u64::from(l.to_bits()) | (u64::from(r.to_bits()) << 32),
-                Release,
+                Relaxed,
             );
         }
+        if end > published {
+            self.published.store(end, Release);
+        }
+        true
+    }
+
+    fn sample(&self, pos: u64) -> Frame {
+        let pair = self.samples[pos as usize].load(Relaxed);
+        [
+            f32::from_bits(pair as u32),
+            f32::from_bits((pair >> 32) as u32),
+        ]
+    }
+
+    pub(crate) fn copy_confirmed(&self, start: u64, output: &mut [Frame]) -> bool {
+        if start
+            .checked_add(output.len() as u64)
+            .is_none_or(|end| end > self.available())
+        {
+            return false;
+        }
+        for (i, dst) in output.iter_mut().enumerate() {
+            *dst = self.sample(start + i as u64);
+        }
+        true
+    }
+
+    fn close_at_limit(
+        &self,
+        frame: u64,
+        resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
+    ) {
+        if self.midi || self.end.load(Acquire) <= frame || self.limit_reached.load(Relaxed) {
+            return;
+        }
+        let start = self.start.load(Acquire);
+        if frame.saturating_sub(start) < (self.samples.len() - FRAMES) as u64 {
+            return;
+        }
+        let Some((cut, beat)) = resolve(LaunchQuantization::Immediate) else {
+            self.cancel();
+            return;
+        };
+        if cut != frame || cut.saturating_sub(start) > self.samples.len() as u64 {
+            self.cancel();
+            return;
+        }
+        self.beat.store(beat, Relaxed);
+        self.end.store(cut, Release);
+        if let Some(code) = grid_code(LaunchQuantization::Immediate) {
+            self.grid.store(code, Release);
+        }
+        self.limit_reached.store(true, Release);
     }
 
     pub(super) fn records(&self, capture: &Capture) -> bool {
@@ -266,7 +343,9 @@ impl Take {
     }
 
     pub(super) fn write_routed(&self, offset: u64, packet: &Packet) {
-        if offset >= self.prefix.len() as u64 {
+        // A timing observation without routed feeds has no authority to
+        // publish samples. The input drain owns that range.
+        if self.gains.is_empty() || offset >= self.samples.len() as u64 {
             return;
         }
         let mut mix = [[0.0; 2]; FRAMES];
@@ -292,13 +371,14 @@ impl Take {
         let skip = due.saturating_sub(frame) as usize;
         let mut pos = frame.saturating_sub(due) % length;
         let until = self.stop_at.load(Acquire).saturating_sub(frame);
+        let available = self.available();
         for dst in output.iter_mut().take(until as usize).skip(skip) {
-            let Some(sample) = self.prefix.get(pos as usize) else {
+            if pos >= available {
                 break;
-            };
-            let pair = sample.load(Acquire);
-            dst[0] += f32::from_bits(pair as u32);
-            dst[1] += f32::from_bits((pair >> 32) as u32);
+            }
+            let [l, r] = self.sample(pos);
+            dst[0] += l;
+            dst[1] += r;
             pos += 1;
             if pos == length {
                 pos = 0;
@@ -396,6 +476,9 @@ impl Control {
         replay: Option<Box<Replay>>,
     ) -> Result<(), Invalid> {
         let _ = self.console.retired.pop();
+        if self.console.incoming.is_full() {
+            return Err(Invalid("previous clip recording is still pending"));
+        }
         if let Some(reader) = reader.as_ref() {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
@@ -446,6 +529,11 @@ impl Control {
             .active
             .as_ref()
             .is_some_and(|t| t.request_action(command))
+    }
+
+    pub(crate) fn limit_finish(&self) -> Option<RecordedCell> {
+        let take = self.console.active.as_ref()?;
+        (take.limit_reached.load(Acquire) && !take.cancelled.load(Acquire)).then_some(take.cell)
     }
 
     pub(crate) fn console_voice_pressure(&self, cell: RecordedCell) -> bool {
@@ -569,7 +657,8 @@ impl Callback {
         if take.action.load(Acquire) != CANCEL && !take.immediate_stop.load(Acquire) {
             take.schedule(&resolve);
         }
-        take.apply_action(frame, resolve);
+        take.apply_action(frame, &resolve);
+        take.close_at_limit(frame, resolve);
     }
     pub(crate) fn console_take(&self) -> Option<&Take> {
         self.console
@@ -875,5 +964,83 @@ mod tests {
         let mut out = [[0.0; 2]; 3];
         callback.console_take().unwrap().mix(16, &mut out);
         assert_eq!(out, [[0.0; 2], [0.25, -0.25], [0.25, -0.25]]);
+    }
+
+    #[test]
+    fn refusing_a_second_reservation_preserves_the_reader_and_first_loop() {
+        let (mut control, mut callback) = super::super::channel(8_000);
+        let mut reader = control.start(6, &[], true).unwrap();
+        control.arm_console(4, 5, 6, 7, Some(12), None).unwrap();
+        let cell = control
+            .queue_console(LaunchQuantization::Immediate)
+            .unwrap();
+        assert!(
+            control
+                .arm_console(4, 6, 6, 7, None, Some(&mut reader))
+                .is_err()
+        );
+        assert!(reader.console.is_none());
+        assert!(control.console_finish(cell) == ConsoleFinish::Queued);
+        callback.begin_console(6, 7, 14, true, |_| Some((14, 1)), |_| true);
+        let take = callback.console_take().unwrap();
+        assert!(take.write(0, &[[0.25; 2]; 2]));
+        let mut out = [[0.; 2]; 5];
+        take.mix(14, &mut out);
+        assert_eq!(out, [[0.25; 2]; 5]);
+    }
+
+    #[test]
+    fn captured_audio_remains_complete_through_two_wraps_before_publication() {
+        for frames in [6_000, 383_952, 384_000, 384_048, 576_000, 2_880_000] {
+            let take = scheduled_input(frames);
+            let value = |i: u64| {
+                if i == 0 || i == frames - 1 {
+                    [0.75, -0.5]
+                } else {
+                    [0.25, -0.125]
+                }
+            };
+            let mut chunk = [[0.; 2]; 127];
+            for i in (0..frames).step_by(chunk.len()) {
+                let n = chunk.len().min((frames - i) as usize);
+                for (j, frame) in chunk[..n].iter_mut().enumerate() {
+                    *frame = value(i + j as u64);
+                }
+                assert!(take.write(i, &chunk[..n]));
+            }
+            for i in (0..2 * frames + 1).step_by(chunk.len()) {
+                chunk.fill([0.; 2]);
+                let n = chunk.len().min((2 * frames + 1 - i) as usize);
+                take.mix(frames + i, &mut chunk[..n]);
+                for (j, frame) in chunk[..n].iter().enumerate() {
+                    let pos = (i + j as u64) % frames;
+                    assert_eq!(*frame, value(pos), "loop {frames}, frame {pos}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coverage_and_automatic_end_are_bounded_by_the_reservation() {
+        let take = Take::new(8_000, 1, 1, 1, 1, None).unwrap();
+        let n = (AUDIO_LOOP_SECONDS * 8000) as u64;
+        take.start.store(100, Release);
+        assert!(!take.write(1, &[[0.25; 2]; 1]));
+        assert_eq!(take.available(), 0);
+        assert!(take.write(0, &[[0.0; 2]; 2]));
+        let mut silence = [[1.; 2]; 2];
+        assert!(take.copy_confirmed(0, &mut silence));
+        assert_eq!(silence, [[0.; 2]; 2]);
+        assert!(!take.copy_confirmed(1, &mut silence));
+        take.close_at_limit(99 + n, |_| panic!("premature close"));
+        assert_eq!(take.boundary(), None);
+        take.close_at_limit(112 + n, |grid| {
+            assert_eq!(grid, LaunchQuantization::Immediate);
+            Some((112 + n, 94))
+        });
+        assert_eq!(take.length(), Some(n + 12));
+        assert!(take.limit_reached.load(Acquire));
+        assert!(!take.write(2, &vec![[1.; 2]; take.samples.len()]));
+        assert_eq!(take.available(), 2);
     }
 }

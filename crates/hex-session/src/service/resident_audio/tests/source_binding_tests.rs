@@ -1045,12 +1045,16 @@ fn seek_publication_never_attributes_a_different_prepared_graph_to_current() {
 }
 
 fn sample_service() -> Service {
+    sample_service_with_recovery(None)
+}
+
+fn sample_service_with_recovery(recovery: Option<std::path::PathBuf>) -> Service {
     let observed = Arc::new(Observed::default());
     let bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
     Service::with_audio_sink_and_native_reservation(
         16,
         1 << 20,
-        None,
+        recovery,
         Box::new(OfflineSink {
             observed,
             pending: None,
@@ -2246,7 +2250,8 @@ fn saved_sampler_clip_reimports_with_its_source_and_recovers_earlier_library_ite
     use sampler_export::tests::{Files, event};
     let files = Files::new(true);
     let directory = crate::test_temp::TempDir::new("clip-roundtrip");
-    let service = sample_service();
+    let service =
+        sample_service_with_recovery(Some(directory.path().join("recovery/untitled.hex-journal")));
     let initial = event(&service);
     let project_generation = initial
         .state
@@ -2302,6 +2307,9 @@ fn saved_sampler_clip_reimports_with_its_source_and_recovers_earlier_library_ite
         .map(|e| e.path())
         .find(|p| p.extension().is_some_and(|ext| ext == "hexclip"))
         .unwrap();
+    assert!(!directory.path().join("samples").exists());
+    let original_bytes = std::fs::read(files.source()).unwrap();
+    std::fs::remove_file(files.source()).unwrap();
     let (saved, _) = hex_storage::library_item::load_with_token(&path).unwrap();
     assert!(saved.assets().next().unwrap().original_source().is_some());
     let source = saved_project_tracks(path)
@@ -2335,7 +2343,19 @@ fn saved_sampler_clip_reimports_with_its_source_and_recovers_earlier_library_ite
     image.assets[0].original_source = None;
     let legacy = directory.path().join("legacy.hexclip");
     let project = hex_project::Project::from_snapshot(image).unwrap();
-    hex_storage::library_item::save_new(&legacy, &project, &[]).unwrap();
+    std::fs::create_dir(directory.path().join("samples")).unwrap();
+    std::fs::write(
+        directory
+            .path()
+            .join(project.assets().next().unwrap().path()),
+        original_bytes,
+    )
+    .unwrap();
+    let mut bytes = b"HEXCLP01".to_vec();
+    bytes.extend(project.sample_rate().to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(hex_storage::encode(&project).unwrap());
+    std::fs::write(&legacy, bytes).unwrap();
     let destination = sample_service();
     let before = event(&destination);
     let source = saved_project_tracks(legacy).unwrap().remove(0);

@@ -65,9 +65,14 @@ impl EditorView {
         option: bool,
         scale: f32,
     ) -> bool {
-        let Some((track, _)) = self.visible_lane_at(x, y) else {
+        let Some((track, lane)) = self.visible_lane_at(x, y) else {
             return false;
         };
+        // Yield capture to the automation surface before a slide or double
+        // click can act on the underlying clip, even with no curve selected.
+        if self.tracks.automation_view.enabled && y >= lane.top + header_hit_height(lane.height) {
+            return true;
+        }
         let Some(state) = self.state.as_ref() else {
             return false;
         };

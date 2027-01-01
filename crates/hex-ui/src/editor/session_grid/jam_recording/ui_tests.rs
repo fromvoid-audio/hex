@@ -135,19 +135,34 @@ impl Jam {
     fn run_until(&mut self, what: &str, done: impl Fn(&TransportObservation) -> bool) {
         let deadline = crate::test_wait::hang_deadline();
         loop {
-            held_pointer_tests::pump_output(
-                &self.editor,
-                &mut self.cx,
-                &mut self.output,
-                &mut self.backend,
-            );
-            self.visual.run_until_parked();
-            let seen = self.editor.read_with(&self.visual, |view, _| {
-                view.audio_status().unwrap().transport_observation()
-            });
-            if seen.as_ref().is_some_and(&done) {
-                return;
+            // At 48 kHz one display interval contains about twelve 64-frame
+            // callbacks. Check the transport after each one so stepping the
+            // display less frequently never skips a requested boundary.
+            for block in 0..12 {
+                if block == 0 {
+                    held_pointer_tests::pump_output(
+                        &self.editor,
+                        &mut self.cx,
+                        &mut self.output,
+                        &mut self.backend,
+                    );
+                } else {
+                    self.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                }
+                let seen = self.editor.read_with(&self.visual, |view, _| {
+                    view.audio_status().unwrap().transport_observation()
+                });
+                if seen.as_ref().is_some_and(&done) {
+                    self.editor.update(&mut self.cx, |view, cx| {
+                        if view.tick(cx) {
+                            cx.notify();
+                        }
+                    });
+                    self.visual.run_until_parked();
+                    return;
+                }
             }
+            self.visual.run_until_parked();
             assert!(Instant::now() < deadline, "transport never reached {what}");
         }
     }
@@ -240,6 +255,45 @@ fn a_jam_over_arrangement_clips_waits_for_a_choice(cx: &mut TestAppContext) {
         assert_eq!(clips.iter().any(|clip| clip.name() == "riff"), written);
         assert!(jam.visual.debug_bounds("session-jam-record").is_some());
     }
+    jam.close();
+}
+
+#[gpui::test]
+fn an_interrupted_jam_needs_confirmation_and_recovers_only_the_complete_part(
+    cx: &mut TestAppContext,
+) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    let before = jam.project();
+    jam.press("session-jam-record");
+    jam.command(PlaybackCommand::Play);
+    jam.run_until("the first beat", |seen| seen.performance_frame > 100);
+    jam.launch(jam.clips[1]);
+    jam.run_until("beat 2", |seen| seen.performance_frame > BEAT * 2);
+    let through = jam.editor.update(&mut jam.visual, |view, cx| {
+        let Phase::Recording(active) = &mut view.session_grid.jam.phase else {
+            panic!("recording")
+        };
+        let through = active.capture.confirmed_end();
+        active.capture.record(&[], true);
+        assert!(view.tick_jam_recording());
+        cx.notify();
+        through
+    });
+    jam.visual.run_until_parked();
+    assert_eq!(jam.project(), before);
+    assert!(
+        jam.status()
+            .contains(&format!("incomplete from frame {through}"))
+    );
+    jam.press("session-jam-replace");
+    let after = jam.project();
+    let [clip] = after.track(jam.tracks[1]).unwrap().midi_clips() else {
+        panic!("one recovered clip")
+    };
+    assert_eq!(clip.start(), BeatTime::ONE);
+    let end = BeatTime::from_raw(clip.start().raw() + clip.length().raw());
+    assert_eq!(after.tempo_map().beat_to_frame(end).unwrap(), through);
     jam.close();
 }
 

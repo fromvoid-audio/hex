@@ -6,7 +6,7 @@ use hex_project::{AssetId, TrackCommand, TrackId};
 
 struct Source {
     path: PathBuf,
-    token: hex_storage::FileToken,
+    token: hex_storage::library_item::Token,
     project: Project,
 }
 
@@ -53,11 +53,13 @@ pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
         let project = hex_engine::removed_devices::project_without_removed(&project)
             .map_err(project_save::display)?
             .map_or(project, |(remaining, _)| remaining);
-        (project, token)
+        (project, token.into())
     };
     let project = match path.parent() {
-        Some(folder) => bounced_tracks::with_resolved_media(project, folder)?,
-        None => project,
+        Some(folder) if !token.is_embedded() => {
+            bounced_tracks::with_resolved_media(project, folder)?
+        }
+        _ => project,
     };
     let hierarchy = project.track_hierarchy().map_err(project_save::display)?;
     let source = Arc::new(Source {
@@ -82,7 +84,75 @@ pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
         .collect())
 }
 
+/// Detached drawing data. Clip and asset IDs belong to the saved file,
+/// so they must never be looked up in the open song's caches.
+pub struct LibraryClipPreview {
+    pub content: hex_project::ClipGroupContent,
+    pub color: hex_project::ElementColor,
+    pub waveform: Option<Arc<crate::CachedWaveform>>,
+}
+
 impl SavedTrack {
+    /// Run once on a background executor. Older clips may need their sidecar.
+    pub fn clip_preview(&self, tempo: &hex_project::TempoMap) -> Option<LibraryClipPreview> {
+        let project = &self.source.project;
+        let content = project.library_clip_for_tempo(tempo).ok()?;
+        let color = project.track(self.id)?.color();
+        let waveform = match &content {
+            hex_project::ClipGroupContent::Midi(_) => None,
+            hex_project::ClipGroupContent::Audio(clip) => {
+                self.clip_waveform(clip, tempo.sample_rate())
+            }
+        };
+        Some(LibraryClipPreview {
+            content,
+            color,
+            waveform,
+        })
+    }
+
+    fn clip_waveform(
+        &self,
+        clip: &hex_project::Clip,
+        rate: u32,
+    ) -> Option<Arc<crate::CachedWaveform>> {
+        let project = &self.source.project;
+        let asset = project.asset(clip.asset())?;
+        if !self.source.token.is_embedded() {
+            return Some(
+                PreviewSources::default()
+                    .prepare_waveform(asset.path(), rate, &AtomicBool::new(false))
+                    .ok()?
+                    .waveform,
+            );
+        }
+        let (original, frames) = if clip.audio_edit().is_some() {
+            (project.clip(clip.id())?.duration(), clip.duration())
+        } else {
+            let frames = hex_project::converted_frame_count(
+                asset.source_frames(),
+                asset.source_sample_rate(),
+                rate,
+            )
+            .ok()?;
+            (asset.playback_frames(), frames)
+        };
+        let bins = self
+            .source
+            .token
+            .overview()
+            .iter()
+            .map(|bin| bin.map(|[min, max]| crate::CachedPeak { min, max }))
+            .collect();
+        crate::CachedWaveform::from_preview_peaks(
+            usize::try_from(original).ok()?,
+            usize::try_from(frames).ok()?,
+            bins,
+        )
+        .ok()
+        .map(Arc::new)
+    }
+
     pub fn id(&self) -> TrackId {
         self.id
     }
@@ -108,12 +178,20 @@ impl SavedTrack {
         &self,
         destination: &Project,
         before: Option<TrackId>,
+        document: Option<&DocumentHandle>,
+        recovery: Option<&Path>,
+        cancelled: impl Fn() -> bool,
     ) -> Result<Command, String> {
-        self.source
-            .token
-            .check_unchanged(&self.source.path)
-            .map_err(|_| "saved project changed or moved · expand it again".to_owned())?;
-        let base = self.source.path.parent().ok_or("missing project folder")?;
+        let root =
+            if self.source.token.is_embedded() && self.source.project.assets().next().is_some() {
+                Some(project_save::clip_media_root(document, recovery)?)
+            } else {
+                None
+            };
+        let base = root
+            .as_deref()
+            .or_else(|| self.source.path.parent())
+            .ok_or("missing project folder")?;
         let group = self.existing.filter(|&id| {
             destination
                 .track(id)
@@ -130,6 +208,19 @@ impl SavedTrack {
             destination.prepare_track_transfer(&self.source.project, self.id, base)
         }
         .map_err(project_save::display)?;
+        let restore = root
+            .as_deref()
+            .filter(|_| clipboard.imported_assets().next().is_some());
+        self.source
+            .token
+            .restore(&self.source.path, restore, cancelled)
+            .map_err(|error| {
+                if self.source.token.is_embedded() {
+                    project_save::display(error)
+                } else {
+                    "saved project changed or moved · expand it again".to_owned()
+                }
+            })?;
         Ok(Command::from(TrackCommand::PasteTracks {
             clipboard: Arc::new(clipboard),
             destination: if let Some(parent) = group {
