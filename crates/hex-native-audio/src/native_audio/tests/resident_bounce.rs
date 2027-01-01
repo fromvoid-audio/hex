@@ -8,13 +8,13 @@ use hex_session::service::preset::Owner;
 
 // Untitled bounces resolve relative to the parent of the recovery directory.
 // Keep that entire root under Files so cleanup cannot touch application media.
-fn bounce_harness(files: &Files, frames: u64) -> ResidentHarness {
+pub(super) fn bounce_harness(files: &Files, frames: u64) -> ResidentHarness {
     let recovery = files.0.join("recovery");
     fs::create_dir(&recovery).unwrap();
     ResidentHarness::with_recovery(frames, recovery.join("untitled.hex-journal"))
 }
 
-fn assert_fixture_bounce(files: &Files, path: &std::path::Path) {
+pub(super) fn assert_fixture_bounce(files: &Files, path: &std::path::Path) {
     let directory = files.0.join("media/bounces").canonicalize().unwrap();
     assert_eq!(path.parent(), Some(directory.as_path()));
     assert!(path.is_file());

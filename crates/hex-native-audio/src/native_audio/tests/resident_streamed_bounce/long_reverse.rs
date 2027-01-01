@@ -132,7 +132,8 @@ fn assert_original_bytes(path: &Path, header: &[u8], tail: &[u8]) {
 }
 
 fn render_streamed(path: &Path, start: u64, output: Output) -> Vec<hex_engine::Frame> {
-    let mut h = ResidentHarness::with_frame_limit_at_rate(65_536, 48_000);
+    let media = Files::new();
+    let mut h = bounce_harness(&media, 65_536);
     h.next();
     let (applied, _) = h.applied(0);
     let imported = h.run(Request::ImportToNewTrack {
@@ -190,7 +191,10 @@ fn render_streamed(path: &Path, start: u64, output: Output) -> Vec<hex_engine::F
             let bounced = bounce(&mut h, &reversed, BounceTarget::Range(target), false);
             assert!(bounced.error.is_none(), "{:?}", bounced.error);
             let new_asset = added_asset(&reversed.state.project, &bounced.state.project);
-            let pcm = decoded(bounced.state.project.asset(new_asset).unwrap().path());
+            let pcm = decoded_bounce(
+                &media,
+                bounced.state.project.asset(new_asset).unwrap().path(),
+            );
             h.applied(applied);
             let undone = h.run(Request::Undo);
             assert_eq!(

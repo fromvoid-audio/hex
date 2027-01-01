@@ -1,6 +1,7 @@
 //! Pulse #4148: a resident document bounces its file-backed (streamed) clips
 //! through the production `VerifiedPages` bouncer and native sink, matching the
 //! source PCM, while the transport keeps playing; a changed original refuses.
+use super::resident_bounce::{assert_fixture_bounce, bounce_harness};
 use super::resident_preview::ResidentHarness;
 use super::resident_sections::run_callback;
 use super::*;
@@ -35,6 +36,18 @@ fn decoded(path: &Path) -> Vec<hex_engine::Frame> {
         .audio()
         .frames()
         .to_vec()
+}
+fn decoded_bounce(files: &Files, path: &Path) -> Vec<hex_engine::Frame> {
+    assert_fixture_bounce(files, path);
+    let originals = files.0.join("media/bounced tracks");
+    assert!(
+        fs::read_dir(originals).unwrap().any(|entry| {
+            let path = entry.unwrap().path();
+            path.extension().is_some_and(|ext| ext == "hex") && path.is_file()
+        }),
+        "the original track stays with the fixture"
+    );
+    decoded(path)
 }
 fn added_asset(before: &hex_project::Project, after: &hex_project::Project) -> AssetId {
     let added: Vec<AssetId> = after
@@ -83,7 +96,7 @@ fn streamed_clip_bounces_match_source_while_playing_and_changed_media_refuses() 
     ramp(&path, 7);
     let source = decoded(&path);
     // The original exceeds the resident working set, so import keeps it file-backed.
-    let mut h = ResidentHarness::with_frame_limit(16_000);
+    let mut h = bounce_harness(&files, 16_000);
     h.next();
     let (mut applied, _) = h.applied(0);
     let imported = h.run(Request::ImportToNewTrack {
@@ -118,7 +131,11 @@ fn streamed_clip_bounces_match_source_while_playing_and_changed_media_refuses() 
         .unwrap()
         .path()
         .to_path_buf();
-    assert_matches(&decoded(&file), &source[1_000..5_000], "trimmed range");
+    assert_matches(
+        &decoded_bounce(&files, &file),
+        &source[1_000..5_000],
+        "trimmed range",
+    );
 
     // Grouping in place while the transport plays: the render borrows no native
     // custody, so playback continues and the grouped clip carries the exact crop.
@@ -159,7 +176,11 @@ fn streamed_clip_bounces_match_source_while_playing_and_changed_media_refuses() 
         .unwrap()
         .path()
         .to_path_buf();
-    assert_matches(&decoded(&file), &source[6_000..9_000], "grouped crop");
+    assert_matches(
+        &decoded_bounce(&files, &file),
+        &source[6_000..9_000],
+        "grouped crop",
+    );
 
     // The same original with different bytes: verification refuses explicitly
     // and the project is untouched.
@@ -214,7 +235,8 @@ fn long_warp_bounce(mode: hex_project::WarpMode) {
         file.set_len(44 + u64::from(frames)).unwrap();
     }
     fn render(path: &Path, streamed: bool, mode: hex_project::WarpMode) -> Vec<hex_engine::Frame> {
-        let mut h = ResidentHarness::with_frame_limit(65_536);
+        let output = Files::new();
+        let mut h = bounce_harness(&output, 65_536);
         h.next();
         let (mut applied, _) = h.applied(0);
         let imported = h.run(Request::ImportToNewTrack {
@@ -269,7 +291,7 @@ fn long_warp_bounce(mode: hex_project::WarpMode) {
         );
         assert!(result.error.is_none(), "{:?}", result.error);
         let asset = added_asset(&current.state.project, &result.state.project);
-        let rendered = decoded(result.state.project.asset(asset).unwrap().path());
+        let rendered = decoded_bounce(&output, result.state.project.asset(asset).unwrap().path());
         if streamed {
             h.applied(applied);
             fs::write(path, b"changed source").unwrap();
@@ -318,7 +340,8 @@ fn long_streamed_pitch_fade_bounce_matches_resident_prefix() {
         file.set_len(44 + u64::from(frames)).unwrap();
     }
     fn render(path: &Path, streamed: bool) -> Vec<hex_engine::Frame> {
-        let mut h = ResidentHarness::with_frame_limit(65_536);
+        let output = Files::new();
+        let mut h = bounce_harness(&output, 65_536);
         h.next();
         let (mut applied, _) = h.applied(0);
         let imported = h.run(Request::ImportToNewTrack {
@@ -358,7 +381,7 @@ fn long_streamed_pitch_fade_bounce_matches_resident_prefix() {
         );
         assert!(result.error.is_none(), "{:?}", result.error);
         let asset = added_asset(&current.state.project, &result.state.project);
-        let rendered = decoded(result.state.project.asset(asset).unwrap().path());
+        let rendered = decoded_bounce(&output, result.state.project.asset(asset).unwrap().path());
         if streamed {
             h.applied(applied);
             fs::write(path, b"changed source").unwrap();
