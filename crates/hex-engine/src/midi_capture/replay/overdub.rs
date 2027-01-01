@@ -235,3 +235,42 @@ impl<'a> Scheduled<'a> {
         )
     }
 }
+
+// Apply only the layers that were already sealed at this occurrence's
+// original onset. A release tail from an earlier pass keeps its gate law.
+impl Scheduled<'_> {
+    pub(crate) fn original_gate<T: crate::MidiTiming + ?Sized>(
+        self,
+        timing: &T,
+        pitch: u8,
+        onset: BeatTime,
+        gate: BeatTime,
+    ) -> Result<Option<BeatTime>, Invalid> {
+        let Some(index) = &self.replay.overdub else {
+            return Ok(Some(gate));
+        };
+        let Some(elapsed) = onset.raw().checked_sub(self.launch_beat) else {
+            return Ok(Some(gate));
+        };
+        let offset = elapsed % (index.end - index.start);
+        let edge = timing
+            .beat_to_frame(BeatTime::from_raw(onset.raw() - offset))
+            .map_err(|_| CLOCK)?;
+        if edge >= self.stop_frame {
+            return Ok(Some(gate));
+        }
+        let source = index.start + offset;
+        let length = gate.raw().checked_sub(onset.raw()).ok_or(CLOCK)?;
+        let end = source.checked_add(length).ok_or(CLOCK)?;
+        let Some(clipped) = self.window_at(edge)?.original_end(
+            pitch,
+            BeatTime::from_raw(source),
+            BeatTime::from_raw(end),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(BeatTime::from_raw(
+            onset.raw() + (clipped.raw() - source),
+        )))
+    }
+}

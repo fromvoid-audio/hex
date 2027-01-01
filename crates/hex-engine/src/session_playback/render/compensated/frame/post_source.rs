@@ -142,7 +142,8 @@ impl SessionPlayback {
                     midi: crate::session_inventory::EffectiveSessionMidi::new(
                         self.revision.session(),
                         self.midi_admission.as_ref(),
-                    ),
+                    )
+                    .with_overdub(overdub(take)),
                     timing,
                     spans: &mut self.spans,
                 },
