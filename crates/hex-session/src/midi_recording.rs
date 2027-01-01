@@ -15,6 +15,8 @@ pub use take::MidiTake;
 mod binding;
 pub use binding::SessionClipCapture;
 mod finish;
+mod passes;
+pub use passes::MidiOverdub;
 mod quantization;
 pub(crate) use finish::finish_ordered_take;
 pub use finish::{finish_take, finish_take_with_expression};
@@ -84,7 +86,7 @@ pub struct RecordedMidiNote {
     pub velocity: u8,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum MidiTakeTarget {
     ExistingClip {
         clip: ClipId,
@@ -180,7 +182,7 @@ fn anchored_frame_to_beat(
 /// The source token retains actual canonical backing; one active take owns one
 /// bounded token and tempo map. Arming is transient capture state, not a saved
 /// project field. No source, note, device or clip identity is allocated here.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MidiTakeBinding {
     track: TrackId,
     instrument: DeviceId,
