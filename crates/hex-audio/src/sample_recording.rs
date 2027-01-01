@@ -153,6 +153,7 @@ impl BoundSource {
 
 pub struct Reader {
     pub(crate) console: Option<Arc<console::Take>>,
+    pub(crate) scene_inputs: Box<[Arc<console::Take>]>,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
     state: Arc<AtomicU8>,
@@ -397,6 +398,7 @@ impl Control {
         self.active_wake = Some(Arc::clone(&wake));
         Ok(Reader {
             console: None,
+            scene_inputs: Box::default(),
             full: captured,
             recycle,
             state,
@@ -828,6 +830,7 @@ impl Callback {
                 .as_ref()
                 .map(|s| s.take.as_ref())
                 .filter(|t| !active.layout.timing_only && t.records(active))
+                .and_then(console::Take::audio_lane)
             {
                 take.write_routed(active.captured, &packet);
             }

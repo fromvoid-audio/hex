@@ -276,7 +276,7 @@ pub struct ConsoleCapacity {
 impl Control {
     pub(crate) fn console_capacity(&self, frame: u64) -> ConsoleCapacity {
         let mut capacity = ConsoleCapacity {
-            free_loops: (SLOTS + 1).saturating_sub(self.console.live().count()),
+            free_loops: self.console.free_slots(),
             current: None,
             confirmed_cells: 0,
             queued: false,
@@ -305,7 +305,10 @@ impl Control {
                 .get(count)
                 .is_some_and(|s| s.request.load(Acquire) != 0);
         capacity.free_cells = SLOTS + 1 - capacity.confirmed_cells - usize::from(capacity.queued);
-        if !take.midi {
+        if !take.additional.is_empty() {
+            capacity.free_cells = 0;
+        }
+        if let Some(take) = take.audio_lane() {
             let elapsed = frame.saturating_sub(start);
             capacity.remaining_audio_frames = Some(if take.sealed.load(Acquire) {
                 0
@@ -346,6 +349,7 @@ impl Control {
             .as_ref()
             .filter(|t| {
                 !t.cancelled.load(Acquire)
+                    && t.additional.is_empty()
                     && t.punch().is_some()
                     && t.grid.load(Acquire) == 0
                     && !t.stopping()

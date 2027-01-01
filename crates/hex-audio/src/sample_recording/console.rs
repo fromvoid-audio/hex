@@ -3,6 +3,7 @@
 //! MIDI owns confirmed events. Audio owns PCM. The callback alone resolves
 //! the launch grid and reads the take while it belongs to its track.
 mod owners;
+mod scene;
 mod sequence;
 pub use sequence::{ConsoleCapacity, ConsoleCut};
 pub(crate) mod punch;
@@ -47,6 +48,7 @@ pub(crate) struct Take {
     pub(super) writer: super::live_writer::WriterProgress,
     cell: RecordedCell,
     sequence: sequence::Sequence,
+    additional: Box<[Source]>,
     generation: u64,
     epoch: u64,
     midi: bool,
@@ -91,6 +93,7 @@ impl Take {
         let serial = sequence::serial()?;
         Ok(Self {
             sequence: sequence::Sequence::default(),
+            additional: Box::default(),
             cell: RecordedCell {
                 serial,
                 track,
@@ -206,6 +209,11 @@ impl Take {
     }
 
     fn cancel(&self) {
+        if !self.sealed.load(Acquire) {
+            for other in &self.additional {
+                other.take.cancelled.store(true, Release);
+            }
+        }
         self.cancelled.store(true, Release);
     }
 
@@ -325,18 +333,21 @@ impl Take {
         frame: u64,
         resolve: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
     ) {
-        if self.midi || self.end.load(Acquire) <= frame || self.limit_reached.load(Relaxed) {
+        let Some(audio) = self.audio_lane() else {
+            return;
+        };
+        if self.end.load(Acquire) <= frame || self.limit_reached.load(Relaxed) {
             return;
         }
         let start = self.start.load(Acquire);
-        if frame.saturating_sub(start) < (self.samples.len() - FRAMES) as u64 {
+        if frame.saturating_sub(start) < (audio.samples.len() - FRAMES) as u64 {
             return;
         }
         let Some((cut, beat)) = resolve(LaunchQuantization::Immediate) else {
             self.cancel();
             return;
         };
-        if cut != frame || cut.saturating_sub(start) > self.samples.len() as u64 {
+        if cut != frame || cut.saturating_sub(start) > audio.samples.len() as u64 {
             self.cancel();
             return;
         }
@@ -551,11 +562,23 @@ impl Control {
         reader: Option<&mut Reader>,
         replay: Option<Box<Replay>>,
     ) -> Result<(), Invalid> {
-        self.console.admit(&take)?;
         if let Some(reader) = reader.as_ref() {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
         }
+        let take = self.publish_source(take, replay)?;
+        if let Some(reader) = reader {
+            reader.console = Some(take);
+        }
+        Ok(())
+    }
+
+    fn publish_source(
+        &mut self,
+        mut take: Take,
+        replay: Option<Box<Replay>>,
+    ) -> Result<Arc<Take>, Invalid> {
+        self.console.admit(&take)?;
         take.voice_pressure = replay.as_deref().map(Replay::voice_pressure);
         let take = Arc::new(take);
         self.console
@@ -565,15 +588,12 @@ impl Control {
                 replay,
             })
             .map_err(|_| Invalid("previous clip recording is still pending"))?;
-        if let Some(reader) = reader {
-            reader.console = Some(Arc::clone(&take));
-        }
-        if let Some(old) = self.console.active.replace(take)
-            && !old.cancelled.load(Acquire)
+        if let Some(old) = self.console.active.replace(Arc::clone(&take))
+            && !old.released()
         {
             self.console.sealed.push(old);
         }
-        Ok(())
+        Ok(take)
     }
     pub(crate) fn queue_console(&self, grid: LaunchQuantization) -> Result<RecordedCell, Invalid> {
         let take = self
@@ -694,7 +714,9 @@ impl Callback {
             take.cancel();
         }
         if let Ok(queued) = self.console.incoming.peek() {
-            queued.take.cancel();
+            for source in queued.lanes() {
+                source.take.cancel();
+            }
         }
     }
 
@@ -709,7 +731,19 @@ impl Callback {
     ) {
         self.console.poll();
         let state = &self.console;
-        for old in state.sealed.iter().flatten().map(|s| s.take.as_ref()) {
+        for old in state
+            .sealed
+            .iter()
+            .flatten()
+            .flat_map(|s| s.take.lanes())
+            .chain(
+                state
+                    .active
+                    .iter()
+                    .filter(|s| s.take.sealed.load(Acquire))
+                    .flat_map(|s| s.take.additional.iter().map(|a| a.take.as_ref())),
+            )
+        {
             if old.generation != generation
                 || old.epoch != epoch
                 || !playing
@@ -756,6 +790,9 @@ impl Callback {
         }
         take.apply_action(frame, &resolve);
         take.close_at_limit(frame, resolve);
+        if !take.sealed.load(Relaxed) {
+            take.finish_scene(frame);
+        }
         if frame >= take.end.load(Relaxed) {
             take.sealed.store(true, Release);
         }

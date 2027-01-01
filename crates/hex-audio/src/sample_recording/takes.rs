@@ -152,7 +152,7 @@ impl Reader {
         };
         // A physical input uses a timing-only output reader with no taps.
         // Its input worker writes one stereo file.
-        let files = self.sources().len().max(1) as u64;
+        let files = (self.sources().len() + self.scene_inputs.len()).max(1) as u64;
         let need = file_bytes(take.reserved_audio_frames())
             .and_then(|bytes| bytes.checked_mul(files))
             .ok_or("recording is too large for this volume")?;

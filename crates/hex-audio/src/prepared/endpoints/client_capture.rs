@@ -72,6 +72,39 @@ impl Client {
         })
     }
 
+    /// Reserve one scene in capture order (instrument, routed print, then
+    /// interface pairs). The worker opens every sink before readying the
+    /// supplied reader. The callback alone can transfer the tracks.
+    pub fn arm_console_scene(
+        &mut self,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+        midi: Option<(
+            crate::midi_recording::Target,
+            hex_engine::midi_capture::replay::Replay,
+        )>,
+        reader: &mut crate::sample_recording::Reader,
+        physical: &[u64],
+    ) -> Result<Vec<hex_engine::session_playback::RecordedCell>, Invalid> {
+        let control = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        let epoch = control.status.transport_epoch.load(Acquire);
+        let target = midi.as_ref().map(|(target, _)| *target);
+        let cells = control
+            .sample_recording
+            .prepare_scene(scene, grid, epoch, midi, reader, physical)?;
+        if let Some(target) = target
+            && let Err(reason) = control.midi_recording.begin(target)
+        {
+            control.sample_recording.cancel_console_capture();
+            reader.stop();
+            return Err(Invalid(reason));
+        }
+        Ok(cells)
+    }
+
     /// Exact beat duration in project ticks for a grid-bound audio cell.
     pub fn console_period(&self, cell: hex_engine::session_playback::RecordedCell) -> Option<u64> {
         self.endpoints

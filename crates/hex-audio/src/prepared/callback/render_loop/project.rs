@@ -80,38 +80,16 @@ impl Callback {
                 .console_take()
                 .and_then(|take| take.pending_grid())
                 .map(|grid| playback.recording_start(grid, epoch));
-            let mut transfer = |track, grid| {
-                // Re-read the route at the cut. A launch queued by the
-                // performer takes priority over an older reservation.
-                let Some(mut active) = self
-                    .custody
+            let mut transfer = |tracks: &[u64], grid| {
+                self.custody
                     .active_mut()
                     .and_then(ActivePublication::current_mut)
-                else {
-                    return false;
-                };
-                let playback = active.playback.read();
-                let Some(route) = (0..playback.session_route_count())
-                    .filter_map(|i| playback.session_route_status(i))
-                    .find(|route| route.track.value() == track)
-                else {
-                    return false;
-                };
-                if route.pending.is_some() {
-                    return false;
-                }
-                if route.owner == hex_engine::SessionPlaybackOwner::Silence {
-                    return true;
-                }
-                active
-                    .playback
-                    .try_apply_declicked_action(hex_engine::PlaybackAction::Session(
-                        hex_engine::SessionPlaybackCommand::StopTrack {
-                            track: route.track,
-                            quantization: grid,
-                        },
-                    ))
-                    .is_ok()
+                    .is_some_and(|mut active| {
+                        active
+                            .playback
+                            .transfer_recording_routes(tracks, grid)
+                            .is_ok()
+                    })
             };
             if let Some((next, projection, ready)) = successor
                 && let Some((track, at)) = next.advance(
@@ -120,7 +98,7 @@ impl Callback {
                     midi_id,
                     projection,
                     ready,
-                    &mut transfer,
+                    |track, grid| transfer(&[track], grid),
                 )
             {
                 self.capture
@@ -128,6 +106,11 @@ impl Callback {
                     .replace_console_at(track, at);
             }
             if let Some(projection) = plan {
+                let captures_audio = self
+                    .capture
+                    .sample_recording()
+                    .console_take()
+                    .is_some_and(|t| t.has_audio());
                 let ready = self.capture.sample_recording_mut().punch_console(
                     frame,
                     capture_offset..capture_offset + output.len(),
@@ -140,7 +123,8 @@ impl Callback {
                         self.invalidate_midi_recording(
                             crate::midi_recording::AbortReason::RouteChanged,
                         );
-                    } else {
+                    }
+                    if captures_audio {
                         self.capture
                             .sample_recording_mut()
                             .end(crate::sample_recording::End::SourceChanged);

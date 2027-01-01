@@ -50,7 +50,7 @@ impl Control {
 
 pub(super) struct Admission {
     pub(super) grid: Option<LaunchQuantization>,
-    midi_id: Option<u64>,
+    pub(super) midi_id: Option<u64>,
     input_ready: AtomicBool,
     origin: AtomicU64,
     target: AtomicU64,
@@ -111,7 +111,7 @@ impl Callback {
         span: std::ops::Range<usize>,
         midi_id: Option<u64>,
         project: impl FnOnce(LaunchQuantization) -> Option<(u64, u64)>,
-        transfer: impl FnOnce(u64, LaunchQuantization) -> bool,
+        transfer: impl FnOnce(&[u64], LaunchQuantization) -> bool,
     ) -> bool {
         let Some(take) = self
             .console
@@ -132,22 +132,29 @@ impl Callback {
             .active
             .as_mut()
             .filter(|c| take.records(c) && c.stage.packet.is_some());
-        let ready = if let Some(id) = take.admission.midi_id {
-            Some(id) == midi_id
+        let midi_ready = take.admission.midi_id.is_none_or(|id| Some(id) == midi_id);
+        let audio_ready = if take.audio_lane().is_none() {
+            true
         } else if let Some(active) = capture.as_ref() {
             if active.layout.timing_only {
-                if take.admission.origin.load(Relaxed) == UNSET {
-                    take.admission
-                        .origin
-                        .store(frame.saturating_sub(span.start as u64), Release);
+                let origin = frame.saturating_sub(span.start as u64);
+                let mut ready = true;
+                for lane in take.lanes().filter(|t| !t.midi) {
+                    if lane.admission.origin.load(Relaxed) == UNSET {
+                        lane.admission.origin.store(origin, Release);
+                    }
+                    ready &= lane.admission.input_ready.load(Acquire);
                 }
-                take.admission.input_ready.load(Acquire)
+                ready
             } else {
-                true
+                take.additional
+                    .iter()
+                    .all(|s| !s.take.gains.is_empty() || s.take.admission.input_ready.load(Acquire))
             }
         } else {
             false
         };
+        let ready = midi_ready && audio_ready;
         let Some((at, beat)) = project(grid) else {
             take.cancel();
             return false;
@@ -161,13 +168,29 @@ impl Callback {
         if !due {
             return true;
         }
-        if take.cancelled.load(Acquire) || !transfer(take.cell.track, grid) {
+        let mut tracks = [0; hex_engine::session_playback::MAX_RECORDED_TRACKS];
+        for (track, lane) in tracks.iter_mut().zip(take.lanes()) {
+            *track = lane.cell.track;
+        }
+        let tracks = &tracks[..1 + take.additional.len()];
+        if take.lanes().any(|lane| lane.cancelled.load(Acquire)) || !transfer(tracks, grid) {
             take.cancel();
             return false;
         }
-        self.console.replace_at(take.cell.track, at);
-        take.admission.start_beat.store(beat, Relaxed);
-        take.start.store(at, Release);
+        // Confirm the leader last. Its release acknowledges the whole punch.
+        for lane in take
+            .additional
+            .iter()
+            .map(|s| s.take.as_ref())
+            .chain(std::iter::once(take))
+        {
+            self.console.replace_at(lane.cell.track, at);
+            if !lane.midi && lane.gains.is_empty() && lane.admission.origin.load(Relaxed) == UNSET {
+                lane.admission.origin.store(at, Release);
+            }
+            lane.admission.start_beat.store(beat, Relaxed);
+            lane.start.store(at, Release);
+        }
         true
     }
 }
@@ -214,7 +237,8 @@ mod tests {
             callback.begin_console(2, 3, at, true, project, |_| true);
             assert!(
                 callback.punch_console(at, 0..4, None, project, |track, grid| {
-                    transfers.push((track, grid, line));
+                    assert_eq!(track, &[1]);
+                    transfers.push((track[0], grid, line));
                     true
                 })
             );
