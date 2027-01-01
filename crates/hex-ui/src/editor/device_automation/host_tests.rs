@@ -4170,6 +4170,46 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
 }
 
 #[gpui::test]
+fn compact_track_preview_reaches_the_top_value_under_the_header(cx: &mut TestAppContext) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
+    let target =
+        DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
+    visual.simulate_keystrokes("cmd-h");
+    editor.update(&mut visual, |view, cx| {
+        view.tracks.automation_view.enabled = true;
+        view.device_panel.owner = Some(owner);
+        assert!(view.remember_automation_parameter(device, target));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let plot = visual
+        .debug_bounds(Box::leak(
+            format!("automation-plot-{}-1-true", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert_eq!(
+        plot.size.height,
+        px(crate::editor::track_layout::HEADER_ONLY_HEIGHT
+            - crate::editor::clip_name::CLIP_NAME_HEIGHT)
+    );
+    let guide = visual
+        .debug_bounds(Box::leak(
+            format!("automation-dotted-{}-1-true", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    lane_drag(
+        &mut visual,
+        point(plot.center().x, guide.top()),
+        point(plot.center().x, plot.top()),
+        CMD,
+    );
+    pump(&mut visual, &editor);
+    let points = lane_points(&visual, &editor, device, target);
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].value.get(), 1.);
+}
+
+#[gpui::test]
 fn first_preview_point_opens_a_dedicated_lane_before_switching(cx: &mut TestAppContext) {
     use hex_lattice_contract::ParameterId;
     let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
