@@ -599,3 +599,193 @@ fn invalid_overdub_extents_fail_before_the_first_event() {
         );
     }
 }
+
+fn layered_tape() -> Replay {
+    Replay::prepare(clock(), None, ResolvedInputGrid::off())
+        .unwrap()
+        .with_overdub(OverdubLoop {
+            performance: BeatTime::ZERO,
+            source: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: BeatTime::ONE,
+            passes: 4,
+        })
+        .unwrap()
+}
+
+#[test]
+fn same_pitch_overdubs_keep_only_the_left_prefix_from_the_next_pass() {
+    let source = source();
+    let mut other = source;
+    if let MidiCaptureSource::Hardware { channel, .. } = &mut other {
+        *channel = 9;
+    }
+    let mut tape = layered_tape();
+    let perf = |pass: u64, at| pass * 24000 + at;
+    for (pass, at, id, device, e) in [
+        (0, 1000, 1, source, on()),
+        (0, 1300, 1, source, MidiCaptureEvent::Pressure { value: 71 }),
+        (0, 5400, 1, source, MidiCaptureEvent::Pressure { value: 65 }),
+        (0, 7500, 1, source, MidiCaptureEvent::Off),
+        (0, 8000, 2, source, on()),
+        (0, 11000, 2, source, MidiCaptureEvent::Off),
+        (1, 3200, 3, other, on()),
+        (1, 9300, 3, other, MidiCaptureEvent::Off),
+        (2, 3200, 4, source, on()),
+        (2, 4500, 4, source, MidiCaptureEvent::Off),
+    ] {
+        let frame = perf(pass, at);
+        tape.record(event(device, id, frame, e), frame, false)
+            .unwrap();
+    }
+    let frame = |raw| clock().beat_to_frame(BeatTime::from_raw(raw)).unwrap();
+    let replay = tape.overdub_schedule(3, u64::MAX).unwrap();
+    let visible = |pass| {
+        replay
+            .window_at(perf(pass, 0))
+            .unwrap()
+            .attacks(0..u64::MAX)
+            .map(|g| {
+                (
+                    g.index,
+                    g.channel,
+                    frame(g.start),
+                    frame(g.end),
+                    g.points.len(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(1), [(0, 3, 1000, 7500, 2), (1, 3, 8000, 11000, 0)]);
+    assert_eq!(visible(2), [(0, 3, 1000, 3200, 1), (2, 9, 3200, 9300, 0)]);
+    assert_eq!(visible(3), [(0, 3, 1000, 3200, 1), (3, 3, 3200, 4500, 0)]);
+    assert_eq!(visible(2), [(0, 3, 1000, 3200, 1), (2, 9, 3200, 9300, 0)]);
+}
+
+#[test]
+fn cleared_releases_match_ordered_edits_in_every_sealed_window() {
+    // Use sample offsets to build the expected result independently of
+    // the replay index, with simultaneous onsets and out-of-order releases.
+    let mut tape = layered_tape();
+    let source = source();
+    let mut events = Vec::new();
+    let mut authored = Vec::new();
+    for pass in 0..4 {
+        for j in 0..180 {
+            let at = (j / 3) * 379;
+            let pitch = 60 + ((j * 7 + pass) % 5) as u8;
+            let duration = (((j * 151 + pass * 91) % 37) + 1) * 121;
+            let end = (at + duration).min(24_000);
+            let id = authored.len() as u64 + 1;
+            authored.push((pass, at, end, pitch));
+            events.push((
+                pass * 24_000 + at,
+                id,
+                MidiCaptureEvent::On {
+                    pitch,
+                    velocity: 111,
+                },
+            ));
+            events.push((pass * 24_000 + end, id, MidiCaptureEvent::Off));
+        }
+    }
+    events.sort_by_key(|&(at, id, _)| (at, id));
+    for (at, id, transition) in events {
+        tape.record(event(source, id, at, transition), at, false)
+            .unwrap();
+    }
+    let raw = |frame| clock().frame_to_beat(frame).unwrap();
+    let at = |beat| clock().beat_to_frame(beat).unwrap();
+    let schedule = tape.overdub_schedule(6, u64::MAX).unwrap();
+    for done in 1..=4 {
+        let window = schedule.window_at(done * 24000).unwrap();
+        let cut = |after, first, mut end, pitch| {
+            for &(pass, start, stop, key) in &authored[after..] {
+                if pass >= done || pitch != key || first >= stop || start >= end {
+                    continue;
+                }
+                if start <= first {
+                    return None;
+                }
+                end = start;
+            }
+            Some(end)
+        };
+        for (i, &(pass, start, end, key)) in authored.iter().enumerate() {
+            let expected = if pass >= done {
+                None
+            } else {
+                cut(i + 1, start, end, key)
+            };
+            let actual = window.gate(i).map(|g| at(BeatTime::from_raw(g.end)));
+            assert_eq!(actual, expected, "index {i} after {done} passes");
+        }
+        let mut visible = (0..authored.len())
+            .filter_map(|i| window.gate(i))
+            .collect::<Vec<_>>();
+        visible.sort_by_key(|g| g.start);
+        assert!(
+            window.attacks(0..u64::MAX).eq(visible),
+            "batch after {done} passes"
+        );
+        for start in (0..24_000).step_by(97) {
+            for key in 60..66 {
+                assert_eq!(
+                    window.original_end(key, raw(start), raw(24000)).map(at),
+                    cut(0, start, 24000, key),
+                    "original {key} at {start}, {done} passes"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_held_gate_clips_the_original_and_releases_at_the_next_authored_attack() {
+    use crate::live_keyboard_runtime::replay::{Change, Held, ReplayFrame};
+    let timing = crate::PreparedTempoMap::prepare(clock(), 48_000).unwrap();
+    let source = source();
+    let mut tape = layered_tape();
+    for (id, at, e) in [
+        (1, 0, on()),
+        (2, 100, on()),
+        (2, 100, MidiCaptureEvent::Off),
+        (3, 600, on()),
+    ] {
+        tape.record(event(source, id, at, e), at, id == 2).unwrap();
+    }
+    let plan = tape.overdub_schedule(9, u64::MAX).unwrap();
+    let window = plan.window().unwrap();
+    assert!(
+        window
+            .original_end(62, BeatTime::ZERO, BeatTime::ONE)
+            .is_none()
+    );
+    assert_eq!(
+        window.original_end(61, BeatTime::ZERO, BeatTime::ONE),
+        Some(BeatTime::ONE)
+    );
+    let mut replay = ReplayFrame::default();
+    let next = replay
+        .stage(Some(plan), &timing, 24000, std::iter::empty())
+        .unwrap();
+    assert_eq!(next, 24600);
+    assert!(matches!(
+        replay.drain().1,
+        [Change::Attack { index: 0, .. }]
+    ));
+    let held = Held {
+        id: 1,
+        key: 0,
+        token: 9,
+        onset: 24000,
+    };
+    let end = replay
+        .stage(Some(plan), &timing, next, std::iter::once(held))
+        .unwrap();
+    assert_eq!(end, 48000);
+    assert!(matches!(
+        replay.drain().1,
+        [Change::Release(1), Change::Attack { index: 2, .. }]
+    ));
+}
