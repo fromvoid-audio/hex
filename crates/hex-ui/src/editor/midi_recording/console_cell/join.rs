@@ -110,7 +110,7 @@ impl EditorView {
             self.cancel_cell_launch();
             return;
         }
-        let Step::Launch(cell) = take.step else {
+        let Some(cell) = take.step.reservation() else {
             return;
         };
         let midi = event
@@ -135,6 +135,19 @@ impl EditorView {
             self.cancel_cell_launch();
             return;
         };
+        if matches!(take.step, Step::UndoAfterCommit(_)) {
+            if let Some(audio) = self.audio.as_ref() {
+                audio.control.cancel_console_cell(cell);
+            }
+            self.session_grid.cell_recording = Some(CellRecording {
+                step: Step::Undo {
+                    revision: event.state.revision,
+                    clip,
+                },
+                ..take
+            });
+            return;
+        }
         let Some(output) = self
             .audio
             .as_ref()

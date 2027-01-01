@@ -62,6 +62,9 @@ impl EditorView {
         if history {
             self.cancel_midi_audition();
         }
+        if matches!(request, Request::Undo) && self.undo_sealed_cell() {
+            return true;
+        }
         // Freeze import policy once, before this request can enter either queue.
         let request = match self.capture_audio_import_policy(request) {
             Ok(request) => request,

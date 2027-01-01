@@ -43,11 +43,14 @@ fn wait(
     }
 }
 
-#[gpui::test]
-fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell(
+fn begin(
     cx: &mut TestAppContext,
+    count: usize,
+) -> (
+    WorkerUiFixture,
+    hex_project::TrackId,
+    Vec<hex_project::SceneId>,
 ) {
-    const WIDTH: u64 = 3_000;
     let mut set = open_with_setup(cx, false, true, None, false, |edit| {
         let p = edit(
             TrackCommand::InsertTrackWithDevice {
@@ -58,7 +61,7 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
             }
             .into(),
         );
-        for i in p.scenes().len()..17 {
+        for i in p.scenes().len()..count {
             edit(
                 ClipCommand::AddScene {
                     name: format!("take {i}"),
@@ -81,6 +84,16 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
     wait(&mut set, cx, "capture", |v| {
         v.midi_editor.recorder.take.is_some()
     });
+    (set, track, scenes)
+}
+
+#[gpui::test]
+fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell(
+    cx: &mut TestAppContext,
+) {
+    const WIDTH: u64 = 3_000;
+    let (mut set, track, scenes) = begin(cx, 17);
+    let editor = set.editor.clone();
     let (input, first) = editor.read_with(cx, |v, _| {
         let r = &v.midi_editor.recorder;
         (
@@ -171,4 +184,126 @@ fn successive_console_takes_keep_their_own_pitches_and_launch_only_the_last_cell
         assert!(p.session_cell(track, scenes[14]).is_some());
     });
     set.finish(cx);
+}
+
+#[gpui::test]
+fn undo_a_sealed_console_recording_before_the_editor_poll(cx: &mut TestAppContext) {
+    for (with_note, refuse) in [(true, false), (false, false), (true, true)] {
+        let (mut set, track, scenes) = begin(cx, 2);
+        let editor = set.editor.clone();
+        let (input, first) = editor.read_with(cx, |v, _| {
+            let r = &v.midi_editor.recorder;
+            (
+                r.input.clone().unwrap(),
+                r.take.as_ref().unwrap().first_frame(),
+            )
+        });
+
+        if with_note {
+            input.set_key(0, Some((60, 100, 1))).unwrap();
+        }
+        render(&mut set, 256);
+        input.set_key(0, None).unwrap();
+        render(&mut set, 256);
+        let ahead = editor.update(cx, |v, cx| {
+            v.tick(cx);
+            v.toggle_cell_recording(track, scenes[0]);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(!v.enqueue(Request::Undo), "an open take must stay open");
+            assert!(v.error.take().is_some());
+            let at = v.audio_status().unwrap().performance_frame.load(Acquire);
+            first + 3000 - at
+        });
+        render(&mut set, ahead + 128);
+        editor.update(cx, |v, _| {
+            assert!(
+                v.enqueue(Request::Undo),
+                "undo after the cut was refused: {:?}",
+                v.error
+            );
+            assert!(
+                v.enqueue(Request::Undo),
+                "repeating undo must not reach an older edit"
+            );
+        });
+        if refuse {
+            // Make the actual worker refuse this terminal as stale.
+            editor.update(cx, |v, _| v.midi_editor.recorder.revision = u64::MAX);
+            let deadline = crate::test_wait::hang_deadline();
+            loop {
+                render(&mut set, 64);
+                if editor.update(cx, |v, cx| {
+                    v.tick(cx);
+                    assert!(Instant::now() < deadline, "refusal stalled: {:?}", v.status);
+                    if v.midi_editor.recorder.mode != Mode::Ready
+                        || v.midi_editor.recorder.pending_commit.is_some()
+                    {
+                        return false;
+                    }
+                    assert!(v.error.take().is_some());
+                    assert!(v.session_grid.cell_recording.is_none());
+                    assert!(
+                        v.midi_editor
+                            .recorder
+                            .notes
+                            .as_ref()
+                            .is_some_and(|n| !n.is_empty())
+                    );
+                    v.discard_midi_take();
+                    true
+                }) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+        }
+        let idle = |v: &EditorView| {
+            !v.midi_editor.recorder.blocks_edits()
+                && !v.edit_pending()
+                && !v.audio_publication_pending()
+                && v.recording_cell().is_none()
+        };
+        wait(&mut set, cx, "undo recorded cell", |v| {
+            idle(v)
+                && v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .session_cell(track, scenes[0])
+                    .is_none()
+        });
+        render(&mut set, 3200);
+        editor.update(cx, |v, cx| {
+            v.tick(cx);
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.scenes().len(), scenes.len());
+            assert!(p.track(track).is_some());
+            assert!(p.session_cells().is_empty());
+            if let Some(snapshot) = v.current_route_snapshot()
+                && let Some(entry) =
+                    v.session_grid
+                        .routes
+                        .entry_for_track(snapshot, true, track.value())
+            {
+                assert!(!matches!(
+                    entry.owner,
+                    hex_audio::prepared::SessionRouteOwner::Session { .. }
+                ));
+            }
+            if with_note && !refuse {
+                assert!(v.enqueue(Request::Redo));
+            }
+        });
+        if with_note && !refuse {
+            wait(&mut set, cx, "restore recorded cell", |v| {
+                idle(v) && v.state.as_ref().unwrap().project.session_cells().len() == 1
+            });
+            editor.read_with(cx, |v, _| {
+                let p = &v.state.as_ref().unwrap().project;
+                let id = p.session_cell(track, scenes[0]).unwrap().clip_id().unwrap();
+                assert_eq!(p.midi_source(id).unwrap().notes()[0].pitch(), 60);
+            });
+        }
+        set.finish(cx);
+    }
 }
