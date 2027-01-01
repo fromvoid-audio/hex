@@ -9,6 +9,7 @@ const RANGE: &str = "console overdub exceeds the performance clock";
 pub struct MidiOverdub<'a> {
     binding: &'a MidiTakeBinding,
     clip: ClipId,
+    scene: SceneId,
     width: u64,
     count: usize,
     end: u64,
@@ -20,6 +21,7 @@ impl MidiTakeBinding {
     pub fn overdub(&self, count: usize) -> Result<Option<MidiOverdub<'_>>, &'static str> {
         let MidiTakeTarget::ExistingSession {
             clip,
+            scene,
             looping: true,
             overdub: true,
             loop_start,
@@ -47,6 +49,7 @@ impl MidiTakeBinding {
         Ok(Some(MidiOverdub {
             binding: self,
             clip: *clip,
+            scene: *scene,
             width,
             count,
             end,
@@ -57,6 +60,10 @@ impl MidiTakeBinding {
 impl MidiOverdub<'_> {
     pub fn clip(&self) -> ClipId {
         self.clip
+    }
+
+    pub fn scene(&self) -> SceneId {
+        self.scene
     }
 
     /// Exclusive audible end in the original performance clock.

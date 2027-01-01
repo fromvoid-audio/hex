@@ -44,6 +44,19 @@ impl Callback {
                     })
                 },
             );
+            self.capture.sample_recording().check_overdub(
+                active.revision,
+                |track, (clip, origin)| {
+                    (0..playback.session_route_count()).any(|i| {
+                        playback.session_route_status(i).is_some_and(|route| {
+                            route.track.value() == track
+                                && route.owner
+                                    == (hex_engine::SessionPlaybackOwner::Session { clip })
+                                && route.active_origin == Some(origin)
+                        })
+                    })
+                },
+            );
             let midi_id = self
                 .capture
                 .midi_recording()

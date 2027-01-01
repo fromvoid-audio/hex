@@ -52,8 +52,8 @@ pub type ProjectSignalObserver<'observer> =
 pub type ProjectTimingObserver<'observer> =
     dyn FnMut(usize, u64, usize, &crate::PreparedTempoMap) + 'observer;
 
-/// A live take borrows the silent route reserved for recording until a clip
-/// takes it over. The callback provides dry audio or the isolated generator,
+/// A live take borrows a reserved silent route or its exact playing clip.
+/// The callback provides dry audio or the isolated generator,
 /// never a post-fader mix. Use the performance clock across nested render splits.
 /// Implementations must be bounded and nonblocking. Rendering may be retried
 /// at the same clock position after a rejected speculative block.
@@ -65,7 +65,12 @@ pub trait RecordedTrackSource {
     fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
         None
     }
-    /// Confirmed occurrences for an instrument take with an acknowledged end.
+    /// An overdub stays attached to the original launch, even when the
+    /// same clip is triggered again in a later scene.
+    fn overdub_target(&self) -> Option<(hex_project::ClipId, crate::SessionMidiOrigin)> {
+        None
+    }
+    /// Confirmed occurrences with an acknowledged end or completed pass.
     fn midi_loop(&self) -> Option<crate::midi_capture::replay::Scheduled<'_>> {
         None
     }

@@ -86,6 +86,9 @@ impl RecordedTrackSource for Layer<'_> {
     fn audio_playback_window(&self) -> Option<std::ops::Range<u64>> {
         self.source.audio_playback_window()
     }
+    fn overdub_target(&self) -> Option<hex_engine::midi_capture::replay::OverdubTarget> {
+        self.source.overdub_target()
+    }
     fn midi_loop(&self) -> Option<Scheduled<'_>> {
         self.source.midi_loop()
     }

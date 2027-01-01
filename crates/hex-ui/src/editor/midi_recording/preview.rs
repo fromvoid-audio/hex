@@ -76,6 +76,21 @@ impl LiveMidiRecordingPreview<'_> {
         self.display_notes(self.overview)
     }
 
+    fn display_gate(
+        &self,
+        first: u64,
+        last: u64,
+        pitch: u8,
+        held: bool,
+    ) -> Option<(u64, u64, u8, bool)> {
+        if let Some(binding) = self.overdub {
+            let (span, _) = binding.overdub_preview(first, last)?;
+            Some((span.start, span.end, pitch, held))
+        } else {
+            Some((first, last, pitch, held))
+        }
+    }
+
     fn display_notes<'a>(
         &'a self,
         summary: Option<&'a super::overview::CellOverview>,
@@ -87,16 +102,18 @@ impl LiveMidiRecordingPreview<'_> {
         };
         exact
             .iter()
-            .map(|note| {
+            .filter_map(|note| {
                 let end = note.end_frame.max(note.start_frame.saturating_add(1));
-                (note.start_frame, end, note.pitch, false)
+                self.display_gate(note.start_frame, end, note.pitch, false)
             })
             .chain(summary.into_iter().flat_map(|cache| cache.spans()))
             .chain(
                 self.take
                     .into_iter()
                     .flat_map(|take| take.held_notes_at(self.cursor, self.performance))
-                    .map(|held| (held.start_frame, held.end_frame, held.pitch, true)),
+                    .filter_map(|held| {
+                        self.display_gate(held.start_frame, held.end_frame, held.pitch, true)
+                    }),
             )
             .filter(|note| self.cell_start.is_none_or(|start| note.0 >= start))
     }
@@ -137,7 +154,11 @@ impl EditorView {
             .unwrap_or(start_frame)
             .max(start_frame);
         if !binding.is_open_ended() {
-            live_end = live_end.min(binding.end_frame());
+            live_end = live_end.min(
+                recorder
+                    .target
+                    .map_or_else(|| binding.end_frame(), |t| t.capture.end_frame),
+            );
         }
         let (completed, take) = if let Some(notes) = recorder.notes.as_deref() {
             (notes, None)
@@ -152,6 +173,7 @@ impl EditorView {
             end_frame: live_end,
             completed,
             overview: recorder.overview.as_deref(),
+            overdub: None,
             take,
             cursor: live_end,
             cell_start: recorder.cell_start,
@@ -175,8 +197,17 @@ impl EditorView {
                 if binding.track() == track && clip == Some(target) => {}
             _ => return None,
         }
-        let preview = self.take_preview(binding);
-        let visible_end = if binding.is_open_ended() {
+        let mut preview = self.take_preview(binding);
+        // Keep the take cursor on the continuous performance clock. Only
+        // the tile folds the position and note spans onto the clip source.
+        let visible_end = if let Some((cursor, limit)) =
+            binding.overdub_preview(preview.cursor, preview.cursor)
+        {
+            preview.overdub = Some(binding);
+            preview.start_frame = 0;
+            preview.end_frame = cursor.start;
+            limit
+        } else if binding.is_open_ended() {
             let span = cell_preview_span(
                 binding.sample_rate(),
                 preview.end_frame.saturating_sub(preview.start_frame),

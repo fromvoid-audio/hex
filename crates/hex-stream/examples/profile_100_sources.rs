@@ -83,48 +83,55 @@ fn write_source(
 mod tests {
     use super::*;
 
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     #[test]
     fn buffered_fixtures_match_original_files_and_pcm() {
         // Full-file SHA-256 values and selected PCM samples were measured from
         // the original unbuffered writer, before changing its construction.
+        // The stream manifest instead identifies the ordered list of raw
+        // page digests. Its reference values were calculated independently
+        // from the same WAV bytes in 64 KiB chunks, including the short tail.
         let cases = [
             (
                 0,
                 "26814d83d4ecc50416fed5fc04de0ffe2bdec1e98d17336211a556467b2b2655",
+                "ef567e3fdfb3ebbf594d3b69db8189cf186ea6b379e6744f14c347bdc2910460",
                 [[-25200, 18900], [-22000, 16500], [-19200, 14400]],
             ),
             (
                 25,
                 "d5659d1d93263a9030ad3bee37c4ff2922f2289c7e5177564f2fee3b3b084408",
+                "9c942673624bd944596181a9b1f287db7e07ea05dd17d5e6f68747e11bb76778",
                 [[-6000, 12600], [-2800, 10200], [0, 8100]],
             ),
             (
                 51,
                 "74e67197f0891f12f0948208986c8dd128f9191d74e7b7e96c51cee32e2a9c42",
+                "04944b4e6a695b5bf239f9a678afb26d3fdb416eabf3a58379bc1e8884798036",
                 [[16000, 3000], [19200, 600], [22000, -1500]],
             ),
         ];
         let fixture = FixtureDirectory::create().unwrap();
-        for (index, expected_hash, samples) in cases {
+        for (index, file_hash, manifest_hash, samples) in cases {
             let path = fixture.path().join(format!("source-{index:03}.wav"));
             let oracle = write_source(&path, index).unwrap();
             let limits = VerifiedWavReaderLimits::new(
                 WavReaderLimits::new(2 * 1024 * 1024, SOURCE_FRAMES as u64, 128, 65_536),
                 1024 * 1024,
             );
-            let reader = VerifiedWavReader::open(&path, limits).unwrap();
-            let hash: String = reader
-                .fingerprint()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            assert_eq!(hash, expected_hash);
+            let file =
+                hex_media::source_file_fingerprint(&path, 2 * 1024 * 1024, || false).unwrap();
+            assert_eq!(hex(&file.sha256()), file_hash, "source {index}");
+            let mut reader = VerifiedWavReader::open(&path, limits).unwrap();
+            assert_eq!(hex(reader.fingerprint()), manifest_hash, "source {index}");
             assert_eq!(oracle.len(), SOURCE_FRAMES);
             for (frame, expected) in [0, 131_072, 262_143].into_iter().zip(samples) {
-                assert_eq!(
-                    oracle[frame],
-                    expected.map(|sample| sample as f32 / 32768.0)
-                );
+                let expected = expected.map(|sample| sample as f32 / 32768.0);
+                assert_eq!(oracle[frame], expected);
+                assert_eq!(reader.read_frames(frame as u64, 1).unwrap(), [expected]);
             }
         }
     }
