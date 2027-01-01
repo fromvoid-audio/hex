@@ -15,15 +15,17 @@ fn plugin_transport_space_uses_the_current_arrangement_play_start(cx: &mut TestA
         let (tx, rx) = std::sync::mpsc::channel();
         view.audio_pub.audio_events = rx;
         let generation = view.project_generation;
-        tx.send(crate::EditorAudioEvent::PluginTransportToggle {
+        tx.send(crate::EditorAudioEvent::PluginEditorShortcut {
             project_generation: generation + 1,
+            shortcut: crate::EditorShortcut::TransportToggle,
         })
         .unwrap();
         assert!(!view.poll_editor_audio_events(cx));
         assert_eq!(view.test_probes.last_transport_command, None);
 
-        tx.send(crate::EditorAudioEvent::PluginTransportToggle {
+        tx.send(crate::EditorAudioEvent::PluginEditorShortcut {
             project_generation: generation,
+            shortcut: crate::EditorShortcut::TransportToggle,
         })
         .unwrap();
         assert!(view.poll_editor_audio_events(cx));
