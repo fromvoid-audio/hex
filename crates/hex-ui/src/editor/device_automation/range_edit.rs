@@ -96,7 +96,8 @@ impl Clipboard {
 
 impl EditorView {
     pub(in crate::editor) fn has_automation_range(&self) -> bool {
-        self.tracks.automation_view.devices.range.is_some()
+        let lanes = &self.tracks.automation_view.devices;
+        lanes.range.is_some() || lanes.group.span.is_some()
     }
 
     /// Fit the lane's time bounds even when there are no points between them.
@@ -107,6 +108,15 @@ impl EditorView {
         let automation = &self.tracks.automation_view;
         if !automation.enabled {
             return None;
+        }
+        if let Some(span) = &automation.devices.group.span {
+            let (start, end, track) = span.zoom();
+            let map = self.state.as_ref()?.project.tempo_map();
+            return (start < end).then_some((
+                map.beat_to_frame(start).ok()?,
+                map.beat_to_frame(end).ok()?,
+                track,
+            ));
         }
         let range = automation.devices.range?;
         let project = &self.state.as_ref()?.project;
@@ -123,6 +133,7 @@ impl EditorView {
 
     pub(in crate::editor) fn clear_automation_range(&mut self) {
         let lanes = &mut self.tracks.automation_view.devices;
+        lanes.group.span = None;
         if lanes.range.take().is_some() {
             lanes.selected = None;
         }
@@ -140,6 +151,18 @@ impl EditorView {
             || !self.focus.is_focused(window)
         {
             return false;
+        }
+        let lanes = &self.tracks.automation_view.devices;
+        if lanes.group.span.is_some()
+            || (lanes.range.is_some()
+                && lanes.group.clipboard.is_some()
+                && matches!(edit, RangeEdit::Paste | RangeEdit::Insert))
+        {
+            if let Err(reason) = self.edit_group(Some(edit)) {
+                self.error = Some(reason.into());
+            }
+            cx.notify();
+            return true;
         }
         let Some(range) = self.tracks.automation_view.devices.range else {
             return true;
@@ -195,6 +218,7 @@ impl EditorView {
                         pending.cut_clipboard = Some(copy);
                     }
                 } else {
+                    self.tracks.automation_view.devices.group.clipboard = None;
                     self.tracks.automation_view.devices.clipboard = Some(copy);
                 }
             }

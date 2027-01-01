@@ -689,7 +689,7 @@ fn computer_keyboard_dispatch_reserves_notes_and_toggle_without_edit_shortcuts(
     editor.read_with(&visual, |view, _| {
         assert!(view.recording.computer_keyboard.enabled)
     });
-    for key in ["s", "l", "w"] {
+    for key in ["e", "l", "w"] {
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(key).unwrap(),
             is_held: false,
@@ -701,8 +701,8 @@ fn computer_keyboard_dispatch_reserves_notes_and_toggle_without_edit_shortcuts(
             61
         );
         assert_eq!(
-            view.recording.computer_keyboard.held()[2].unwrap().pitch,
-            62
+            view.recording.computer_keyboard.held()[3].unwrap().pitch,
+            63
         );
         assert_eq!(
             view.recording.computer_keyboard.held()[14].unwrap().pitch,
@@ -710,18 +710,18 @@ fn computer_keyboard_dispatch_reserves_notes_and_toggle_without_edit_shortcuts(
         );
         assert!(
             view.test_probes.last_enqueued_edit.is_none(),
-            "s, l and w must remain notes without solo or loop edits"
+            "e, l and w must remain notes without loop edits"
         );
     });
     visual.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse("s").unwrap(),
+        keystroke: gpui::Keystroke::parse("e").unwrap(),
         is_held: true,
     });
     visual.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("shift-s").unwrap(),
+        keystroke: gpui::Keystroke::parse("shift-e").unwrap(),
     });
     editor.read_with(&visual, |view, _| {
-        assert!(view.recording.computer_keyboard.held()[2].is_none())
+        assert!(view.recording.computer_keyboard.held()[3].is_none())
     });
     visual.simulate_keystrokes("m");
     editor.read_with(&visual, |view, _| {
