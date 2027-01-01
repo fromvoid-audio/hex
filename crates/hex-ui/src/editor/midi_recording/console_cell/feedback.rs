@@ -1,4 +1,4 @@
-//! One transient view of the current capture. The audio endpoint supplies
+//! Per-cell feedback for the recorder and each pending handoff. The audio endpoint supplies
 //! start and end frames. An edit receipt alone never means that playback joined.
 mod clock;
 
@@ -74,15 +74,33 @@ impl EditorView {
         track: TrackId,
         scene: SceneId,
     ) -> Option<CellFeedback> {
-        self.session_grid.cell_feedback.filter(|f| {
-            f.generation == self.project_generation && f.track == track && f.scene == scene
-        })
+        self.session_grid
+            .cell_feedback
+            .iter()
+            .rev()
+            .copied()
+            .find(|f| {
+                f.generation == self.project_generation && f.track == track && f.scene == scene
+            })
     }
 
     // Only the settled badge expires by UI time. Playback and countdowns
     // are always recomputed from one device position, even after a long stall.
-    pub(super) fn cell_result(&mut self, take: CellRecording, clip: Option<ClipId>, saved: bool) {
-        self.session_grid.cell_feedback = Some(CellFeedback {
+    pub(super) fn cell_result<S>(
+        &mut self,
+        take: CellRecording<S>,
+        clip: Option<ClipId>,
+        saved: bool,
+    ) {
+        let feedback = &mut self.session_grid.cell_feedback;
+        feedback.retain(|f| (f.track, f.scene) != (take.track, take.scene));
+        if feedback.iter().filter(|f| f.notice.is_some()).count()
+            >= hex_engine::session_playback::MAX_RECORDED_TRACKS
+            && let Some(oldest) = feedback.iter().position(|f| f.notice.is_some())
+        {
+            feedback.remove(oldest);
+        }
+        feedback.push(CellFeedback {
             track: take.track,
             scene: take.scene,
             generation: take.generation,
@@ -92,37 +110,55 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn refresh_cell_feedback(&mut self) -> bool {
-        let old = self.session_grid.cell_feedback;
-        let new = if let Some((track, scene)) = self.recording_cell() {
-            Some(CellFeedback {
+        let old = &self.session_grid.cell_feedback;
+        if old.is_empty()
+            && self.session_grid.cell_joins.is_empty()
+            && self.active_recording_cell().is_none()
+        {
+            return false;
+        }
+        let mut new = Vec::with_capacity(old.len().max(self.session_grid.cell_joins.len() + 1));
+        new.extend(old.iter().copied().filter(|f| {
+            let Some((clip, at)) = f.notice else {
+                return false;
+            };
+            f.generation == self.project_generation
+                && at.elapsed() < Duration::from_secs(2)
+                && self.state.as_ref().is_some_and(|s| {
+                    s.project
+                        .session_cell(f.track, f.scene)
+                        .and_then(SessionCellContent::clip_id)
+                        == clip
+                })
+        }));
+        for take in &self.session_grid.cell_joins {
+            new.push(CellFeedback {
+                generation: take.generation,
+                track: take.track,
+                scene: take.scene,
+                cue: self.cell_cue(Some(take.step)),
+                notice: None,
+            });
+        }
+        if let Some((track, scene)) = self.active_recording_cell() {
+            new.push(CellFeedback {
                 generation: self.project_generation,
                 track,
                 scene,
-                cue: self.cell_cue(),
+                cue: self.cell_cue(None),
                 notice: None,
-            })
-        } else {
-            old.filter(|f| {
-                let Some((clip, at)) = f.notice else {
-                    return false;
-                };
-                f.generation == self.project_generation
-                    && at.elapsed() < Duration::from_secs(2)
-                    && self.state.as_ref().is_some_and(|s| {
-                        s.project
-                            .session_cell(f.track, f.scene)
-                            .and_then(SessionCellContent::clip_id)
-                            == clip
-                    })
-            })
-        };
+            });
+        }
+        if *old == new {
+            return false;
+        }
         self.session_grid.cell_feedback = new;
-        old != new
+        true
     }
 
-    fn cell_cue(&self) -> Cue {
+    fn cell_cue(&self, join: Option<join::Join>) -> Cue {
         let step = self.session_grid.cell_recording.map(|t| t.step);
-        if matches!(step, Some(Step::Begin { .. })) {
+        if join.is_none() && matches!(step, Some(Step::Begin { .. })) {
             return self.count_remaining().map_or(Cue::Preparing, Cue::Count);
         }
         let Some(audio) = self.audio.as_ref() else {
@@ -136,7 +172,10 @@ impl EditorView {
             rate: audio.sample_rate,
             beat: None,
         };
-        let Some(cell) = step.and_then(Step::reservation) else {
+        let Some(cell) = join
+            .map(|j| j.cell)
+            .or_else(|| step.and_then(Step::reservation))
+        else {
             return if self.cell_take_prepares() {
                 clock.start(audio.control.pending_console_punch())
             } else {
@@ -149,14 +188,17 @@ impl EditorView {
             ConsoleFinish::Stopped => Cue::Joining,
             ConsoleFinish::Recording => Cue::Recording,
             ConsoleFinish::Queued => {
-                let end = audio.control.console_boundary();
+                let end = audio.control.console_boundary_for(cell);
                 if end.is_some_and(|(cut, _)| clock.frame >= cut)
                     && let Some(position) = self.performance_position()
                 {
                     clock.frame = position.frame;
                     clock.beat = Some(position.beat.raw());
                 }
-                clock.finish(audio.control.console_punch(), end)
+                clock.finish(
+                    join.map_or_else(|| audio.control.console_punch(), |j| j.punch),
+                    end,
+                )
             }
         }
     }

@@ -82,7 +82,7 @@ impl EditorView {
                         && view.cell_still_contains(track, scene, CellExpectation::Empty)
                     {
                         view.focus.focus(window);
-                        let starting = view.recording_cell().is_none();
+                        let starting = view.active_recording_cell().is_none();
                         view.toggle_cell_recording(track, scene);
                         if starting
                             && view.recording_cell() == Some((track, scene))

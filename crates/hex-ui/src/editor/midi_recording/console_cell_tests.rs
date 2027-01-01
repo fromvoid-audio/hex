@@ -83,14 +83,15 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
                 // Refuse the first join at the real audio endpoint. A committed
                 // edit alone must never release the audible take.
                 let waiting = view.recording_cell() == Some((track, scenes[0]))
-                    && view.session_grid.cell_recording.is_some()
+                    && !view.session_grid.cell_joins.is_empty()
                     && view.state.as_ref().is_some_and(|state| {
                         state.project.session_cell(track, scenes[0]).is_some()
                             && view.applied_project_revision() == Some(state.revision)
                     })
                     && !view.edit_pending()
                     && !view.audio_publication_pending();
-                if waiting && !join_pressure.get() {
+                let start_next = waiting && !join_pressure.get();
+                if start_next {
                     let control = &mut view.audio.as_mut().unwrap().control;
                     let full = (0..=hex_audio::prepared::ACTION_OUTCOME_CAPACITY).any(|_| {
                         control
@@ -102,6 +103,24 @@ fn an_armed_cell_records_until_pressed_again_and_then_plays_from_its_start(
                 }
                 if view.tick(cx) {
                     cx.notify();
+                }
+                if start_next {
+                    // The edit is accepted, but the first clip still owns its
+                    // temporary loop. A count for the next cell is independent.
+                    assert!(!view.pre_roll_enabled());
+                    view.toggle_pre_roll();
+                    view.toggle_cell_recording(track, scenes[1]);
+                    assert_eq!(
+                        view.recording_cell(),
+                        Some((track, scenes[1])),
+                        "{:?}",
+                        view.error
+                    );
+                    assert!(view.count_remaining().is_some());
+                    assert!(view.cancel_cell_start_on(track));
+                    view.toggle_pre_roll();
+                    assert!(view.count_remaining().is_none());
+                    assert_eq!(view.recording_cell(), Some((track, scenes[0])));
                 }
                 if waiting {
                     let routes = view.current_route_snapshot().unwrap();
