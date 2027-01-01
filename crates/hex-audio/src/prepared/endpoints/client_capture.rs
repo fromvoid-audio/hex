@@ -107,6 +107,11 @@ impl Client {
             .is_some_and(|control| control.sample_recording.console_action(command))
     }
 
+    /// The callback has closed an unattended audio take at its reserved limit.
+    pub fn console_limit_finish(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.limit_finish()
+    }
+
     /// A replay burst exceeded its voice budget. All confirmed notes are
     /// still available for the committed clip.
     pub fn console_voice_pressure(&self, cell: hex_engine::session_playback::RecordedCell) -> bool {
