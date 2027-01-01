@@ -668,7 +668,12 @@ impl EditorView {
                         .dragged_item()
                         .downcast_ref::<super::browser::LibraryDrag>()
                     {
-                        view.hover_library_item(drag, event.event.position, cx);
+                        view.hover_library_item(
+                            drag,
+                            event.event.position,
+                            event.event.modifiers.secondary(),
+                            cx,
+                        );
                     }
                 },
             ))
