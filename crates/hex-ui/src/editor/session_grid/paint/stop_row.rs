@@ -59,7 +59,6 @@ impl EditorView {
         track: TrackId,
         scene: SceneId,
         generation: u64,
-        live_notes: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -69,7 +68,8 @@ impl EditorView {
         let button = self
             .session_icon(
                 active_theme,
-                "●",
+                self.cell_feedback(track, scene)
+                    .map_or("●", |cue| cue.glyph()),
                 if recording {
                     "finish recording and play the clip"
                 } else {
@@ -104,14 +104,7 @@ impl EditorView {
                 )))
             })
             .debug_selector(move || selector);
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(button)
-            .when(recording && !live_notes, |row| {
-                row.child(theme::text("recording"))
-            })
+        div().flex().items_center().child(button)
     }
 
     /// Stays in place while the scenes scroll. Groups have no clip of their own.
