@@ -540,10 +540,16 @@ impl EditorView {
                             .is_some_and(|a| a.control.console_punch().is_some()));
                 if became_started {
                     started = true;
-                    self.status = self
-                        .recording
-                        .audio
-                        .input_status("recording audio input · click to stop");
+                    self.status = if binding.cell.is_some() {
+                        self.recording.audio.input_status(&format!(
+                            "recording audio input · {} s loop limit",
+                            hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                        ))
+                    } else {
+                        self.recording
+                            .audio
+                            .input_status("recording audio input · click to stop")
+                    };
                 }
                 let mut monitor_changed = false;
                 if monitoring != Monitoring::Hardware && monitoring != Monitoring::Failed {
