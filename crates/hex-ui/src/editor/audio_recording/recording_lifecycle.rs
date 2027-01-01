@@ -18,7 +18,10 @@ impl EditorView {
 
     /// End the running take, or start one for the armed track. A `cell` takes
     /// the recording as a new Console clip.
-    pub(in crate::editor) fn toggle_audio_take(&mut self, cell: Option<hex_project::SceneId>) {
+    pub(in crate::editor) fn toggle_audio_take(
+        &mut self,
+        cell: Option<(hex_project::TrackId, hex_project::SceneId)>,
+    ) {
         self.wake_poll();
         if self.recording.audio.record_after_monitor.take().is_some() {
             self.status = "audio recording canceled".into();
@@ -102,18 +105,33 @@ impl EditorView {
         self.start_audio_take(None);
     }
 
-    fn start_audio_take(&mut self, cell: Option<hex_project::SceneId>) {
+    fn start_audio_take(&mut self, cell: Option<(hex_project::TrackId, hex_project::SceneId)>) {
         let Some(state) = self.state.as_ref() else {
             self.error = Some("no project is available".into());
             return;
         };
-        let Some(track) = self.recording.audio.target_track(
-            self.project_generation,
-            &state.project,
-            self.selected_track,
-        ) else {
-            self.error = Some("select an arrangement track before recording audio".into());
-            return;
+        let (track, cell) = if let Some((track, scene)) = cell {
+            if !self.is_track_armed(track)
+                || state
+                    .project
+                    .track(track)
+                    .is_none_or(|t| t.is_group() || t.instrument().is_some())
+                || state.project.session_cell(track, scene).is_some()
+            {
+                self.error = Some("select an empty cell on an armed audio track".into());
+                return;
+            }
+            (track, Some(scene))
+        } else {
+            let Some(track) = self.recording.audio.target_track(
+                self.project_generation,
+                &state.project,
+                self.selected_track,
+            ) else {
+                self.error = Some("select an arrangement track before recording audio".into());
+                return;
+            };
+            (track, None)
         };
         let inputs = super::routed::inputs(&state.project, track);
         if cell.is_none() && self.mode != EditorMode::Arrangement && inputs.is_empty() {
@@ -338,7 +356,7 @@ impl EditorView {
                 if self.midi_editor.recorder.paired_audio == Some(binding.track) {
                     self.start_paired_audio_recording(binding.track);
                 } else {
-                    self.toggle_audio_take(binding.cell);
+                    self.toggle_audio_take(binding.cell.map(|scene| (binding.track, scene)));
                 }
             } else {
                 self.error = Some("audio recording canceled · input target changed".into());
@@ -683,11 +701,17 @@ impl EditorView {
         self.project_generation == binding.context.project_generation
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == binding.context.revision
-                    && self.recording.audio.target_track(
-                        self.project_generation,
-                        &state.project,
-                        self.selected_track,
-                    ) == Some(binding.track)
+                    && if binding.cell.is_some() {
+                        // The immutable input remains armed even as the foreground
+                        // destination advances to another column.
+                        self.is_track_armed(binding.track)
+                    } else {
+                        self.recording.audio.target_track(
+                            self.project_generation,
+                            &state.project,
+                            self.selected_track,
+                        ) == Some(binding.track)
+                    }
             })
     }
 

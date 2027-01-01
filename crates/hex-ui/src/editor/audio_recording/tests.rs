@@ -2086,11 +2086,23 @@ fn recording_lanes_comp_three_committed_passes_and_undo(cx: &mut TestAppContext)
 fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
     cx: &mut TestAppContext,
 ) {
+    exercise_recorded_slots(cx, false);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn alternating_audio_destinations_keep_their_source_and_last_launch(cx: &mut TestAppContext) {
+    exercise_recorded_slots(cx, true);
+}
+
+#[cfg(target_os = "macos")]
+fn exercise_recorded_slots(cx: &mut TestAppContext, alternate: bool) {
     use hex_project::{
         ClipCommand, RoutingCommand, RoutingOwner, SessionCellContent, TrackCommand,
     };
     const WIDTH: u64 = 3_000;
     let root = crate::test_temp::TestTempDir::new("console-recorded-windows");
+    std::fs::write(root.join(".hex-project"), []).unwrap();
     let mut set =
         crate::editor::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
             let p = edit(
@@ -2106,6 +2118,27 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
                 }
                 .into(),
             );
+            if alternate {
+                let more = edit(
+                    TrackCommand::AddTrack {
+                        name: "second print".into(),
+                    }
+                    .into(),
+                );
+                edit(
+                    RoutingCommand::AssignTrackAudioInput {
+                        destination: more.tracks()[2].id(),
+                        source: Some(RoutingOwner::Track(p.tracks()[0].id())),
+                    }
+                    .into(),
+                );
+                edit(
+                    TrackCommand::AddTrack {
+                        name: "different input".into(),
+                    }
+                    .into(),
+                );
+            }
             for i in p.scenes().len()..17 {
                 edit(
                     ClipCommand::AddScene {
@@ -2126,6 +2159,21 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
             p.scenes().iter().map(|s| s.id()).collect::<Vec<_>>(),
         )
     });
+    let (other, wrong) = editor.read_with(cx, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        if alternate {
+            (p.tracks()[2].id(), p.tracks()[3].id())
+        } else {
+            (track, track)
+        }
+    });
+    let slot = |i: usize| {
+        if alternate {
+            ([track, other][i % 2], scenes[i / 2])
+        } else {
+            (track, scenes[i])
+        }
+    };
     let at = |v: &EditorView| v.audio_status().unwrap().performance_frame.load(Acquire);
     let mut offset = 0;
     let mut until = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&EditorView) -> bool| {
@@ -2151,7 +2199,12 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
         idle(v) && v.state.as_ref().unwrap().document_path.is_some()
     });
     editor.update(cx, |v, _| {
-        v.toggle_track_arm(track, v.project_generation, false);
+        if alternate {
+            // The clicked cell owns this input, even with a different first arm.
+            v.toggle_track_arm(wrong, v.project_generation, false);
+            v.toggle_track_arm(other, v.project_generation, true);
+        }
+        v.toggle_track_arm(track, v.project_generation, alternate);
         v.toggle_cell_recording(track, scenes[0]);
     });
     until(cx, "capture", &|v| {
@@ -2161,17 +2214,18 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
         v.audio.as_ref().unwrap().control.console_punch().unwrap().0
     });
     for i in 0..16 {
+        let (track, scene) = slot(i);
         let start = first + i as u64 * WIDTH;
         until(cx, "record input", &|v| at(v) >= start + 384);
         editor.update(cx, |v, _| {
-            assert_eq!(v.active_recording_cell(), Some((track, scenes[i])));
+            assert_eq!(v.active_recording_cell(), Some((track, scene)));
             assert_eq!(v.recording.audio.cell_waveform_start(), i as u64 * WIDTH);
             assert!(
                 v.state
                     .as_ref()
                     .unwrap()
                     .project
-                    .session_cell(track, scenes[i])
+                    .session_cell(track, scene)
                     .is_none()
             );
             if i == 0 {
@@ -2188,13 +2242,23 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
                 assert!(v.cell_feedback(track, scenes[2]).is_none());
                 assert!(v.error.is_none());
             }
+            if i == 1 && alternate {
+                v.toggle_cell_recording(wrong, scenes[8]);
+                assert!(v.error.take().is_some_and(|e| e.contains("input")));
+                assert!(v.recording.audio.next_cell.is_none());
+            }
             if i == 2 || i == 15 {
                 v.toggle_cell_recording(track, if i == 2 { scenes[0] } else { scenes[16] });
                 assert!(v.error.take().is_some());
             }
-            v.toggle_cell_recording(track, scenes[(i + 1).min(15)]);
-            assert!(v.error.is_none(), "{:?}", v.error);
-            assert_eq!(v.active_recording_cell(), Some((track, scenes[i])));
+            let (next, row) = slot((i + 1).min(15));
+            v.toggle_cell_recording(next, row);
+            assert!(v.error.is_none(), "audio destination {i}: {:?}", v.error);
+            if i < 15 {
+                v.refresh_cell_feedback();
+                assert_eq!(v.cell_feedback(next, row).unwrap().label(), "queued");
+            }
+            assert_eq!(v.active_recording_cell(), Some((track, scene)));
         });
     }
     until(cx, "last loop", &|v| {
@@ -2204,13 +2268,14 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
                 .as_ref()
                 .unwrap()
                 .project
-                .session_cell(track, scenes[15])
+                .session_cell(slot(15).0, slot(15).1)
                 .is_some()
     });
     editor.read_with(cx, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let mut asset = None;
-        for (i, &scene) in scenes.iter().take(16).enumerate() {
+        for i in 0..16 {
+            let (track, scene) = slot(i);
             let Some(SessionCellContent::Audio(clip)) = p.session_cell(track, scene) else {
                 panic!("missing cell {i}")
             };
@@ -2254,7 +2319,7 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
                 .as_ref()
                 .unwrap()
                 .project
-                .session_cell(track, scenes[15])
+                .session_cell(slot(15).0, slot(15).1)
                 .is_none()
     });
     editor.read_with(cx, |v, _| {
@@ -2263,7 +2328,7 @@ fn consecutive_audio_slots_keep_each_grid_interval_and_loop_the_final_print(
                 .as_ref()
                 .unwrap()
                 .project
-                .session_cell(track, scenes[14])
+                .session_cell(slot(14).0, slot(14).1)
                 .is_some()
         )
     });

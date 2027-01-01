@@ -120,7 +120,7 @@ struct Preview {
 pub(super) struct Recorder {
     sequence: sequence::Sequence,
     pub(super) next_cell: Option<(
-        hex_project::SceneId,
+        (hex_project::TrackId, hex_project::SceneId),
         hex_audio::sample_recording::ConsoleCut,
     )>,
     preview: Option<Preview>,
@@ -173,7 +173,7 @@ impl Recorder {
                 .current
                 .unwrap_or((preview.binding.track, initial))
         });
-        (preview.binding.track == track
+        ((cell.is_some() || preview.binding.track == track)
             && current == cell.map(|scene| (track, scene))
             && preview.binding.context.project_generation == generation
             && (self.blocks_edits() || self.pending_commit_path.is_some()))
