@@ -448,6 +448,10 @@ each strip lists the track's devices, sends, pan, fader and peak level. click a 
 
 select an audio clip to open the clip editor. **events** shows the pieces inside the clip and **source** shows the original file.
 
+in the arrangement, one continuous header ties the individual audio events together. double-click that header to edit events in place. the clip header dims and each event gets its own header. drag an event header to move it or drag its edges to trim. click the waveform and press `e` to split an event, or drag across the waveform to select time. edits follow the same event across loop repeats and shared copies.
+
+double-click the clip header again or click elsewhere in the arrangement to return to whole-clip editing. in automation view, the area below the clip header stays available for automation.
+
 drag the divider beside the inspector to make more room for controls or for the timeline. the width carries over when you switch between audio and midi. press `escape` during a drag to restore the previous width.
 
 - the loop brace sets the repeating part, and the play start marker sets the first sound you hear.
