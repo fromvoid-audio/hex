@@ -68,14 +68,59 @@ impl Sender {
     }
 }
 
+/// During a replacement the old source may still own the prefix of this
+/// track. Add the new monitor only from its independent punch onwards.
+#[derive(Clone, Copy)]
+struct Layer<'a> {
+    source: &'a Source,
+    monitor: Option<(&'a monitor::Lane, &'a Take)>,
+}
+
+impl RecordedTrackSource for Layer<'_> {
+    fn track(&self) -> u64 {
+        self.source.track()
+    }
+    fn is_instrument(&self) -> bool {
+        self.source.is_instrument()
+    }
+    fn midi_loop(&self) -> Option<Scheduled<'_>> {
+        self.source.midi_loop()
+    }
+    fn render(&self, frame: u64, dry: &mut [Frame], timing: &dyn hex_engine::MidiTiming) {
+        self.source.render(frame, dry, timing);
+        if let Some((lane, take)) = self.monitor {
+            lane.mix(take, frame, dry);
+        }
+    }
+}
+
 pub(crate) struct Loops<'a> {
+    layers: [Layer<'a>; MAX_RECORDED_TRACKS],
+    count: usize,
+}
+
+pub(crate) struct Tracks<'a> {
     tracks: [&'a dyn RecordedTrackSource; MAX_RECORDED_TRACKS],
     count: usize,
 }
 
-impl Loops<'_> {
-    pub(crate) fn tracks(&self) -> &[&dyn RecordedTrackSource] {
+impl<'a> std::ops::Deref for Tracks<'a> {
+    type Target = [&'a dyn RecordedTrackSource];
+    fn deref(&self) -> &Self::Target {
         &self.tracks[..self.count]
+    }
+}
+
+impl Loops<'_> {
+    pub(crate) fn tracks(&self) -> Tracks<'_> {
+        let mut tracks = [&self.layers[0] as &dyn RecordedTrackSource; MAX_RECORDED_TRACKS];
+        for (target, layer) in tracks.iter_mut().zip(&self.layers[..self.count]) {
+            *target = layer
+        }
+        Tracks {
+            tracks,
+            count: self.count,
+        }
     }
 }
 
@@ -85,7 +130,7 @@ impl Receiver {
             .iter()
             .flatten()
             .chain(&self.active)
-            .flat_map(Source::lanes)
+            .flat_map(|b| b.source.lanes())
             .filter(|s| !s.take.cancelled.load(Acquire))
     }
 
@@ -97,26 +142,43 @@ impl Receiver {
         let mut live = self.live();
         let first = live.next()?;
         let mut loops = Loops {
-            tracks: [first; MAX_RECORDED_TRACKS],
+            layers: [Layer {
+                source: first,
+                monitor: None,
+            }; MAX_RECORDED_TRACKS],
             count: 1,
         };
         for source in live {
             // The previous loop supplies the prefix of a same-track punch.
             // Its own stop frame cuts that prefix inside the render span.
-            if !loops
-                .tracks()
+            if !loops.layers[..loops.count]
                 .iter()
                 .any(|t| t.track() == source.take.current_track())
             {
-                loops.tracks[loops.count] = source;
+                loops.layers[loops.count].source = source;
                 loops.count += 1;
+            }
+        }
+        if let Some(active) = &self.active {
+            for lane in &active.monitors {
+                if let Some(layer) = loops.layers[..loops.count]
+                    .iter_mut()
+                    .find(|l| l.track() == lane.track)
+                    && let Some(take) = active
+                        .source
+                        .take
+                        .lanes()
+                        .find(|t| t.scene_track() == lane.track)
+                {
+                    layer.monitor = Some((lane, take));
+                }
             }
         }
         Some(loops)
     }
 
-    fn retire(slot: &mut Option<Source>, returned: &mut Producer<Source>) {
-        if slot.as_ref().is_some_and(|s| s.take.released())
+    fn retire(slot: &mut Option<Bundle>, returned: &mut Producer<Bundle>) {
+        if slot.as_ref().is_some_and(|s| s.source.take.released())
             && let Some(source) = slot.take()
             && let Err(PushError::Full(source)) = returned.push(source)
         {
@@ -142,7 +204,12 @@ impl Receiver {
     }
 
     pub(super) fn replace_at(&self, track: u64, frame: u64) {
-        for old in self.sealed.iter().flatten().flat_map(|s| s.take.lanes()) {
+        for old in self
+            .sealed
+            .iter()
+            .flatten()
+            .flat_map(|s| s.source.take.lanes())
+        {
             if old.current_track() == track && !old.cancelled.load(Acquire) {
                 // Acknowledged punch is irreversible, like immediate Stop.
                 old.stop_at.fetch_min(frame, Release);

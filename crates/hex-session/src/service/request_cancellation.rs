@@ -22,6 +22,8 @@ pub(super) struct QueuedRequest {
     pub save_correlation: Option<super::SaveCorrelation>,
     pub diagnostic: Option<super::diagnostics::DiagnosticRequest>,
     pub diagnostic_origin: super::diagnostics::DiagnosticOrigin,
+    /// Held until the worker admits a submitted mute or solo.
+    pub(super) _waiting_switch: Option<super::postponed_save::WaitingSwitch>,
 }
 impl QueuedRequest {
     pub(super) fn continuation(request: Request, intent: &AtomicU64) -> Self {
@@ -38,6 +40,7 @@ impl QueuedRequest {
             save_correlation: None,
             diagnostic: None,
             diagnostic_origin: super::diagnostics::DiagnosticOrigin::Continuation,
+            _waiting_switch: None,
         }
     }
 }
@@ -55,6 +58,7 @@ pub struct RequestCancellation {
     bounce: Option<hex_export::ExportControl>,
     audio_batch: Option<Arc<AudioBatchControl>>,
     preparation_deadline: Option<Instant>,
+    preemption: Option<super::postponed_save::Preemption>,
 }
 impl RequestCancellation {
     pub(super) fn new(
@@ -71,7 +75,29 @@ impl RequestCancellation {
             bounce: None,
             audio_batch: None,
             preparation_deadline: None,
+            preemption: None,
         }
+    }
+    pub(super) fn with_preemption(
+        mut self,
+        preemption: Option<super::postponed_save::Preemption>,
+    ) -> Self {
+        self.preemption = preemption;
+        self
+    }
+    /// Whether a waiting mute or solo stops this save attempt. The save starts
+    /// again afterwards, so stop promptly and keep nothing from the attempt.
+    pub fn is_postponed(&self) -> bool {
+        self.preemption
+            .as_ref()
+            .is_some_and(super::postponed_save::Preemption::requested)
+    }
+    /// Call before a save creates or replaces any file. After it succeeds,
+    /// a mute or solo waits for the save to finish.
+    pub(super) fn start_writing(&self) -> Result<(), String> {
+        self.preemption
+            .as_ref()
+            .map_or(Ok(()), super::postponed_save::Preemption::start_writing)
     }
     pub(super) fn with_audio_batch(mut self, batch: &Arc<AudioBatchControl>) -> Self {
         self.audio_batch = Some(Arc::clone(batch));
@@ -128,6 +154,7 @@ impl RequestCancellation {
                 .as_ref()
                 .is_some_and(|batch| batch.progress().cancellation_requested)
             || self.preparation_expired()
+            || self.is_postponed()
     }
 }
 
@@ -141,6 +168,7 @@ pub(super) struct Sender {
     document_intent: Arc<AtomicU64>,
     open_progress: Arc<super::open_progress::ProjectOpenTracker>,
     worker_wake_signal: Arc<WakeSignal>,
+    waiting_switches: super::postponed_save::WaitingSwitches,
     pending_bounces: std::cell::RefCell<Vec<hex_export::ExportControl>>,
     single_producer: std::marker::PhantomData<std::cell::Cell<()>>,
 }
@@ -155,6 +183,7 @@ impl Sender {
                 super::client::WakeHook::default(),
             )),
             worker_wake_signal: Arc::new(WakeSignal::default()),
+            waiting_switches: Default::default(),
             pending_bounces: std::cell::RefCell::new(Vec::new()),
             single_producer: std::marker::PhantomData,
         }
@@ -172,6 +201,13 @@ impl Sender {
                 control.cancel();
             }
         }
+    }
+    pub(super) fn with_waiting_switches(
+        mut self,
+        waiting: super::postponed_save::WaitingSwitches,
+    ) -> Self {
+        self.waiting_switches = waiting;
+        self
     }
     pub(super) fn with_wake_signal(mut self, worker_wake_signal: Arc<WakeSignal>) -> Self {
         self.worker_wake_signal = worker_wake_signal;
@@ -249,6 +285,7 @@ impl Sender {
             | Request::PasteBounce { control, .. } => Some(control.clone()),
             _ => None,
         };
+        let ticket = self.waiting_switches.ticket(&request);
         match self.channel.try_send(QueuedRequest {
             track_template: Some(self.track_template.clone()),
             native_device_defaults,
@@ -262,6 +299,7 @@ impl Sender {
             save_correlation,
             diagnostic,
             diagnostic_origin: super::diagnostics::DiagnosticOrigin::Submitted,
+            _waiting_switch: ticket,
         }) {
             Ok(()) => {
                 if let Some(token) = open_token {

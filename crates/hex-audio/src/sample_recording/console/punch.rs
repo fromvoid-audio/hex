@@ -117,7 +117,7 @@ impl Callback {
             .console
             .active
             .as_ref()
-            .map(|s| s.take.as_ref())
+            .map(|s| s.source.take.as_ref())
             .filter(|t| !t.cancelled.load(Acquire))
         else {
             return true;

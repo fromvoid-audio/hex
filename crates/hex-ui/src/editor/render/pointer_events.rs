@@ -175,7 +175,7 @@ impl EditorView {
             }
             if !event.is_held {
                 let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                self.toggle_play_with_clip_cursor(clip_cursor);
+                self.toggle_mix_playback(clip_cursor, cx);
                 cx.notify();
             }
             return true;
@@ -250,21 +250,13 @@ impl EditorView {
     }
 
     /// Mounted surfaces and the fallback for a lost focus use the same rules.
-    pub(in crate::editor) fn solo_key_available(
-        &self,
-        key: &gpui::Keystroke,
-        contexts: &[gpui::KeyContext],
-        window: &gpui::Window,
-        cx: &gpui::App,
-    ) -> bool {
+    pub(in crate::editor) fn solo_key_available(&self, contexts: &[gpui::KeyContext]) -> bool {
         !self.has_strict_blocking_modal()
             && !super::super::device_panel::picker_is_open(self)
             && !self.settings.issue_report.is_open()
             && !self.tag_picker_open()
             && !self.is_free_text_naming()
             && !solo_key_blocked_by_context(contexts)
-            && !self.tuning_audition_accepts(&key.key, key.modifiers, window)
-            && !self.computer_keyboard_accepts(&key.key, key.modifiers, window, cx)
     }
 
     /// Handle `s` (toggle isolated solo for selected track(s)), `shift-s`
@@ -272,9 +264,9 @@ impl EditorView {
     /// solos) in capture phase from anywhere in `EditorView` or a sibling
     /// device overlay (including while adjusting device parameters) without
     /// altering keyboard focus or interrupting an active parameter gesture.
-    /// Yields to active automation snapping, computer MIDI keyboard / tuning
-    /// audition, active text editing (including numeric text entry), and
-    /// blocking modals.
+    /// The computer MIDI keyboard and tuning audition never take S. Yields to
+    /// active automation snapping, active text editing (including numeric text
+    /// entry), and blocking modals.
     pub(in crate::editor) fn handle_solo_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -284,7 +276,7 @@ impl EditorView {
         let Some(shortcut) = classify_solo_keystroke(&event.keystroke) else {
             return false;
         };
-        if !self.solo_key_available(&event.keystroke, &window.context_stack(), window, cx) {
+        if !self.solo_key_available(&window.context_stack()) {
             return false;
         }
         if matches!(shortcut, SoloShortcut::Isolate | SoloShortcut::Toggle)
@@ -294,10 +286,41 @@ impl EditorView {
             return true;
         }
         if !event.is_held {
-            let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
-            self.apply_solo_shortcut(shortcut);
+            self.run_solo_shortcut(shortcut, cx);
             cx.notify();
         }
+        true
+    }
+
+    fn run_solo_shortcut(&mut self, shortcut: SoloShortcut, cx: &gpui::App) {
+        let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
+        self.apply_solo_shortcut(shortcut);
+    }
+
+    /// Run a shortcut pressed in a plug-in window and return whether it acted.
+    /// The plug-in window has keyboard focus, so text fields and pickers in Hex
+    /// do not own the key. Blocking modals still do.
+    pub(in crate::editor) fn handle_plugin_editor_shortcut(
+        &mut self,
+        shortcut: crate::EditorShortcut,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::EditorShortcut;
+        let solo = match shortcut {
+            EditorShortcut::TransportToggle => {
+                let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
+                self.toggle_mix_playback(None, cx);
+                return true;
+            }
+            EditorShortcut::SoloIsolate => SoloShortcut::Isolate,
+            EditorShortcut::SoloToggle => SoloShortcut::Toggle,
+            EditorShortcut::SoloClearAll => SoloShortcut::ClearAll,
+            EditorShortcut::SoloToggleLock => SoloShortcut::ToggleLock,
+        };
+        if self.has_strict_blocking_modal() || self.settings.issue_report.is_open() {
+            return false;
+        }
+        self.run_solo_shortcut(solo, cx);
         true
     }
 
