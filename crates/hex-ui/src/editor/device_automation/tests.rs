@@ -177,6 +177,18 @@ fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
     // Global reveal places each shared-source lane once on the receiving track,
     // without duplicating onto the contributor track.
     let mut global_lanes = Lanes::default();
+    global_lanes.sync_authored(editor.project(), 0);
+    assert_eq!(global_lanes.extra.len(), authored.len());
+    let hidden = global_lanes.extra.remove(0);
+    global_lanes.replace_main(hidden.clone());
+    global_lanes.sync_authored(editor.project(), 0);
+    assert_eq!(global_lanes.extra.len(), authored.len() - 1);
+    assert!(
+        global_lanes
+            .extra
+            .iter()
+            .all(|row| row.target != hidden.target)
+    );
     global_lanes.reveal(editor.project(), 0, None, true);
     assert_eq!(global_lanes.extra.len(), authored.len());
     assert!(

@@ -1372,6 +1372,39 @@ pub(in crate::editor) mod native {
     }
 
     #[gpui::test]
+    fn authored_volume_keeps_a_dedicated_lane_when_preview_moves(cx: &mut TestAppContext) {
+        let (handle, entity, track) = window(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1000.0), px(760.0)));
+        let other = entity.update(&mut visual, |view, cx| {
+            assert!(view.toggle_automation_view(cx));
+            view.state.as_ref().unwrap().project.tracks()[1].id()
+        });
+        visual.run_until_parked();
+        let preview = visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-automation-plot-{}", track.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        let row: &'static str =
+            Box::leak(format!("arrangement-volume-lane-{}", track.value()).into_boxed_str());
+        assert!(
+            visual
+                .debug_bounds(row)
+                .expect("dedicated volume lane")
+                .top()
+                >= preview.bottom()
+        );
+        entity.update(&mut visual, |view, cx| {
+            view.select_touched_track_gain_lane(other);
+            assert_eq!(view.track_height(other), view.track_body_height(other));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(row).is_some());
+    }
+
+    #[gpui::test]
     fn inline_gain_lane_marquee_and_group_delete_commit_in_one_undo(cx: &mut TestAppContext) {
         use hex_project::{Command, Created, Editor, GainInterpolation, GainPoint, Project};
         use std::sync::Arc;

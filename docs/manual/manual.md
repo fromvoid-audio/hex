@@ -171,7 +171,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
 - click the thin strip on the left of **s** to lock or unlock solo in arrangement or console. `option`-click anywhere on **s** does the same.
-- the selection stays available from other panels and the separate terrain and spectrogram windows. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
+- the selection stays available from other panels and the separate terrain and spectrogram windows. it also works while the computer keyboard plays notes. typing, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -519,6 +519,7 @@ select a note to see its start, pitch, length and velocity. use **−** and **+*
 - drag across the ruler or empty space in the piano roll or velocity lane to select time and all notes that overlap it, at every pitch. hold `2` to start over a note or stem.
 - press `command+c` to copy the whole selected notes, click empty space to place the cursor and press `command+v` to paste. the earliest note starts at the cursor. when pasting notes with expression, extend the source first if they would go past its end.
 - click empty space in the piano roll to place the cursor. right-click the ruler and choose **set start here** to start the clip at that cursor. a regular click on the ruler cues playback.
+- press `e` to split every note that crosses the cursor, including unselected notes. one undo restores them all.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.
 - double-click to add a note, or press `b` for draw mode.
 - drag notes to move them, and drag their edges to change the length.
@@ -534,7 +535,7 @@ hex keeps pitch, timbre and pressure for each note, and sends them to plug-ins t
 
 ## the computer keyboard
 
-press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
+press `m` to play notes from the computer keyboard. the keys `a w e d f t g y h u j k o l p ;` play notes, with one semitone left out between `w` and `e`. `l` plays that note an octave higher. `s` still solos the selected tracks. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
 
 press `m` again to return to single-letter editing shortcuts.
 
@@ -614,7 +615,9 @@ hold `shift` to adjust the range without snapping. `option`-drag inside it to mo
 
 ![an automation lane over dimmed clips.](images/automation.png)
 
-press `a` to show automation. `shift+a` shows every lane in use. click a device parameter or a track's volume to see its lane.
+press `a` to show automation. click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
+
+add the first point and a separate lane appears below the track. edit the same curve in either place. choosing another control changes the preview and leaves the lanes below in place. `shift+a` brings hidden lanes back into view.
 
 ## drawing
 
@@ -623,7 +626,10 @@ press `a` to show automation. `shift+a` shows every lane in use. click a device 
 - `option`-drag a device automation segment to bend it. `option`-double-click to straighten it.
 - drag across points to select them. `h` switches them between curves and steps. `backspace` deletes them.
 - double-click a device automation point to remove it.
-- drag across empty space to select a range. drag its handles to scale or stretch the curve, or press `0` to simplify it.
+- drag from empty space across one or more lanes to select the same time range in each. a preview and its own lane count once.
+- drag inside a multi-lane selection to move the curves together. drag the side handles to stretch time, or the top and bottom handles to scale values. corner handles tilt the curves.
+- copy, cut, paste, duplicate and delete apply to the selected lanes together. paste places the curves on their original lanes at the new time. one undo restores the whole edit.
+- select a range in one device lane and press `0` to simplify the curve.
 - select points and click the value in the status bar to type an exact number.
 - press `i` to add a locator without leaving automation view.
 
@@ -1726,7 +1732,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | set the lock without playing | `option`-click or `option`-drag in the ruler |
 | unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
-| play consecutive semitones | `a w s e d f t g y h u j k o l p ;` |
+| play notes | `a w e d f t g y h u j k o l p ;` |
 | octave down / up while playing keys | `z` / `x` |
 | velocity down / up while playing keys | `c` / `v` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
@@ -1927,6 +1933,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | toggle draw mode | `b` |
 | select all notes | `command+a` |
+| split all notes crossing the cursor | `e` |
 | copy / cut / paste notes | `command+c` / `command+x` / `command+v` |
 | select time starting over a note or velocity stem | hold `2` and drag |
 | select notes with a rectangle | `command`-drag from empty space |

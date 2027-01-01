@@ -38,6 +38,7 @@ pub(super) fn save_as(
         ));
     }
     let bpm = (include_bpm && !exists).then(|| version::project_bpm(&project));
+    cancellation.start_writing()?;
     let destination = if let Some(tempo) = bpm {
         let (folder, document) = version::named_destination(&path, tempo)?;
         Destination::prepare_version(folder, &document).map_err(display)?
@@ -94,6 +95,7 @@ pub(super) fn publish_as(
     recovery_path: Option<&Path>,
     cancellation: &RequestCancellation,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
+    cancellation.start_writing()?;
     let destination = Destination::prepare(path, replace_existing).map_err(display)?;
     publish_destination(
         destination,
@@ -150,6 +152,7 @@ fn publish_destination(
     match destination {
         Destination::File(path) => {
             let image = prepare(project_folder::root_for_document(&path).map_err(display)?)?;
+            cancellation.start_writing()?;
             image.collect(cancellation)?;
             let (mut handle, commit) = if replace_existing {
                 save_document_as(path, &image.project)?
