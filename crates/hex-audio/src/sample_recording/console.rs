@@ -48,6 +48,7 @@ pub(crate) struct Take {
     end: AtomicU64,
     beat: AtomicU64,
     cancelled: AtomicBool,
+    voice_pressure: Option<hex_engine::midi_capture::replay::VoicePressure>,
     prefix: Box<[AtomicU64]>,
 }
 
@@ -98,6 +99,7 @@ impl Take {
             end: AtomicU64::new(UNSET),
             beat: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
+            voice_pressure: None,
             prefix: prefix.into_boxed_slice(),
         })
     }
@@ -398,6 +400,7 @@ impl Control {
             take.recording = Some(Arc::clone(&reader.state));
             take.gains = reader.input_gains.clone();
         }
+        take.voice_pressure = replay.as_deref().map(Replay::voice_pressure);
         let take = Arc::new(take);
         self.console
             .incoming
@@ -443,6 +446,15 @@ impl Control {
             .active
             .as_ref()
             .is_some_and(|t| t.request_action(command))
+    }
+
+    pub(crate) fn console_voice_pressure(&self, cell: RecordedCell) -> bool {
+        self.console
+            .active
+            .as_ref()
+            .filter(|t| t.cell == cell)
+            .and_then(|t| t.voice_pressure.as_ref())
+            .is_some_and(|p| p.exceeded())
     }
 
     pub(crate) fn console_finish(&self, cell: RecordedCell) -> ConsoleFinish {
