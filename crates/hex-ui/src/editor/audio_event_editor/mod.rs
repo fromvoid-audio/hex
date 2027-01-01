@@ -1,6 +1,7 @@
 //! Clip-local waveform editing. Only selection, viewport and previews live here.
 //! A shared Window lease owns held event/selection/fade input; pending receipts
 //! retain frozen release geometry independently until the canonical terminal.
+mod arranger;
 mod clipboard;
 mod editing;
 mod fades;
@@ -227,6 +228,7 @@ impl EventIntentEpoch {
 
 #[derive(Default)]
 pub(super) struct State {
+    inline: Option<arranger::Inline>,
     owner: Option<(ClipId, u64)>,
     revision: u64,
     selection_intent: EventIntentEpoch,
@@ -267,6 +269,10 @@ pub(super) struct State {
     transients: Option<transients::Analysis>,
 }
 impl State {
+    fn inline_drag(&self) -> Option<arranger::input::Mapping> {
+        self.inline.as_ref()?.drag
+    }
+
     pub(in crate::editor) fn cursor(&self) -> u64 {
         self.cursor
     }
@@ -603,7 +609,7 @@ impl EditorView {
         })
     }
     /// Keep the affected track's cached scene responsive until the exact
-    /// receipt installs or refuses the authored amplitude edit.
+    /// receipt installs or refuses the event edit.
     pub(super) fn displayed_arrangement_event_clip(&self) -> Option<ClipId> {
         self.audio_detail
             .event
@@ -611,19 +617,17 @@ impl EditorView {
             .as_ref()
             .filter(|pending| {
                 pending.owner.1 == self.project_generation
-                    && is_event_amplitude_edit(&pending.operation)
+                    && (self.audio_detail.event.inline.is_some()
+                        || is_event_amplitude_edit(&pending.operation))
             })
             .map(|pending| pending.owner.0)
-            .or_else(|| {
-                self.held_arrangement_event_amplitude()
-                    .map(|(clip, _)| clip)
-            })
+            .or_else(|| self.held_arrangement_event_edit().map(|(clip, _)| clip))
     }
 
-    fn held_arrangement_event_amplitude(&self) -> Option<(ClipId, &AudioEventEdit)> {
+    fn held_arrangement_event_edit(&self) -> Option<(ClipId, &AudioEventEdit)> {
         let editor = &self.audio_detail.event;
         let operation = editor.gesture.as_ref()?.operation.as_ref()?;
-        if !is_event_amplitude_edit(operation)
+        if (editor.inline.is_none() && !is_event_amplitude_edit(operation))
             || !editor.retained_ancestors.is_empty()
             || !self.event_context_current()
         {
@@ -632,27 +636,36 @@ impl EditorView {
         Some((editor.owner?.0, operation))
     }
 
-    /// An admitted amplitude preview belongs to its receipt across inspector changes.
+    pub(in crate::editor) fn shares_event_source(&self, owner: ClipId, other: ClipId) -> bool {
+        owner == other
+            || self.state.as_ref().is_some_and(|s| {
+                s.project
+                    .clip_alias(owner)
+                    .is_some_and(|key| s.project.clip_alias(other) == Some(key))
+            })
+    }
+
+    /// An admitted event preview belongs to its receipt across inspector changes.
     pub(super) fn arrangement_event_amplitude(
         &self,
         clip: &hex_project::Clip,
     ) -> Option<hex_project::AudioEvents> {
         if let Some(pending) = &self.audio_detail.event.pending
-            && pending.owner == (clip.id(), self.project_generation)
-            && is_event_amplitude_edit(&pending.operation)
+            && pending.owner.1 == self.project_generation
+            && self.shares_event_source(pending.owner.0, clip.id())
+            && (self.audio_detail.event.inline.is_some()
+                || is_event_amplitude_edit(&pending.operation))
         {
             return Some(pending.preview.clone());
         }
-        let (held_clip, operation) = self.held_arrangement_event_amplitude()?;
-        if held_clip != clip.id() {
+        let (held_clip, operation) = self.held_arrangement_event_edit()?;
+        if !self.shares_event_source(held_clip, clip.id()) {
             return None;
         }
-        let clock = clip
-            .audio_edit()
-            .map_or(clip.duration(), |edit| edit.domain.clock.length());
-        clip.editable_audio_events()
-            .ok()?
-            .edited(operation.clone(), clock)
+        if let Some(placement) = self.audio_detail.event.gesture.as_ref()?.placement.as_ref() {
+            return Some(placement.clip().audio_events());
+        }
+        clip.preview_audio_event_edit(operation.clone(), self.state.as_ref()?.project.tempo_map())
             .ok()
     }
 

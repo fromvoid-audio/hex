@@ -47,6 +47,7 @@ pub(crate) use include_vst3_sdk_tests;
 #[cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(test, unix)))]
 mod channel;
 pub mod clap;
+mod editor_shortcut;
 mod error;
 pub mod midi_translation;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -57,4 +58,5 @@ pub(crate) use hex_plugin_worker::test_temp;
 /// Copied bounded exchange; native callback and joining-worker custody belong to audio.
 pub mod transport;
 
+pub use editor_shortcut::EditorShortcut;
 pub use error::{CustodyError, Error, NATIVE_DIAGNOSTIC_DATA_BYTES, Result};
