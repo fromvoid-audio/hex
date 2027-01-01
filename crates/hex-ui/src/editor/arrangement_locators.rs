@@ -31,6 +31,8 @@ impl Source {
     fn current(self, view: &EditorView) -> bool {
         self.generation == view.project_generation
             && view.mode == EditorMode::Arrangement
+            // A scene edit still being applied shows frames the project does not have yet.
+            && view.pending_section_layout().is_none()
             && view.locator_state().is_some_and(|state| {
                 self.revision == state.revision
                     && state.project.arrangement_locator(self.id).is_some()

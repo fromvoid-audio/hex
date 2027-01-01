@@ -33,6 +33,11 @@ pub struct RepeatCycles {
 }
 
 impl RepeatCycles {
+    /// Extend the retained span by one period, preserving any partial pass.
+    pub(crate) fn elapsed_with_next_repeat(self) -> i128 {
+        i128::from(self.window.end - self.window.start) + i128::from(self.period)
+    }
+
     pub fn count(self) -> u64 {
         1 + self.seams.map_or(0, RepeatBoundaryPlan::count)
     }

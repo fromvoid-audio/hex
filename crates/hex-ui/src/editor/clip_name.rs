@@ -20,6 +20,15 @@ pub(super) fn notched_label_is_clipped(width: f32, rem: f32, scale: f32) -> bool
     width > 0.0 && scale > 0.0 && width + 2.0 + 2.0 / scale <= rem * 0.25 + 6.0
 }
 
+pub(super) fn instance_tooltip(_: &mut Window, cx: &mut App) -> gpui::AnyView {
+    cx.new(|_| super::transport::MiniTooltip {
+        kind: crate::tooltips::Kind::Identification,
+        description: "clip instance · content edits affect all instances · shift+i to make unique"
+            .into(),
+    })
+    .into()
+}
+
 pub(super) struct NameEdit {
     pub(super) clip: ClipId,
     generation: u64,
@@ -259,13 +268,7 @@ impl EditorView {
                         .border_color(ink)
                         .rounded(px(1.0)),
                 )
-                .tooltip(|_, cx| {
-                    cx.new(|_| super::transport::MiniTooltip {
-                        kind: crate::tooltips::Kind::Identification,
-                        description: "alias clip · shared content".into(),
-                    })
-                    .into()
-                }),
+                .tooltip(instance_tooltip),
         )
     }
 

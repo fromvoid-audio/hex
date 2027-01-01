@@ -1,4 +1,5 @@
 //! Test-only synthetic input; no CPAL device is opened.
+use super::pairs::valid_layout;
 use super::*;
 
 /// Observes whether the synthetic input worker accepted a start request.
@@ -39,6 +40,7 @@ pub fn monitored_input() -> Result<(InputCapture, InputMonitor, InputObserver), 
             output,
             monitor: Some(monitor_writer),
         },
+        1,
     )?;
     Ok((
         InputCapture {
@@ -67,13 +69,14 @@ pub fn monitor_only_input()
     };
     let shared = Shared::opening();
     let (writer, monitor) = InputMonitor::channel(id, config, &shared, true);
-    let (worker, observer) = fixture_worker(shared, WriterOutput::Monitoring(writer))?;
+    let (worker, observer) = fixture_worker(shared, WriterOutput::Monitoring(writer), 1)?;
     Ok((MonitorCapture { worker }, monitor, observer))
 }
 
 fn fixture_worker(
     shared: Arc<Shared>,
     output: WriterOutput<cpal::StreamInstant>,
+    channels: usize,
 ) -> Result<(CaptureWorker, InputObserver), InputCaptureError> {
     shared.phase.store(READY, Release);
     shared.notify_control();
@@ -88,7 +91,7 @@ fn fixture_worker(
             let mut writer = Writer {
                 output,
                 shared: Arc::clone(&worker_state),
-                channels: 1,
+                channels,
                 sequence: 0,
                 previous: None,
             };
@@ -104,7 +107,14 @@ fn fixture_worker(
                     50 + (nanos / 1_000_000_000),
                     (nanos % 1_000_000_000) as u32,
                 );
-                writer.submit(&[0.25; 1024], stamp);
+                if channels == 1 {
+                    writer.submit(&[0.25; 1024], stamp)
+                } else {
+                    let data: Vec<_> = (0..MAX_CALLBACK_FRAMES * channels)
+                        .map(|i| (1 + i % channels) as f32 / 16.)
+                        .collect();
+                    writer.submit(&data, stamp)
+                }
                 while !worker_state.stop.load(Acquire) {
                     thread::park_timeout(Duration::from_millis(5));
                 }
@@ -129,4 +139,98 @@ fn fixture_worker(
             capture_frame,
         },
     ))
+}
+
+/// Prepare the same ready gate, demultiplexer and monitor feeds as an
+/// interface, with one identified value per channel and a shared test clock.
+pub fn monitored_scene_input(
+    pairs: &[(u16, bool)],
+) -> Result<(SceneInputSetup, InputObserver), InputCaptureError> {
+    let config = InputConfig {
+        channels: 8,
+        sample_rate: 48_000,
+    };
+    let indices: Vec<_> = pairs.iter().map(|p| p.0).collect();
+    if !valid_layout(config, &indices) {
+        return Err(InputCaptureError::InvalidConfiguration);
+    }
+    let id = format!("{}:fixture-scene", cpal::default_host().id())
+        .parse()
+        .map_err(|_| InputCaptureError::InvalidConfiguration)?;
+    let mut observer = None;
+    let (input, feeds) = PairCapture::prepare(
+        id,
+        config,
+        &indices,
+        pairs.iter().any(|p| p.1),
+        |shared, output| {
+            let (worker, watch) = fixture_worker(shared, output, 8)?;
+            observer = Some(watch);
+            Ok(worker)
+        },
+    )?;
+    let input = PreparedSceneInput::prepare(input, feeds, pairs)
+        .map_err(|_| InputCaptureError::InvalidConfiguration)?;
+    Ok((
+        SceneInputSetup::prepared(input),
+        observer.ok_or(InputCaptureError::InvalidConfiguration)?,
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn ready_scene_offers_only_selected_pair_monitors_and_starts_once() {
+    let (mut setup, observer) =
+        monitored_scene_input(&[(3, true), (0, false), (2, true), (1, false)]).unwrap();
+    let PreparedSceneInput {
+        mut input,
+        mut monitors,
+    } = setup.try_recv().unwrap().unwrap();
+    assert!(!observer.started());
+    assert_eq!(input.phase(), InputPhase::Ready);
+    assert_eq!(
+        monitors.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [true, false, true, false]
+    );
+    assert!(input.start_on_control());
+    assert!(!input.start_on_control());
+    let deadline = std::time::Instant::now() + Duration::from_millis(750);
+    let mut blocks = 0;
+    while blocks < 32 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "synthetic interface did not produce all packets"
+        );
+        let Some(packets) = input.try_read_on_control().unwrap() else {
+            thread::yield_now();
+            continue;
+        };
+        assert_eq!(packets.len(), 4);
+        for (packet, first) in packets.iter().zip([7, 1, 5, 3]) {
+            assert_eq!(
+                packet.frames()[0],
+                [first as f32 / 16., (first + 1) as f32 / 16.]
+            );
+            assert_eq!(packet.sequence, blocks);
+            assert_eq!(packet.captured_at, packets[0].captured_at);
+        }
+        blocks += 1;
+    }
+    for (index, left) in [(0, 7.), (2, 5.)] {
+        let mut out = [[0.; 2]; 64];
+        assert_eq!(
+            monitors[index].as_mut().unwrap().read_block(&mut out),
+            Ok(MonitorBlock::Ready)
+        );
+        assert_eq!(out, [[left / 16., (left + 1.) / 16.]; 64]);
+    }
+    assert!(observer.started());
+    input.stop_on_control();
+    while !matches!(input.phase(), InputPhase::Finished(InputEnd::Stopped)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "synthetic input failed to stop"
+        );
+        thread::yield_now();
+    }
 }

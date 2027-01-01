@@ -219,6 +219,9 @@ impl EditorView {
                             {
                                 return false;
                             }
+                            if view.arranged_event_press(event, window, cx) {
+                                return true;
+                            }
                             if view.cut_at_pointer(event, window, cx) {
                                 return true;
                             }
@@ -693,5 +696,51 @@ impl EditorView {
             self.arrangement_tool_cursor_layer()
                 .map(|layer| layer.right(px(header_width))),
         )
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn automation_keeps_the_audio_body_when_double_clicking_a_header(cx: &mut gpui::TestAppContext) {
+    use crate::editor::clip_drag_ui_test::upper_rail_owned_fixture;
+    use gpui::{Modifiers, VisualTestContext, size};
+    let (_files, window, editor) = upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(size(px(1280.), px(800.)));
+    let id = editor.update(&mut visual, |v, cx| {
+        let track = &v.state.as_ref().unwrap().project.tracks()[0];
+        let id = track.clips()[0].id();
+        v.selected_track = Some(track.id());
+        v.selected_clip = Some(id);
+        v.toggle_automation_view(cx);
+        assert!(v.tracks.automation_view.enabled);
+        id
+    });
+    visual.run_until_parked();
+    let selector: &'static str = Box::leak(format!("clip-name-{}", id.value()).into_boxed_str());
+    for enabled in [true, false] {
+        let position = visual
+            .debug_bounds(selector)
+            .expect("audio clip header")
+            .center();
+        visual.simulate_event(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 2,
+            modifiers: Modifiers::default(),
+            first_mouse: false,
+        });
+        visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("arranged-event-header-1-0").is_some(),
+            !enabled
+        );
+        if enabled {
+            editor.update(&mut visual, |v, cx| {
+                v.toggle_automation_view(cx);
+            });
+            visual.run_until_parked();
+        }
     }
 }

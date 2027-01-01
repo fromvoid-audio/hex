@@ -7,7 +7,7 @@ pub(super) struct FallbackClipLane<'a> {
     pub timeline: ClipViewTimeline<'a>,
     pub viewport_end: u64,
     pub moved: Option<(u64, u64)>,
-    pub is_committed_edit_view: bool,
+    pub is_pending_edit_view: bool,
 }
 
 impl EditorView {
@@ -24,7 +24,7 @@ impl EditorView {
             timeline,
             viewport_end,
             moved,
-            is_committed_edit_view,
+            is_pending_edit_view,
         } = lane;
         let ClipViewTimeline {
             viewport,
@@ -42,7 +42,7 @@ impl EditorView {
             let scope_preview = self.audio_scope_display_clip(canonical_clip, state);
             let clip = scope_preview.as_ref();
             if hides_group_member(clip.id())
-                || (!is_committed_edit_view
+                || (!is_pending_edit_view
                     && std::ptr::eq(clip, canonical_clip)
                     && !self.arrangement_clip_visible(clip.id()))
             {
@@ -121,7 +121,7 @@ impl EditorView {
             let clip = scope_preview.as_ref();
             let has_scope = !std::ptr::eq(clip, canonical_clip);
             if hides_group_member(clip.id())
-                || (!is_committed_edit_view && !self.arrangement_clip_visible(clip.id()))
+                || (!is_pending_edit_view && !self.arrangement_clip_visible(clip.id()))
             {
                 continue;
             }

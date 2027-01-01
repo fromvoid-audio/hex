@@ -1144,7 +1144,13 @@ fn an_older_project_with_eq8_opens_with_eq_and_keeps_its_file() {
 
     let tracks = saved_track::saved_project_tracks(path).unwrap();
     let command = tracks[0]
-        .command(&hex_project::Project::new(48_000).unwrap(), None)
+        .command(
+            &hex_project::Project::new(48_000).unwrap(),
+            None,
+            None,
+            None,
+            || false,
+        )
         .unwrap();
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();

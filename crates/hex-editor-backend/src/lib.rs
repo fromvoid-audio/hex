@@ -13,6 +13,7 @@
 //! workers, or project editing state. Events carried here never transfer
 //! publication, source, or stream ownership into UI code.
 
+pub use hex_audio::plugin_worker::EditorShortcut;
 use hex_audio::prepared::{Client, Status};
 use hex_engine::AudioSourceContext;
 use hex_session::{DocumentAudioMode, SourcePlanReservation, service::Service};
@@ -114,8 +115,11 @@ pub enum EditorAudioEvent {
     NativeLatencyRestart {
         source: hex_audio::prepared::AppliedAudioSource,
     },
-    /// A plain Space press reserved by the focused native VST3 editor.
-    PluginTransportToggle { project_generation: u64 },
+    /// A Hex shortcut from the focused native VST3 editor.
+    PluginEditorShortcut {
+        project_generation: u64,
+        shortcut: EditorShortcut,
+    },
     /// Current logical VST3 editor windows on this output and document.
     PluginEditorWindows {
         project_generation: u64,
