@@ -52,7 +52,7 @@ mod continuation_profile_tests {
 crate::include_vst3_sdk_tests! {
     #[cfg(test)]
     #[path = "../../tests/native_vst3_sdk/prepared_native_sources/mod.rs"]
-    mod tests;
+    pub(in crate::prepared) mod tests;
 }
 
 #[cfg(test)]
