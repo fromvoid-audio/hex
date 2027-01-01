@@ -35,6 +35,7 @@ enum Mode {
 #[derive(Default)]
 pub(super) struct Recorder {
     mode: Mode,
+    scene: Option<console_cell::scene::SceneTake>,
     serial: u64,
     commit_serial: u64,
     pending_commit: Option<u64>,

@@ -140,7 +140,11 @@ impl EditorView {
                 notice: None,
             });
         }
-        if let Some((track, scene)) = self.active_recording_cell() {
+        for (track, scene) in self
+            .active_recording_cell()
+            .into_iter()
+            .chain(self.scene_print())
+        {
             new.push(CellFeedback {
                 generation: self.project_generation,
                 track,
