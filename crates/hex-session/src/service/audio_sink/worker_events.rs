@@ -105,6 +105,7 @@ pub(in crate::service) struct WorkerEvents {
     publication_wait: Option<super::publication_wait::Wait>,
     // Park only the FIFO head while the callback owns a staged edit.
     device_insert_deferred: Option<QueuedRequest>,
+    postponed_save: super::postponed_save::PostponedSave,
     // Ordered outcomes retained when the UI event channel stayed full past
     // OUTCOME_BACKPRESSURE_LIMIT; flushed strictly in FIFO order before any
     // further request or continuation is dequeued so no ordered Event is lost.
@@ -318,6 +319,7 @@ impl WorkerEvents {
             stopped_fence: Default::default(),
             publication_wait: None,
             device_insert_deferred: None,
+            postponed_save: Default::default(),
             stalled_outcomes: std::collections::VecDeque::new(),
             backpressure_stalled: 0,
             idle_polls: 0,
@@ -326,6 +328,25 @@ impl WorkerEvents {
     pub(in crate::service) fn with_events_closed(mut self, events_closed: Arc<AtomicBool>) -> Self {
         self.events_closed = events_closed;
         self
+    }
+    pub(in crate::service) fn with_waiting_switches(
+        mut self,
+        waiting: super::postponed_save::WaitingSwitches,
+    ) -> Self {
+        self.postponed_save.waiting = waiting;
+        self
+    }
+    pub(in crate::service) fn save_preemption(&self) -> Option<super::postponed_save::Preemption> {
+        self.postponed_save.preemption()
+    }
+    /// Run this save again after the switches that interrupted it. It keeps
+    /// the diagnostic identity of the original request.
+    pub(in crate::service) fn postpone_save(&mut self, mut save: QueuedRequest) {
+        save.diagnostic = self.diagnostic.take();
+        self.postponed_save.hold(save);
+    }
+    pub(in crate::service) fn take_owed_completions(&mut self) -> usize {
+        self.postponed_save.take_owed()
     }
     pub(in crate::service) fn with_wake_hook(mut self, wake_hook: super::client::WakeHook) -> Self {
         self.wake_hook = wake_hook;

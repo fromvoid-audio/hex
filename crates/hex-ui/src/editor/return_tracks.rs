@@ -3,6 +3,7 @@ use super::EditorView;
 use crate::theme;
 use gpui::{Context, Div, ElementId, div, prelude::*, px, rgb};
 use hex_project::{Command, Track};
+use std::sync::Arc;
 
 const RETURN_ROW_HEIGHT: f32 = super::tracks::TRACK_ROW_HEIGHT;
 const RETURN_SECTION_MAX_HEIGHT: f32 = 2.0 * RETURN_ROW_HEIGHT;
@@ -229,6 +230,9 @@ impl EditorView {
         };
         let returns = state.project.return_tracks();
         let viewport = self.visible_viewport(state.timeline_frames);
+        let timeline = self
+            .arrangement_timeline_state()
+            .map_or_else(|| Arc::clone(&state), Arc::clone);
         let extra = if self.tracks.automation_view.enabled {
             returns
                 .iter()
@@ -391,7 +395,7 @@ impl EditorView {
             }));
             let automation = super::device_automation::overlay(
                 self,
-                &state,
+                &timeline,
                 super::device_panel::DevicePanelOwner::Return(id),
                 viewport,
                 cx,
@@ -428,7 +432,7 @@ impl EditorView {
                 );
             let panel = super::device_automation::rows(
                 self,
-                &state,
+                &timeline,
                 super::device_panel::DevicePanelOwner::Return(id),
                 viewport,
                 cx,

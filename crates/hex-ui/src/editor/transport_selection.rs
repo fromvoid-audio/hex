@@ -70,6 +70,26 @@ impl EditorView {
         self.toggle_play_with_clip_cursor(None);
     }
 
+    /// One start can be waiting at several stages of an edit. Withdraw all
+    /// start requests together, leaving the edit and its restore in place.
+    pub(super) fn cancel_waiting_play(&mut self) -> bool {
+        let settings = self.settings.playback.pending.take();
+        let publication = self.audio_pub.deferred_toggle_play.take();
+        let deferred = self.audio_pub.deferred_play.take();
+        let sampler = self.device_panel.sampler_edit_resume.take();
+        let latency = match &mut self.audio_pub.latency_rebuild {
+            Some(audio_admission::LatencyRebuild::Restoring { resume, .. }) => {
+                std::mem::take(resume)
+            }
+            _ => false,
+        };
+        settings.is_some()
+            || publication.is_some()
+            || deferred.is_some()
+            || sampler.is_some()
+            || latency
+    }
+
     /// Start at `frame`, or continue from there when already playing. Replaces a
     /// start that is still waiting, where the toggle would cancel it.
     pub(super) fn play_from(&mut self, frame: u64) {
@@ -80,11 +100,7 @@ impl EditorView {
             self.request_seek(frame);
             return;
         }
-        self.settings.playback.pending = None;
-        self.audio_pub.deferred_toggle_play = None;
-        if self.audio_pub.stopped_playback_restore.is_some() {
-            self.audio_pub.deferred_play = None;
-        }
+        self.cancel_waiting_play();
         self.toggle_play_with_clip_cursor(Some(frame));
     }
 
@@ -97,11 +113,7 @@ impl EditorView {
         let device_playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
-        if self.settings.playback.pending.take().is_some()
-            || self.audio_pub.deferred_toggle_play.take().is_some()
-            || (self.audio_pub.stopped_playback_restore.is_some()
-                && self.audio_pub.deferred_play.take().is_some())
-        {
+        if self.cancel_waiting_play() {
             self.status = "playback start cancelled".into();
             if self.desired_playing(device_playing) {
                 self.pause_from_play_toggle();
