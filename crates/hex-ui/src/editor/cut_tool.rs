@@ -68,6 +68,10 @@ impl EditorView {
             // Key repeat. The first press already split.
             return;
         }
+        if self.midi_editor.focus.is_focused(window) {
+            self.split_piano_notes();
+            return;
+        }
         if self.split_section_at_cursor(window) {
             return;
         }
