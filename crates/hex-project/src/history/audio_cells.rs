@@ -5,6 +5,7 @@ use crate::{BeatTime, ClipCommand, SceneId, SessionAudioRepeat, SessionCellConte
 /// The endpoint is exclusive and relative to the first recorded sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapturedAudioCell {
+    pub track: crate::TrackId,
     pub scene: SceneId,
     pub end_frame: u64,
     pub period: Option<BeatTime>,
@@ -45,9 +46,9 @@ impl Editor {
         {
             return Err(Invalid("invalid console recording or cell count").into());
         }
-        let track = *track;
         let name = name.clone();
         let final_cell = CapturedAudioCell {
+            track: *track,
             scene: *scene,
             end_frame: *source_end,
             period: match *repeat {
@@ -55,19 +56,32 @@ impl Editor {
                 _ => None,
             },
         };
+        for cell in earlier.iter().chain([&final_cell]) {
+            if self
+                .project
+                .track(cell.track)
+                .is_none_or(|t| t.is_group() || t.instrument().is_some())
+            {
+                return Err(Invalid("recording needs an audio track").into());
+            }
+        }
         let mut staged = Self::with_shared_project(self.project_arc(), self.capacity);
         let first = earlier.first().copied().unwrap_or(final_cell);
+        *track = first.track;
         *scene = first.scene;
         *source_end = first.end_frame;
         *repeat = first.repeat();
         if first.end_frame > final_cell.end_frame
-            || staged.project.session_cell(track, first.scene).is_some()
+            || staged
+                .project
+                .session_cell(first.track, first.scene)
+                .is_some()
         {
             return Err(Invalid("invalid or occupied console recording destination").into());
         }
         let mut last = staged.execute(import)?;
         let Some(SessionCellContent::Audio(audio)) =
-            staged.project.session_cell(track, first.scene)
+            staged.project.session_cell(first.track, first.scene)
         else {
             return Err(Invalid("recording did not create an audio clip").into());
         };
@@ -77,14 +91,17 @@ impl Editor {
             .zip(earlier.iter().skip(1).chain([&final_cell]))
         {
             if next.end_frame > final_cell.end_frame
-                || staged.project.session_cell(track, next.scene).is_some()
+                || staged
+                    .project
+                    .session_cell(next.track, next.scene)
+                    .is_some()
             {
                 return Err(Invalid("invalid or occupied console recording destination").into());
             }
             let loop_range = next.repeat().resolve(prior.end_frame, next.end_frame)?;
             last = staged.execute(
                 ClipCommand::CreateSessionAudioClip {
-                    track,
+                    track: next.track,
                     scene: next.scene,
                     name: name.clone(),
                     asset,
@@ -184,6 +201,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .map(|(i, &scene)| CapturedAudioCell {
+                        track,
                         scene,
                         end_frame: (i as u64 + 1) * WIDTH,
                         period: Some(period),
@@ -245,6 +263,116 @@ mod tests {
         assert_eq!(editor.project().snapshot(), after);
     }
     #[test]
+    fn audio_intervals_keep_their_own_track_even_in_the_same_scene() {
+        let (mut editor, last, scenes) = fixture();
+        let Created::Track(other) = editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: "second input".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let mut earlier = Vec::new();
+        for i in 0..15 {
+            earlier.push(CapturedAudioCell {
+                track: if i % 2 == 0 { other } else { last },
+                scene: scenes[i / 2],
+                end_frame: WIDTH * (i + 1) as u64,
+                period: Some(BeatTime::ONE),
+            });
+        }
+        let result =
+            editor.execute_audio_cells_prepared(import(last, scenes[7]), &earlier, |_, _| {
+                Ok::<_, Invalid>(())
+            });
+        assert!(
+            result.is_ok(),
+            "separate audio destinations collapsed: {result:?}"
+        );
+        let after = editor.project().snapshot();
+        for i in (0..16).rev() {
+            let track = if i % 2 == 0 { other } else { last };
+            let Some(SessionCellContent::Audio(audio)) =
+                editor.project().session_cell(track, scenes[i / 2])
+            else {
+                panic!("missing interval {i}")
+            };
+            let start = i as u64 * WIDTH;
+            assert_eq!(
+                (audio.source_start(), audio.source_end()),
+                (start, start + WIDTH)
+            );
+            assert_eq!(
+                audio.loop_range().unwrap().period(),
+                (i != 15).then_some(BeatTime::ONE)
+            );
+            assert!(editor.undo());
+            assert!(
+                editor
+                    .project()
+                    .session_cell(track, scenes[i / 2])
+                    .is_none()
+            );
+        }
+        for _ in 0..16 {
+            assert!(editor.redo());
+        }
+        assert_eq!(editor.project().snapshot(), after);
+    }
+
+    #[test]
+    fn an_instrument_or_removed_track_never_receives_an_audio_interval() {
+        let (mut editor, last, scenes) = fixture();
+        let Created::Track(instrument) = editor
+            .execute(
+                TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: crate::TrackDeviceSlot::Instrument,
+                    state: crate::test_instrument_state().unwrap(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        for remove in [false, true] {
+            if remove {
+                assert!(editor.undo());
+            }
+            let before = editor.project().snapshot();
+            let earlier = [
+                CapturedAudioCell {
+                    track: last,
+                    scene: scenes[0],
+                    end_frame: WIDTH,
+                    period: None,
+                },
+                CapturedAudioCell {
+                    track: instrument,
+                    scene: scenes[1],
+                    end_frame: 2 * WIDTH,
+                    period: None,
+                },
+            ];
+            let result = editor.execute_audio_cells_prepared::<(), Invalid>(
+                import(last, scenes[2]),
+                &earlier,
+                |_, _| panic!("invalid source reached graph preparation"),
+            );
+            assert!(result.is_err());
+            assert_eq!(before, editor.project().snapshot());
+        }
+        assert!(editor.redo());
+        assert!(editor.project().track(instrument).is_some());
+    }
+
+    #[test]
     fn invalid_tail_or_refused_graph_keeps_the_undo_preimage_and_redo() {
         let (mut editor, track, scenes) = fixture();
         editor.execute(import(track, scenes[4])).unwrap();
@@ -252,11 +380,13 @@ mod tests {
         assert!(editor.undo());
         let before = editor.project().snapshot();
         let first = CapturedAudioCell {
+            track,
             scene: scenes[0],
             end_frame: WIDTH,
             period: None,
         };
         let second = CapturedAudioCell {
+            track,
             scene: scenes[1],
             end_frame: WIDTH * 2,
             period: Some(BeatTime::ONE),

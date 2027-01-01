@@ -1043,7 +1043,7 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
 
 #[test]
 fn recorded_console_destinations_do_not_erase_clips_or_collapse_into_one() {
-    for capacity in [8_000_000, 0] {
+    for (capacity, alternate) in [(8_000_000, false), (0, false), (8_000_000, true), (0, true)] {
         let files = Files::new();
         let data = [
             [[0.5, -0.5]; 480].as_slice(),
@@ -1076,6 +1076,15 @@ fn recorded_console_destinations_do_not_erase_clips_or_collapse_into_one() {
             .into(),
         ));
         assert!(before.error.is_none());
+        if alternate {
+            before = send(Request::Edit(
+                hex_project::TrackCommand::AddTrack {
+                    name: "alternate".into(),
+                }
+                .into(),
+            ));
+            assert!(before.error.is_none());
+        }
         for i in 0..3 {
             before = send(Request::Edit(
                 hex_project::ClipCommand::AddScene {
@@ -1093,12 +1102,21 @@ fn recorded_console_destinations_do_not_erase_clips_or_collapse_into_one() {
             .iter()
             .map(|s| s.id())
             .collect();
+        let middle = before.state.project.tracks().last().unwrap().id();
+        let destination = |i: usize| {
+            if i == 1 && alternate {
+                (middle, scenes[0])
+            } else {
+                (track, scenes[i])
+            }
+        };
         let ctx = context(&before.state);
 
         let record = |context, frames| {
             let earlier = [(0, 480, 480), (1, 1440, 960)].map(|(i, end_frame, len)| {
                 hex_project::CapturedAudioCell {
-                    scene: scenes[i],
+                    track: destination(i).0,
+                    scene: destination(i).1,
                     end_frame,
                     period: Some(hex_project::BeatTime::from_ratio(len, 24_000).unwrap()),
                 }
@@ -1156,8 +1174,10 @@ fn recorded_console_destinations_do_not_erase_clips_or_collapse_into_one() {
             .into_iter()
             .enumerate()
         {
-            let Some(hex_project::SessionCellContent::Audio(clip)) =
-                placed.state.project.session_cell(track, scenes[i])
+            let Some(hex_project::SessionCellContent::Audio(clip)) = placed
+                .state
+                .project
+                .session_cell(destination(i).0, destination(i).1)
             else {
                 panic!("recording missing")
             };
