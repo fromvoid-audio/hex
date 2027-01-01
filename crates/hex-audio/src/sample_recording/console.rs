@@ -1,7 +1,7 @@
 //! The first pass of a newly recorded loop can sound before its WAV or MIDI
 //! edit has reached the playback graph. Control owns admission and reclamation.
-//! A take has one prefix writer (the instrument tap or the file writer). Only
-//! the output callback resolves the captured launch grid and reads the prefix.
+//! MIDI owns confirmed events. Audio owns PCM. The callback alone resolves
+//! the launch grid and reads the take while it belongs to its track.
 pub(crate) mod punch;
 use super::*;
 use crate::native_callback_owner::ChannelStorage;
@@ -60,9 +60,14 @@ impl Take {
         epoch: u64,
         first: Option<u64>,
     ) -> Result<Self, Invalid> {
-        let n = (rate as usize)
-            .checked_mul(PREFIX_SECONDS)
-            .ok_or(Invalid("invalid loop buffer size"))?;
+        let midi = first == Some(UNSET);
+        let n = if midi {
+            0
+        } else {
+            (rate as usize)
+                .checked_mul(PREFIX_SECONDS)
+                .ok_or(Invalid("invalid loop buffer size"))?
+        };
         let mut prefix = Vec::new();
         prefix
             .try_reserve_exact(n)
@@ -81,7 +86,7 @@ impl Take {
             },
             generation,
             epoch,
-            midi: first.is_some(),
+            midi,
             recording: None,
             gains: Box::default(),
             admission: punch::Admission::default(),
@@ -300,38 +305,6 @@ impl Take {
     }
 }
 
-impl hex_engine::session_playback::RecordedTrackSource for Take {
-    fn track(&self) -> u64 {
-        self.cell.track
-    }
-
-    fn is_instrument(&self) -> bool {
-        self.midi
-    }
-
-    fn render(&self, frame: u64, dry: &mut [Frame]) {
-        if self.cancelled.load(Acquire) {
-            return;
-        }
-        // Capture the isolated generator before source and channel effects.
-        // Overwrite on speculative retries. Never capture the replay itself.
-        if self.midi {
-            let start = self.start.load(Relaxed);
-            let first = frame.max(start);
-            let last = frame
-                .saturating_add(dry.len() as u64)
-                .min(self.end.load(Acquire));
-            if first < last {
-                self.write(
-                    first - start,
-                    &dry[(first - frame) as usize..(last - frame) as usize],
-                );
-            }
-        }
-        self.mix(frame, dry);
-    }
-}
-
 /// Only the output callback ever mutates the event index. Its unique
 /// ownership follows the same return queue as the shared take. A full
 /// retirement queue keeps the old owner alive until control drains it.
@@ -342,13 +315,15 @@ pub(crate) struct Source {
 
 impl hex_engine::session_playback::RecordedTrackSource for Source {
     fn track(&self) -> u64 {
-        self.take.track()
+        self.take.cell.track
     }
     fn is_instrument(&self) -> bool {
-        self.take.is_instrument()
+        self.replay.is_some()
     }
     fn render(&self, frame: u64, dry: &mut [Frame]) {
-        self.take.render(frame, dry);
+        if self.replay.is_none() {
+            self.take.mix(frame, dry);
+        }
     }
 
     fn midi_loop(&self) -> Option<Scheduled<'_>> {
