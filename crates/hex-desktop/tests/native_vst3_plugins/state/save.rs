@@ -314,8 +314,8 @@ fn stopped_save_includes_vst3_editor_input_admitted_during_save() {
 #[ignore = "explicit original SDK helper/source receipts required"]
 fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
     const NAME: &str = "plugins::state::save::native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request";
-    let Some(cancel) = std::env::var_os("HEX_DESKTOP_SAVE_CAPTURE_CHILD") else {
-        for cancel in ["0", "1"] {
+    let Some(case) = std::env::var_os("HEX_DESKTOP_SAVE_CAPTURE_CHILD") else {
+        for case in ["save", "cancel", "solo"] {
             let files = Files::new();
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
@@ -325,7 +325,7 @@ fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
                     "--test-threads=1",
                     "--nocapture",
                 ])
-                .env("HEX_DESKTOP_SAVE_CAPTURE_CHILD", cancel)
+                .env("HEX_DESKTOP_SAVE_CAPTURE_CHILD", case)
                 .env("HEX_ORIGINAL_INSTANCE_VARIANT", "71")
                 .env("HEX_ORIGINAL_INSTANCE_TRACE", files.0.join("capture-trace"))
                 .env("HEX_ORIGINAL_RESTORE_TRACE", files.0.join("state-trace"))
@@ -346,7 +346,8 @@ fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
         return;
     };
     let _native = native_fixture();
-    let cancel = cancel == "1";
+    let cancel = case == "cancel";
+    let solo = case == "solo";
     let (mut h, files, before) = fixture(Start::Unsaved);
     let path = files.0.join("captured.hex");
     h.audio
@@ -396,6 +397,30 @@ fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
             .submit(Request::Open(files.0.join("missing.hex")))
             .unwrap();
     }
+    let track = before.project.tracks()[0].id();
+    if solo {
+        // The solo postpones Save while the plug-in still holds its state.
+        h.service
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleSolo {
+                    track,
+                    exclusive: true,
+                },
+            )))
+            .unwrap();
+        let mut switched = false;
+        wait(|| {
+            h.pump();
+            h.render_worker_step();
+            if let Ok(event) = h.service.try_event() {
+                assert!(event.error.is_none(), "{:?}", event.error);
+                assert!(!event.save_complete);
+                switched |= event.state.project.track(track).unwrap().soloed();
+            }
+            switched
+        });
+        assert!(!path.exists());
+    }
     fs::write(
         PathBuf::from(std::env::var_os("HEX_ORIGINAL_INSTANCE_RELEASE").unwrap()),
         b"release",
@@ -403,8 +428,15 @@ fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
     .unwrap();
     let saved = h.next();
     assert!(saved.save_complete);
-    assert_eq!(saved.state.project, before.project);
-    assert_eq!(saved.state.revision, before.revision);
+    let expected = if solo {
+        assert!(saved.state.project.track(track).unwrap().soloed());
+        assert_eq!(saved.state.revision, before.revision + 1);
+        Arc::clone(&saved.state.project)
+    } else {
+        assert_eq!(saved.state.revision, before.revision);
+        Arc::clone(&before.project)
+    };
+    assert_eq!(saved.state.project, expected);
     assert_eq!(saved.state.can_undo, before.can_undo);
     assert_eq!(saved.state.can_redo, before.can_redo);
     if cancel {
@@ -425,7 +457,7 @@ fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
         loaded.main_devices()[0].state(),
         before.project.main_devices()[0].state()
     );
-    assert_eq!(loaded.tracks(), before.project.tracks());
+    assert_eq!(loaded.tracks(), expected.tracks());
     let trace = fs::read(PathBuf::from(
         std::env::var_os("HEX_ORIGINAL_RESTORE_TRACE").unwrap(),
     ))
@@ -435,7 +467,7 @@ fn native_effect_save_delayed_capture_keeps_pcm_and_drains_cancelled_request() {
         .map(|bytes| i32::from_ne_bytes(bytes.try_into().unwrap()))
         .collect();
     assert_eq!(observed.len(), 15);
-    let expected_calls = if cancel { 3 } else { 2 };
+    let expected_calls = if cancel || solo { 3 } else { 2 };
     assert_eq!(
         observed[10], expected_calls,
         "actual component getState calls"

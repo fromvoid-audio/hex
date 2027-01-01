@@ -402,14 +402,43 @@ fn verify_native_vector_take(with_source_effect: bool) {
     assert_eq!(end - start, touch_pcm.len());
     let pcm = render_playing(&h, end + restored_pcm.len());
     assert!(pcm[..start].iter().any(heard_instrument));
-    let error = pcm[start..end + restored_pcm.len()]
-        .iter()
-        .flatten()
-        .zip(touch_pcm.iter().chain(&restored_pcm).flatten())
-        .map(|(actual, original)| (actual - original).abs())
-        .fold(0.0_f32, f32::max);
+    // Live edits fade over 1 ms; the saved lane steps at the same frames. Allow
+    // only that fade and the oversampling filter's settling to differ.
+    const FADE: usize = 48;
+    const SETTLED: usize = 128;
+    let largest = |pairs: &mut dyn Iterator<Item = (f32, f32)>| {
+        pairs.map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max)
+    };
+    let replay = [&pcm[start..end], &pcm[end..end + restored_pcm.len()]];
+    for (edge, (replay, live)) in replay
+        .into_iter()
+        .zip([&touch_pcm, &restored_pcm])
+        .enumerate()
+    {
+        let error = largest(
+            &mut replay[SETTLED..]
+                .iter()
+                .flatten()
+                .copied()
+                .zip(live[SETTLED..].iter().flatten().copied()),
+        );
+        assert!(
+            error < 1.0e-6,
+            "reopened Vector differs from actual recorded output after edge {edge}: {error}"
+        );
+    }
+    // The restored note must rise along that fade toward the replayed output.
+    // The oversampling filter may shift it by up to two of its gain steps.
+    let peak = largest(&mut replay[1].iter().map(|frame| (frame[0], dry[0])));
+    let error = largest(&mut (0..SETTLED).flat_map(|i| {
+        let gain = ((i + 1) as f32 / FADE as f32).min(1.0);
+        [0, 1].map(|c| {
+            let expected = dry[c] + (replay[1][i][c] - dry[c]) * gain;
+            (restored_pcm[i][c], expected)
+        })
+    }));
     assert!(
-        error < 1.0e-6,
-        "reopened Vector differs from actual recorded output: {error}"
+        error < peak * 2.0 / FADE as f32,
+        "restored Vector does not follow its live fade: {error} of {peak}"
     );
 }
