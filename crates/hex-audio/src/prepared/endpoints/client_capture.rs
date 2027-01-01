@@ -123,6 +123,23 @@ impl Client {
             .queue_next_cell(from, scene, grid)
     }
 
+    /// Change the destination of the same continuous input. Control must
+    /// validate an empty, armed cell with compatible routing and content.
+    /// Playback rechecks both track owners when the grid line arrives.
+    pub fn queue_console_destination(
+        &mut self,
+        from: hex_engine::session_playback::RecordedCell,
+        track: u64,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<crate::sample_recording::ConsoleCut, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_destination(from, track, scene, grid)
+    }
+
     pub fn queue_console_finish(
         &self,
         grid: hex_engine::LaunchQuantization,
