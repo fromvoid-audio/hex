@@ -615,7 +615,11 @@ hold `shift` to adjust the range without snapping. `option`-drag inside it to mo
 
 ![an automation lane over dimmed clips.](images/automation.png)
 
-press `a` to show automation. click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
+press `a` to show or hide automation. the selected track stays in place when it is visible and there is room to scroll.
+
+click a clip header to select it or drag the header to move it. the area below the header is for automation, with the highest value at the top.
+
+click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
 
 add the first point and a separate lane appears below the track. edit the same curve in either place. choosing another control changes the preview and leaves the lanes below in place. `shift+a` brings hidden lanes back into view.
 
