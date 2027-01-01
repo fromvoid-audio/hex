@@ -108,8 +108,7 @@ impl EditorView {
                         &mut audio.control,
                         source,
                         self.session_grid.quantization,
-                        target,
-                        replay,
+                        Some((target, replay)),
                         self.state.as_ref().and_then(|s| s.document_path.clone()),
                     )
                 })

@@ -143,7 +143,7 @@ impl EditorView {
         for (track, scene) in self
             .active_recording_cell()
             .into_iter()
-            .chain(self.scene_print())
+            .chain(self.scene_followers())
         {
             new.push(CellFeedback {
                 generation: self.project_generation,
