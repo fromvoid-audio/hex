@@ -8,7 +8,7 @@ use super::{
     PendingPlaybackAction, PendingResidentPublication, PlaybackCandidate, UI_EVENT_BUDGET,
     UI_REQUEST_CAPACITY,
 };
-use gpui::{App, Context};
+use gpui::Context;
 use hex_audio::prepared::PublicationPolicy;
 use hex_engine::playback::{PlaybackAction, PlaybackCommand};
 use hex_session::service::{
