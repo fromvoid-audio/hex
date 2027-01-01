@@ -167,9 +167,11 @@ impl EditorView {
                         hex_project::SectionCommand::AppendArrangementSectionCopy { start, .. }
                         | hex_project::SectionCommand::InsertArrangementTime { start, .. },
                     ) => m.start == *start,
+                    // A range on Main moves to its copy; the scenes under it stay unselected.
                     Some(hex_project::SectionCommand::DuplicateArrangementTime { .. }) => {
-                        scene_time::placed_span(command)
-                            .is_some_and(|(start, end)| (start..end).contains(&m.start))
+                        self.scene_time_range().is_none()
+                            && scene_time::placed_span(command)
+                                .is_some_and(|(start, end)| (start..end).contains(&m.start))
                     }
                     Some(hex_project::SectionCommand::PasteArrangementSection { at, .. }) => {
                         m.start == *at

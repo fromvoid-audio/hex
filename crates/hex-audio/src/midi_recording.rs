@@ -26,6 +26,7 @@ use std::sync::{
 };
 
 mod inbox;
+pub use inbox::MidiBacklog;
 
 const EVENT_CAPACITY: usize = 1024;
 const TERMINAL_CAPACITY: usize = 2; // one Armed plus one Finished/Aborted per take
@@ -147,6 +148,7 @@ pub(crate) struct Callback {
     timeline: Option<MidiCaptureTimeline>,
     note_ons: u64,
     pub(crate) receipt_fault: bool,
+    pub(crate) scene_end: Option<u64>,
 }
 pub(crate) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
@@ -184,12 +186,16 @@ pub(crate) fn channel() -> (Control, Callback) {
             timeline: None,
             note_ons: 0,
             receipt_fault: false,
+            scene_end: None,
         },
     )
 }
 impl Control {
     pub(crate) fn bind_status(&mut self, status: Arc<crate::prepared::Status>) {
         self.status = Some(status);
+    }
+    pub fn backlog(&self) -> MidiBacklog {
+        self.events.backlog()
     }
     pub fn target(&self) -> Option<Target> {
         self.target
@@ -215,7 +221,7 @@ impl Control {
             }
             return Err("midi recording arm is still pending");
         }
-        self.events.set_recording(console);
+        self.events.begin(console);
         self.last_take = target.capture.take_id;
         self.armed_seen = false;
         self.target = Some(target);
@@ -294,6 +300,7 @@ impl Callback {
     }
     pub(crate) fn accept(&mut self, target: Target) {
         self.target = Some(target);
+        self.scene_end = None;
         self.source = Some((target.canonical_revision, target.audio_revision));
         self.staged = None;
         self.latency_frames = None;
@@ -337,6 +344,12 @@ impl Callback {
         if self.terminals.push(receipt).is_err() {
             self.receipt_fault = true;
         }
+        self.scene_end = match receipt {
+            Receipt::Finished {
+                clock: Some(clock), ..
+            } if !self.receipt_fault => Some(clock.performance_frame),
+            _ => None,
+        };
         self.target = None;
         self.staged = None;
     }
@@ -1156,6 +1169,14 @@ mod tests {
         }
         control.finish();
         callback.finish();
+        let pressure = control.backlog();
+        assert_eq!(pressure.pending, expected.len());
+        assert_eq!(pressure.peak, expected.len());
+        assert_eq!(
+            pressure.capacity,
+            EVENT_CAPACITY + 2 * MAX_TAKE_NOTES as usize
+        );
+        assert_eq!(control.backlog(), pressure);
         assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
         for (i, note) in expected.into_iter().enumerate() {
             assert_eq!(
@@ -1172,8 +1193,23 @@ mod tests {
             matches!(control.try_receipt(),Some(Receipt::Finished{clock:Some(c),..}) if c.performance_frame==96_000)
         );
         assert!(control.try_receipt().is_none());
+        assert_eq!(
+            control.backlog(),
+            MidiBacklog {
+                pending: 0,
+                ..pressure
+            }
+        );
         target.capture.take_id += 1;
         control.begin(target).unwrap();
+        assert_eq!(
+            control.backlog(),
+            MidiBacklog {
+                pending: 0,
+                peak: 0,
+                ..pressure
+            }
+        );
     }
 
     #[test]

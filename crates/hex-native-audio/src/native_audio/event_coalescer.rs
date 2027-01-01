@@ -24,7 +24,7 @@ pub(crate) struct EventCoalescer {
     pub(super) editor_windows: Option<(u64, u64, Vec<u64>)>,
     pub(super) pending_latency: Option<EditorAudioEvent>,
     pub(super) pending_parameter: Option<EditorAudioEvent>,
-    pub(super) pending_plugin_transport: Option<EditorAudioEvent>,
+    pub(super) pending_plugin_shortcut: Option<EditorAudioEvent>,
     pub(crate) last_state: Option<(AudioSourceContext, &'static str, Option<u64>)>,
 }
 
@@ -43,7 +43,7 @@ impl EventCoalescer {
             editor_windows: None,
             pending_latency: None,
             pending_parameter: None,
-            pending_plugin_transport: None,
+            pending_plugin_shortcut: None,
             last_state: None,
         }
     }
@@ -66,7 +66,7 @@ impl EventCoalescer {
         ) {
             self.pending_parameter = None;
         }
-        self.pending_plugin_transport = None;
+        self.pending_plugin_shortcut = None;
         self.last_state = None;
     }
 
@@ -127,7 +127,7 @@ impl EventCoalescer {
             &mut self.pending_degraded,
             &mut self.pending_editor_windows,
             &mut self.pending_latency,
-            &mut self.pending_plugin_transport,
+            &mut self.pending_plugin_shortcut,
             &mut self.pending_parameter,
         ] {
             let Some(event) = pending.take() else {
@@ -157,7 +157,7 @@ impl EventCoalescer {
             && self.pending_editor_windows.is_none()
             && self.pending_latency.is_none()
             && self.pending_parameter.is_none()
-            && self.pending_plugin_transport.is_none()
+            && self.pending_plugin_shortcut.is_none()
     }
 }
 

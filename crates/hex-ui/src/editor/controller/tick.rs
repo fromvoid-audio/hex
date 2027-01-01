@@ -15,6 +15,7 @@ impl EditorView {
             .worker_requests_pending
             .saturating_add(self.pending_requests.len());
         let mut visible_change = self.poll_audio_recovery() || logging_changed;
+        visible_change |= self.tick_console_health(cx);
         if self
             .history_feedback
             .as_ref()
