@@ -287,3 +287,138 @@ fn a_scene_range_is_drawn_over_the_scenes_it_covers(cx: &mut TestAppContext) {
     let scene = orders(&mut visual, "arrangement-section-trailing-0");
     assert!(selection.iter().min() > scene.iter().max());
 }
+
+/// Every filled shape in the Arrangement timeline, in a comparable order.
+fn painted(visual: &mut VisualTestContext) -> Vec<String> {
+    visual.run_until_parked();
+    let mut shapes: Vec<_> = visual
+        .rendered_filled_quads("arrangement-surface")
+        .into_iter()
+        .map(|(bounds, color)| format!("{bounds:?} {color:?}"))
+        .collect();
+    shapes.sort();
+    shapes
+}
+
+/// Presses Duplicate and compares what is painted while the edit is still being
+/// applied with the result. `header` selects the first scene by its header
+/// instead of keeping the range.
+fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
+    let (mut visual, editor, _) = selected_with_clips(cx, range);
+    let (scene, end) = editor.read_with(&visual, |view, _| frames(view, 4, 6));
+    let pattern = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        project.tracks().last().unwrap().id()
+    });
+    for command in [
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[pattern]).unwrap(),
+            name: "patterns".into(),
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: end }),
+        Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: scene,
+            end,
+            enabled: true,
+        }),
+    ] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(command)));
+        });
+        settle(&editor, &mut visual);
+    }
+    // The group row draws its own summary, header bars and muted section.
+    let group = editor.update(&mut visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project.track(pattern).unwrap().parent_group().unwrap();
+        let range = hex_project::TimeRange::new(vec![group], scene, end).unwrap();
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetTimeRangeActive {
+                range,
+                active: false,
+            },
+        ))));
+        group
+    });
+    settle(&editor, &mut visual);
+    editor.update(&mut visual, |_, cx| cx.notify());
+    visual.run_until_parked();
+    let id = group.value();
+    for row in [
+        format!("group-overview-{id}"),
+        format!("group-head-top-bar-{id}-0"),
+        format!("group-output-mute-{id}-0"),
+    ] {
+        let row: &'static str = Box::leak(row.into_boxed_str());
+        assert!(visual.debug_bounds(row).is_some(), "{row} is not painted");
+    }
+    if header {
+        visual.simulate_keystrokes("escape");
+        let first = editor.read_with(&visual, |view, _| position(view, 2));
+        visual.simulate_click(first, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert!(view.timeline_nav.sections.selected.is_some());
+            assert_eq!(view.scene_time_range(), None);
+        });
+    } else {
+        // Grouping selected the group row; the range is still the one duplicated.
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.selection.contains(group));
+            assert!(view.scene_time_range().is_some());
+        });
+    }
+    let viewport = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
+            (viewport.start, viewport.length)
+        })
+    };
+    let resting = viewport(&visual);
+    let before = painted(&mut visual);
+
+    visual.simulate_keystrokes("cmd-d");
+    let first = painted(&mut visual);
+    assert_ne!(first, before);
+
+    let terminal = editor.read_with(&visual, |view, _| next(&view.service));
+    let committed = editor.read_with(&visual, |view, _| {
+        view.service.try_arrangement_edit_view().unwrap()
+    });
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.observe_duplicate_view(committed));
+        cx.notify();
+    });
+    let second = painted(&mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.receive(terminal);
+        assert!(view.timeline_nav.sections.pending.is_none());
+        cx.notify();
+    });
+    let last = painted(&mut visual);
+
+    for (stage, shapes) in [("first frame", first), ("committed copy", second)] {
+        let moved: Vec<_> = shapes
+            .iter()
+            .filter(|shape| !last.contains(shape))
+            .collect();
+        let late: Vec<_> = last
+            .iter()
+            .filter(|shape| !shapes.contains(shape))
+            .collect();
+        assert!(
+            moved.is_empty() && late.is_empty(),
+            "{stage} differs from the result\nmoved: {moved:#?}\nlate: {late:#?}"
+        );
+    }
+    assert_eq!(viewport(&visual), resting);
+}
+
+#[gpui::test]
+fn duplicating_a_scene_moves_the_whole_timeline_in_one_step(cx: &mut TestAppContext) {
+    check_one_step(cx, (0, 4), true);
+}
+
+#[gpui::test]
+fn duplicating_a_scene_range_moves_the_whole_timeline_in_one_step(cx: &mut TestAppContext) {
+    check_one_step(cx, (0, 8), false);
+}

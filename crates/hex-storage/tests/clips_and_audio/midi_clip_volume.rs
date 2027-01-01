@@ -71,7 +71,9 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
             loop_start: beat(2),
             loop_end: beat(7),
             looping: true,
-            length: beat(8),
+            // Copy one pass (beats 1..7) so this fixture uses the volume
+            // inventory layout without a separate Console return length.
+            length: beat(6),
         }))
         .unwrap();
     let Created::Scene(scene) = editor
@@ -95,7 +97,7 @@ fn fixture() -> (Editor, ClipId, ClipId, ClipId, ClipId) {
     };
     (editor, arrangement, console, clips[1], audio)
 }
-fn document() -> (Value, ClipId, ClipId) {
+fn document() -> (Value, [ClipId; 2], ClipId) {
     let (mut editor, arrangement, console, _, audio) = fixture();
     for (clip, volume) in [(arrangement, curve(0.0, 2.0)), (console, curve(2.0, 0.0))] {
         editor
@@ -106,7 +108,7 @@ fn document() -> (Value, ClipId, ClipId) {
     }
     (
         serde_json::from_slice(&encode(editor.project()).unwrap()).unwrap(),
-        console,
+        [arrangement, console],
         audio,
     )
 }
@@ -206,7 +208,7 @@ fn current_volume_roundtrips_both_owners_unity_discontinuities_history_and_file_
 
 #[test]
 fn current_volume_inventory_requires_every_midi_owner_exactly_once_and_refuses_other_ids() {
-    let (base, console, audio) = document();
+    let (base, [_, console], audio) = document();
     decode(&serde_json::to_vec(&base).unwrap()).unwrap();
     for owner in [0, 1, 2] {
         let mut bad = base.clone();
@@ -234,9 +236,14 @@ fn current_volume_inventory_requires_every_midi_owner_exactly_once_and_refuses_o
 
 #[test]
 fn current_volume_points_require_finite_bounded_gains_sorted_source_beats_and_strict_fields() {
-    let (base, _, _) = document();
-    for index in [0, 2] {
-        // Arrangement and Console custom curves.
+    let (base, owners, _) = document();
+    let rows = base["midi_clip_volumes"]["clips"].as_array().unwrap();
+    for clip in owners {
+        let index = rows
+            .iter()
+            .position(|row| row["clip"] == clip.value())
+            .unwrap();
+        assert_eq!(rows[index]["points"].as_array().unwrap().len(), 3);
         for (key, value) in [
             ("beat_raw", json!(beat(8).raw() + 1)),
             ("beat_raw", json!(-1)),
