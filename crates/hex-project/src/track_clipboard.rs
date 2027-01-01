@@ -560,15 +560,12 @@ pub(crate) fn paste(
             )?;
         }
         if let Some(start) = placement.start {
-            if let Some(audio) = track.content.audio_clips.first_mut() {
-                *audio = audio.moved_to(
-                    project.tempo_map().beat_to_frame(start)?,
-                    project.tempo_map(),
-                )?;
-            }
-            if let Some(midi) = track.content.midi_clips.first_mut() {
-                crate::midi::validate_clip(start, midi.length())?;
-                midi.start = start;
+            match track
+                .library_clip()?
+                .at_library_beat(start, project.tempo_map())?
+            {
+                crate::ClipGroupContent::Audio(clip) => track.content.audio_clips[0] = clip,
+                crate::ClipGroupContent::Midi(clip) => track.content.midi_clips[0] = clip,
             }
         }
     }

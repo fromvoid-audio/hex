@@ -366,12 +366,24 @@ impl EditorView {
             );
         }
         if self.tracks.automation_view.enabled {
+            // The preview owns only the body. Keep its paint, pointer mapping
+            // and hit mask aligned even before a parameter has been chosen.
+            let header_height =
+                crate::editor::time_selection::header_hit_height(self.track_body_height(track_id));
+            let mut body = div()
+                .absolute()
+                .top(px(header_height))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .overflow_hidden()
+                .block_mouse_except_scroll();
             if self.tracks.gain_lane.track == Some(track_id)
                 && !self.tracks.automation_view.devices.has_main(
                     crate::editor::device_panel::DevicePanelOwner::Track(track_id),
                 )
             {
-                clip_area = clip_area.children(crate::editor::gain_lane::inline(
+                body = body.children(crate::editor::gain_lane::inline(
                     self,
                     state,
                     track_id,
@@ -380,13 +392,14 @@ impl EditorView {
                     cx,
                 ));
             }
-            clip_area = clip_area.children(crate::editor::device_automation::overlay(
+            body = body.children(crate::editor::device_automation::overlay(
                 self,
                 state,
                 crate::editor::device_panel::DevicePanelOwner::Track(track_id),
                 viewport,
                 cx,
             ));
+            clip_area = clip_area.child(body);
         }
         let header =
             self.track_header_element(state, track, track_index, scale_factor, console, cx);
@@ -423,7 +436,15 @@ impl EditorView {
             .flex()
             .flex_col()
             .child(row)
-            .child(rows);
+            .child(rows)
+            .children(crate::editor::gain_lane::row(
+                self,
+                state,
+                track_id,
+                viewport,
+                std::rc::Rc::clone(grid),
+                cx,
+            ));
         self.decorate_focused_track_row(track_index, track_id, scale_factor, row)
     }
 }
