@@ -501,10 +501,9 @@ fn section_copy_paints_committed_rows_before_the_terminal(cx: &mut TestAppContex
         .id();
     let selector = Box::leak(format!("midi-clip-visual-{}", midi.value()).into_boxed_str());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds(selector).is_none(),
-        "the old focus cache has no copy"
-    );
+    let first = visual
+        .debug_bounds(selector)
+        .expect("the copy is visible in the first frame");
 
     editor.update(cx, |view, cx| {
         assert!(view.timeline_nav.arrangement_focus.projection.enabled);
@@ -543,6 +542,7 @@ fn section_copy_paints_committed_rows_before_the_terminal(cx: &mut TestAppContex
     let before_ack = visual
         .debug_bounds(selector)
         .expect("committed copy is visible");
+    assert_eq!(before_ack, first);
     let marker_bounds = visual.debug_bounds("arrangement-section-1").unwrap();
     editor.update(cx, |view, cx| {
         view.receive(terminal);

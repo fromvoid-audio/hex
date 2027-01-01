@@ -524,7 +524,8 @@ impl EditorView {
                             }),
                         );
                     }
-                    let recording = self.recording_cell() == Some((track_id, scene_id));
+                    let recording = self.recording_cell() == Some((track_id, scene_id))
+                        || self.is_scene_destination(track_id, scene_id);
                     let mut preview = None;
                     if recording && details {
                         let fill = theme::clip_activity_fill(
@@ -770,6 +771,53 @@ impl EditorView {
                     }),
                 )
                 .debug_selector(move || format!("console-launch-scene-{}", scene_id.value())),
+            )
+            .when(
+                self.recording_scene() == Some(scene_id)
+                    || self
+                        .recording
+                        .mode
+                        .armed_tracks_for(self.project_generation)
+                        .nth(1)
+                        .is_some(),
+                |row| {
+                    let active = self.recording_scene() == Some(scene_id);
+                    row.child(
+                        self.session_icon(
+                            active_theme,
+                            if active { "■" } else { "●" },
+                            if active {
+                                "finish armed scene recording"
+                            } else {
+                                "record armed tracks into this scene"
+                            },
+                            ("session-record-scene", scene_id.value()),
+                            cx.listener(move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                // Finishing the current take must still work while
+                                // the recording itself holds the edit lock.
+                                let current = view.project_generation == generation
+                                    && view.recording_scene() == Some(scene_id);
+                                if current
+                                    || (view.session_callback_current(revision, generation)
+                                        && view.focus_empty_details(window, cx))
+                                {
+                                    view.focus.focus(window);
+                                    view.toggle_scene_recording(scene_id);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .size(px(19.))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Recording,
+                        )))
+                        .debug_selector(move || {
+                            format!("console-record-scene-{}", scene_id.value())
+                        }),
+                    )
+                },
             )
             .child(
                 div()

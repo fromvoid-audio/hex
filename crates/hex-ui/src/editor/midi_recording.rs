@@ -35,6 +35,7 @@ enum Mode {
 #[derive(Default)]
 pub(super) struct Recorder {
     mode: Mode,
+    scene: Option<console_cell::scene::SceneTake>,
     serial: u64,
     commit_serial: u64,
     pending_commit: Option<u64>,
@@ -57,7 +58,7 @@ pub(super) struct Recorder {
     last_live_preview_frame: Option<u64>,
     console_onsets: u64,
     next_cell: Option<(
-        hex_project::SceneId,
+        (hex_project::TrackId, hex_project::SceneId),
         hex_audio::sample_recording::ConsoleCut,
     )>,
     cell_start: Option<u64>,
@@ -78,6 +79,9 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     cell_start: Option<u64>,
 }
 impl Recorder {
+    pub(super) fn remaining_console_notes(&self) -> u64 {
+        hex_audio::midi_recording::MAX_TAKE_NOTES.saturating_sub(self.console_onsets)
+    }
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle
     }

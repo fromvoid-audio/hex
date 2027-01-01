@@ -216,6 +216,7 @@ fn consecutive() -> (Editor, crate::TrackId, Vec<CapturedMidiCell>) {
             panic!("scene")
         };
         clips.push(CapturedMidiCell {
+            track,
             scene,
             source_length: BeatTime::ONE,
             notes: batch,
@@ -230,10 +231,10 @@ fn consecutive() -> (Editor, crate::TrackId, Vec<CapturedMidiCell>) {
 
 #[test]
 fn consecutive_midi_cells_publish_once_and_undo_in_performance_order() {
-    let (mut editor, track, clips) = consecutive();
+    let (mut editor, _, clips) = consecutive();
     let mut published = 0;
     editor
-        .execute_midi_cells_prepared(track, clips, |_, candidate| {
+        .execute_midi_cells_prepared(clips, |_, candidate| {
             published += 1;
             assert_eq!(candidate.session_cells().len(), 5);
             Ok::<(), Invalid>(())
@@ -256,7 +257,7 @@ fn consecutive_midi_cells_publish_once_and_undo_in_performance_order() {
 #[test]
 fn refused_consecutive_cells_preserve_the_original_document_and_redo() {
     for case in 0..3 {
-        let (mut editor, track, mut cells) = consecutive();
+        let (mut editor, _, mut cells) = consecutive();
         editor
             .execute(
                 crate::TrackCommand::AddTrack {
@@ -274,7 +275,7 @@ fn refused_consecutive_cells_preserve_the_original_document_and_redo() {
         if case == 1 {
             cells[3].notes = CapturedNoteBatch::Plain(Vec::new());
         }
-        let result = editor.execute_midi_cells_prepared(track, cells, |_, _| {
+        let result = editor.execute_midi_cells_prepared(cells, |_, _| {
             assert_eq!(case, 2, "invalid destination reached preparation");
             Err::<(), _>(Invalid("fixture publication refused"))
         });
@@ -284,4 +285,54 @@ fn refused_consecutive_cells_preserve_the_original_document_and_redo() {
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), prior);
     }
+}
+
+#[test]
+fn midi_intervals_keep_their_own_track_even_in_the_same_scene() {
+    let (mut editor, first, mut cells) = consecutive();
+    let Created::Track(other) = editor
+        .execute(
+            crate::TrackCommand::AddTrack {
+                name: "second keys".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let scenes = [cells[0].scene, cells[2].scene];
+    cells[1].track = other;
+    cells[3].track = other;
+    cells[1].scene = scenes[0];
+    cells[3].scene = scenes[1];
+    let result = editor.execute_midi_cells_prepared(cells, |_, _| Ok::<_, Invalid>(()));
+    assert!(
+        result.is_ok(),
+        "separate midi destinations collapsed: {result:?}"
+    );
+    let after = editor.project().snapshot();
+    for i in (0..4).rev() {
+        let track = if i % 2 == 0 { first } else { other };
+        let clip = editor
+            .project()
+            .session_cell(track, scenes[i / 2])
+            .unwrap()
+            .clip_id()
+            .unwrap();
+        let source = editor.project().midi_source(clip).unwrap();
+        assert_eq!(source.notes()[0].pitch(), [60, 61, 62, 60][i]);
+        assert_eq!(source.loop_end(), BeatTime::ONE);
+        assert!(editor.undo());
+        assert!(
+            editor
+                .project()
+                .session_cell(track, scenes[i / 2])
+                .is_none()
+        );
+    }
+    for _ in 0..4 {
+        assert!(editor.redo());
+    }
+    assert_eq!(editor.project().snapshot(), after);
 }

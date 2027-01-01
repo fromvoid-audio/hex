@@ -749,3 +749,38 @@ fn report_distinguishes_the_missed_block_from_current_transport() {
     });
     assert!(!report.contains("cpu 1.809"));
 }
+
+#[gpui::test]
+fn live_report_distinguishes_storage_stream_and_output_without_private_content(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::Ordering::Release;
+    let set = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
+    set.editor.update(cx, |view, cx| {
+        view.mode = crate::editor::EditorMode::Session;
+        let status = view.audio_status().expect("fixture output");
+        status.stream_starved_callbacks.store(7, Release);
+        status.stream_read_failed.store(true, Release);
+        status.deadline_misses.store(3, Release);
+        status.performance_frame.store(48_013, Release);
+        view.copy_performance_report(cx);
+    });
+    let text = cx.read_from_clipboard().unwrap().text().unwrap();
+    set.finish(cx);
+    for marker in [
+        "live_frame=48013",
+        "deadline_misses=3",
+        "stream_starved=7",
+        "stream_read_failed=true",
+        "loops_free=16",
+        "midi_pending=0",
+        "written_frames=",
+        "writer_failed=",
+        "monitor=",
+        "command_refused=",
+    ] {
+        assert!(text.contains(marker), "missing live measurement {marker}");
+    }
+    assert!(!text.contains("sample-takes"));
+    assert!(!text.contains(".hex/"));
+}

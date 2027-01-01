@@ -875,6 +875,7 @@ impl Default for TrackWorkspaceState {
 
 /// Live input routing and audio/MIDI/automation recording & capture state owned by [`super::EditorView`].
 pub(in crate::editor) struct RecordingState {
+    pub(in crate::editor) health: super::console_health::Health,
     pub(in crate::editor) audio: audio_recording::Recorder,
     pub(in crate::editor) mode: record_mode::RecordMode,
     pub(in crate::editor) capture_midi: capture_midi::CaptureMidiState,
@@ -895,6 +896,7 @@ impl RecordingState {
         computer_keyboard_keys: Subscription,
     ) -> Self {
         Self {
+            health: Default::default(),
             audio: audio_recording::Recorder::default(),
             mode: record_mode::RecordMode::default(),
             capture_midi: capture_midi::CaptureMidiState::new(),

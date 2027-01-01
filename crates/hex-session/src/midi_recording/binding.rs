@@ -620,7 +620,7 @@ impl MidiTakeBinding {
         Ok(())
     }
 
-    /// Advance the destination only after the audio owner confirms the cut.
+    /// Advance to a scene on the original input track after a confirmed cut.
     /// Keep the original clock and first frame for the continuous input stream.
     pub fn advance_session_cell(
         &mut self,
@@ -628,6 +628,49 @@ impl MidiTakeBinding {
         frame: u64,
         beat: BeatTime,
     ) -> Result<(), &'static str> {
+        self.append_cut(ConsoleMidiCut {
+            track: self.track,
+            instrument: self.instrument,
+            scene,
+            frame,
+            beat,
+        })
+    }
+
+    /// Keep the input clock pinned while recording the next confirmed interval
+    /// onto another armed instrument. Verify its identity again at commit.
+    pub fn advance_session_destination(
+        &mut self,
+        project: &Project,
+        track: TrackId,
+        scene: SceneId,
+        frame: u64,
+        beat: BeatTime,
+    ) -> Result<(), &'static str> {
+        require_empty_cell(project, track, scene)?;
+        let instrument = project
+            .track(track)
+            .and_then(|t| t.instrument())
+            .filter(|device| !device.bypassed())
+            .ok_or("choose a track with an active instrument")?
+            .id();
+        self.append_cut(ConsoleMidiCut {
+            track,
+            instrument,
+            scene,
+            frame,
+            beat,
+        })
+    }
+
+    fn append_cut(&mut self, cut: ConsoleMidiCut) -> Result<(), &'static str> {
+        let ConsoleMidiCut {
+            track,
+            scene,
+            frame,
+            beat,
+            ..
+        } = cut;
         let MidiTakeTarget::NewSession {
             scene: first,
             start,
@@ -649,14 +692,14 @@ impl MidiTakeBinding {
             return Err("console recording cut does not match the performance clock");
         }
         if cuts.len() >= hex_project::MAX_SCENES - 1
-            || *first == scene
-            || cuts.iter().any(|cut| cut.scene == scene)
+            || (self.track, *first) == (track, scene)
+            || cuts.iter().any(|c| (c.track, c.scene) == (track, scene))
         {
             return Err("console recording destination already reserved");
         }
         cuts.try_reserve(1)
             .map_err(|_| "could not reserve another midi cell")?;
-        cuts.push(ConsoleMidiCut { scene, frame, beat });
+        cuts.push(cut);
         Ok(())
     }
 
@@ -682,9 +725,10 @@ impl MidiTakeBinding {
     /// The current Console cell, including the last confirmed switch.
     pub fn new_session_cell(&self) -> Option<(TrackId, SceneId)> {
         match &self.target {
-            MidiTakeTarget::NewSession { scene, cuts, .. } => {
-                Some((self.track, cuts.last().map_or(*scene, |cut| cut.scene)))
-            }
+            MidiTakeTarget::NewSession { scene, cuts, .. } => Some(
+                cuts.last()
+                    .map_or((self.track, *scene), |cut| (cut.track, cut.scene)),
+            ),
             _ => None,
         }
     }
@@ -889,7 +933,14 @@ impl MidiTakeBinding {
             MidiTakeTarget::NewSession { scene, cuts, .. } => {
                 require_empty_cell(project, self.track, *scene)?;
                 for cut in cuts {
-                    require_empty_cell(project, self.track, cut.scene)?;
+                    if project
+                        .track(cut.track)
+                        .and_then(|t| t.instrument())
+                        .is_none_or(|d| d.bypassed() || d.id() != cut.instrument)
+                    {
+                        return Err("a recorded instrument changed before the take could be saved");
+                    }
+                    require_empty_cell(project, cut.track, cut.scene)?;
                 }
             }
             MidiTakeTarget::AutoCreateClip { .. } => {}

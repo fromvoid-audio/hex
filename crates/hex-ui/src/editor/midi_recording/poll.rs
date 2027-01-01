@@ -6,6 +6,7 @@ impl EditorView {
         if !self.recording.computer_keyboard.prepared || !self.controller_capture_ready() {
             return Ok(false);
         }
+        self.validate_recording_scene()?;
         let route_snapshot = self.current_route_snapshot();
         let binding = self
             .midi_editor
@@ -99,29 +100,44 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
-        let result = match (overdub, binding.new_session_cell(), replay) {
-            (Some(span), _, Some(replay)) => {
-                audio
-                    .control
-                    .midi_begin_overdub(target, span.scene().value(), replay)
-            }
-            (_, Some((_, scene)), Some(replay)) => audio
-                .control
-                .arm_console_midi(
-                    target,
-                    scene.value(),
-                    self.session_grid.quantization,
-                    replay,
-                )
-                .map_err(|_| "could not prepare recorded clip playback")
-                .and_then(|()| {
+        let result = if let Some(take) = self.midi_editor.recorder.scene.as_mut() {
+            replay
+                .ok_or("missing replay for armed scene")
+                .and_then(|replay| {
+                    take.arm(
+                        &mut audio.control,
+                        source,
+                        self.session_grid.quantization,
+                        target,
+                        replay,
+                        self.state.as_ref().and_then(|s| s.document_path.clone()),
+                    )
+                })
+        } else {
+            match (overdub, binding.new_session_cell(), replay) {
+                (Some(span), _, Some(replay)) => {
                     audio
                         .control
-                        .midi_begin(target)
-                        .inspect_err(|_| audio.control.cancel_console_loop())
-                }),
-            (None, None, None) => audio.control.midi_begin(target),
-            _ => Err("console recording target changed"),
+                        .midi_begin_overdub(target, span.scene().value(), replay)
+                }
+                (_, Some((_, scene)), Some(replay)) => audio
+                    .control
+                    .arm_console_midi(
+                        target,
+                        scene.value(),
+                        self.session_grid.quantization,
+                        replay,
+                    )
+                    .map_err(|_| "could not prepare recorded clip playback")
+                    .and_then(|()| {
+                        audio
+                            .control
+                            .midi_begin(target)
+                            .inspect_err(|_| audio.control.cancel_console_loop())
+                    }),
+                (None, None, None) => audio.control.midi_begin(target),
+                _ => Err("console recording target changed"),
+            }
         };
         if let Err(reason) = result {
             let _ = input.seal_ordered_keys_on_control(keys);
@@ -163,6 +179,9 @@ impl EditorView {
                 changed = true;
             }
             return changed;
+        }
+        if self.poll_scene_writer() {
+            return true;
         }
         let switched = self.poll_next_midi_cell();
         if matches!(
