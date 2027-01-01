@@ -4,9 +4,7 @@ use super::*;
 #[test]
 #[ignore = "requires verified local SDK receipts and the controlled keyboard fixture"]
 fn live_hosted_mix() {
-    for (rate, quantum) in [(44_100, 128), (48_000, 64)] {
-        hosted_mix(rate, quantum, 1000);
-    }
+    deadline::qualify(hosted_mix);
 }
 
 use crate::{
@@ -167,7 +165,7 @@ fn prepare(control: &mut Control, quantum: usize) -> (Set, Playback, Binding) {
     (set, graph, binding)
 }
 
-fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
+fn hosted_mix(rate: u32, quantum: usize, changes: u64) -> usize {
     assert_eq!(
         std::env::var("HEX_ORIGINAL_INSTANCE_VARIANT").as_deref(),
         Ok("127")
@@ -392,7 +390,7 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
         waits[waits.len() * 99 / 100],
         waits.last().unwrap()
     );
-    report(rate, quantum, changes, std::mem::take(&mut worker.times));
+    let misses = report(rate, quantum, changes, std::mem::take(&mut worker.times));
     control.stop();
     worker.render(out, at, None);
     assert!(!control.status.playing.load(Acquire));
@@ -417,4 +415,5 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) {
     );
     drop(control);
     finish(&mut retirement);
+    misses
 }
