@@ -410,7 +410,7 @@ pub(super) struct BrowserState {
     playback_in_flight: Option<playback::PlaybackCancel>,
     playback_pending: Option<PlaybackPreviewRequest>,
     playback_trace: Option<crate::diagnostics::BrowserAuditionTrace>,
-    auto_audition: bool,
+    pub(super) auto_audition: bool,
     sync_audition: bool,
     playback_phase: Phase,
     playback_output: Option<(u64, u64)>,
