@@ -146,7 +146,7 @@ pub(in super::super) fn point_position(
     ])
 }
 
-pub(super) fn pointer_beat(
+pub(in super::super) fn pointer_beat(
     project: &Project,
     grid: crate::editor::musical_time::SnapGrid,
     viewport: Viewport,

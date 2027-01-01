@@ -11,7 +11,51 @@ pub(super) struct Placement {
     pub(super) restore_chain: bool,
 }
 
+impl ClipGroupContent {
+    /// Move a saved clip in the destination clock, preserving its source window.
+    pub fn at_library_beat(&self, start: BeatTime, tempo: &TempoMap) -> Result<Self, Invalid> {
+        match self {
+            Self::Audio(audio) => Ok(Self::Audio(
+                audio.moved_to(tempo.beat_to_frame(start)?, tempo)?,
+            )),
+            Self::Midi(midi) => {
+                crate::midi::validate_clip(start, midi.length())?;
+                let mut moved = midi.clone();
+                moved.start = start;
+                Ok(Self::Midi(moved))
+            }
+        }
+    }
+}
+
+impl Track {
+    pub(super) fn library_clip(&self) -> Result<ClipGroupContent, Invalid> {
+        match (self.clips(), self.midi_clips()) {
+            ([audio], []) => Ok(ClipGroupContent::Audio(audio.clone())),
+            ([], [midi]) => Ok(ClipGroupContent::Midi(midi.clone())),
+            _ => Err(Invalid("expected a single saved clip")),
+        }
+    }
+}
+
 impl Project {
+    /// Prepare a detached clip for repeated placement previews. Rate conversion
+    /// and tempo retiming run once, before the pointer starts moving it.
+    pub fn library_clip_for_tempo(&self, tempo: &TempoMap) -> Result<ClipGroupContent, Invalid> {
+        let converted = self.at_sample_rate(tempo.sample_rate())?;
+        let [original] = converted.tracks() else {
+            return Err(Invalid("expected a single saved track"));
+        };
+        let mut track = original.clone();
+        crate::project_tempo::retime_track(
+            &mut track,
+            original.clips(),
+            &converted.tempo_map,
+            tempo,
+        )?;
+        track.library_clip()
+    }
+
     /// Save a track with the sound it plays, even if the group normally
     /// owns that instrument. Only the detached copy changes receiver.
     pub fn library_track_as_project(

@@ -161,6 +161,10 @@ impl Control {
         self.output = device.zip(frames);
     }
 
+    pub(super) fn configure_stream(&self, stream: &mut MonitorStream) {
+        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)))
+    }
+
     /// Install one endpoint for an exact applied graph. Call only on control.
     pub fn publish(
         &mut self,
@@ -173,7 +177,7 @@ impl Control {
             return Err(Refusal { stream });
         }
         let mut stream = stream;
-        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)));
+        self.configure_stream(&mut stream);
         self.publish_binding(source, stream, |stream| Mode::Playing { track, stream })
             .map_err(|stream| Refusal { stream })
     }
@@ -196,7 +200,7 @@ impl Control {
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let foreign = monitor.foreign_effect_bindings().next().is_some();
         let mut stream = stream;
-        stream.configure_output_on_control(self.output.as_ref().map(|(id, n)| (id, *n)));
+        self.configure_stream(&mut stream);
         self.publish_binding(source, (stream, monitor), |(stream, monitor)| {
             Mode::Paused {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

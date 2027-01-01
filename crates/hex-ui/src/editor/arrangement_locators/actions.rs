@@ -87,7 +87,7 @@ impl EditorView {
     }
 
     pub(super) fn locator_color_at_frame(&self, frame: u64, theme: impl theme::ThemeSource) -> u32 {
-        let color = self.state.as_ref().and_then(|state| {
+        let color = self.arrangement_timeline_state().and_then(|state| {
             let sections = state.project.arrangement_sections();
             let tempo = state.project.tempo_map();
             let index = sections.partition_point(|section| {
@@ -167,7 +167,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn locator_display_state(&self) -> Option<Arc<ViewState>> {
-        self.locator_state().cloned()
+        self.pending_section_layout()
+            .or_else(|| self.locator_state())
+            .cloned()
     }
 
     pub(in crate::editor) fn observe_locator_add_view(

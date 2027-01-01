@@ -216,10 +216,10 @@ fn rendered_move_cancel_and_stale_controls_restore_source(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn alias_drag_preview_and_release_follow_live_modifiers_for_audio_and_midi(
+fn instance_drag_preview_and_release_follow_live_modifiers_for_audio_and_midi(
     cx: &mut TestAppContext,
 ) {
-    for midi in [false, true] {
+    for (midi, shift) in [(false, true), (true, true), (false, false), (true, false)] {
         let (project, _, target, clip) = if midi {
             midi_project()
         } else {
@@ -239,7 +239,8 @@ fn alias_drag_preview_and_release_follow_live_modifiers_for_audio_and_midi(
         assert!(visual.debug_bounds("clip-alias-drag-indicator").is_none());
         let alias = Modifiers {
             alt: true,
-            platform: true,
+            shift,
+            platform: !shift,
             ..Modifiers::default()
         };
         visual.simulate_modifiers_change(alias);
@@ -1276,5 +1277,41 @@ fn locator_alignment_matches_the_rendered_guide_and_commit(cx: &mut TestAppConte
                 .start(),
             frame
         )
+    });
+}
+
+#[gpui::test]
+fn option_shift_from_mouse_down_creates_a_separate_gapped_instance(cx: &mut TestAppContext) {
+    use crate::editor::drag::group_drag_ui_test::{click, fixture, pump};
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let original = clips[2];
+    click(&mut visual, original, false);
+    let header = Box::leak(format!("clip-name-{}", original.value()).into_boxed_str());
+    let bounds = visual.debug_bounds(header).unwrap();
+    let down = bounds.center();
+    let target = point(down.x + bounds.size.width * 2.0, down.y);
+    let modifiers = Modifiers {
+        alt: true,
+        shift: true,
+        ..Default::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
+    for position in [point(down.x + px(12.0), down.y), target] {
+        visual.simulate_mouse_move(position, MouseButton::Left, modifiers);
+        visual.run_until_parked();
+    }
+    assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());
+    visual.simulate_mouse_up(target, MouseButton::Left, modifiers);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.error, None);
+        let project = &v.state.as_ref().unwrap().project;
+        let instance = v.selected_clip.unwrap();
+        let source = project.clip(original).unwrap();
+        assert_eq!(project.tracks()[0].clips().len(), 4);
+        assert!(project.clip(instance).unwrap().start() > source.start() + source.duration());
+        assert!(project.clip_alias(original).is_some());
+        assert_eq!(project.clip_alias(original), project.clip_alias(instance));
     });
 }

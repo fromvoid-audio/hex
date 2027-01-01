@@ -140,7 +140,11 @@ impl EditorView {
                 notice: None,
             });
         }
-        if let Some((track, scene)) = self.active_recording_cell() {
+        for (track, scene) in self
+            .active_recording_cell()
+            .into_iter()
+            .chain(self.scene_print())
+        {
             new.push(CellFeedback {
                 generation: self.project_generation,
                 track,
@@ -149,13 +153,17 @@ impl EditorView {
                 notice: None,
             });
         }
-        if let Some((scene, cut)) = &self.midi_editor.recorder.next_cell
-            && let Some(track) = self.midi_editor.recorder.target_track()
+        let queued = self.midi_editor.recorder.next_cell.as_ref().or(self
+            .recording
+            .audio
+            .next_cell
+            .as_ref());
+        if let Some(((track, scene), cut)) = queued
             && cut.pending()
         {
             new.push(CellFeedback {
                 generation: self.project_generation,
-                track,
+                track: *track,
                 scene: *scene,
                 cue: Cue::Queued,
                 notice: None,
