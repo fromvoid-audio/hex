@@ -109,6 +109,7 @@ pub(in crate::service) fn save_version(
                 (path.clone(), path)
             };
             let version = next_version(&path, bpm, bpm, cancellation)?;
+            cancellation.start_writing()?;
             Destination::prepare_version(folder, &version).map_err(display)?
         }
         (None, Some(handle)) => {
@@ -127,6 +128,7 @@ pub(in crate::service) fn save_version(
                 } else {
                     version.clone()
                 };
+                cancellation.start_writing()?;
                 Destination::prepare_version(folder, &version).map_err(display)?
             } else {
                 Destination::File(version)

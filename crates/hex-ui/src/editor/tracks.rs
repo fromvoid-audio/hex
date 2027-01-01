@@ -47,7 +47,10 @@ pub(super) use clip_paint::{
     aligned_clip_grid_layer, audio_fade_layer, clip_grid_layer, midi_note_canvas,
     midi_trim_note_shapes,
 };
-pub(super) use drag_ghost::{ClipDragGhost, alias_drag_badge, clip_waveform_body};
+pub(super) use drag_ghost::{
+    ClipDragGhost, ClipGhostDecor, ClipGhostGeometry, alias_drag_badge, clip_ghost_surface,
+    clip_waveform_body,
+};
 use drag_ghost::{
     ClipDragSource, ClipDragSurfaceLayout, drop_overlap_shade, drop_overlap_spans,
     observe_clip_drag_span,

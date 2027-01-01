@@ -305,7 +305,7 @@ impl EditorView {
             }),
         )
         .on_action(cx.trace(|view, _: &TogglePlay, window, cx| {
-            view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
+            view.toggle_mix_playback(view.focused_clip_editor_play_start(window), cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ToggleRecord, _, cx| {

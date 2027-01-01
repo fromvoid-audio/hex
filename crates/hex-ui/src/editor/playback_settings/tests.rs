@@ -1539,3 +1539,167 @@ fn vst3_waiting_for_pause_triggers_stopped_restore_directly_on_pause(cx: &mut Te
     });
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn space_cancels_play_waiting_for_a_plugin_commit(cx: &mut TestAppContext) {
+    use hex_session::device_gesture::{
+        GestureAck, GesturePhase, PluginParameterOrigin, PluginParameterValue,
+    };
+    use std::sync::atomic::Ordering::Acquire;
+
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        let state = view.state.as_ref().unwrap();
+        let gesture = &mut view.device_panel.gesture;
+        let key = gesture
+            .begin_plugin(PluginParameterOrigin {
+                context: hex_engine::AudioSourceContext {
+                    project_generation: view.project_generation,
+                    editor_revision: state.revision,
+                },
+                device: state.project.main_devices()[0].id(),
+                parameter: 0,
+                page_first: 0,
+                metadata_revision: 1,
+                initial: PluginParameterValue::new(0.25).unwrap(),
+            })
+            .unwrap();
+        let ack = |phase, sequence| GestureAck {
+            key,
+            phase,
+            sequence,
+            accepted: true,
+            preview_retained: false,
+            source_lost: false,
+            reason: None,
+        };
+        gesture.next_request().unwrap();
+        gesture.mark_submitted();
+        assert!(gesture.acknowledge(&ack(GesturePhase::Begin, 0)));
+        gesture
+            .finish_plugin(PluginParameterValue::new(0.75).unwrap())
+            .unwrap();
+
+        // An automatic resume after a latency rebuild waits for the edit.
+        view.queue_audio_command(PlaybackCommand::PlayFrom(256));
+        assert!(
+            view.audio_pub.deferred_play.is_some(),
+            "expected Play to wait for the parameter commit"
+        );
+        let commit = view.device_panel.gesture.next_request().unwrap();
+        view.device_panel.gesture.mark_submitted();
+        view.toggle_play();
+        assert!(
+            view.device_panel
+                .gesture
+                .acknowledge(&ack(GesturePhase::Commit, commit.sequence()))
+        );
+        view.tick_deferred_play();
+        view.tick_deferred_toggle_play_and_metadata_seek();
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        assert!(
+            !view.audio_status().unwrap().playing.load(Acquire),
+            "the edit restarted playback after Space cancelled it"
+        );
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert!(view.audio_pub.deferred_toggle_play.is_none());
+        view.toggle_play();
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    editor.read_with(cx, |view, _| {
+        assert!(view.audio_status().unwrap().playing.load(Acquire))
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn stop_cancels_the_resume_after_a_sampler_edit(cx: &mut TestAppContext) {
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        // A streamed edit has paused the output until the new graph is ready.
+        view.device_panel.sampler_edit_resume = Some(256);
+        view.stop_from_transport();
+        view.audio_pub.applied_project_revision = Some(view.state.as_ref().unwrap().revision);
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        assert!(
+            !view.tick_sampler_edit_resume(),
+            "Stop must supersede the edit's resume"
+        );
+        assert!(view.device_panel.sampler_edit_resume.is_none());
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn space_cancels_the_resume_during_a_latency_restore(cx: &mut TestAppContext) {
+    check_latency_restore_toggle(cx, false);
+}
+
+#[gpui::test]
+fn fresh_play_after_cancelling_a_latency_resume_uses_the_new_cursor(cx: &mut TestAppContext) {
+    check_latency_restore_toggle(cx, true);
+}
+
+fn check_latency_restore_toggle(cx: &mut TestAppContext, restart: bool) {
+    use super::super::audio_admission::{LatencyRebuild, ProjectRevision, StoppedPlaybackRestore};
+    use std::sync::atomic::Ordering::Acquire;
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        let project = ProjectRevision {
+            generation: view.project_generation,
+            revision: view.state.as_ref().unwrap().revision,
+        };
+        view.audio_pub.latency_rebuild = Some(LatencyRebuild::Restoring {
+            project,
+            output: view
+                .audio
+                .as_ref()
+                .unwrap()
+                .control
+                .output_identity()
+                .unwrap(),
+            frame: 256,
+            resume: true,
+            runtime_audio: None,
+            installed: false,
+        });
+        view.audio_pub.stopped_playback_restore = Some(StoppedPlaybackRestore::Preparing);
+        view.toggle_play();
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        if restart {
+            view.play_from(2048);
+        }
+        view.audio_pub.stopped_playback_restore = None;
+        view.audio_pub.applied_project_revision = Some(project.revision);
+        view.tick_latency_rebuild();
+        view.tick_deferred_play();
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    editor.read_with(cx, |view, _| {
+        let status = view.audio_status().unwrap();
+        assert_eq!(status.playing.load(Acquire), restart);
+        if restart {
+            assert!(status.position.load(Acquire) >= 2048);
+        }
+    });
+    fixture.finish(cx);
+}

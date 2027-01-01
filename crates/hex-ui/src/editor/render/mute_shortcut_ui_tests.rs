@@ -551,34 +551,106 @@ fn solo_reaches_the_selection_after_a_nonmodal_panel_loses_focus(cx: &mut TestAp
     }
 }
 
+/// Presses S twice and checks that each press switches the solo.
+fn check_solo_presses(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    track: TrackId,
+    place: &str,
+) {
+    for expected in [true, false] {
+        visual.simulate_keystrokes("s");
+        flush(editor, visual);
+        let soloed = editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            project.track(track).unwrap().soloed()
+        });
+        assert_eq!(soloed, expected, "s from {place}");
+    }
+}
+
 #[gpui::test]
-fn solo_is_not_swallowed_by_a_computer_keyboard_without_an_instrument(cx: &mut TestAppContext) {
+fn solo_works_from_every_main_panel_with_the_computer_keyboard_on(cx: &mut TestAppContext) {
     let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(720.)));
     visual.run_until_parked();
-    visual.update(|window, cx| {
-        editor.update(cx, |view, _| {
-            view.recording.computer_keyboard.enabled = true;
-            view.focus.focus(window);
+    // Step entry gives the note keys a destination without an instrument.
+    let place_focus = |place: &str, visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.mode = match place {
+                    "session" => super::super::super::EditorMode::Session,
+                    _ => super::super::super::EditorMode::Arrangement,
+                };
+                view.midi_editor.step.enabled = place == "piano roll";
+                if view.settings.tuning.open {
+                    view.close_tuning(window, cx);
+                }
+                match place {
+                    "piano roll" => view.midi_editor.focus.focus(window),
+                    "tuning" => view.open_tuning(window, cx),
+                    "browser" => {
+                        view.browser.open = true;
+                        view.browser.section = BrowserSection::Instruments;
+                        view.browser_next(window, cx);
+                    }
+                    "nothing" => window.blur(),
+                    _ => view.focus.focus(window),
+                }
+                cx.notify();
+            });
         });
-    });
-    visual.simulate_keystrokes("s");
-    editor.update(&mut visual, |view, _| {
-        view.recording.computer_keyboard.enabled = false
-    });
+        visual.run_until_parked();
+    };
+    for keyboard in [false, true] {
+        for place in [
+            "arrangement",
+            "session",
+            "piano roll",
+            "tuning",
+            "browser",
+            "nothing",
+        ] {
+            place_focus(place, &mut visual);
+            editor.update(&mut visual, |view, _| {
+                view.recording.computer_keyboard.enabled = keyboard;
+            });
+            check_solo_presses(
+                &editor,
+                &mut visual,
+                track,
+                &format!("{place}, computer keyboard {keyboard}"),
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn solo_works_after_clicking_buttons_and_the_mixer(cx: &mut TestAppContext) {
+    let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(900.)));
+    visual.run_until_parked();
+    let click = |id: String, visual: &mut VisualTestContext| {
+        let at = visual
+            .debug_bounds(Box::leak(id.clone().into_boxed_str()))
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        visual.simulate_click(at, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click("transport-loop-toggle".into(), &mut visual);
     flush(&editor, &mut visual);
-    editor.read_with(&visual, |view, _| {
-        assert!(
-            view.state
-                .as_ref()
-                .unwrap()
-                .project
-                .track(track)
-                .unwrap()
-                .soloed()
-        );
+    check_solo_presses(&editor, &mut visual, track, "loop button");
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::super::EditorMode::Session;
+        cx.notify();
     });
+    visual.run_until_parked();
+    click(format!("console-track-mute-{}", track.value()), &mut visual);
+    flush(&editor, &mut visual);
+    check_solo_presses(&editor, &mut visual, track, "mixer");
 }
 
 #[gpui::test]

@@ -456,6 +456,32 @@ impl EditorView {
         self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
     }
 
+    /// Explicit transport input gives the mix priority. If it is already
+    /// running behind the reference, leave its position and play intent alone.
+    pub(super) fn toggle_mix_playback(&mut self, clip_cursor: Option<u64>, cx: &mut Context<Self>) {
+        if self.device_panel.reference_player.monitor_reference && self.has_reference_track() {
+            self.set_reference_audition(false, cx);
+            let playing = self
+                .audio_status()
+                .is_some_and(|s| s.playing.load(Ordering::Acquire));
+            if self.device_panel.reference_player.monitor_reference
+                || self.desired_playing(playing)
+                || self.play_start_in_flight()
+                || self.audio_pub.deferred_play.is_some()
+                || self.settings.playback.pending.is_some()
+                || self.count_remaining().is_some()
+                || self.device_panel.sampler_edit_resume.is_some()
+                || matches!(
+                    self.audio_pub.latency_rebuild,
+                    Some(super::audio_admission::LatencyRebuild::Restoring { resume: true, .. })
+                )
+            {
+                return;
+            }
+        }
+        self.toggle_play_with_clip_cursor(clip_cursor);
+    }
+
     /// Quick A/B monitor toggle (`ref` / `mix`), also triggered by `shift-r`.
     pub(in crate::editor) fn toggle_reference_audition(&mut self, cx: &mut Context<Self>) {
         self.set_reference_audition(!self.device_panel.reference_player.monitor_reference, cx);
