@@ -28,15 +28,30 @@ impl EditorView {
                     return;
                 };
                 let width = f32::from(bounds.size.width);
-                if width < 1.0 || wave.frames() == 0 {
+                let start = view.recording.audio.cell_waveform_start();
+                let frames = wave.frames().saturating_sub(start);
+                if width < 1.0 || frames == 0 {
                     return;
                 }
                 let half = bounds.size.height * 0.46;
-                let scale = width / wave.frames() as f32;
+                let scale = width / frames as f32;
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    for (range, [low, high]) in wave.overview() {
-                        let x = (range.start as f32 * scale).floor().min(width - 1.0);
-                        let right = (range.end as f32 * scale).ceil();
+                    for (range, peak) in wave.overview() {
+                        if range.end <= start {
+                            continue;
+                        }
+                        let [low, high] = if range.start < start {
+                            let Some(partial) = wave.extrema(start..range.end) else {
+                                continue;
+                            };
+                            partial
+                        } else {
+                            peak
+                        };
+                        let x = (range.start.saturating_sub(start) as f32 * scale)
+                            .floor()
+                            .min(width - 1.0);
+                        let right = ((range.end - start) as f32 * scale).ceil();
                         let top = bounds.center().y - half * high.clamp(-1.0, 1.0);
                         let bottom = bounds.center().y - half * low.clamp(-1.0, 1.0);
                         let rect = gpui::Bounds::new(
