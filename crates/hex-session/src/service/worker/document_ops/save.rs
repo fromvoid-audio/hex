@@ -242,6 +242,11 @@ fn bind_replaced_save(
 }
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
+    // A correlated save names an exact revision, so an edit must not overtake it.
+    let repeat = (ctx.meta.save_correlation.is_none()
+        && ctx.worker.devices.pending_device_insert.is_none())
+    .then(|| postponed_save::repeatable(&request))
+    .flatten();
     // Earlier source intent may cancel the edit ahead of Save,
     // but FIFO still saves its resulting canonical project.
     // Only a new intent during this capture cancels this Save.
@@ -249,7 +254,40 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Arc::clone(&ctx.worker.doc.session.shutdown),
         Arc::clone(&ctx.worker.doc.document_intent),
         ctx.worker.doc.document_intent.load(Ordering::Acquire),
+    )
+    .with_preemption(
+        repeat
+            .as_ref()
+            .and_then(|_| ctx.worker.io.events.save_preemption()),
     );
+    let flow = if save_cancellation.is_postponed() {
+        ControlFlow::Continue(())
+    } else {
+        attempt(ctx, request, &save_cancellation)
+    };
+    if save_cancellation.is_postponed()
+        && let Some(request) = repeat
+    {
+        ctx.outcome.payload = OutcomePayload::None;
+        ctx.outcome.status = None;
+        ctx.outcome.error = None;
+        ctx.outcome.request_complete = false;
+        ctx.worker
+            .io
+            .events
+            .postpone_save(QueuedRequest::continuation(
+                request,
+                &ctx.worker.doc.document_intent,
+            ));
+    }
+    flow
+}
+
+fn attempt(
+    ctx: &mut WorkerDispatch<'_>,
+    request: Request,
+    save_cancellation: &RequestCancellation,
+) -> ControlFlow<()> {
     // A normal Save may reuse a recent numbered file. Ask before either
     // save path can replace the only copy that still contains these devices.
     if matches!(
@@ -277,7 +315,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::SaveVersion(crate::service::BuildTarget { chosen: None, .. })
     ) && let Some(handle) = ctx.worker.doc.document.as_ref()
     {
-        match project_save::reuse_build(handle, std::time::SystemTime::now(), &save_cancellation) {
+        match project_save::reuse_build(handle, std::time::SystemTime::now(), save_cancellation) {
             Ok(true) => request = Request::SaveCurrent,
             Ok(false) => {}
             Err(reason) => {
@@ -319,7 +357,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 &ctx.worker.doc.session,
                 ctx.worker.doc.media_base.as_deref(),
                 save_context,
-                &save_cancellation,
+                save_cancellation,
                 ctx.worker.io.events.sampler_edit_audio(),
             ) {
                 Ok(project) => {
@@ -338,7 +376,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             Err("older project format · choose save as or confirm overwrite".into())
                         }
                         Request::CollectSamples(base) | Request::SaveVersion(base) => project_save::save_version(
-                            base, project, source, recovery, &save_cancellation, collect,
+                            base, project, source, recovery, save_cancellation, collect,
                         ),
                         Request::SaveNew(ref path) | Request::SaveProjectAs { ref path, .. } => {
                             absolute_document_path(path).and_then(|path| {
@@ -346,8 +384,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     return Err("save as chose the open project · use save or choose a new name".into());
                                 }
                                 if let Request::SaveProjectAs { extension_added, include_bpm, .. } = request {
-                                    project_save::save_as(path, extension_added, include_bpm, project, source, recovery, &save_cancellation)
+                                    project_save::save_as(path, extension_added, include_bpm, project, source, recovery, save_cancellation)
                                 } else {
+                                    save_cancellation.start_writing()?;
                                     save_document_as(path, &project)
                                 }
                             })
@@ -364,7 +403,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             ctx.worker.doc.document.as_ref(),
                             &handle,
                             ctx.worker.doc.recovery.as_deref(),
-                            &save_cancellation,
+                            save_cancellation,
                         ) {
                             let mut message = format!(
                                 "project written to {} without all bounced tracks · {error} · original project stays open · fix the problem and retry save as",
@@ -456,7 +495,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     &ctx.worker.doc.session,
                     ctx.worker.doc.media_base.as_deref(),
                     save_context,
-                    &save_cancellation,
+                    save_cancellation,
                     ctx.worker.io.events.sampler_edit_audio(),
                 )
             };
@@ -473,7 +512,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Some(handle),
                     ctx.worker.doc.recovery.as_deref(),
                     (consent || handle.token.supports_asset_fingerprints())
-                        .then_some(&save_cancellation),
+                        .then_some(save_cancellation),
                 )
             });
             match image {
@@ -510,9 +549,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     ctx.outcome.error = Some("saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite".into());
                                 }
                                 Ok(prepared) => {
-                                    match image.collect(&save_cancellation).and_then(|()| {
-                                        prepared.publish().map_err(project_save::display)
-                                    }) {
+                                    match save_cancellation
+                                        .start_writing()
+                                        .and_then(|()| image.collect(save_cancellation))
+                                        .and_then(|()| {
+                                            prepared.publish().map_err(project_save::display)
+                                        }) {
                                         Ok(outcome) => {
                                             let commit = apply_current_save_outcome(
                                                 handle,

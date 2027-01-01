@@ -57,7 +57,10 @@ impl EditorView {
                 Content::ConsoleAudio,
                 "audio",
                 "recording-editor-waveform",
-                wave.map_or(0, |w| w.frames()),
+                wave.map_or(0, |w| {
+                    w.frames()
+                        .saturating_sub(self.recording.audio.cell_waveform_start())
+                }),
                 None,
             )
         };
@@ -132,7 +135,14 @@ impl EditorView {
                         .audio
                         .waveform_for(view.project_generation, track, Some(scene))
                 {
-                    waveform::paint_capture(wave, 0..span, bounds, window, palette);
+                    let start = view.recording.audio.cell_waveform_start();
+                    waveform::paint_capture(
+                        wave,
+                        start..start.saturating_add(span),
+                        bounds,
+                        window,
+                        palette,
+                    );
                 }
                 line.origin.x =
                     bounds.left() + px((width * frames as f32 / span as f32).min(width - 1.));

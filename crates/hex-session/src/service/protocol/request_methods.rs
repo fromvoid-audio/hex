@@ -248,6 +248,7 @@ impl Request {
                 crate::import_batch::ConsoleRecording {
                     earlier: Vec::new(),
                     frames: None,
+                    scene: None,
                 },
             );
             options.console_repeat = period.map_or(
@@ -284,6 +285,49 @@ impl Request {
         };
         recording.earlier = earlier;
         recording.frames = Some(frames);
+        Ok((request, control))
+    }
+
+    /// One confirmed pass. Preserve the writer's file-to-track mapping and
+    /// admit the entire row together, including the optional instrument.
+    pub fn recorded_console_scene(
+        files: Vec<(hex_project::TrackId, PathBuf)>,
+        scene: hex_project::SceneId,
+        context: AudioBatchContext,
+        period: Option<hex_project::BeatTime>,
+        frames: u64,
+        midi: Option<crate::midi_recording::SceneMidiTake>,
+    ) -> Result<(Self, Arc<AudioBatchControl>), String> {
+        use crate::import_batch::{ConsoleDestination, ConsoleRecording, console::SceneRecording};
+        let Some(&(track, _)) = files.first() else {
+            return Err("scene recording needs an audio file".into());
+        };
+        // At most four physical input pairs and one routed print.
+        if files.len() > 5
+            || frames == 0
+            || files.iter().enumerate().any(|(i, (id, path))| {
+                files[..i]
+                    .iter()
+                    .any(|(other, file)| other == id || file == path)
+            })
+        {
+            return Err("invalid or duplicate scene recording destination".into());
+        }
+        let (tracks, paths) = files.into_iter().unzip();
+        let destination = AudioBatchDestination::Console(ConsoleDestination::Cell { track, scene });
+        let (mut request, control) = Self::audio_batch(paths, destination, context)?;
+        if let Self::ImportAudioBatch { work, options, .. } = &mut request {
+            *work = crate::import_batch_decode::AudioBatchWork::Recording(ConsoleRecording {
+                earlier: Vec::new(),
+                frames: Some(frames),
+                scene: Some(Box::new(SceneRecording { tracks, midi })),
+            });
+            options.console_repeat = period.map_or(
+                hex_project::SessionAudioRepeat::Source,
+                hex_project::SessionAudioRepeat::Musical,
+            );
+            options.validate().map_err(|error| error.to_string())?;
+        }
         Ok((request, control))
     }
 

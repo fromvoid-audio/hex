@@ -76,6 +76,26 @@ impl AudioBatchImport {
         control: Arc<AudioBatchControl>,
         options: crate::import_batch::AudioImportOptions,
     ) -> Result<Self, AudioBatchError> {
+        Self::capture_for_work(
+            paths,
+            destination,
+            session,
+            context,
+            control,
+            options,
+            &AudioBatchWork::Inline,
+        )
+    }
+
+    pub(crate) fn capture_for_work(
+        paths: Vec<PathBuf>,
+        destination: AudioBatchDestination,
+        session: &Session,
+        context: AudioBatchContext,
+        control: Arc<AudioBatchControl>,
+        options: crate::import_batch::AudioImportOptions,
+        work: &AudioBatchWork,
+    ) -> Result<Self, AudioBatchError> {
         if context.active_gesture {
             return Err(AudioBatchError::ContextChanged);
         }
@@ -92,7 +112,10 @@ impl AudioBatchImport {
         }
         match destination {
             AudioBatchDestination::Console(target) => {
-                super::import_batch::console::validate(session.project(), target, count)?
+                // A recording supplies its own validated per-file map in for_recording.
+                if !matches!(work, AudioBatchWork::Recording(_)) {
+                    super::import_batch::console::validate(session.project(), target, count)?;
+                }
             }
             AudioBatchDestination::Track { track, .. } => {
                 session
@@ -139,7 +162,7 @@ impl AudioBatchImport {
         mut self,
         recording: crate::import_batch::ConsoleRecording,
     ) -> Result<Self, AudioBatchError> {
-        recording.validate(&self.project, self.destination)?;
+        recording.validate(&self.project, self.destination, self.paths.len())?;
         self.recording = Some(recording);
         Ok(self)
     }

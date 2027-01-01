@@ -179,13 +179,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let result = if stale {
                 Err(crate::import_batch_decode::AudioBatchError::ContextChanged)
             } else {
-                AudioBatchImport::capture_with_control(
+                AudioBatchImport::capture_for_work(
                     paths,
                     destination,
                     &ctx.worker.doc.session,
                     actual,
                     Arc::clone(&control),
                     options,
+                    &work,
                 )
                 .and_then(|job| {
                     let stage = |mut job: AudioBatchImport, session: &mut Session| -> Result<Option<AudioBatchImport>, crate::import_batch_decode::AudioBatchError> {

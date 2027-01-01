@@ -36,6 +36,15 @@ impl TransportTrace {
     }
 }
 
+/// Only numeric capture telemetry and fixed enum names may enter this record.
+pub(crate) fn record_console(cx: &App, line: &str) {
+    if let Some(config) = cx.try_global::<SessionDiagnostics>()
+        && let Ok(handle) = &config.handle
+    {
+        let _ = handle.record_typed(Level::Debug, Category::Audio, line.trim_end());
+    }
+}
+
 /// Consume actual callback observations on the existing UI/control poll. No
 /// native/project owner escapes and a slow log can only lose diagnostics.
 pub(crate) fn record_audio(cx: &mut App, audio: Option<&mut crate::EditorAudio>) {
@@ -286,8 +295,13 @@ fn record_audio_backend_event_with_handle(
                 "stage=plugin_parameter_touched source={source:?} binding={binding:?} device={device} parameter={parameter} sequence={sequence}"
             )
         }
-        E::PluginTransportToggle { project_generation } => {
-            format!("stage=plugin_transport_toggle generation={project_generation}")
+        E::PluginEditorShortcut {
+            project_generation,
+            shortcut,
+        } => {
+            format!(
+                "stage=plugin_editor_shortcut generation={project_generation} shortcut={shortcut:?}"
+            )
         }
         E::PluginEditorWindows {
             project_generation,

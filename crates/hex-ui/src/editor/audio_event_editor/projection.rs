@@ -145,6 +145,9 @@ impl EditorView {
     }
 
     pub(super) fn event_pointer_position(&self, x: f32, platform: bool) -> Option<u64> {
+        if let Some(map) = self.audio_detail.event.inline_drag() {
+            return map.position(self, x, platform);
+        }
         let (_, root, _) = self.event_context()?;
         let state = self.state.as_ref()?;
         let window = self.event_project_window(&root)?;
@@ -207,6 +210,9 @@ impl EditorView {
             .ok()
     }
     pub(super) fn event_snap_position(&self, position: u64, platform: bool) -> Option<u64> {
+        if let Some(map) = self.audio_detail.event.inline_drag() {
+            return map.snap(self, position, platform);
+        }
         let (_, root, _) = self.event_context()?;
         let state = self.state.as_ref()?;
         let project_frame = self.event_project_frame(&root, position)?;
