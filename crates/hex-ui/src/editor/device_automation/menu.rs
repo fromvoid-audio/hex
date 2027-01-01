@@ -404,7 +404,7 @@ impl EditorView {
                 self.tracks.gain_lane.selected = None;
                 let lanes = &mut self.tracks.automation_view.devices;
                 lanes.selected = None;
-                lanes.replace_main(target.owner, Some(entry.clone()));
+                lanes.replace_main(entry.clone());
                 if !lanes.known.iter().any(|old| old.target == target) {
                     lanes.known.push(entry.clone());
                 }
@@ -556,6 +556,7 @@ impl EditorView {
                 self.tracks.automation_view.devices.clear_main(target.owner);
             }
             Action::Hide(target) => {
+                self.tracks.automation_view.devices.group.span = None;
                 if self
                     .tracks
                     .automation_view

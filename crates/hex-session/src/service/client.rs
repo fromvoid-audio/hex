@@ -453,6 +453,8 @@ impl Service {
         let worker_diagnostics = Arc::clone(&diagnostics);
         let document_intent = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let worker_document_intent = Arc::clone(&document_intent);
+        let waiting_switches = postponed_save::WaitingSwitches::default();
+        let worker_waiting_switches = waiting_switches.clone();
         let (event_tx, event_rx) = mpsc::sync_channel(EVENT_CAPACITY);
         let (track_switch_view_tx, track_switch_views) = track_switch_views::channel();
         let track_switch_view_tx = track_switch_view_tx.with_wake(wake_hook.clone());
@@ -536,6 +538,7 @@ impl Service {
                 )
                 .with_events_closed(worker_events_closed)
                 .with_wake_signals(worker_outcome_drain, worker_wake)
+                .with_waiting_switches(worker_waiting_switches)
                 .with_wake_hook(worker_wake_hook);
                 let session = match session {
                     Some(session) => session,
@@ -631,6 +634,7 @@ impl Service {
             requests: Some(
                 request_cancellation::Sender::new(request_tx, document_intent)
                     .with_open_progress(Arc::clone(&open_progress))
+                    .with_waiting_switches(waiting_switches)
                     .with_wake_signal(Arc::clone(&worker_wake_signal)),
             ),
             clip_audition,
