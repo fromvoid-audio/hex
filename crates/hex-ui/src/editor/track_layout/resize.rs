@@ -20,6 +20,10 @@ impl EditorView {
                 TRACK_ROW_HEIGHT
             })
     }
+    pub(in crate::editor) fn volume_lane_visible(&self, track: TrackId) -> bool {
+        self.tracks.automation_view.enabled && self.tracks.layout.volume_lanes.contains(&track)
+    }
+
     pub(in crate::editor) fn track_height(&self, track: TrackId) -> f32 {
         self.track_body_height(track)
             + if self.tracks.automation_view.enabled {
@@ -27,6 +31,11 @@ impl EditorView {
                     .automation_view
                     .devices
                     .extra_height(crate::editor::device_panel::DevicePanelOwner::Track(track))
+                    + if self.volume_lane_visible(track) {
+                        crate::editor::device_automation::LANE_HEIGHT
+                    } else {
+                        0.0
+                    }
             } else {
                 0.0
             }
@@ -114,6 +123,19 @@ impl EditorView {
         }
         self.timeline_caches.selection_extent.invalidate();
         self.tracks.layout.revision = revision;
+        let volume_lanes = tracks
+            .iter()
+            .filter(|track| {
+                !track.gain_envelope().is_empty() || !track.gain_lane().spans().is_empty()
+            })
+            .map(|track| track.id())
+            .collect();
+        if self.tracks.layout.volume_lanes != volume_lanes {
+            self.tracks.layout.volume_lanes = volume_lanes;
+            if self.tracks.automation_view.enabled {
+                self.tracks.scroll.remeasure();
+            }
+        }
         self.tracks.layout.focus_ranges = focus_ranges;
         let ids = tracks
             .iter()

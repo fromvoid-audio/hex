@@ -30,6 +30,7 @@ impl Plugins {
             self.output_closed();
             return;
         };
+        self.drain_postponed_captures(control);
         if let Some(desired) = desired {
             self.retire_installed_removals(control, desired);
         }
