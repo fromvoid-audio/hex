@@ -688,14 +688,14 @@ impl EditorView {
                     ),
                 ),
                 (
-                    shortcut!("duplicate alias · ", cmd, "+d"),
+                    shortcut!("create instance · ", cmd, "+d"),
                     ClipAliasOperation::Duplicate(super::super::duplicate::DuplicateKind::Alias),
                 ),
             ];
             if linked {
                 entries.push(("make unique · shift+i", ClipAliasOperation::MakeUnique));
                 entries.push((
-                    "apply settings to aliases",
+                    "apply settings to instances",
                     ClipAliasOperation::ApplySettings,
                 ));
             }

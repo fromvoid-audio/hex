@@ -44,7 +44,7 @@ pub(super) fn view(
     viewport: Viewport,
     coverage: Option<SectionCoverage>,
 ) -> Div {
-    let data = view.state.as_ref().map(|state| {
+    let data = view.arrangement_timeline_state().map(|state| {
         let focus = view.arrangement_focus_ranges();
         let revealed = view.arrangement_extra_visible_tracks();
         let cache = if focus.is_empty() && revealed.is_empty() {

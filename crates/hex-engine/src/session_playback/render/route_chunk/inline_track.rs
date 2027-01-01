@@ -506,7 +506,11 @@ impl SessionPlayback {
                 midi: crate::session_inventory::EffectiveSessionMidi::new(
                     self.revision.session(),
                     self.midi_admission.as_ref(),
-                ),
+                )
+                .with_overdub(overdub(recorded_source(
+                    io.capture.as_deref(),
+                    &self.scratch.routes[index],
+                ))),
                 route: self.scratch.routes[index],
                 historical_floor: self.historical_floor_for(index),
                 interactive_onset_floor: (arrangement_loop_pass == 0)

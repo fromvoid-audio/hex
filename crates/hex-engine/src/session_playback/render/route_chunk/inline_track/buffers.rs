@@ -141,7 +141,8 @@ impl SessionPlayback {
                 midi: crate::session_inventory::EffectiveSessionMidi::new(
                     self.revision.session(),
                     self.midi_admission.as_ref(),
-                ),
+                )
+                .with_overdub(overdub(take)),
                 route: midi_route,
                 historical_floor: self.historical_floor_for(index),
                 interactive_onset_floor: (arrangement_loop_pass == 0)
@@ -190,7 +191,8 @@ impl SessionPlayback {
                 midi: crate::session_inventory::EffectiveSessionMidi::new(
                     self.revision.session(),
                     self.midi_admission.as_ref(),
-                ),
+                )
+                .with_overdub(overdub(take)),
                 sources: ctx.sources,
                 routes: &self.scratch.routes,
                 runtimes: &mut self.mutable_instruments,
@@ -389,7 +391,11 @@ impl SessionPlayback {
                     midi: crate::session_inventory::EffectiveSessionMidi::new(
                         self.revision.session(),
                         self.midi_admission.as_ref(),
-                    ),
+                    )
+                    .with_overdub(overdub(recorded_source(
+                        io.capture.as_deref(),
+                        &self.scratch.routes[index],
+                    ))),
                     route: self.scratch.routes[index],
                     historical_floor: self.historical_floor_for(index),
                     interactive_onset_floor: (arrangement_loop_pass == 0)
@@ -420,7 +426,11 @@ impl SessionPlayback {
                 midi: crate::session_inventory::EffectiveSessionMidi::new(
                     self.revision.session(),
                     self.midi_admission.as_ref(),
-                ),
+                )
+                .with_overdub(overdub(recorded_source(
+                    io.capture.as_deref(),
+                    &self.scratch.routes[index],
+                ))),
                 route: self.scratch.routes[index],
                 historical_floor: self.historical_floor_for(index),
                 interactive_onset_floor: (arrangement_loop_pass == 0)

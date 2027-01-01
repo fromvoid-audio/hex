@@ -4,6 +4,7 @@
 //! the launch grid and reads the take while it belongs to its track.
 mod monitor;
 use monitor::Bundle;
+mod overdub;
 mod owners;
 mod scene;
 mod sequence;
@@ -66,6 +67,7 @@ pub(crate) struct Take {
     beat: AtomicU64,
     cancelled: AtomicBool,
     monitor_failed: AtomicBool,
+    overdub: Option<overdub::Overdub>,
     sealed: AtomicBool,
     samples: Box<[AtomicU64]>,
     published: AtomicU64,
@@ -117,6 +119,7 @@ impl Take {
             beat: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
             monitor_failed: AtomicBool::new(false),
+            overdub: None,
             sealed: AtomicBool::new(false),
             samples: samples.into_boxed_slice(),
             writer: Default::default(),
@@ -510,8 +513,15 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
         }
     }
 
+    fn overdub_target(&self) -> Option<hex_engine::midi_capture::replay::OverdubTarget> {
+        self.take.overdub.as_ref().map(|o| o.target)
+    }
+
     fn midi_loop(&self) -> Option<Scheduled<'_>> {
         let replay = self.replay.as_deref()?;
+        if self.take.overdub.is_some() {
+            return replay.overdub_schedule(self.take.cell.serial, self.take.stop_at.load(Acquire));
+        }
         let (_, start_beat) = self.take.current_punch()?;
         let (launch_frame, launch_beat) = self.take.boundary()?;
         Some(Scheduled {
@@ -855,6 +865,27 @@ impl Callback {
         render: hex_engine::midi_capture::MidiCaptureRender<'_>,
     ) {
         use hex_engine::midi_capture::MidiCaptureRoute;
+        if let MidiCaptureRoute::SessionMidi { clip, origin, .. } = render.binding.route
+            && let Some(source) = self
+                .console
+                .active
+                .as_mut()
+                .map(|b| &mut b.source)
+                .filter(|s| s.take.is_overdub(render.binding.take_id))
+        {
+            if source.take.cancelled.load(Acquire)
+                || source
+                    .take
+                    .overdub
+                    .as_ref()
+                    .is_none_or(|o| o.target != (clip, origin))
+            {
+                recorder.abort(crate::midi_recording::AbortReason::SourceChanged);
+                return;
+            }
+            recorder.deliver_window(render, None, None, source.replay.as_deref_mut());
+            return;
+        }
         if !matches!(render.binding.route, MidiCaptureRoute::SessionCell { .. }) {
             recorder.deliver_window(render, None, None, None);
             return;

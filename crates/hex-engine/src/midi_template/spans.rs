@@ -146,6 +146,7 @@ pub struct MidiInstrumentRenderContext<'a, T: MidiTiming + ?Sized = PreparedTemp
     onset_floor_exclusive: Option<BeatTime>,
     suppressions: &'a [MidiOccurrenceSuppression],
     continuations: &'a [Option<hex_lattice::analytic::AnalyticContinuation>],
+    overdub: Option<crate::midi_capture::replay::Scheduled<'a>>,
 }
 
 impl<T: MidiTiming + ?Sized> Copy for MidiInstrumentRenderContext<'_, T> {}
@@ -170,6 +171,7 @@ impl<'a, T: MidiTiming + ?Sized> MidiInstrumentRenderContext<'a, T> {
             onset_floor_exclusive: None,
             suppressions: &[],
             continuations: &[],
+            overdub: None,
         }
     }
 
@@ -187,6 +189,13 @@ impl<'a, T: MidiTiming + ?Sized> MidiInstrumentRenderContext<'a, T> {
             onset_floor_exclusive: Some(beat),
             ..self
         }
+    }
+
+    pub(crate) fn with_overdub(
+        self,
+        overdub: Option<crate::midi_capture::replay::Scheduled<'a>>,
+    ) -> Self {
+        Self { overdub, ..self }
     }
 
     pub(crate) fn with_continuations(
@@ -268,5 +277,56 @@ impl MidiSpanBuffer {
             *slot = None;
         }
         self.len = write;
+    }
+}
+
+impl MidiSpanBuffer {
+    /// Apply the same gate to an analytic voice and a mutable instrument
+    /// before the latter allocates a note identity. Preserve release length.
+    pub(crate) fn apply_overdub<T: MidiTiming + ?Sized>(
+        &mut self,
+        schedule: Option<crate::midi_capture::replay::Scheduled<'_>>,
+        timing: &T,
+        first: u64,
+    ) -> Result<(), MidiTemplateError> {
+        let Some(overdub) = schedule else {
+            return Ok(());
+        };
+        let mut keep = 0;
+        for i in 0..self.len {
+            let Some(span) = self.slots[i].as_mut() else {
+                continue;
+            };
+            let Some(end) = overdub
+                .original_gate(timing, span.pitch, span.onset_beat, span.gate_end_beat)
+                .map_err(|e| MidiTemplateError::InvalidSource(e.0))?
+            else {
+                continue;
+            };
+            if end != span.gate_end_beat {
+                let frame = timing
+                    .beat_to_frame(end)
+                    .map_err(|_| MidiTemplateError::TempoConversion)?;
+                if frame <= span.start_frame {
+                    continue;
+                }
+                let tail = span.end_frame.saturating_sub(span.gate_end_frame);
+                span.gate_end_beat = end;
+                span.gate_end_frame = frame;
+                span.end_frame = frame
+                    .checked_add(tail)
+                    .ok_or(MidiTemplateError::ArithmeticOverflow)?;
+                if span.end_frame <= first {
+                    continue;
+                }
+            }
+            if keep != i {
+                self.slots[keep] = self.slots[i];
+            }
+            keep += 1;
+        }
+        self.slots[keep..self.len].fill(None);
+        self.len = keep;
+        Ok(())
     }
 }

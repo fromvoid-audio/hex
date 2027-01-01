@@ -389,7 +389,8 @@ pub(in crate::session_playback::render) fn render_route_owner_chunk<
             if prepared.instrument_enabled() && !prepared.instrument_template().is_event_source() {
                 let context =
                     crate::MidiInstrumentRenderContext::with_origin(origin, timing, table)
-                        .with_note_chase(route.owner.note_chase());
+                        .with_note_chase(route.owner.note_chase())
+                        .with_overdub(midi.overdub(clip));
                 let context = historical_floor.map_or(context, |floor| context.after_onset(floor));
                 let context = context
                     .with_suppressions(suppressions)

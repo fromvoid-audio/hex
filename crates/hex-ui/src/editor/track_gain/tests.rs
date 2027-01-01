@@ -2406,6 +2406,8 @@ fn console_gain_draft_retires_when_source_tracks_are_removed(cx: &mut TestAppCon
 
 #[gpui::test]
 fn solo_left_strip_toggles_only_the_lock_in_track_headers_and_console(cx: &mut TestAppContext) {
+    use hex_ui_model::console_mixer_layout::{DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH};
+
     let (_browser, mut visual, editor, [track, other]) = actor_fixture(cx);
     let selector = |prefix: &str| -> &'static str {
         Box::leak(format!("{prefix}-{}", track.value()).into_boxed_str())
@@ -2450,7 +2452,11 @@ fn solo_left_strip_toggles_only_the_lock_in_track_headers_and_console(cx: &mut T
         .debug_bounds(selector("console-column-resize"))
         .unwrap()
         .center();
-    let narrow = point(handle.x - px(200.0), handle.y);
+    // The narrowest column that still shows Solo. Smaller ones drop it.
+    let narrow = point(
+        handle.x - px(DEFAULT_COLUMN_WIDTH - MIN_COLUMN_WIDTH),
+        handle.y,
+    );
     visual.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(narrow, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(narrow, MouseButton::Left, Modifiers::default());
