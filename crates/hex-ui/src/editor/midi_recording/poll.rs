@@ -6,6 +6,7 @@ impl EditorView {
         if !self.recording.computer_keyboard.prepared || !self.controller_capture_ready() {
             return Ok(false);
         }
+        self.validate_recording_scene()?;
         let route_snapshot = self.current_route_snapshot();
         let binding = self
             .midi_editor
@@ -53,11 +54,15 @@ impl EditorView {
         } else {
             None
         };
-        let replay = punched
-            .as_ref()
-            .map(|binding| binding.prepare_console_replay())
-            .transpose()?;
         let binding = punched.as_ref().unwrap_or(binding);
+        const PASSES: usize = hex_project::Editor::MAX_OVERDUB_PASSES;
+        const _: () = assert!(PASSES == hex_engine::midi_capture::replay::MAX_PASSES);
+        let overdub = binding.overdub(PASSES)?;
+        let replay = if punched.is_some() || overdub.is_some() {
+            Some(binding.prepare_console_replay()?)
+        } else {
+            None
+        };
         let Some(take_id) = self
             .midi_editor
             .recorder
@@ -83,7 +88,9 @@ impl EditorView {
                 keys,
                 hardware,
                 first_frame: binding.first_frame(),
-                end_frame: binding.end_frame(),
+                end_frame: overdub
+                    .as_ref()
+                    .map_or_else(|| binding.end_frame(), |span| span.end_frame()),
                 loop_region: binding.loop_region(),
                 route: binding.capture_route(),
             },
@@ -93,24 +100,45 @@ impl EditorView {
             output_identity: source.output_identity,
             transport_epoch: status.transport_epoch.load(Acquire),
         };
-        if let (Some((_, scene)), Some(replay)) = (binding.new_session_cell(), replay)
-            && audio
-                .control
-                .arm_console_midi(
-                    target,
-                    scene.value(),
-                    self.session_grid.quantization,
-                    replay,
-                )
-                .is_err()
-        {
-            let _ = input.seal_ordered_keys_on_control(keys);
-            return Err("could not prepare recorded clip playback");
-        }
-        if let Err(reason) = audio.control.midi_begin(target) {
-            if punched.is_some() {
-                audio.control.cancel_console_loop();
+        let result = if let Some(take) = self.midi_editor.recorder.scene.as_mut() {
+            replay
+                .ok_or("missing replay for armed scene")
+                .and_then(|replay| {
+                    take.arm(
+                        &mut audio.control,
+                        source,
+                        self.session_grid.quantization,
+                        Some((target, replay)),
+                        self.state.as_ref().and_then(|s| s.document_path.clone()),
+                    )
+                })
+        } else {
+            match (overdub, binding.new_session_cell(), replay) {
+                (Some(span), _, Some(replay)) => {
+                    audio
+                        .control
+                        .midi_begin_overdub(target, span.scene().value(), replay)
+                }
+                (_, Some((_, scene)), Some(replay)) => audio
+                    .control
+                    .arm_console_midi(
+                        target,
+                        scene.value(),
+                        self.session_grid.quantization,
+                        replay,
+                    )
+                    .map_err(|_| "could not prepare recorded clip playback")
+                    .and_then(|()| {
+                        audio
+                            .control
+                            .midi_begin(target)
+                            .inspect_err(|_| audio.control.cancel_console_loop())
+                    }),
+                (None, None, None) => audio.control.midi_begin(target),
+                _ => Err("console recording target changed"),
             }
+        };
+        if let Err(reason) = result {
             let _ = input.seal_ordered_keys_on_control(keys);
             return Err(reason);
         }
@@ -151,6 +179,10 @@ impl EditorView {
             }
             return changed;
         }
+        if self.poll_scene_writer() {
+            return true;
+        }
+        let switched = self.poll_next_midi_cell();
         if matches!(
             self.midi_editor.recorder.mode,
             Mode::Preparing | Mode::Capturing | Mode::Finishing
@@ -204,7 +236,7 @@ impl EditorView {
             return true;
         }
         let previous_count = self.midi_editor.recorder.console_onsets;
-        let mut changed = false;
+        let mut changed = switched;
         // The callback's bounded ring is drained on control, without taking any
         // project/audio owner into GPUI. Terminal has independent queue capacity.
         for _ in 0..1026 {
@@ -219,6 +251,9 @@ impl EditorView {
                 continue;
             }
             changed = true;
+            if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
+                self.poll_next_midi_cell();
+            }
             if self.midi_editor.recorder.mode == Mode::Interrupted {
                 if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
                     self.midi_editor.recorder.seal();
@@ -306,7 +341,7 @@ impl EditorView {
                         }
                     }
                 }
-                Receipt::Finished { clock, .. } => {
+                Receipt::Finished { clock, target } => {
                     self.midi_editor.recorder.seal();
                     if clock.is_none() && self.midi_editor.recorder.take.is_none() {
                         self.midi_editor.recorder.clear();
@@ -338,7 +373,22 @@ impl EditorView {
                     }
                     match take.finish_for_commit(clock) {
                         Ok(payload) => {
+                            let overdub_full = matches!(
+                                target.capture.route,
+                                hex_engine::midi_capture::MidiCaptureRoute::SessionMidi { .. }
+                            ) && payload.stop_frame == target.capture.end_frame
+                                && recorder
+                                    .binding
+                                    .as_ref()
+                                    .is_some_and(|b| b.end_frame() < payload.stop_frame);
                             recorder.complete(payload);
+                            // Without a button press, normal Record would
+                            // automatically arm again after publication.
+                            if overdub_full {
+                                self.disarm_normal_record();
+                                self.status =
+                                    "overdub pass limit reached · recording stopped".into();
+                            }
                             self.commit_midi_take();
                         }
                         Err((take, reason)) => {

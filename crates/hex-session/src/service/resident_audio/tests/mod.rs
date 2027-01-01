@@ -1,9 +1,11 @@
 mod bounce_tests;
+mod consecutive;
 mod export_tests;
 mod fence_tests;
 mod import_reuse_tests;
 mod modulation_edit_tests;
 mod native_automation_recording;
+mod overdub;
 mod plugin_effect_tests;
 mod retained_open_tests;
 mod source_binding_tests;
@@ -1242,8 +1244,7 @@ fn project_sample_placement_publishes_or_refuses_before_commit() {
 // Exercise the real default-stack canonical worker: factories and Playback are constructed
 // there, never in an enlarged fixture thread or UI event. Final publication refusal must
 // preserve the prior authoring/history state while the old private pending owner survives.
-#[test]
-fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
+fn offline_service() -> (Service, Arc<Observed>) {
     let observed = Arc::new(Observed::default());
     // One old pending owner and one candidate use the existing graph ceiling, as the
     // production policy does per runtime role. This fixture's former 20 MB reservation could
@@ -1274,6 +1275,12 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
         },
     )
     .unwrap();
+    (service, observed)
+}
+
+#[test]
+fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
+    let (service, observed) = offline_service();
     let receive = || {
         service
             .events
@@ -2884,6 +2891,32 @@ fn pending_solo_preserves_eq_creation_until_its_final_drag_position() {
 #[test]
 fn eq_release_after_solo_waits_for_retained_observations() {
     check_eq_release_after_solo(true);
+}
+
+#[test]
+fn repeated_solo_waits_for_retained_observations() {
+    let (service, observed, initial) =
+        resident_eq_drag(hex_devices::eq::EqState::default().encode().unwrap());
+    let track = initial.state.project.tracks()[0].id();
+    for soloed in [true, false, true, false] {
+        // The editor still holds the audible views of the previous presses.
+        observed
+            .retained_observation_polls
+            .store(2, Ordering::Release);
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::IsolateSoloTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                },
+            )))
+            .unwrap();
+        let event = service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert_eq!(event.state.project.track(track).unwrap().soloed(), soloed);
+    }
 }
 
 fn check_eq_release_after_solo(release_immediately: bool) {

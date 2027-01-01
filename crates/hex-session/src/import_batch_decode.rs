@@ -33,7 +33,7 @@ const RETAINED_FRAMES: u64 = 8_000_000;
 /// One owned operation. Consuming `run` prevents duplicate execution. Staged PCM
 /// stays on its calling control worker and only escapes as a committed revision.
 /// A successful result is final; later journal/publication errors cannot roll it
-/// back. Callers must report them separately and offer the single canonical Undo.
+/// back. Report them separately and retain the admitted history steps.
 pub struct AudioBatchImport {
     paths: Vec<PathBuf>,
     destination: AudioBatchDestination,
@@ -41,6 +41,7 @@ pub struct AudioBatchImport {
     context: AudioBatchContext,
     project: Arc<Project>,
     inputs: Option<Inputs>,
+    recording: Option<crate::import_batch::ConsoleRecording>,
     resident_frames: u64,
     resident_assets: usize,
     max_resident_frames: u64,
@@ -75,6 +76,26 @@ impl AudioBatchImport {
         control: Arc<AudioBatchControl>,
         options: crate::import_batch::AudioImportOptions,
     ) -> Result<Self, AudioBatchError> {
+        Self::capture_for_work(
+            paths,
+            destination,
+            session,
+            context,
+            control,
+            options,
+            &AudioBatchWork::Inline,
+        )
+    }
+
+    pub(crate) fn capture_for_work(
+        paths: Vec<PathBuf>,
+        destination: AudioBatchDestination,
+        session: &Session,
+        context: AudioBatchContext,
+        control: Arc<AudioBatchControl>,
+        options: crate::import_batch::AudioImportOptions,
+        work: &AudioBatchWork,
+    ) -> Result<Self, AudioBatchError> {
         if context.active_gesture {
             return Err(AudioBatchError::ContextChanged);
         }
@@ -91,7 +112,10 @@ impl AudioBatchImport {
         }
         match destination {
             AudioBatchDestination::Console(target) => {
-                super::import_batch::console::validate(session.project(), target, count)?
+                // A recording supplies its own validated per-file map in for_recording.
+                if !matches!(work, AudioBatchWork::Recording(_)) {
+                    super::import_batch::console::validate(session.project(), target, count)?;
+                }
             }
             AudioBatchDestination::Track { track, .. } => {
                 session
@@ -124,6 +148,7 @@ impl AudioBatchImport {
             context,
             project: session.project_arc(),
             inputs: None,
+            recording: None,
             resident_frames: session.resident_frames(),
             resident_assets: session.media.len(),
             max_resident_frames: session.max_resident_frames(),
@@ -133,6 +158,15 @@ impl AudioBatchImport {
             source_epoch: session.semantic_source_epoch,
         })
     }
+    pub(crate) fn for_recording(
+        mut self,
+        recording: crate::import_batch::ConsoleRecording,
+    ) -> Result<Self, AudioBatchError> {
+        recording.validate(&self.project, self.destination, self.paths.len())?;
+        self.recording = Some(recording);
+        Ok(self)
+    }
+
     /// Restrict decoding to the actual working allowance captured by the host.
     /// Final publication still performs its original resource admission.
     pub(crate) fn with_pcm_frame_allowance(mut self, allowance: u64) -> Self {
@@ -361,6 +395,7 @@ impl AudioBatchImport {
         let mut admission_error = None;
         let result = session.import_prepared_batch_with(
             crate::import_batch::PreparedBatchImport {
+                recording: self.recording.as_ref(),
                 prepared,
                 destination: self.destination,
                 expected_project: &self.project,
@@ -585,6 +620,7 @@ impl AudioBatchImport {
         let mut admission_error = None;
         let result = session.import_verified_batch_with(
             crate::verified_import::VerifiedBatchImport {
+                recording: self.recording.as_ref(),
                 sources,
                 destination: self.destination,
                 expected: &self.project,

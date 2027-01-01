@@ -312,6 +312,7 @@ impl PreparedMidiInstrumentTemplate {
             context.onset_floor_exclusive,
             context.note_chase,
         )?;
+        buffer.apply_overdub(context.overdub, context.timing, start_frame)?;
         buffer.suppress_carried(context.suppressions, start_frame);
         Ok(())
     }

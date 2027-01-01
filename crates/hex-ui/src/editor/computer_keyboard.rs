@@ -499,21 +499,7 @@ impl super::EditorView {
             && (self.focus.is_focused(window) || self.midi_editor.focus.is_focused(window))
             && (key == "m"
                 || (self.recording.computer_keyboard.enabled
-                    && (key != "s" || self.keyboard_can_play_s(window))
                     && (NOTE_KEYS.contains(&key) || matches!(key, "z" | "x" | "c" | "v"))))
-    }
-
-    // The enabled keyboard can outlive its instrument when selecting an audio
-    // track. Keep S for note entry only while there is somewhere to send it.
-    fn keyboard_can_play_s(&self, window: &gpui::Window) -> bool {
-        (self.midi_editor.step.enabled && self.midi_editor.focus.is_focused(window))
-            || self.midi_editor.recorder.target_track().is_some()
-            || self.state.as_ref().is_some_and(|state| {
-                self.live_midi_target_track(&state.project)
-                    .and_then(|id| state.project.track(id))
-                    .and_then(|track| track.instrument())
-                    .is_some_and(|instrument| !instrument.bypassed())
-            })
     }
 
     pub(super) fn computer_keyboard_down(

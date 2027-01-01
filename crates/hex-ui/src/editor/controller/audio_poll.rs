@@ -284,7 +284,7 @@ impl EditorView {
         self.audio_pub.pending_audio_result = Some(result);
     }
 
-    pub(in crate::editor) fn poll_editor_audio_events(&mut self, cx: &mut App) -> bool {
+    pub(in crate::editor) fn poll_editor_audio_events(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         for _ in 0..UI_EVENT_BUDGET {
             let event = match self.audio_pub.audio_events.try_recv() {
@@ -294,11 +294,12 @@ impl EditorView {
             };
             crate::diagnostics::record_audio_backend_event(cx, &event);
             match event {
-                crate::EditorAudioEvent::PluginTransportToggle { project_generation } => {
+                crate::EditorAudioEvent::PluginEditorShortcut {
+                    project_generation,
+                    shortcut,
+                } => {
                     if project_generation == self.project_generation {
-                        let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                        self.toggle_play();
-                        changed = true;
+                        changed |= self.handle_plugin_editor_shortcut(shortcut, cx);
                     }
                 }
                 crate::EditorAudioEvent::PluginEditorWindows {

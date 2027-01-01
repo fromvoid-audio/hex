@@ -151,11 +151,7 @@ impl<'a> Cycle<'a> {
                 .map_err(|_| CLOCK)
         };
         let edge = lower(frame.checked_add(1).ok_or(CLOCK)?)?;
-        let period = s
-            .launch_beat
-            .checked_sub(s.start_beat)
-            .filter(|p| *p > 0)
-            .ok_or(CLOCK)?;
+        let period = s.period()?;
         let elapsed = edge.saturating_sub(1).saturating_sub(s.launch_beat);
         let origin = s.launch_beat + (elapsed / period) * period;
         let first = frame_at(timing, origin)?;
@@ -164,7 +160,7 @@ impl<'a> Cycle<'a> {
             return Err(CLOCK);
         }
         let upper = edge.saturating_sub(origin).min(period);
-        let window = s.window()?;
+        let window = s.window_at(first)?;
         let mut cycle = Self {
             window,
             origin,
