@@ -15,11 +15,13 @@ macro_rules! include_vst3_sdk_tests {
 pub(crate) use include_vst3_sdk_tests;
 
 mod channel;
+mod editor_shortcut;
 mod error;
 pub mod native;
 pub mod protocol;
 pub(crate) use hex_plugin_worker::test_temp;
 pub mod transport;
 
+pub use editor_shortcut::EditorShortcut;
 pub(crate) use error::runtime_host_refusal;
 pub use error::{CustodyError, Error, NATIVE_DIAGNOSTIC_DATA_BYTES, Result};
