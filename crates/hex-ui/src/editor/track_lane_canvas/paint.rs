@@ -29,12 +29,9 @@ impl TrackLaneCanvas {
             .state
             .as_ref()
             .is_some_and(|s| Arc::ptr_eq(s, &self.snapshot))
-            || (self.is_committed_edit_view
+            || (self.is_pending_edit_view
                 && view
-                    .arrangement_duplicate_view()
-                    .or_else(|| view.committed_section_copy_view())
-                    .or_else(|| view.arrangement_paste_view())
-                    .or_else(|| view.time_range_copy_view())
+                    .pending_edit_view()
                     .is_some_and(|s| Arc::ptr_eq(s, &self.snapshot)));
         if !snapshot_matches {
             return;
@@ -141,7 +138,7 @@ impl TrackLaneCanvas {
                     continue;
                 }
                 if is_excluded(entry.id)
-                    || (!self.is_committed_edit_view && !view.arrangement_clip_visible(entry.id))
+                    || (!self.is_pending_edit_view && !view.arrangement_clip_visible(entry.id))
                 {
                     continue;
                 }

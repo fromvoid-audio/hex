@@ -1,0 +1,590 @@
+//! Control-thread view of the same counters used to admit, record and seal
+//! Console clips. A snapshot never reserves resources or changes playback.
+use super::{EditorMode, EditorView, record_mode, track_io};
+use gpui::Context;
+use hex_audio::{
+    input_devices::InputDeviceId, prepared::input_monitor::MonitorStatus,
+    sample_recording::console_file_bytes,
+};
+use std::{
+    fmt::Write as _,
+    path::PathBuf,
+    sync::atomic::Ordering::Acquire,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub(super) struct Health {
+    pending: bool,
+    storage: Option<(Probe, Availability, Instant)>,
+    sampled: Option<Instant>,
+    logged: Option<Instant>,
+    last: Option<Counters>,
+    pub(super) badge: Option<Badge>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Badge {
+    pub(super) label: String,
+    pub(super) detail: String,
+    pub(super) warning: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Probe {
+    generation: u64,
+    document: Option<PathBuf>,
+    rate: u32,
+    physical: bool,
+    input: Option<InputDeviceId>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Availability {
+    free: Option<u64>,
+    input_ready: bool,
+}
+
+impl Probe {
+    fn check(&self) -> Availability {
+        let free = hex_session::service::sample_take_root(self.document.as_deref())
+            .ok()
+            .and_then(|root| hex_session::service::recording_space(&root).ok());
+        #[cfg(not(test))]
+        let input_ready = !self.physical
+            || hex_audio::input_capture::check_selected_input(self.rate, self.input.as_ref())
+                .is_ok();
+        // Headless editor fixtures never enumerate a real interface.
+        #[cfg(test)]
+        let input_ready = !self.physical;
+        Availability { free, input_ready }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Counters {
+    output: Option<u64>,
+    deadline: u64,
+    xruns: u64,
+    clock: u64,
+    starved: u64,
+    refused: Option<u64>,
+}
+
+#[derive(Default)]
+struct Readings {
+    counters: Counters,
+    rate: u32,
+    audio: usize,
+    midi: usize,
+    physical: bool,
+    controller_missing: bool,
+    unavailable_instrument: bool,
+    degraded: bool,
+    output_fault: bool,
+    stale: bool,
+    stream_fault: bool,
+    waiting: bool,
+    monitor: Option<MonitorStatus>,
+    midi_fault: bool,
+    notes_left: u64,
+    room: Option<hex_audio::sample_recording::ConsoleCapacity>,
+    inbox: Option<hex_audio::midi_recording::MidiBacklog>,
+    space: Option<Availability>,
+}
+
+impl EditorView {
+    fn console_readings(&mut self) -> (Readings, Option<Probe>) {
+        let mut r = Readings::default();
+        if let Some(state) = self.state.as_ref() {
+            let project = &state.project;
+            r.rate = project.sample_rate();
+            for track in self
+                .recording
+                .mode
+                .armed_tracks_for(self.project_generation)
+                .filter_map(|id| project.track(id))
+            {
+                if let Some(device) = track.instrument() {
+                    r.midi += 1;
+                    r.unavailable_instrument |= device.bypassed();
+                } else if !track.is_group() {
+                    r.audio += 1;
+                    r.physical |= track_io::audio_inputs(project, track.id()).next().is_none();
+                }
+            }
+            r.degraded = self.has_degraded_vst3_output()
+                || !self.device_panel.degraded_plugins.entries().is_empty()
+                || state.playback_requires_plugin_profile()
+                    && self.audio_pub.stopped_playback_restore.is_some();
+        }
+        let probe = self
+            .state
+            .as_ref()
+            .filter(|_| r.audio > 0)
+            .map(|state| Probe {
+                generation: self.project_generation,
+                document: state.document_path.clone(),
+                rate: r.rate,
+                physical: r.physical,
+                input: self.recording.audio.selected_input_id(),
+            });
+        if let Some((key, available, _)) = &self.recording.health.storage
+            && Some(key) == probe.as_ref()
+        {
+            r.space = Some(*available);
+        }
+        r.controller_missing = self.recording.controller_input.missing_record_input()
+            && !self.recording.computer_keyboard.enabled;
+        r.notes_left = self.midi_editor.recorder.remaining_console_notes();
+        if let Some(audio) = self.audio.as_mut() {
+            r.counters.output = audio.control.output_identity();
+            r.room = audio.control.console_capacity();
+            r.inbox = audio.control.midi_backlog();
+            r.monitor = audio.control.input_monitor().map(|m| m.status());
+        }
+        if let Some(status) = self.audio_status() {
+            r.counters.deadline = status.deadline_misses.load(Acquire);
+            r.counters.xruns = status.output_xrun_count();
+            r.counters.clock = status.cpu_meter.snapshot().clock_unavailable;
+            r.counters.starved = status.stream_starved_callbacks.load(Acquire);
+            r.counters.refused = status.rejected_action().map(|(ticket, _)| ticket);
+            r.output_fault = status.device_fault.load(Acquire)
+                || status.render_fault.load(Acquire)
+                || status.shutdown_complete.load(Acquire)
+                || status
+                    .interface_sample_rate()
+                    .is_some_and(|hz| hz != r.rate);
+            r.stale = status.playing.load(Acquire)
+                && self.state.as_ref().is_none_or(|state| {
+                    status.recording_source().is_none_or(|source| {
+                        !record_mode::recording_source_is_current(
+                            state,
+                            self.project_generation,
+                            source.context,
+                        )
+                    })
+                });
+            r.stream_fault = status.stream_read_failed.load(Acquire)
+                || status.stream_source_changed.load(Acquire);
+            r.waiting = status.stream_buffering.load(Acquire)
+                || status.stream_readiness_refused.load(Acquire);
+            r.midi_fault = status.midi_recording_fault.load(Acquire);
+        } else {
+            r.output_fault = true;
+        }
+        (r, probe)
+    }
+
+    /// Keep a numeric correlation point even if the status bar is hidden.
+    pub(super) fn write_console_diagnostics(&mut self, text: &mut String) {
+        let (r, _) = self.console_readings();
+        r.write(text, self);
+    }
+
+    pub(super) fn tick_console_health(&mut self, cx: &mut Context<Self>) -> bool {
+        let recording = self.active_recording_cell().is_some();
+        if self.mode != EditorMode::Session
+            || !(recording
+                || self
+                    .recording
+                    .mode
+                    .has_armed_tracks(self.project_generation))
+        {
+            let health = &mut self.recording.health;
+            health.last = None;
+            health.sampled = None;
+            health.storage = None;
+            return health.badge.take().is_some();
+        }
+        let now = Instant::now();
+        if self
+            .recording
+            .health
+            .sampled
+            .is_some_and(|then| now.duration_since(then) < Duration::from_millis(250))
+        {
+            return false;
+        }
+        self.recording.health.sampled = Some(now);
+        let (r, probe) = self.console_readings();
+        let need_probe = r.space.is_none()
+            || self
+                .recording
+                .health
+                .storage
+                .as_ref()
+                .is_none_or(|(_, _, at)| now.duration_since(*at) >= Duration::from_secs(8));
+        if let Some(key) = probe
+            && need_probe
+            && !self.recording.health.pending
+            && !recording
+        {
+            self.recording.health.pending = true;
+            let this = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let (key, available) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let data = key.check();
+                        (key, data)
+                    })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    let health = &mut view.recording.health;
+                    health.pending = false;
+                    if view.project_generation == key.generation && view.mode == EditorMode::Session
+                    {
+                        health.storage = Some((key, available, Instant::now()));
+                        health.sampled = None;
+                        if view.tick_console_health(cx) {
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+        let old = self.recording.health.last;
+        let badge = r.badge(old);
+        let changed = self.recording.health.badge.as_ref() != Some(&badge);
+        if old != Some(r.counters)
+            || changed
+            || recording
+                && self
+                    .recording
+                    .health
+                    .logged
+                    .is_none_or(|then| now.duration_since(then) >= Duration::from_secs(1))
+        {
+            let mut line = String::new();
+            r.write(&mut line, self);
+            crate::diagnostics::record_console(cx, &line);
+            self.recording.health.logged = Some(now);
+        }
+        let health = &mut self.recording.health;
+        health.last = Some(r.counters);
+        health.badge = Some(badge);
+        changed
+    }
+}
+
+impl Readings {
+    fn required(&self) -> Option<u64> {
+        console_file_bytes(self.rate)?.checked_mul(self.audio as u64)
+    }
+
+    fn problem(&self, previous: Option<Counters>) -> Option<(&'static str, &'static str)> {
+        let c = self.counters;
+        let old = previous.filter(|p| p.output == c.output).unwrap_or(c);
+        if self.output_fault || c.output.is_none() {
+            return Some((
+                "check output",
+                "select a working output at the project rate",
+            ));
+        }
+        if self.stale || c.clock > old.clock {
+            return Some((
+                "check clock",
+                "wait for the current playback route and audio clock",
+            ));
+        }
+        if self.degraded || self.unavailable_instrument {
+            return Some((
+                "check devices",
+                "restore unavailable devices or enable the armed instrument",
+            ));
+        }
+        if self.stream_fault {
+            return Some((
+                "check media",
+                "restore the missing or changed source and reload",
+            ));
+        }
+        if self.waiting || c.starved > old.starved {
+            return Some(("stream waiting", "let the source buffer before launching"));
+        }
+        if self.midi > 0 && (self.controller_missing || self.midi_fault) {
+            return Some((
+                "check midi",
+                "reconnect the selected controller or enable computer keys",
+            ));
+        }
+        if self.physical
+            && matches!(
+                self.monitor,
+                Some(
+                    MonitorStatus::SourceChanged
+                        | MonitorStatus::Unsupported
+                        | MonitorStatus::InputEnded
+                        | MonitorStatus::Underrun
+                        | MonitorStatus::Overrun
+                        | MonitorStatus::Discontinuity
+                        | MonitorStatus::OutputFault
+                )
+            )
+        {
+            return Some((
+                "check monitor",
+                "check the selected input and restart monitoring",
+            ));
+        }
+        let Some(room) = self.room else {
+            return Some(("no recorder", "connect an output with recording available"));
+        };
+        if let Some(writer) = room.writer {
+            if writer.failed {
+                return Some((
+                    "write failed",
+                    "keep the take files and check the recording folder",
+                ));
+            }
+            if writer.captured_frames.saturating_sub(writer.written_frames)
+                > u64::from(self.rate) / 4
+            {
+                return Some((
+                    "slow writer",
+                    "check the recording volume before the next take",
+                ));
+            }
+        }
+        if self.audio > 0 && room.current.is_none() {
+            let Some(space) = self.space else {
+                return Some((
+                    "checking input",
+                    "checking recording storage and the selected audio input",
+                ));
+            };
+            if self.physical && !space.input_ready {
+                return Some((
+                    "check input",
+                    "select an available input at the project rate",
+                ));
+            }
+            match (space.free, self.required()) {
+                (Some(free), Some(need)) if free >= need => {}
+                (Some(_), Some(_)) => {
+                    return Some(("low space", "free space on the recording volume"));
+                }
+                _ => return Some(("check folder", "select an available recording folder")),
+            }
+        }
+        if room.free_loops == 0 || room.free_cells == 0 {
+            return Some((
+                "loop bank full",
+                "let pending clips finish saving before the next take",
+            ));
+        }
+        if self.midi > 0
+            && (self.notes_left <= 256
+                || self
+                    .inbox
+                    .is_some_and(|q| q.pending >= q.capacity.saturating_mul(3) / 4))
+        {
+            return Some((
+                "midi nearly full",
+                "finish the current clip before the note buffer fills",
+            ));
+        }
+        if c.deadline > old.deadline || c.xruns > old.xruns {
+            return Some((
+                "output overload",
+                "reduce processing or increase the audio buffer",
+            ));
+        }
+        if c.refused != old.refused && c.refused.is_some() {
+            return Some(("command refused", "check playback and retry the launch"));
+        }
+        None
+    }
+
+    fn badge(&self, previous: Option<Counters>) -> Badge {
+        let problem = self.problem(previous);
+        let room = self.room;
+        let seconds = room
+            .and_then(|r| r.remaining_audio_frames)
+            .and_then(|frames| frames.checked_div(self.rate.into()));
+        let loops = room.map_or(0, |r| r.free_loops);
+        let label = if let Some((label, _)) = problem {
+            label.to_owned()
+        } else if let Some(seconds) = seconds {
+            format!("{seconds}s left")
+        } else if self.midi > 0 && room.is_some_and(|r| r.current.is_some()) {
+            format!("{} notes left", self.notes_left)
+        } else {
+            format!("{loops} loops free")
+        };
+        let mut detail = problem
+            .map(|(_, detail)| format!("{detail} · "))
+            .unwrap_or_default();
+        let _ = write!(
+            detail,
+            "{loops} free loops · {} more cells",
+            room.map_or(0, |r| r.free_cells)
+        );
+        if self.midi > 0 {
+            let _ = write!(detail, " · {} notes left", self.notes_left);
+        }
+        if let Some(seconds) = seconds {
+            let _ = write!(detail, " · {seconds}s left");
+        }
+        if let Some(free) = self.space.and_then(|s| s.free)
+            && let Some(need) = self.required()
+        {
+            let _ = write!(
+                detail,
+                " · {} MiB available · {} MiB required",
+                free >> 20,
+                need.div_ceil(1 << 20)
+            );
+        }
+        detail.push_str(" · click to copy performance report");
+        Badge {
+            label,
+            detail,
+            warning: problem.is_some() || seconds.is_some_and(|s| s <= 5),
+        }
+    }
+
+    fn write(&self, text: &mut String, view: &EditorView) {
+        let c = self.counters;
+        let _ = write!(
+            text,
+            "console output={:?} armed_audio={} armed_midi={} physical={} input_ready={:?} midi_missing={} unavailable_device={} monitor={:?} output_fault={} stale_route={} clock_unavailable={} deadline_misses={} xruns={} stream_starved={} command_refused={:?}",
+            c.output,
+            self.audio,
+            self.midi,
+            self.physical,
+            self.space.map(|s| s.input_ready),
+            self.controller_missing,
+            self.degraded || self.unavailable_instrument,
+            self.monitor,
+            self.output_fault,
+            self.stale,
+            c.clock,
+            c.deadline,
+            c.xruns,
+            c.starved,
+            c.refused
+        );
+        if let Some(status) = view.audio_status() {
+            let _ = write!(
+                text,
+                " live_frame={} epoch={} audio_revision={} command={} callback_max_ns={} buffer_frames={:?} stream_read_failed={} stream_changed={} stream_committed_frames={} readiness_refused={} midi_fault={}",
+                status.performance_frame.load(Acquire),
+                status.transport_epoch.load(Acquire),
+                status.applied_revision.load(Acquire),
+                status.consumed_command.load(Acquire),
+                status.callback_max_ns.load(Acquire),
+                status.buffer_size_frames(),
+                status.stream_read_failed.load(Acquire),
+                status.stream_source_changed.load(Acquire),
+                status.stream_committed_frames.load(Acquire),
+                status.stream_readiness_refused.load(Acquire),
+                self.midi_fault
+            );
+        }
+        if let Some(q) = self.inbox {
+            let _ = write!(
+                text,
+                " midi_pending={} midi_peak={} midi_capacity={} notes_left={}",
+                q.pending, q.peak, q.capacity, self.notes_left
+            );
+        }
+        if let Some(room) = self.room {
+            let writer = room.writer;
+            let _ = write!(
+                text,
+                " loops_free={} cells_free={} confirmed={} queued={} frames_left={:?} captured_frames={:?} written_frames={:?} writer_peak_frames={:?} writer_failed={:?}",
+                room.free_loops,
+                room.free_cells,
+                room.confirmed_cells,
+                room.queued,
+                room.remaining_audio_frames,
+                writer.map(|w| w.captured_frames),
+                writer.map(|w| w.written_frames),
+                writer.map(|w| w.peak_backlog_frames),
+                writer.map(|w| w.failed)
+            );
+        }
+        let _ = writeln!(
+            text,
+            " free_bytes={:?} required_bytes={:?}",
+            self.space.and_then(|s| s.free),
+            self.required()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn ready() -> Readings {
+        Readings {
+            rate: 48000,
+            counters: Counters {
+                output: Some(1),
+                ..Default::default()
+            },
+            room: Some(hex_audio::sample_recording::ConsoleCapacity {
+                free_loops: 12,
+                current: None,
+                confirmed_cells: 0,
+                queued: false,
+                free_cells: 16,
+                remaining_audio_frames: None,
+                writer: None,
+            }),
+            notes_left: hex_audio::midi_recording::MAX_TAKE_NOTES,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn preflight_counts_real_destinations_and_keeps_midi_independent_of_storage() {
+        let mut r = ready();
+        r.midi = 1;
+        assert!(!r.badge(None).warning);
+        r.controller_missing = true;
+        assert_eq!(r.badge(None).label, "check midi");
+        r.controller_missing = false;
+        r.audio = 2;
+        r.physical = true;
+        r.space = Some(Availability {
+            free: Some(console_file_bytes(r.rate).unwrap() * 2 - 1),
+            input_ready: false,
+        });
+        assert_eq!(r.badge(None).label, "check input");
+        r.physical = false;
+        assert_eq!(r.badge(None).label, "low space");
+        r.space.as_mut().unwrap().free = r.required();
+        assert!(!r.badge(None).warning);
+        r.space.as_mut().unwrap().free = None;
+        assert_eq!(r.badge(None).label, "check folder");
+        r.degraded = true;
+        assert_eq!(r.badge(None).label, "check devices");
+    }
+
+    #[test]
+    fn partial_failures_identify_the_owner_and_retired_counters_do_not_latch() {
+        let mut r = ready();
+        r.physical = true;
+        let old = r.counters;
+        r.counters.deadline = 2;
+        assert_eq!(r.badge(Some(old)).label, "output overload");
+        assert!(!r.badge(Some(r.counters)).warning);
+        r.monitor = Some(MonitorStatus::InputEnded);
+        assert_eq!(r.badge(None).label, "check monitor");
+        r.monitor = Some(MonitorStatus::Running);
+        r.stream_fault = true;
+        assert_eq!(r.badge(None).label, "check media");
+        r.stream_fault = false;
+        r.room.as_mut().unwrap().remaining_audio_frames = Some(48000 * 3);
+        assert_eq!(r.badge(None).label, "3s left");
+        assert!(r.badge(None).warning);
+        r.room.as_mut().unwrap().free_loops = 0;
+        assert_eq!(r.badge(None).label, "loop bank full");
+        r.output_fault = true;
+        assert_eq!(r.badge(None).label, "check output");
+    }
+}
