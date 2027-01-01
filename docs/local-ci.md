@@ -1119,9 +1119,11 @@ Match the desktop startup path before interpreting an optimized headless
 profile. The desktop starts `executable_cache` before opening audio. It reads
 the executable, up to 128 MiB, every two seconds until quit so that its pages
 stay in memory. A single request does not last: during a large build, macOS
-dropped the pages within six seconds. A standalone example skips this by
-default. Read its executable the same way from another process, and report a
-control without those reads separately. Use a fresh
+dropped the pages within six seconds. Native audio setup also attempts a
+bounded first read on control if the desktop has not completed one yet.
+The periodic worker is desktop-only. To measure its effect on a standalone
+example, read the executable the same way from another process and report a
+control without those external reads separately. Use a fresh
 APFS clone of the same executable for each cold run. Relaunching the same
 file can reuse cached pages.
 

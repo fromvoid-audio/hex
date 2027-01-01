@@ -31,6 +31,8 @@ pub mod callback_clock;
 pub mod clap_bridge;
 pub mod cpu_meter;
 mod device;
+#[cfg(target_os = "macos")]
+pub mod executable_cache;
 pub mod input_capture;
 pub mod input_devices;
 mod native_hosts;
