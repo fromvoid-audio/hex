@@ -581,9 +581,9 @@ pub(super) fn runtime_allowance_with_loop(
         ))
 }
 
-/// Publish a completed overdub exactly once, with its individual pass
-/// history already reserved. The armed instrument and existing Console
-/// clip use the ordinary worker owner even with file-backed media.
+/// Publish one graph with all cell or pass history already reserved.
+/// Captures on an armed instrument use the ordinary worker owner, including
+/// projects with file-backed media.
 pub(in crate::service) fn execute_midi_take(
     session: &mut Session,
     edit: crate::midi_recording::MidiTakeEdit,
@@ -594,18 +594,18 @@ pub(in crate::service) fn execute_midi_take(
     admission: sampler_export::Admission<'_>,
 ) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
     use crate::midi_recording::MidiTakeEdit;
-    let (clip, passes) = match edit {
+    let batch = match edit {
         MidiTakeEdit::Single(command) => {
             return execute_command(
                 session, command, previous, context, events, resident, admission,
             );
         }
-        MidiTakeEdit::Overdub { clip, passes } => (clip, passes),
+        MidiTakeEdit::Batch(batch) => batch,
     };
     if let Some(sink) = events.resident_audio() {
         let (created, snapshot) = session
             .resident_transition_timed(
-                Transition::MidiOverdub { clip, passes },
+                Transition::MidiRecording(batch),
                 ResidentSinkContext {
                     context,
                     sink,
@@ -616,7 +616,7 @@ pub(in crate::service) fn execute_midi_take(
                 None,
             )?
             .ok_or(SessionError::Invalid(
-                "resident overdub produced no transition",
+                "resident recording produced no transition",
             ))?;
         let prepared = Arc::clone(&snapshot.prepared);
         *resident = Some(snapshot);
@@ -624,22 +624,20 @@ pub(in crate::service) fn execute_midi_take(
     } else {
         let media = session.media_bank();
         let table = session.sine_table();
-        session
-            .editor
-            .execute_midi_overdub_prepared(clip, passes, |source, candidate| {
-                let prepared = crate::prepare_transition_with_waveforms(
-                    source,
-                    candidate,
-                    previous,
-                    &media,
-                    table,
-                    &session.audio_transforms,
-                    &session.audio_clip_waveforms,
-                )?;
-                Ok(Arc::new(crate::tuning_prepared_transition(
-                    prepared, source, candidate, previous,
-                )?))
-            })
+        batch.execute(&mut session.editor, |source, candidate| {
+            let prepared = crate::prepare_transition_with_waveforms(
+                source,
+                candidate,
+                previous,
+                &media,
+                table,
+                &session.audio_transforms,
+                &session.audio_clip_waveforms,
+            )?;
+            Ok(Arc::new(crate::tuning_prepared_transition(
+                prepared, source, candidate, previous,
+            )?))
+        })
     }
 }
 

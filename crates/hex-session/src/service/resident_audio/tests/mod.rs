@@ -1,4 +1,5 @@
 mod bounce_tests;
+mod consecutive;
 mod export_tests;
 mod fence_tests;
 mod import_reuse_tests;

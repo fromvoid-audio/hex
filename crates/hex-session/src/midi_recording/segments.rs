@@ -1,5 +1,5 @@
 //! Independent, owned Console clips from one ordered keyboard admission.
-use super::{CompletedMidiTake, finish::validate_notes};
+use super::{CompletedMidiTake, RecordedMidiNote, RecordedNoteExpression, finish::validate_notes};
 
 impl CompletedMidiTake {
     /// Split on confirmed performance frames after latency compensation.
@@ -35,34 +35,28 @@ impl CompletedMidiTake {
     }
 
     fn reserve_segments(&self, first: u64, cuts: &[u64]) -> Result<Vec<Self>, &'static str> {
-        const INVALID: &str = "invalid console recording boundaries";
-        const CAPACITY: &str = "could not reserve consecutive midi clips";
-        if self.author_order.is_some() || cuts.len() >= hex_project::MAX_SCENES {
-            return Err(INVALID);
+        if self.author_order.is_some() {
+            return Err("invalid console recording boundaries");
         }
-        validate_notes(
-            &self.notes,
-            &self.expressions,
+        let spans = ranges(
             first,
             self.stop_frame,
-            self.stop_frame,
+            &self.notes,
+            &self.expressions,
+            cuts.iter().copied(),
         )?;
         let mut segments = Vec::new();
         segments
-            .try_reserve_exact(cuts.len() + 1)
+            .try_reserve_exact(spans.len())
             .map_err(|_| CAPACITY)?;
-        let mut start = first;
-        let mut remaining = self.notes.as_slice();
-        for stop_frame in cuts.iter().copied().chain([self.stop_frame]) {
-            if stop_frame <= start || stop_frame > self.stop_frame {
-                return Err(INVALID);
-            }
-            let count = remaining.partition_point(|n| n.start_frame < stop_frame);
+        for (stop_frame, range) in spans {
             let mut notes = Vec::new();
-            notes.try_reserve_exact(count).map_err(|_| CAPACITY)?;
+            notes.try_reserve_exact(range.len()).map_err(|_| CAPACITY)?;
             let mut expressions = Vec::new();
             if !self.expressions.is_empty() {
-                expressions.try_reserve_exact(count).map_err(|_| CAPACITY)?;
+                expressions
+                    .try_reserve_exact(range.len())
+                    .map_err(|_| CAPACITY)?;
             }
             segments.push(Self {
                 stop_frame,
@@ -70,9 +64,42 @@ impl CompletedMidiTake {
                 expressions,
                 author_order: None,
             });
-            remaining = &remaining[count..];
-            start = stop_frame;
         }
         Ok(segments)
     }
+}
+
+const CAPACITY: &str = "could not reserve consecutive midi clips";
+type Segment = (u64, std::ops::Range<usize>);
+
+/// The worker borrows from the retained request. Recovery can instead
+/// transfer the same spans into independently owned takes.
+pub(super) fn ranges(
+    first: u64,
+    stop: u64,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    cuts: impl ExactSizeIterator<Item = u64>,
+) -> Result<Vec<Segment>, &'static str> {
+    const INVALID: &str = "invalid console recording boundaries";
+    if cuts.len() >= hex_project::MAX_SCENES {
+        return Err(INVALID);
+    }
+    validate_notes(notes, expressions, first, stop, stop)?;
+    let mut spans = Vec::new();
+    spans
+        .try_reserve_exact(cuts.len() + 1)
+        .map_err(|_| CAPACITY)?;
+    let mut start = first;
+    let mut next = 0;
+    for end in cuts.chain([stop]) {
+        if end <= start || end > stop {
+            return Err(INVALID);
+        }
+        let past = next + notes[next..].partition_point(|n| n.start_frame < end);
+        spans.push((end, next..past));
+        start = end;
+        next = past;
+    }
+    Ok(spans)
 }
