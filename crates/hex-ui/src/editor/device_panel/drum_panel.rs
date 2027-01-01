@@ -1424,6 +1424,8 @@ mod tests {
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(2100.), px(800.)));
         visual.update(|window, _| window.activate_window());
+        // The catalog loaded at startup would replace the fixture.
+        visual.run_until_parked();
         let (slot, play_note, next) = editor.update(&mut visual, |view, cx| {
             view.select_lane_track(track);
             view.apply_plugin_catalog(

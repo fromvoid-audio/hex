@@ -284,7 +284,7 @@ impl EditorView {
                 ) else {
                     return false;
                 };
-                lanes.replace_main(entry.target.owner, Some(entry));
+                lanes.replace_main(entry);
                 let take = lanes.editor_takes.remove(index);
                 lanes.editor_takes.push(take);
                 0
@@ -359,7 +359,7 @@ impl EditorView {
                 events: Vec::new(),
                 release: None,
             });
-            lanes.replace_main(owner, Some(entry));
+            lanes.replace_main(entry);
             self.show_recording_automation();
             0
         };

@@ -4,7 +4,30 @@ use super::*;
 use crate::editor::console_clip_drag::ConsoleClipDrag;
 use gpui::{Pixels, Point, Stateful};
 use hex_project::{BeatTime, ClipId, TrackId};
-use hex_session::service::{TrackClipboardAction, saved_project_tracks};
+use hex_session::service::{
+    LibraryClipPreview, LibraryItemKind, SavedTrack, TrackClipboardAction, saved_project_tracks,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LibraryTarget {
+    pub(super) existing: Option<TrackId>,
+    before: Option<TrackId>,
+    pub(super) beat: BeatTime,
+    pub(super) line: Option<f32>,
+}
+
+#[derive(Default)]
+pub(super) struct ClipHover {
+    pub(super) target: Cell<Option<LibraryTarget>>,
+    pub(super) loaded: RefCell<Option<(SavedTrack, Box<LibraryClipPreview>)>>,
+}
+
+fn read_library_item(path: PathBuf) -> Result<SavedTrack, String> {
+    saved_project_tracks(path)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "empty library item".to_owned())
+}
 
 enum LibrarySave {
     Editable {
@@ -21,10 +44,14 @@ pub(in crate::editor) struct LibraryDrag {
     generation: u64,
     revision: u64,
     line: Rc<Cell<Option<f32>>>,
+    pub(super) hover: Rc<ClipHover>,
 }
 
 impl Render for LibraryDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.hover.target.get().is_some() && self.hover.loaded.borrow().is_some() {
+            return div();
+        }
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         div()
             .px_1()
@@ -283,13 +310,115 @@ impl EditorView {
             generation: self.project_generation,
             revision: state.revision,
             line: Rc::default(),
+            hover: Rc::default(),
         };
         let entity = cx.entity();
         row.on_drag(payload, move |drag, _, _, cx| {
-            entity.update(cx, |view, _| {
-                view.browser.saved_line = Rc::downgrade(&drag.line)
+            entity.update(cx, |view, cx| {
+                view.browser.saved_line = Rc::downgrade(&drag.line);
+                if LibraryItemKind::from_path(&drag.path) != Some(LibraryItemKind::Clip) {
+                    return;
+                }
+                let Some(state) = &view.state else { return };
+                let tempo = state.project.shared_tempo_map();
+                let path = drag.path.clone();
+                let hover = Rc::downgrade(&drag.hover);
+                view.browser.saved_clip = Some(drag.clone());
+                cx.spawn(async move |this, cx| {
+                    let loaded = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let source = read_library_item(path).ok()?;
+                            let preview = source.clip_preview(&tempo)?;
+                            Some((source, Box::new(preview)))
+                        })
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        if let Some(hover) = hover.upgrade()
+                            && view
+                                .browser
+                                .saved_clip
+                                .as_ref()
+                                .is_some_and(|active| Rc::ptr_eq(&active.hover, &hover))
+                        {
+                            hover.loaded.replace(loaded);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             });
             cx.new(|_| drag.clone())
+        })
+    }
+
+    pub(super) fn library_drag_current(&self, drag: &LibraryDrag) -> bool {
+        self.mode == EditorMode::Arrangement
+            && drag.scan == self.browser.scan_generation()
+            && drag.generation == self.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == drag.revision)
+            && !self.browser_place_unavailable()
+    }
+
+    fn library_target(
+        &self,
+        drag: &LibraryDrag,
+        p: Point<Pixels>,
+        secondary: bool,
+    ) -> Option<LibraryTarget> {
+        if !self.library_drag_current(drag) {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let (x, y) = (f32::from(p.x), f32::from(p.y));
+        let timeline = self.painted_arrangement_timeline()?;
+        let header = self
+            .painted_arrangement_header_column()
+            .is_some_and(|h| x >= h.left && x < h.left + h.width);
+        let (before, existing, line) = if let Some((before, _, line)) = self
+            .painted_track_insertion_target(x, y)
+            .or_else(|| self.painted_header_track_insertion_target(x, y))
+        {
+            (before, None, Some(line))
+        } else if let Some((track, lane)) =
+            self.hovered_track_drop_target(if header { timeline.left } else { x }, y)
+        {
+            (
+                None,
+                Some(track),
+                state
+                    .project
+                    .track(track)?
+                    .is_group()
+                    .then_some(lane.top + lane.height),
+            )
+        } else {
+            return None;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let beat = if header {
+            BeatTime::ZERO
+        } else {
+            let frame = drag::browser_start(
+                &state.project,
+                viewport.start,
+                viewport.length,
+                self.timeline_nav
+                    .snap_grid
+                    .with_platform_modifier(secondary),
+                x,
+                timeline,
+            )?;
+            state.project.tempo_map().frame_to_beat(frame).ok()?
+        };
+        Some(LibraryTarget {
+            existing,
+            before,
+            line,
+            beat,
         })
     }
 
@@ -297,18 +426,12 @@ impl EditorView {
         &self,
         drag: &LibraryDrag,
         point: Point<Pixels>,
+        secondary: bool,
         cx: &mut Context<Self>,
     ) {
-        let (x, y) = (f32::from(point.x), f32::from(point.y));
-        let line = self
-            .painted_track_insertion_target(x, y)
-            .or_else(|| self.painted_header_track_insertion_target(x, y))
-            .map(|(_, _, line)| line)
-            .or_else(|| {
-                let (target, line) = self.saved_track_target(point)?;
-                (target.before.is_none() && target.parent_group.is_some()).then_some(line)
-            });
-        if drag.line.replace(line) != line {
+        let target = self.library_target(drag, point, secondary);
+        drag.line.set(target.and_then(|t| t.line));
+        if drag.hover.target.replace(target) != target {
             cx.notify();
         }
     }
@@ -320,71 +443,35 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         drag.line.set(None);
+        drag.hover.target.set(None);
+        self.browser.saved_clip = None;
         cx.notify();
-        if self.mode != EditorMode::Arrangement
-            || drag.scan != self.browser.scan_generation()
-            || drag.generation != self.project_generation
-            || self.browser_place_unavailable()
-        {
-            return;
-        }
-        let Some(state) = self.state.as_ref().filter(|s| s.revision == drag.revision) else {
-            return;
-        };
-        let p = window.mouse_position();
-        let (x, y) = (f32::from(p.x), f32::from(p.y));
-        let Some(timeline) = self.painted_arrangement_timeline() else {
+        let Some(LibraryTarget {
+            existing,
+            before,
+            beat,
+            ..
+        }) = self.library_target(
+            drag,
+            window.mouse_position(),
+            window.modifiers().secondary(),
+        )
+        else {
             return;
         };
-        let header = self
-            .painted_arrangement_header_column()
-            .is_some_and(|h| x >= h.left && x < h.left + h.width);
-        let (before, existing) = if let Some((before, _, _)) = self
-            .painted_track_insertion_target(x, y)
-            .or_else(|| self.painted_header_track_insertion_target(x, y))
-        {
-            (before, None)
-        } else if let Some((track, _)) =
-            self.hovered_track_drop_target(if header { timeline.left } else { x }, y)
-        {
-            (None, Some(track))
-        } else {
-            return;
-        };
-        let viewport = self.visible_viewport(state.timeline_frames);
-        let beat = if header {
-            BeatTime::ZERO
-        } else {
-            let Some(frame) = drag::browser_start(
-                &state.project,
-                viewport.start,
-                viewport.length,
-                self.timeline_nav
-                    .snap_grid
-                    .with_platform_modifier(window.modifiers().secondary()),
-                x,
-                timeline,
-            ) else {
-                return;
-            };
-            let Ok(beat) = state.project.tempo_map().frame_to_beat(frame) else {
-                return;
-            };
-            beat
-        };
+        let loaded = drag.hover.loaded.take().map(|(source, _)| source);
         let (generation, revision, path) = (drag.generation, drag.revision, drag.path.clone());
         self.stop_browser_preview_for_drop();
         self.focus.focus(window);
         cx.spawn(async move |this, cx| {
-            let source = cx
-                .background_executor()
-                .spawn(async move {
-                    saved_project_tracks(path)?
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| "empty library item".to_owned())
-                })
-                .await;
+            let source = match loaded {
+                Some(source) => Ok(source),
+                None => {
+                    cx.background_executor()
+                        .spawn(async move { read_library_item(path) })
+                        .await
+                }
+            };
             let _ = this.update(cx, |view, cx| {
                 match source {
                     Ok(source) => view.start_track_clipboard(
