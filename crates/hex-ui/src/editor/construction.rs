@@ -516,17 +516,11 @@ impl EditorView {
             // `alt-s` track-solo hotkeys so soloing or clearing solo always
             // works even after a drag or transient popup leaves no mounted
             // editor surface focused, while still yielding to automation
-            // snapping, keyboard audition, active text editing, and blocking
-            // modals.
+            // snapping, active text editing, and blocking modals.
             if let Some(shortcut) = super::render::classify_solo_keystroke(&event.keystroke)
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
-                && entity.read(cx).solo_key_available(
-                    &event.keystroke,
-                    &event.context_stack,
-                    window,
-                    cx,
-                )
+                && entity.read(cx).solo_key_available(&event.context_stack)
             {
                 entity.update(cx, |view, cx| {
                     if matches!(
