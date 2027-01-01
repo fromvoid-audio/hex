@@ -45,10 +45,7 @@ pub(crate) enum MidiTakeEdit {
 }
 
 pub(crate) enum MidiRecordingBatch {
-    Cells {
-        track: TrackId,
-        cells: Vec<hex_project::CapturedMidiCell>,
-    },
+    Cells(Vec<hex_project::CapturedMidiCell>),
     Overdub {
         clip: ClipId,
         passes: Vec<CapturedNoteBatch>,
@@ -62,9 +59,7 @@ impl MidiRecordingBatch {
         prepare: impl FnOnce(&Project, &Project) -> Result<T, E>,
     ) -> Result<(hex_project::Created, T), E> {
         match self {
-            Self::Cells { track, cells } => {
-                editor.execute_midi_cells_prepared(track, cells, prepare)
-            }
+            Self::Cells(cells) => editor.execute_midi_cells_prepared(cells, prepare),
             Self::Overdub { clip, passes } => {
                 editor.execute_midi_overdub_prepared(clip, passes, prepare)
             }
@@ -104,14 +99,14 @@ pub(crate) fn finish_worker_take(
         cells
             .try_reserve_exact(spans.len())
             .map_err(|_| "could not reserve recorded midi cells")?;
-        let mut destination = (*scene, *start);
+        let mut destination = (binding.track, *scene, *start);
         for (index, (end, range)) in spans.into_iter().enumerate() {
             let following = cuts.get(index);
             if !range.is_empty() {
                 cells.push(new_session_clip(
                     binding,
-                    destination.0,
-                    destination.1,
+                    (destination.0, destination.1),
+                    destination.2,
                     following.map(|cut| cut.beat).or(*scheduled_end),
                     &notes[range.clone()],
                     expressions.get(range).unwrap_or_default(),
@@ -119,14 +114,11 @@ pub(crate) fn finish_worker_take(
                 )?);
             }
             if let Some(cut) = following {
-                destination = (cut.scene, cut.beat);
+                destination = (cut.track, cut.scene, cut.beat);
             }
         }
         return Ok(
-            (!cells.is_empty()).then_some(MidiTakeEdit::Batch(MidiRecordingBatch::Cells {
-                track: binding.track,
-                cells,
-            })),
+            (!cells.is_empty()).then_some(MidiTakeEdit::Batch(MidiRecordingBatch::Cells(cells)))
         );
     }
     if stop_frame > binding.end_frame()
@@ -213,14 +205,14 @@ pub(crate) fn finish_ordered_take(
     {
         return new_session_clip(
             binding,
-            *scene,
+            (binding.track, *scene),
             *start,
             *scheduled_end,
             notes,
             expressions,
             stop_frame,
         )
-        .map(|cell| Some(cell.into_command(binding.track)));
+        .map(|cell| Some(cell.into_command()));
     }
     // The recording window can start before the selected placement after
     // a loop wrap. Only widen the edit when a note actually landed there.
@@ -554,7 +546,7 @@ pub(super) fn session_notes(
 /// slightly late press does not add a silent beat to every repeat.
 fn new_session_clip(
     binding: &MidiTakeBinding,
-    scene: SceneId,
+    (track, scene): (TrackId, SceneId),
     start: BeatTime,
     scheduled_end: Option<BeatTime>,
     notes: &[RecordedMidiNote],
@@ -626,6 +618,7 @@ fn new_session_clip(
         |frame| binding.grid_beat(frame).map(BeatTime::raw),
     )?;
     Ok(hex_project::CapturedMidiCell {
+        track,
         scene,
         source_length: BeatTime::from_raw(end - start.raw()),
         notes: batch,

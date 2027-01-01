@@ -4,6 +4,7 @@
 #include "pluginterfaces/base/keycodes.h"
 #include <cassert>
 #include <thread>
+#include <vector>
 
 using namespace hex_instance;
 
@@ -847,6 +848,106 @@ static void check_editor_handoff_resize() {
 }
 @end
 
+// A focused plug-in control. It passes keys on unless it uses them.
+@interface SoloKeyNSView : NSView {
+@public
+    BOOL uses_keys;
+    int key_downs;
+}
+@end
+@implementation SoloKeyNSView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent*)event {
+    ++key_downs;
+    if(!uses_keys) [super keyDown:event];
+}
+@end
+
+// The plug-in sees the solo keys first. Hex gets only the presses it leaves
+// unused, whether or not Space controls transport.
+static void check_solo_keys_after_plugin() {
+    class AttachedView final : public ResizeView {
+    public:
+        NSWindow* host_window=nil;
+        AttachedView():ResizeView(nil) {}
+        tresult PLUGIN_API isPlatformTypeSupported(FIDString) override { return kResultOk; }
+        tresult PLUGIN_API attached(void* parent,FIDString) override {
+            host_window=[static_cast<NSView*>(parent) window];
+            return kResultOk;
+        }
+        tresult PLUGIN_API removed() override { return kResultOk; }
+        tresult PLUGIN_API getSize(ViewRect* rect) override {
+            *rect=ViewRect(0,0,320,200);
+            return kResultOk;
+        }
+    };
+    EditorWindow editor(0);
+    std::vector<EditorShortcut> presses;
+    editor.configure_solo_keys(
+        [](void* context,EditorShortcut shortcut) {
+            static_cast<std::vector<EditorShortcut>*>(context)->push_back(shortcut);
+        },
+        &presses);
+    AttachedView view;
+    assert(editor.open(&view,false)==EditorState::Open);
+    NSWindow* window=view.host_window;
+    assert(window);
+    // AppKit drops key events for a window that is not key, and this hidden
+    // process never activates. Start at the window, after NSApp's dispatch.
+    // `check_keys` covers the SDK view, which can claim a key before that.
+    const auto press=[&](unichar character,unsigned short code,NSEventModifierFlags flags,bool repeat) {
+        [window sendEvent:key_event(window,NSEventTypeKeyDown,character,code,flags,repeat)];
+        [window sendEvent:key_event(window,NSEventTypeKeyUp,character,code,flags)];
+    };
+    const auto expect=[&](std::vector<EditorShortcut> expected) {
+        assert(presses==expected);
+        presses.clear();
+    };
+    const auto shift=NSEventModifierFlagShift,option=NSEventModifierFlagOption;
+    auto* control=[[SoloKeyNSView alloc] initWithFrame:NSMakeRect(0,0,80,20)];
+    [[window contentView] addSubview:control];
+    assert([window makeFirstResponder:control]);
+    press('s',1,0,false);
+    press('S',1,NSEventModifierFlagCapsLock,false);
+    press('S',1,shift,false);
+    press('s',1,option,false);
+    press('S',1,shift|option,false);
+    assert(control->key_downs==5);
+    expect({EditorShortcut::SoloIsolate,EditorShortcut::SoloIsolate,EditorShortcut::SoloToggle,
+            EditorShortcut::SoloClearAll,EditorShortcut::SoloToggleLock});
+    // The letter decides on a Latin layout, the key position on any other.
+    press('s',41,0,false);
+    press(0x044b,1,0,false);
+    expect({EditorShortcut::SoloIsolate,EditorShortcut::SoloIsolate});
+    // Repeats, other keys, other modifiers and stale presses never solo.
+    press('s',1,0,true);
+    press('o',1,0,false);
+    press('s',1,NSEventModifierFlagControl,false);
+    press('s',1,NSEventModifierFlagFunction,false);
+    [window keyDown:key_event(window,NSEventTypeKeyDown,'s',1,0,false,0)];
+    expect({});
+
+    control->uses_keys=YES;
+    press('s',1,0,false);
+    expect({});
+    control->uses_keys=NO;
+    auto* text=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,80,20)];
+    [[window contentView] addSubview:text];
+    assert([window makeFirstResponder:text]);
+    press('s',1,0,false);
+    press('S',1,shift,false);
+    assert([[text string] isEqualToString:@"sS"]);
+    expect({});
+
+    // With nothing focused, the panel receives the key directly.
+    [window makeFirstResponder:nil];
+    press('s',1,0,false);
+    expect({EditorShortcut::SoloIsolate});
+    [text removeFromSuperview];[text release];
+    [control removeFromSuperview];[control release];
+    assert(editor.close());
+}
+
 @interface SpaceStealingDelegate : NSObject <NSWindowDelegate>
 @end
 @implementation SpaceStealingDelegate
@@ -1311,6 +1412,7 @@ int main() {
         check_printable_keys();
         check_reentrant_keys();
         check_plugin_cannot_steal_transport_space();
+        check_solo_keys_after_plugin();
         check_plugin_popup_order();
         auto* window=[[NSWindow alloc] initWithContentRect:NSMakeRect(40,60,320,240)
             styleMask:style

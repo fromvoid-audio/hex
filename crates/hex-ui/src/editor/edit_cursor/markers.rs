@@ -1,6 +1,6 @@
 //! Arrangement edit cursor & locked play-start marker and vertical line rendering.
 
-use crate::editor::{EditorView, playback_subviews, viewport::Viewport};
+use crate::editor::{EditorView, edit_cursor::EditCursor, playback_subviews, viewport::Viewport};
 use crate::theme;
 use gpui::{Context, Div, canvas, div, prelude::*, px};
 
@@ -22,7 +22,14 @@ impl EditorView {
             .interaction
             .edit_cursor
             .filter(|cursor| cursor.generation == self.project_generation);
-        let cursor = cursor.or(locked);
+        // The cursor and range move with scenes that are still being placed.
+        let placed = self.scene_time_preview();
+        let cursor = cursor
+            .map(|cursor| EditCursor {
+                frame: placed.map_or(cursor.frame, |(start, _)| start),
+                ..cursor
+            })
+            .or(locked);
         let reset = self.interaction.play_start_at_beginning
             && guide.is_none()
             && !self.ruler_locked_play_start_drag_active();
@@ -45,6 +52,8 @@ impl EditorView {
             self.tracks.automation_view.enabled && self.project_point_cursor().is_some();
         let (start, end) = if automation_point_cursor {
             (cursor_frame, cursor_frame)
+        } else if let Some(placed) = placed {
+            placed
         } else {
             self.interaction
                 .time_selection
@@ -335,7 +344,8 @@ impl EditorView {
         } else {
             self.project_point_cursor().map(|cursor| {
                 (
-                    cursor.frame,
+                    self.scene_time_preview()
+                        .map_or(cursor.frame, |(start, _)| start),
                     cursor.color(),
                     "project-edit-cursor-line",
                     true,

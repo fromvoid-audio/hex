@@ -79,6 +79,7 @@ pub(crate) fn prefix(
     project: &Project,
     destination: AudioBatchDestination,
     count: usize,
+    recording: Option<&ConsoleRecording>,
     track_name: &str,
     new_track_gain: Option<f32>,
     auto_color_group_tracks: bool,
@@ -86,6 +87,10 @@ pub(crate) fn prefix(
     let AudioBatchDestination::Console(target) = destination else {
         return Ok((Vec::new(), None));
     };
+    if let Some(recording) = recording {
+        let cell = recording.validate(project, destination, count)?;
+        return Ok((Vec::new(), Some(cell)));
+    }
     validate(project, target, count)?;
     let mut commands = Vec::new();
     commands
@@ -162,6 +167,64 @@ pub(crate) fn prefix(
     Ok((commands, Some(cell)))
 }
 
+fn imported_cell(
+    project: &Project,
+    cell: ResolvedCell,
+    results: &[Created],
+) -> Result<Created, SessionError> {
+    let Some(SessionCellContent::Audio(audio)) = project.session_cell(cell.track, cell.scene)
+    else {
+        return Err(SessionError::Invalid(
+            "console import candidate has no audio cell",
+        ));
+    };
+    let mut clips = results.iter().filter_map(|result| {
+        if let Created::SessionClip(id) = result {
+            Some(*id)
+        } else {
+            None
+        }
+    });
+    if clips.next() != Some(audio.id()) || clips.next().is_some() {
+        return Err(SessionError::Invalid(
+            "console import result differs from exact cell",
+        ));
+    }
+    Ok(Created::Imported {
+        track: cell.track,
+        asset: audio.asset(),
+        clip: audio.id(),
+    })
+}
+
+pub(crate) fn batch_results(
+    project: &Project,
+    results: &[Created],
+    cell: Option<ResolvedCell>,
+    count: usize,
+    recording: Option<&ConsoleRecording>,
+) -> Result<Vec<Created>, SessionError> {
+    if recording.is_none_or(|r| r.scene.is_none()) {
+        return normalize(project, results, cell, count);
+    }
+    // The optional MIDI edit follows the files and has no media receipt.
+    let files = results
+        .get(..count)
+        .ok_or(SessionError::Invalid("missing scene file result"))?;
+    let mut created = Vec::new();
+    created
+        .try_reserve_exact(count)
+        .map_err(|_| SessionError::Allocation)?;
+    for (i, result) in files.iter().enumerate() {
+        created.push(imported_cell(
+            project,
+            member(cell, recording, i)?,
+            std::slice::from_ref(result),
+        )?);
+    }
+    Ok(created)
+}
+
 pub(crate) fn normalize(
     project: &Project,
     results: &[Created],
@@ -173,29 +236,7 @@ pub(crate) fn normalize(
         .try_reserve_exact(count)
         .map_err(|_| SessionError::Allocation)?;
     if let Some(cell) = cell {
-        let Some(SessionCellContent::Audio(audio)) = project.session_cell(cell.track, cell.scene)
-        else {
-            return Err(SessionError::Invalid(
-                "console import candidate has no audio cell",
-            ));
-        };
-        let mut clips = results.iter().filter_map(|result| {
-            if let Created::SessionClip(id) = result {
-                Some(*id)
-            } else {
-                None
-            }
-        });
-        if clips.next() != Some(audio.id()) || clips.next().is_some() {
-            return Err(SessionError::Invalid(
-                "console import result differs from exact cell",
-            ));
-        }
-        created.push(Created::Imported {
-            track: cell.track,
-            asset: audio.asset(),
-            clip: audio.id(),
-        });
+        created.push(imported_cell(project, cell, results)?);
     } else {
         for result in results
             .iter()
@@ -213,12 +254,36 @@ pub(crate) fn normalize(
     Ok(created)
 }
 
-/// One live recording. Its destination is the final cell in the batch.
-/// Earlier windows refer to this same file, in original recording order.
+/// One live recording. Sequential cells share one file, with the final
+/// cell as destination. Simultaneous tracks have one file each, in writer order.
 #[derive(Debug)]
 pub struct ConsoleRecording {
     pub(crate) earlier: Vec<hex_project::CapturedAudioCell>,
     pub(crate) frames: Option<u64>,
+    pub(crate) scene: Option<Box<SceneRecording>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct SceneRecording {
+    pub(crate) tracks: Vec<TrackId>,
+    pub(crate) midi: Option<crate::midi_recording::SceneMidiTake>,
+}
+
+/// Ordinary drops have exactly one target. A scene maps each file to
+/// a different confirmed track, keeping the shared row.
+pub(crate) fn member(
+    cell: Option<ResolvedCell>,
+    recording: Option<&ConsoleRecording>,
+    index: usize,
+) -> Result<ResolvedCell, SessionError> {
+    let mut cell = cell.ok_or(SessionError::Invalid("console import target missing"))?;
+    if let Some(scene) = recording.and_then(|r| r.scene.as_deref()) {
+        cell.track = *scene
+            .tracks
+            .get(index)
+            .ok_or(SessionError::Invalid("scene file has no track"))?;
+    }
+    Ok(cell)
 }
 
 impl ConsoleRecording {
@@ -226,13 +291,36 @@ impl ConsoleRecording {
         &self,
         project: &Project,
         destination: AudioBatchDestination,
-    ) -> Result<(), SessionError> {
+        count: usize,
+    ) -> Result<ResolvedCell, SessionError> {
         let AudioBatchDestination::Console(ConsoleDestination::Cell { track, scene }) = destination
         else {
             return Err(SessionError::Invalid(
                 "recording needs an existing console destination",
             ));
         };
+        if let Some(pass) = &self.scene {
+            if pass.tracks.first() != Some(&track)
+                || count != pass.tracks.len()
+                || !self.earlier.is_empty()
+            {
+                return Err(SessionError::Invalid("scene recording file count differs"));
+            }
+            for &id in &pass.tracks {
+                validate(project, ConsoleDestination::Cell { track: id, scene }, 1)?;
+                if project
+                    .track(id)
+                    .is_none_or(|t| t.is_group() || t.instrument().is_some())
+                    || project.session_cell(id, scene).is_some()
+                {
+                    return Err(SessionError::Invalid(
+                        "scene needs an empty audio cell on each track · take retained",
+                    ));
+                }
+            }
+            return Ok(ResolvedCell { track, scene });
+        }
+        validate(project, ConsoleDestination::Cell { track, scene }, count)?;
         if self.earlier.len() >= hex_project::MAX_SCENES {
             return Err(SessionError::Invalid("too many recorded audio cells"));
         }
@@ -241,10 +329,10 @@ impl ConsoleRecording {
             if cell.end_frame <= previous
                 || self.frames.is_none_or(|frames| cell.end_frame >= frames)
                 || cell.period == Some(hex_project::BeatTime::ZERO)
-                || cell.scene == scene
+                || (cell.track, cell.scene) == (track, scene)
                 || self.earlier[..i]
                     .iter()
-                    .any(|other| other.scene == cell.scene)
+                    .any(|other| (other.track, other.scene) == (cell.track, cell.scene))
             {
                 return Err(SessionError::Invalid(
                     "invalid or repeated recording boundary",
@@ -253,7 +341,7 @@ impl ConsoleRecording {
             validate(
                 project,
                 ConsoleDestination::Cell {
-                    track,
+                    track: cell.track,
                     scene: cell.scene,
                 },
                 1,
@@ -263,15 +351,15 @@ impl ConsoleRecording {
         if self
             .earlier
             .iter()
-            .map(|c| c.scene)
-            .chain([scene])
-            .any(|id| project.session_cell(track, id).is_some())
+            .map(|c| (c.track, c.scene))
+            .chain([(track, scene)])
+            .any(|(id, scene)| project.session_cell(id, scene).is_some())
         {
             return Err(SessionError::Invalid(
                 "recording destination is occupied · take retained",
             ));
         }
-        Ok(())
+        Ok(ResolvedCell { track, scene })
     }
 }
 
@@ -285,6 +373,12 @@ pub(crate) fn execute_import<T>(
     prepare: impl FnOnce(&Project, &[Created]) -> Result<T, SessionError>,
 ) -> Result<T, SessionError> {
     if let Some(recording) = recording {
+        if let Some(pass) = &recording.scene {
+            let frames = recording
+                .frames
+                .ok_or(SessionError::Invalid("missing scene length"))?;
+            return pass.execute(editor, commands, frames, options.console_repeat, prepare);
+        }
         let Some(command) = commands.pop().filter(|_| commands.is_empty()) else {
             return Err(SessionError::Invalid(
                 "recording requires one empty destination",
@@ -313,4 +407,60 @@ pub(crate) fn execute_import<T>(
             prepare,
         )
         .map(|(_, value)| value)
+}
+
+impl SceneRecording {
+    fn execute<T>(
+        &self,
+        editor: &mut hex_project::Editor,
+        mut commands: Vec<Command>,
+        frames: u64,
+        repeat_mode: hex_project::SessionAudioRepeat,
+        prepare: impl FnOnce(&Project, &[Created]) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        let count = self.tracks.len();
+        let mut row = None;
+        if commands.len() != count {
+            return Err(SessionError::Invalid("scene file count differs"));
+        }
+        for (command, id) in commands.iter().zip(&self.tracks) {
+            let Some(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
+                track,
+                scene,
+                source_sample_rate,
+                source_frames,
+                playback_frames,
+                source_start,
+                source_end,
+                repeat,
+                ..
+            }) = command.as_clip()
+            else {
+                return Err(SessionError::Invalid("expected a recorded scene file"));
+            };
+            if *track != *id
+                || row.replace(*scene).is_some_and(|old| old != *scene)
+                || *source_sample_rate != editor.project().sample_rate()
+                || (*source_start, *source_end, *source_frames, *playback_frames)
+                    != (0, frames, frames, frames)
+                || *repeat != repeat_mode
+                || editor.project().session_cell(*track, *scene).is_some()
+            {
+                return Err(SessionError::Invalid(
+                    "recorded file differs from the confirmed scene",
+                ));
+            }
+        }
+        let row = row.ok_or(SessionError::Invalid("scene has no recordings"))?;
+        if let Some(midi) = &self.midi
+            && let Some(edit) = midi
+                .command(editor.project(), row, frames, repeat_mode)
+                .map_err(SessionError::Invalid)?
+        {
+            commands.push(edit);
+        }
+        editor
+            .execute_many_prepared(commands, prepare)
+            .map(|(_, value)| value)
+    }
 }

@@ -257,6 +257,9 @@ mod tests {
         let SessionCellContentSnapshot::Midi(clip) = &mut s.session.cells[0].content else {
             panic!("midi")
         };
+        // Schemas 38 and 39 predate the separate Console return length.
+        // Keep the 20-beat Arrangement placement and the full source intact.
+        clip.return_length_raw = None;
         clip.source.one_shot_boundary = boundary;
         Project::from_legacy_snapshot(s).unwrap()
     }

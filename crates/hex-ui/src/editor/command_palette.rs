@@ -469,17 +469,17 @@ const COMMANDS: &[CommandEntry] = &[
     action_cmd!(
         "duplicate-alias-clip",
         Clip,
-        "duplicate linked alias clip",
+        "create clip instance",
         shortcut!(cmd, "+d"),
-        "clone shared instance",
+        "alias linked shared copy",
         DuplicateAliasClip
     ),
     action_cmd!(
         "make-clip-unique",
         Clip,
-        "make alias clip unique",
+        "make clip unique",
         "shift+i",
-        "unlink detach copy",
+        "unlink detach instance copy",
         MakeClipUnique
     ),
     action_cmd!(
@@ -1117,6 +1117,16 @@ mod tests {
         assert_eq!(
             console_by_keyword.first().map(|&idx| COMMANDS[idx].id),
             Some("switch-workspace-view")
+        );
+
+        let instances = filter_commands("instance", Category::Clip);
+        for title in ["create clip instance", "make clip unique"] {
+            assert!(instances.iter().any(|&idx| COMMANDS[idx].title == title));
+        }
+        assert!(
+            filter_commands("alias", Category::Clip)
+                .iter()
+                .any(|&idx| COMMANDS[idx].title == "create clip instance")
         );
 
         let multi_term = filter_commands("midi clip", Category::Clip);

@@ -242,6 +242,12 @@ impl EditorView {
             .as_mut()
             .filter(|a| a.control.output_identity() == Some(binding.source.output_identity));
         let result = take.job.try_recv();
+        if binding.cell.is_some()
+            && let Ok(Ok(batch)) = &result
+            && let [take] = batch.takes.as_slice()
+        {
+            self.recording.audio.sequence.frames = Some(take.frames);
+        }
         if !take.invalidated
             && let Some(wave) = take.waveform()
         {

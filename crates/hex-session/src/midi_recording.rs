@@ -45,6 +45,65 @@ pub struct CompletedMidiTake {
     pub expressions: Vec<RecordedNoteExpression>,
 }
 
+/// MIDI delivered at the same performance edge as a set of audio files.
+/// The caller keeps the original buffers until the entire scene is acknowledged.
+#[derive(Clone, Debug)]
+pub struct SceneMidiTake {
+    pub binding: std::sync::Arc<MidiTakeBinding>,
+    pub notes: std::sync::Arc<[RecordedMidiNote]>,
+    pub expressions: std::sync::Arc<[RecordedNoteExpression]>,
+    pub stop_frame: u64,
+}
+
+impl SceneMidiTake {
+    pub(crate) fn command(
+        &self,
+        project: &Project,
+        row: SceneId,
+        frames: u64,
+        repeat: hex_project::SessionAudioRepeat,
+    ) -> Result<Option<Command>, &'static str> {
+        let MidiTakeTarget::NewSession {
+            scene,
+            start,
+            cuts,
+            scheduled_end,
+            ..
+        } = &self.binding.target
+        else {
+            return Err("scene recording needs a new midi cell");
+        };
+        if *scene != row
+            || !cuts.is_empty()
+            || self.stop_frame.checked_sub(self.binding.first_frame()) != Some(frames)
+        {
+            return Err("midi recording differs from the scene window");
+        }
+        let end = match repeat {
+            hex_project::SessionAudioRepeat::Musical(period) => BeatTime::from_raw(
+                start
+                    .raw()
+                    .checked_add(period.raw())
+                    .ok_or("scene period too long")?,
+            ),
+            hex_project::SessionAudioRepeat::Source => self.binding.grid_beat(self.stop_frame)?,
+            hex_project::SessionAudioRepeat::Once => return Err("scene recording needs a loop"),
+        };
+        if scheduled_end.is_some_and(|beat| beat != end) {
+            return Err("midi recording differs from the scene period");
+        }
+        let mut binding = (*self.binding).clone();
+        binding.set_session_end(end)?;
+        finish_take_with_expression(
+            project,
+            &binding,
+            &self.notes,
+            &self.expressions,
+            self.stop_frame,
+        )
+    }
+}
+
 /// One time-varying per-note expression sample in the audible content-frame clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordedExpressionSample {
@@ -91,6 +150,8 @@ pub struct RecordedMidiNote {
 
 #[derive(Clone, Copy, Debug)]
 struct ConsoleMidiCut {
+    track: TrackId,
+    instrument: DeviceId,
     scene: SceneId,
     frame: u64,
     beat: BeatTime,

@@ -14,7 +14,7 @@ pub(in crate::editor) struct Join {
     pub(super) cell: RecordedCell,
     pub(super) clip: ClipId,
     pub(super) punch: Option<(u64, u64)>,
-    output: u64,
+    pub(super) output: u64,
     pub(super) ticket: Option<u64>,
 }
 
@@ -103,6 +103,9 @@ impl EditorView {
         recorded_audio: bool,
     ) {
         self.reconcile_join_contents(&event.state.project, event.project_replaced);
+        if recorded_audio && self.observe_scene_commit(event) {
+            return;
+        }
         let Some(take) = self.session_grid.cell_recording else {
             return;
         };
@@ -110,7 +113,7 @@ impl EditorView {
             self.cancel_cell_launch();
             return;
         }
-        let Step::Launch(cell) = take.step else {
+        let Some(cell) = take.step.reservation() else {
             return;
         };
         let midi = event
@@ -135,6 +138,19 @@ impl EditorView {
             self.cancel_cell_launch();
             return;
         };
+        if matches!(take.step, Step::UndoAfterCommit(_)) {
+            if let Some(audio) = self.audio.as_ref() {
+                audio.control.cancel_console_cell(cell);
+            }
+            self.session_grid.cell_recording = Some(CellRecording {
+                step: Step::Undo {
+                    revision: event.state.revision,
+                    clip,
+                },
+                ..take
+            });
+            return;
+        }
         let Some(output) = self
             .audio
             .as_ref()

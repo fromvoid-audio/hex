@@ -66,6 +66,7 @@ impl EditorView {
         }
     }
     pub(in crate::editor) fn midi_service_disconnected(&mut self) {
+        self.cancel_scene_loops();
         if self.midi_editor.recorder.mode == Mode::Committing {
             self.status = "midi commit outcome unknown · take retained".into();
         }
@@ -351,6 +352,7 @@ impl EditorView {
         {
             audio.control.midi_cancel();
         }
+        self.cancel_scene_loops();
         self.midi_editor.recorder.clear();
         self.status = "midi take discarded".into();
     }
@@ -452,6 +454,15 @@ impl EditorView {
             .unwrap_or_else(|| Arc::from([]));
         // Keep immutable notes and binding until this request's own terminal,
         // including queue refusal and delayed service preparation.
+        if self.midi_editor.recorder.scene.is_some() {
+            self.commit_scene_take(hex_session::midi_recording::SceneMidiTake {
+                binding,
+                notes,
+                expressions,
+                stop_frame,
+            });
+            return;
+        }
         let request = Request::CommitMidiTake {
             request_id,
             project_generation: self.midi_editor.recorder.generation,

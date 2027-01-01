@@ -1067,14 +1067,11 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
     });
 }
 
-#[gpui::test]
-fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut TestAppContext) {
-    let dir = TestDir::new("reference-click");
-    let path = dir.path().join("cue.wav");
-    let mut samples = [0; 4800];
-    samples[2400..].fill(16_384);
-    std::fs::write(&path, wav_mono_samples(48_000, &samples)).unwrap();
-    let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+fn loaded_reference(
+    cx: &mut TestAppContext,
+    fixture: &mut crate::editor::worker_ui_fixture::WorkerUiFixture,
+    path: PathBuf,
+) -> VisualTestContext {
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     visual.simulate_resize(gpui::size(px(1440.0), px(900.0)));
     let editor = &fixture.editor;
@@ -1099,6 +1096,108 @@ fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut 
         std::thread::yield_now();
     }
     visual.run_until_parked();
+    visual
+}
+
+#[gpui::test]
+fn explicit_play_and_space_return_to_mix_without_interrupting_a_running_transport(
+    cx: &mut TestAppContext,
+) {
+    let dir = TestDir::new("reference-main-play");
+    let path = dir.path().join("cue.wav");
+    std::fs::write(&path, wav_mono(48_000, 48000)).unwrap();
+    // Bind the worker's resident transport so the callback can actually start the mix.
+    let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
+    let mut visual = loaded_reference(cx, &mut fixture, path);
+    let editor = &fixture.editor;
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        let at = visual.debug_bounds(id).unwrap().center();
+        visual.simulate_click(at, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click(&mut visual, "reference-play-toggle");
+    click(&mut visual, "transport-play-icon");
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.reference_player.monitor_reference)
+    });
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+        visual.run_until_parked();
+        if editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            view.audio_status().unwrap().playing.load(Ordering::Acquire)
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "mix playback never started: {:?}",
+            editor.read_with(&visual, |v, _| (
+                v.status.clone(),
+                v.error.clone(),
+                v.normal_start_source().is_some(),
+                v.settings.playback.loading,
+                v.test_probes.last_transport_command
+            ))
+        );
+        std::thread::yield_now();
+    }
+    click(&mut visual, "reference-compare-toggle");
+    click(&mut visual, "reference-waveform");
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.reference_player.monitor_reference)
+    });
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert!(!rp.monitor_reference);
+        assert!(rp.compare_spectrum && rp.is_playing());
+        assert!(view.desired_playing(true));
+    });
+    click(&mut visual, "reference-waveform");
+    editor.update(&mut visual, |view, cx| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        view.audio_pub.audio_events = rx;
+        tx.send(crate::EditorAudioEvent::PluginEditorShortcut {
+            project_generation: view.project_generation,
+            shortcut: crate::EditorShortcut::TransportToggle,
+        })
+        .unwrap();
+        assert!(view.poll_editor_audio_events(cx));
+        assert!(!view.device_panel.reference_player.monitor_reference);
+        assert!(view.desired_playing(true));
+    });
+    visual.simulate_keystrokes("space");
+    editor.read_with(&visual, |view, _| assert!(!view.desired_playing(true)));
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut TestAppContext) {
+    let dir = TestDir::new("reference-click");
+    let path = dir.path().join("cue.wav");
+    let mut samples = [0; 4800];
+    samples[2400..].fill(16_384);
+    std::fs::write(&path, wav_mono_samples(48_000, &samples)).unwrap();
+    let mut fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
+    let mut visual = loaded_reference(cx, &mut fixture, path);
+    let editor = &fixture.editor;
+    let waveform_has_ink = |visual: &mut VisualTestContext, audible: bool| {
+        let color = if audible {
+            theme::element_colors(&*visual, ElementColor::Amber).accent
+        } else {
+            theme::color_in(&*visual, theme::PaletteRole::Muted)
+        };
+        let ink: gpui::Background = Hsla::from(rgb(color)).opacity(0.8).into();
+        visual
+            .rendered_filled_quads("reference-waveform")
+            .iter()
+            .filter(|(_, color)| *color == ink)
+            .count()
+            > 10
+    };
     let status = |visual: &VisualTestContext| {
         editor.read_with(visual, |view, _| {
             let snapshot = view
@@ -1125,6 +1224,10 @@ fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut 
         visual.run_until_parked();
     };
     assert_eq!(status(&visual), (false, false, 0));
+    assert!(
+        waveform_has_ink(&mut visual, false),
+        "inactive waveform should be grey"
+    );
     // The test executor cannot run a background job until this update returns.
     // Even with the Arrangement idle, one job should hold the decoded reference
     // ahead of the callback. Repeated ticks must not queue additional PCM owners.
@@ -1149,6 +1252,7 @@ fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut 
     assert_eq!(Arc::strong_count(&pcm), owners);
     click(&mut visual, "reference-waveform");
     assert_eq!(status(&visual), (true, true, 2400));
+    assert!(waveform_has_ink(&mut visual, true));
     // Let the A/B crossfade reach the non-silent half of the source.
     let mut output = [[0.0; 2]; 128];
     for _ in 0..3 {
@@ -1163,9 +1267,11 @@ fn clicking_the_reference_waveform_or_play_switches_the_audible_source(cx: &mut 
     assert_eq!(status(&visual), (true, true, 2400));
     click(&mut visual, "reference-play-toggle");
     assert_eq!(status(&visual), (false, true, 2400));
+    assert!(waveform_has_ink(&mut visual, false));
     click(&mut visual, "reference-ab-toggle");
     click(&mut visual, "reference-compare-toggle");
     assert_eq!(status(&visual), (true, false, 2400));
+    assert!(waveform_has_ink(&mut visual, false));
     let wave = visual.debug_bounds("reference-waveform").unwrap();
     let at = |fraction: f32| gpui::point(wave.left() + wave.size.width * fraction, wave.center().y);
     visual.simulate_mouse_down(at(0.25), MouseButton::Left, Modifiers::default());

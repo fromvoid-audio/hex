@@ -19,7 +19,7 @@ impl EditorView {
     ) -> Div {
         let scale = window.scale_factor();
         let active_theme = theme::ActiveTheme::get(cx);
-        let state = self.state.clone();
+        let state = self.arrangement_timeline_state().cloned();
         let automation = state.as_ref().and_then(|state| {
             crate::editor::device_automation::overlay(
                 self,
