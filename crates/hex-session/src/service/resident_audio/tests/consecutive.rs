@@ -9,13 +9,13 @@ use hex_project::{BeatTime, ClipCommand, TrackCommand, TrackDeviceSlot};
 
 #[test]
 fn consecutive_cells_reach_the_worker_once_and_undo_one_cell_at_a_time() {
-    exercise(Service::new(48_000, 16, 8_000_000).unwrap(), None);
+    exercise(Service::new(48_000, 16, 8_000_000).unwrap(), None, false);
 }
 
 #[test]
 fn resident_cell_sequence_retries_without_publishing_a_partial_graph() {
     let (service, observed) = offline_service();
-    exercise(service, Some(observed));
+    exercise(service, Some(observed), false);
 }
 
 fn edit(service: &Service, command: hex_project::Command) -> crate::service::Event {
@@ -134,8 +134,35 @@ fn short_cell_keeps_both_the_downbeat_and_the_last_sample_after_publication() {
     );
 }
 
-fn exercise(service: Service, observed: Option<Arc<Observed>>) {
-    let (before, track, scenes) = prepared(&service);
+#[test]
+fn successive_instrument_tracks_own_each_confirmed_cell_after_reopen() {
+    exercise(Service::new(48_000, 16, 8_000_000).unwrap(), None, true);
+    let (service, observed) = offline_service();
+    exercise(service, Some(observed), true);
+}
+
+fn exercise(service: Service, observed: Option<Arc<Observed>>, alternate: bool) {
+    let (mut before, track, scenes) = prepared(&service);
+    if alternate {
+        before = edit(
+            &service,
+            TrackCommand::InsertTrackWithDevice {
+                name: "other keys".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::test_instrument_state().unwrap(),
+            }
+            .into(),
+        );
+    }
+    let second = before.state.project.tracks().last().unwrap().id();
+    let destination = |i: usize| {
+        if alternate && i % 2 == 1 {
+            (second, scenes[i - 1])
+        } else {
+            (track, scenes[i])
+        }
+    };
     let send = |request| {
         service.submit(request).unwrap();
         next_event(&service)
@@ -166,10 +193,17 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
                 .advance_session_cell(scenes[0], pass * n, bars(n))
                 .is_err()
         );
-        binding
-            .advance_session_cell(scene, pass * n, bars(n))
-            .unwrap();
-        assert_eq!(binding.new_session_cell(), Some((track, scene)));
+        let (owner, target) = destination(i);
+        if alternate {
+            binding
+                .advance_session_destination(project, owner, target, pass * n, bars(n))
+                .unwrap();
+        } else {
+            binding
+                .advance_session_cell(scene, pass * n, bars(n))
+                .unwrap();
+        }
+        assert_eq!(binding.new_session_cell(), Some((owner, target)));
         assert!(binding.set_session_end(bars(n)).is_err());
     }
     let binding = Arc::new(binding);
@@ -259,7 +293,7 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
     assert_eq!(saved_project.session_cells().len(), 3);
     for i in [0, 1, 3] {
         let clip = saved_project
-            .session_cell(track, scenes[i])
+            .session_cell(destination(i).0, destination(i).1)
             .unwrap()
             .clip_id()
             .unwrap();
@@ -284,7 +318,7 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
         assert!(
             step.state
                 .project
-                .session_cell(track, scenes[scene])
+                .session_cell(destination(scene).0, destination(scene).1)
                 .is_none()
         );
     }
@@ -300,8 +334,8 @@ fn exercise(service: Service, observed: Option<Arc<Observed>>) {
     let occupied = edit(
         &service,
         ClipCommand::CreateSessionMidiClip {
-            track,
-            scene: scenes[3],
+            track: destination(3).0,
+            scene: destination(3).1,
             name: "other".into(),
             source_length: BeatTime::ONE,
         }

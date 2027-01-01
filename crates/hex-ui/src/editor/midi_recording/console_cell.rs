@@ -1,6 +1,7 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
 mod feedback;
 mod join;
+pub(super) mod scene;
 mod sequence;
 use super::*;
 pub(in crate::editor) use feedback::CellFeedback;
@@ -23,27 +24,67 @@ pub(in crate::editor) enum Step {
     Begin { playing: bool },
     /// Launch the recorded clip once its audio is ready.
     Launch(hex_engine::session_playback::RecordedCell),
+    /// The cut was delivered. Wait for this take's own acceptance.
+    UndoAfterCommit(hex_engine::session_playback::RecordedCell),
+    /// The worker accepted this exact clip. Wait for publication to settle.
+    Undo {
+        revision: u64,
+        clip: hex_project::ClipId,
+    },
 }
 
 impl Step {
     fn reservation(self) -> Option<hex_engine::session_playback::RecordedCell> {
         match self {
-            Self::Begin { .. } => None,
-            Self::Launch(cell) => Some(cell),
+            Self::Begin { .. } | Self::Undo { .. } => None,
+            Self::Launch(cell) | Self::UndoAfterCommit(cell) => Some(cell),
         }
     }
 }
 
 impl EditorView {
+    // An Undo issued after the cut belongs to the new clip. Keep the
+    // reservation until its own reply so the writer can finish and an
+    // empty or refused take can never consume an older history entry.
+    pub(in crate::editor) fn undo_sealed_cell(&mut self) -> bool {
+        let Some(take) = self.session_grid.cell_recording.as_mut() else {
+            return false;
+        };
+        if take.generation != self.project_generation {
+            return false;
+        }
+        let cell = match take.step {
+            Step::Begin { .. } => return false,
+            Step::UndoAfterCommit(_) | Step::Undo { .. } => return true,
+            Step::Launch(cell) => cell,
+        };
+        let Some(audio) = &self.audio else {
+            return false;
+        };
+        let Some((cut, _)) = audio.control.console_boundary_for(cell) else {
+            return false;
+        };
+        if audio
+            .control
+            .status()
+            .is_none_or(|s| s.performance_frame.load(Acquire) < cut)
+        {
+            return false;
+        }
+        take.step = Step::UndoAfterCommit(cell);
+        self.error = None;
+        self.status = "undoing recorded clip".into();
+        self.wake_poll();
+        true
+    }
+
     pub(in crate::editor) fn cell_audio_period(
         &self,
         track: TrackId,
         scene: SceneId,
     ) -> Option<hex_project::BeatTime> {
         let take = self.session_grid.cell_recording?;
-        let Step::Launch(cell) = take.step else {
-            return None;
-        };
+        let cell = take.step.reservation()?;
         if (take.track, take.scene) != (track, scene) || take.generation != self.project_generation
         {
             return None;
@@ -64,12 +105,12 @@ impl EditorView {
     }
 
     fn cell_records_audio(&self, track: TrackId) -> bool {
-        let audio = &self.recording.audio;
-        self.state
-            .as_ref()
-            .and_then(|state| state.project.track(track))
-            .is_some_and(|track| track.instrument().is_none())
-            && audio.is_audio_armed(self.project_generation, track)
+        self.is_track_armed(track)
+            && self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .is_some_and(|track| !track.is_group() && track.instrument().is_none())
     }
 
     /// Include the last pending handoff for the selected clip preview.
@@ -97,6 +138,12 @@ impl EditorView {
     pub(in crate::editor) fn toggle_cell_recording(&mut self, track: TrackId, scene: SceneId) {
         self.wake_poll();
         self.poll_next_midi_cell();
+        self.poll_next_audio_cell();
+        let track = if self.is_scene_destination(track, scene) {
+            self.active_recording_cell().map_or(track, |cell| cell.0)
+        } else {
+            track
+        };
         let cell = (track, scene);
         let taking = self.cell_take_runs();
         if self.active_recording_cell() == Some(cell) {
@@ -144,7 +191,10 @@ impl EditorView {
             self.error = Some("arm the track to record".into());
             return;
         }
-        if taking && self.queue_midi_cell(track, scene) {
+        if taking
+            && self.midi_editor.recorder.scene.is_none()
+            && self.queue_next_recording_cell(track, scene)
+        {
             return;
         }
         if taking || self.active_recording_cell().is_some() || self.count_remaining().is_some() {
@@ -167,6 +217,7 @@ impl EditorView {
     /// Cancel a count or pending punch. Once capture starts, only an
     /// outstanding grid action may be withdrawn, never the take itself.
     pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
+        let track = self.scene_leader(track);
         if self
             .active_recording_cell()
             .is_some_and(|(id, _)| id == track)
@@ -184,9 +235,10 @@ impl EditorView {
 
     /// End a cell recording on this track without launching it.
     pub(in crate::editor) fn finish_cell_recording_on(&mut self, track: TrackId) -> bool {
+        let leader = self.scene_leader(track);
         if self
             .active_recording_cell()
-            .is_none_or(|(id, _)| id != track)
+            .is_none_or(|(id, _)| id != leader)
         {
             return false;
         }
@@ -267,14 +319,18 @@ impl EditorView {
 
     pub(in crate::editor) fn cancel_cell_launch(&mut self) {
         self.release_cell_start();
+        self.cancel_scene_loops();
         let pending = self.session_grid.cell_recording.take();
+        self.clear_unused_scene();
         if pending.is_some() {
             self.cancel_pre_roll();
         }
         if let Some(audio) = &self.audio {
             match pending.map(|take| take.step) {
-                Some(Step::Launch(cell)) => audio.control.cancel_console_cell(cell),
-                Some(Step::Begin { .. }) => {}
+                Some(Step::Launch(cell) | Step::UndoAfterCommit(cell)) => {
+                    audio.control.cancel_console_cell(cell)
+                }
+                Some(Step::Begin { .. } | Step::Undo { .. }) => {}
                 None if self.active_recording_cell().is_some() => {
                     audio.control.cancel_console_capture()
                 }
@@ -299,6 +355,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_cell_recording(&mut self) -> bool {
+        let switched = self.poll_next_audio_cell();
         if self.session_grid.cell_start.is_some()
             && !self.starting_cell_transport()
             && !self.cell_take_prepares()
@@ -306,7 +363,10 @@ impl EditorView {
             self.release_cell_start();
         }
         if self.session_grid.cell_recording.is_none()
-            && let Some((track, scene)) = self.recording.audio.cell()
+            && let Some((track, scene)) = self.recording.audio.cell().or_else(|| {
+                self.recording_scene()
+                    .and_then(|_| self.active_recording_cell())
+            })
             && let Some(cell) = self
                 .audio
                 .as_ref()
@@ -318,7 +378,7 @@ impl EditorView {
             self.status = "recording limit reached · playing loop".into();
         }
         let Some(take) = self.session_grid.cell_recording else {
-            return false;
+            return switched;
         };
         if take.generation != self.project_generation {
             self.cancel_cell_launch();
@@ -369,7 +429,23 @@ impl EditorView {
             .audio_status()
             .is_some_and(|status| status.playing.load(Acquire));
         match take.step {
-            Step::Launch(_) => {
+            Step::Undo { revision, clip } => {
+                self.session_grid.cell_recording = None;
+                if self.state.as_ref().is_some_and(|s| {
+                    s.revision == revision
+                        && s.project
+                            .session_cell(take.track, take.scene)
+                            .and_then(SessionCellContent::clip_id)
+                            == Some(clip)
+                }) {
+                    self.enqueue(Request::Undo);
+                } else {
+                    self.error =
+                        Some("the project changed before the recorded clip could be undone".into());
+                }
+                true
+            }
+            Step::Launch(_) | Step::UndoAfterCommit(_) => {
                 // Capture settled without a matching commit (e.g. no notes).
                 self.cancel_cell_launch();
                 true
@@ -400,7 +476,11 @@ impl EditorView {
                             step: Step::Begin { playing: true },
                             ..take
                         });
-                        self.toggle_play();
+                        // A cancelled pending punch can leave its transport
+                        // start in flight. A second toggle would pause it.
+                        if !self.desired_playing(playing) && !self.play_start_waiting() {
+                            self.toggle_play();
+                        }
                     } else if !self.desired_playing(playing) && !self.play_start_waiting() {
                         self.cancel_cell_recording();
                     }
@@ -418,9 +498,10 @@ impl EditorView {
                 }
                 self.session_grid.cell_recording = None;
                 if audio {
-                    self.toggle_audio_take(Some(take.scene));
+                    self.toggle_audio_take(Some((take.track, take.scene)));
                 } else {
                     self.toggle_midi_take(Some(take.track), Some(take.scene));
+                    self.clear_unused_scene();
                 }
                 true
             }

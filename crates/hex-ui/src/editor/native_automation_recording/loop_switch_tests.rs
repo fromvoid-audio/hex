@@ -53,11 +53,15 @@ fn check_take(cx: &mut TestAppContext, latch: bool) {
         view.state.as_ref().unwrap().project.main_devices()[0].id()
     });
     let deadline = crate::test_wait::hang_deadline();
-    let mut tick = |cx: &mut TestAppContext| {
-        fixture
-            .backend
+    let backend = std::cell::RefCell::new(&mut fixture.backend);
+    let render = || {
+        backend
+            .borrow_mut()
             .render_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
             .unwrap();
+    };
+    let tick = |cx: &mut TestAppContext| {
+        render();
         editor.update(cx, |view, cx| {
             view.tick(cx);
             assert!(view.error.is_none(), "{:?}", view.error);
@@ -106,8 +110,11 @@ fn check_take(cx: &mut TestAppContext, latch: bool) {
         }
     });
     if latch {
-        tick(cx);
-        editor.read_with(cx, |view, _| {
+        // A full tick also collects worker replies, so a fast worker could
+        // finish this append before the loop switch below. Only submit it.
+        render();
+        editor.update(cx, |view, _| {
+            view.tick_native_automation_recording();
             assert_eq!(view.worker_requests_pending, 1);
             let writing = view.recording.native_automation.touch.as_ref().unwrap();
             assert!(matches!(writing.in_flight, Some((_, Submission::Append))));
