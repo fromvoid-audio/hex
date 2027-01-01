@@ -131,7 +131,7 @@ pub(super) struct TrackLaneCanvas {
     grid: Rc<[GridLine]>,
     /// Clip IDs excluded from canvas painting (rendered by live overlays or hidden).
     excluded: Rc<[ClipId]>,
-    is_committed_edit_view: bool,
+    is_pending_edit_view: bool,
 }
 
 pub(super) struct TrackLaneCanvasSpec {
@@ -142,7 +142,7 @@ pub(super) struct TrackLaneCanvasSpec {
     pub viewport: Viewport,
     pub grid: Rc<[GridLine]>,
     pub excluded: Rc<[ClipId]>,
-    pub is_committed_edit_view: bool,
+    pub is_pending_edit_view: bool,
 }
 
 impl TrackLaneCanvas {
@@ -155,7 +155,7 @@ impl TrackLaneCanvas {
             viewport: spec.viewport,
             grid: spec.grid,
             excluded: spec.excluded,
-            is_committed_edit_view: spec.is_committed_edit_view,
+            is_pending_edit_view: spec.is_pending_edit_view,
         }
     }
 }
