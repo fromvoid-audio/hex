@@ -8172,7 +8172,10 @@ class ModuleScopeTests(unittest.TestCase):
             ("hex-storage", "crates/hex-storage/src/automation_draft/completed.rs", ["automation_draft::tests::completed_tests::"]),
             ("hex-widgets", "crates/hex-widgets/src/frame.rs", ["frame::"]),
             ("hex-ui", "crates/hex-ui/src/editor/activation.rs", ["editor::activation_ui_test::"]),
-            ("hex-ui", "crates/hex-ui/src/editor/track_reorder.rs", ["editor::track_reorder_ui_test::"]),
+            ("hex-ui", "crates/hex-ui/src/editor/track_reorder.rs",
+             ["editor::track_reorder::", "editor::track_reorder_ui_test::"]),
+            ("hex-ui", "crates/hex-ui/src/editor/track_reorder/lifecycle.rs",
+             ["editor::track_reorder::lifecycle::", "editor::track_reorder_ui_test::"]),
             ("hex-ui-model", "crates/hex-ui-model/src/musical_time.rs", ["musical_time::"]),
             ("hex-ui", "crates/hex-ui/src/editor/audio_event_editor/play_start.rs", ["editor::audio_event_editor::workflow_tests::saved_start_tests::"]),
         ]
