@@ -23,6 +23,9 @@ fn browser_sample_becomes_a_selected_event_in_the_zoomed_editor(cx: &mut TestApp
     let (files, mut visual, editor, clip) = open(cx);
     let before = editor.update(&mut visual, |view, cx| {
         view.browser.open = true;
+        // No audio output here: pressing the row would otherwise report a failed
+        // preview until the worker replies to the drop.
+        view.browser.auto_audition = false;
         view.install_test_browser_sample(view.browser.directory.clone());
         view.audio_detail.event.grid = SnapGrid::Quarter;
         view.audio_detail.event.viewport = Some(Viewport {
@@ -110,6 +113,9 @@ fn project_sample_event_uses_the_mouse_up_grid_override_and_reuses_the_asset(
     let (_files, mut visual, editor, clip) = open(cx);
     editor.update(&mut visual, |v, cx| {
         v.browser.open = true;
+        // No audio output here: pressing the row would otherwise report a failed
+        // preview until the worker replies to the drop.
+        v.browser.auto_audition = false;
         v.browser.section = crate::editor::browser::BrowserSection::ProjectSamples;
         v.audio_detail.event.grid = SnapGrid::Quarter;
         v.audio_detail.event.viewport = Some(Viewport {
