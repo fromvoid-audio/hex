@@ -214,7 +214,8 @@ impl EditorView {
                 } else {
                     1.0
                 })
-                .child(content),
+                .child(content)
+                .children(self.arranged_event_layers(state, track, viewport, cx)),
         );
         // Lift the whole row above opaque clip bodies, keeping editing and
         // automation overlays at full contrast above the wash.
