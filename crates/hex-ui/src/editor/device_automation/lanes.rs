@@ -2,6 +2,14 @@
 //! pending edit receipt state, and context-menu action enum.
 use super::model::inside_group;
 use super::*;
+use std::collections::HashSet;
+
+type LaneKey = (Owner, DeviceId, DeviceAutomationTarget);
+
+fn lane_key(entry: &Entry) -> LaneKey {
+    let target = entry.target;
+    (target.owner, target.device, target.kind)
+}
 
 #[derive(Clone)]
 pub(in crate::editor) enum Action {
@@ -178,6 +186,7 @@ pub(in crate::editor) struct MarqueeDraft {
     pub(super) anchor: BeatTime,
     pub(super) base: Option<Selection>,
     pub(super) base_range: Option<RangeSelection>,
+    pub(super) base_span: Option<group::Span>,
     pub(super) base_cursor: Option<crate::editor::edit_cursor::EditCursor>,
     pub(super) viewport: crate::editor::viewport::Viewport,
     pub(super) rect: [f32; 4],
@@ -190,8 +199,6 @@ pub(super) struct Pending {
     pub(super) receipt: Receipt,
     pub(super) select_range: Option<RangeSelection>,
     pub(super) cut_clipboard: Option<range_edit::Clipboard>,
-    /// First point still awaiting its receipt when another parameter was clicked.
-    pub(super) displaced: Option<Entry>,
 }
 
 pub(super) enum EditorSubmission {
@@ -204,6 +211,7 @@ pub(in crate::editor) struct Lanes {
     pub(in crate::editor) audition_held: bool,
     pub(super) editor_takes: Vec<super::vst3_input::EditorTake>,
     pub(super) editor_submission: Option<EditorSubmission>,
+    pub(in crate::editor) group: group::Group,
     pub(super) main: Vec<Entry>,
     // A native editor touch may need an asynchronous page before it can
     // select its lane. A newer explicit selection supersedes that request.
@@ -214,6 +222,8 @@ pub(in crate::editor) struct Lanes {
         hex_lattice_contract::ForeignProcessorBinding,
     )>,
     pub(super) extra: Vec<Entry>,
+    // Includes hidden rows. Only the transition to authored reveals a new lane.
+    authored: HashSet<LaneKey>,
     pub(super) known: Vec<Entry>,
     pub(super) selected: Option<Selection>,
     pub(super) range: Option<RangeSelection>,
@@ -267,6 +277,51 @@ impl Lanes {
                     || entry.target.is_changed_by_tracks(project)
             });
         }
+        let mut visible: HashSet<_> = self.extra.iter().map(lane_key).collect();
+        self.append_authored(project, generation, resolved_owner, |key| {
+            visible.insert(key)
+        });
+        if !used_only {
+            self.extra.extend(
+                self.known
+                    .iter()
+                    .chain(&self.main)
+                    .filter(|entry| {
+                        resolved_owner.is_none_or(|owner| entry.target.owner == owner)
+                            && visible.insert(lane_key(entry))
+                    })
+                    .cloned(),
+            );
+        }
+    }
+
+    /// Reconcile on project revisions, including recording, paste and Undo.
+    /// Deliberately hidden rows stay hidden until explicitly revealed or reauthored.
+    pub(super) fn sync_authored(&mut self, project: &Project, generation: u64) {
+        let previous = std::mem::take(&mut self.authored);
+        let mut current = HashSet::new();
+        if project.has_device_automation() || project.has_group_device_automation() {
+            let visible: HashSet<_> = self.extra.iter().map(lane_key).collect();
+            self.append_authored(project, generation, None, |key| {
+                current.insert(key) && !previous.contains(&key) && !visible.contains(&key)
+            });
+        }
+        self.extra.retain(|entry| {
+            let key = lane_key(entry);
+            !previous.contains(&key)
+                || current.contains(&key)
+                || self.known.iter().any(|known| known.target == entry.target)
+        });
+        self.authored = current;
+    }
+
+    fn append_authored(
+        &mut self,
+        project: &Project,
+        generation: u64,
+        resolved_owner: Option<Owner>,
+        mut include: impl FnMut(LaneKey) -> bool,
+    ) {
         let owners = match resolved_owner {
             Some(owner) => vec![owner],
             None => std::iter::once(Owner::Main)
@@ -284,11 +339,6 @@ impl Lanes {
                 )
                 .collect(),
         };
-        let lane_key = |entry: &Entry| {
-            let target = entry.target;
-            (target.owner, target.device, target.kind)
-        };
-        let mut visible: std::collections::HashSet<_> = self.extra.iter().map(lane_key).collect();
         for owner in owners {
             let skip_shared_source = resolved_owner.is_none()
                 && matches!(owner, Owner::Track(track_id)
@@ -316,24 +366,28 @@ impl Lanes {
                     // Includes controls that only tracks inside the group change.
                     None => device.playback_automation(),
                 };
-                let authored = lanes.iter().filter_map(|lane| {
-                    Entry::read(project, generation, owner, device.id(), lane.target)
-                });
-                self.extra
-                    .extend(authored.filter(|entry| visible.insert(lane_key(entry))));
+                for lane in lanes {
+                    let key = (owner, device.id(), lane.target);
+                    if !include(key) {
+                        continue;
+                    }
+                    let entry = self
+                        .main
+                        .iter()
+                        .chain(&self.known)
+                        .find(|entry| lane_key(entry) == key)
+                        .cloned()
+                        .or_else(|| match lane.target {
+                            DeviceAutomationTarget::Vst3 { .. } => {
+                                Entry::saved_vst3(project, generation, owner, device.id(), lane)
+                            }
+                            _ => Entry::read(project, generation, owner, device.id(), lane.target),
+                        });
+                    if let Some(entry) = entry {
+                        self.extra.push(entry);
+                    }
+                }
             }
-        }
-        if !used_only {
-            self.extra.extend(
-                self.known
-                    .iter()
-                    .chain(&self.main)
-                    .filter(|entry| {
-                        resolved_owner.is_none_or(|owner| entry.target.owner == owner)
-                            && visible.insert(lane_key(entry))
-                    })
-                    .cloned(),
-            );
         }
     }
 
@@ -379,11 +433,15 @@ impl Lanes {
         self.draft.is_some()
             || self.curve_draft.is_some()
             || self.transform_draft.is_some()
+            || self.group.drag.is_some()
             || self.marquee.is_some()
     }
 
     pub(in crate::editor) fn point_draft_active(&self) -> bool {
-        self.draft.is_some() || self.curve_draft.is_some() || self.transform_draft.is_some()
+        self.group.drag.is_some()
+            || self.draft.is_some()
+            || self.curve_draft.is_some()
+            || self.transform_draft.is_some()
     }
 
     pub(in crate::editor) fn extra_height(&self, owner: Owner) -> f32 {
@@ -394,38 +452,15 @@ impl Lanes {
             * LANE_HEIGHT
     }
 
-    /// The main row follows the latest control. Only authored envelopes need
-    /// a dedicated row when displaced, including recorded touch spans.
-    pub(in crate::editor) fn replace_main(&mut self, owner: Owner, next: Option<Entry>) -> bool {
-        let previous = self.take_main(owner);
-        let target = next.as_ref().map(|entry| entry.target);
-        self.main.extend(next);
-        if previous.as_ref().map(|entry| entry.target) != target || target.is_none() {
+    /// Changing the preview never moves, hides or creates a dedicated row.
+    pub(super) fn replace_main(&mut self, entry: Entry) {
+        let previous = self.take_main(entry.target.owner);
+        if previous.is_none_or(|old| old.target != entry.target) {
             self.selected = None;
             self.range = None;
+            self.group.span = None;
         }
-        let Some(previous) = previous else {
-            return false;
-        };
-        if Some(previous.target) == target
-            || self
-                .extra
-                .iter()
-                .any(|entry| entry.target == previous.target)
-        {
-            return false;
-        }
-        if previous.end.is_none() {
-            if let Some(pending) = self.pending.as_mut()
-                && pending.target == previous.target
-                && !pending.points.is_empty()
-            {
-                pending.displaced = Some(previous);
-            }
-            return false;
-        }
-        self.extra.push(previous);
-        true
+        self.main.push(entry);
     }
 
     fn take_main(&mut self, owner: Owner) -> Option<Entry> {
@@ -437,6 +472,7 @@ impl Lanes {
     }
 
     pub(in crate::editor) fn clear_main(&mut self, owner: Owner) {
+        self.group.span = None;
         self.take_main(owner);
         self.selected = None;
         self.range = None;
@@ -521,6 +557,9 @@ impl Lanes {
     }
 
     fn preview_points(&self, matches: impl Fn(Target) -> bool) -> Option<&[AutomationPoint]> {
+        if let Some(points) = self.group.device_points(&matches) {
+            return Some(points);
+        }
         if let Some(draft) = self.draft.as_ref().filter(|draft| matches(draft.target)) {
             return Some(&draft.points);
         }

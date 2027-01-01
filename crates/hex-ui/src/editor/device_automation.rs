@@ -4,8 +4,8 @@
 //! Provider descriptors and typed host gains have separate value metadata;
 //! reserved widget keys are translated only by the shared binding edge.
 //! A press on the curve adds or moves a point. Empty space selects a time
-//! range within one lane. Dragging a selected point moves the selected group,
-//! and each edit replaces the lane in one undoable request.
+//! range across visible lanes. Each grouped edit commits in one undo step.
+pub(super) mod group;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) mod host_tests;
 mod lanes;
