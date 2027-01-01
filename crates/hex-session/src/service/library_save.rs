@@ -1,19 +1,19 @@
 //! Prepare a portable, editable browser item on the control worker. Immutable
-//! sample copies can be shared by sibling items. Publish the item last so no
-//! visible entry can refer to an unfinished copy.
+//! track samples may be shared. Clip originals travel inside the item.
 use super::{
     LibraryItemKind, RequestCancellation, WorkerAudioSink, plugin_state_save, project_save,
 };
 use hex_project::{AssetFingerprint, ClipId, Project, TrackId, TrackSelectionIds};
 use hex_storage::project_folder;
 use std::{
-    fmt::Write,
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
 pub(super) struct Item {
     pub path: PathBuf,
     pub project: Project,
+    pub originals: BTreeMap<PathBuf, PathBuf>,
 }
 
 /// Prepare the media for an editable library item before publishing it in
@@ -25,6 +25,9 @@ pub fn collect_library_item_media(source: &Path, directory: &Path) -> std::io::R
         .ok_or_else(|| Error::other("missing library folder"))?;
     let (project, token) =
         hex_storage::library_item::load_with_token(source).map_err(Error::other)?;
+    if token.is_embedded() {
+        return token.check_unchanged(source).map_err(Error::other);
+    }
     for asset in project.assets() {
         // The library decoder requires a single filename inside samples/.
         let name = asset
@@ -109,16 +112,17 @@ impl Selection {
         };
         let isolated = isolated.map_err(project_save::display)?;
         let path = crate::bounce_path::available_path(directory, name, kind.extension())?;
-        let project = collect(isolated, directory, cancellation)?;
-        Ok(Item { path, project })
+        collect(isolated, path, cancellation)
     }
 }
 
 fn collect(
     project: Project,
-    directory: &Path,
+    path: PathBuf,
     cancellation: &RequestCancellation,
-) -> Result<Project, String> {
+) -> Result<Item, String> {
+    let directory = path.parent().ok_or("missing library folder")?;
+    let mut originals = BTreeMap::new();
     let cancelled = || cancellation.is_cancelled();
     let mut paths = Vec::new();
     let mut fingerprints = Vec::new();
@@ -133,38 +137,64 @@ fn collect(
         {
             return Err("sample changed · relink before saving to the library".into());
         }
-        let mut name = String::with_capacity(70);
-        for b in fingerprint.sha256() {
-            write!(name, "{b:02x}").map_err(project_save::display)?;
-        }
-        if let Some(ext) = source
-            .extension()
-            .and_then(|e| e.to_str())
-            .filter(|ext| ext.len() <= 12 && ext.bytes().all(|c| c.is_ascii_alphanumeric()))
-        {
-            name.push('.');
-            name.push_str(&ext.to_ascii_lowercase());
-        }
+        let name = hex_storage::library_item::sample_name(source, fingerprint);
         let relative = Path::new(project_folder::SAMPLES).join(&name);
-        project_folder::collect_sample(directory, Path::new(&name), source, cancelled)
-            .map_err(project_save::display)?;
-        if hex_media::source_file_fingerprint(
-            &directory.join(&relative),
-            fingerprint.byte_len(),
-            cancelled,
-        )
-        .map_err(project_save::display)?
-            != fingerprint
-        {
-            return Err("sample changed during collection · save again".into());
+        if LibraryItemKind::from_path(&path) == Some(LibraryItemKind::Clip) {
+            originals.insert(relative.clone(), source.to_owned());
+        } else {
+            project_folder::collect_sample(directory, Path::new(&name), source, cancelled)
+                .map_err(project_save::display)?;
+            if hex_media::source_file_fingerprint(
+                &directory.join(&relative),
+                fingerprint.byte_len(),
+                cancelled,
+            )
+            .map_err(project_save::display)?
+                != fingerprint
+            {
+                return Err("sample changed during collection · save again".into());
+            }
         }
         paths.push((asset.id(), relative));
         fingerprints.push((asset.id(), fingerprint));
     }
-    project
+    let project = project
         .with_asset_paths(paths)
         .and_then(|p| p.with_asset_fingerprints(fingerprints))
-        .map_err(project_save::display)
+        .map_err(project_save::display)?;
+    Ok(Item {
+        path,
+        project,
+        originals,
+    })
+}
+
+/// Use the same accepted peaks as Arrangement, independently of the short,
+/// silence-trimmed audition. Plain clips retain the source clock for loops.
+pub(super) fn overview(
+    state: &super::ViewState,
+    id: ClipId,
+) -> Option<Vec<hex_storage::library_item::StereoBin>> {
+    let clip = state.project.clip(id)?;
+    let (waveform, offset, length) = if clip.audio_edit().is_some() {
+        let view = state.audio_clip_waveforms.get(&id)?;
+        (
+            &view.waveform,
+            usize::try_from(view.offset).ok()?,
+            usize::try_from(view.length).ok()?,
+        )
+    } else {
+        let waveform = state.waveforms.get(&clip.asset())?;
+        (waveform, 0, waveform.source_frames())
+    };
+    let count = length.min(hex_storage::library_item::MAX_OVERVIEW_BINS);
+    let at = |i: usize| offset.checked_add(((i as u128 * length as u128) / count as u128) as usize);
+    (0..count)
+        .map(|i| {
+            let peaks = waveform.peaks_for_frames(at(i)?, at(i + 1)?)?;
+            Some(peaks.map(|p| [p.min, p.max]))
+        })
+        .collect()
 }
 
 pub(super) fn read_preview(path: &Path, rate: u32) -> Result<Vec<[f32; 2]>, String> {
