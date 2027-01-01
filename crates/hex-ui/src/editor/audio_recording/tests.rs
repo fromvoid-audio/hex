@@ -1351,7 +1351,7 @@ enum TakeLoop {
 #[cfg(target_os = "macos")]
 fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
     let looping = !matches!(mode, TakeLoop::Off);
-    use hex_project::{RoutingCommand, RoutingOwner, TrackCommand};
+    use hex_project::{BeatTime, MidiCommand, RoutingCommand, RoutingOwner, TrackCommand};
     let root = crate::test_temp::TestTempDir::new("hex-routed-take");
     std::fs::write(root.join(".hex-project"), []).unwrap();
     let mut fixture =
@@ -1379,6 +1379,38 @@ fn record_routed_instrument(cx: &mut TestAppContext, mode: TakeLoop) {
                 }
                 .into(),
             );
+            if !looping {
+                // The fixture's note lasts one beat, but a busy writer can take
+                // longer to start. Hold another note so the take has sound.
+                let start = BeatTime::ONE;
+                let duration = BeatTime::from_quarters(4096).unwrap();
+                let source = project.tracks()[0].id();
+                let project = edit(
+                    MidiCommand::PlaceMidiClip {
+                        track: source,
+                        start,
+                        length: duration,
+                    }
+                    .into(),
+                );
+                let clip = project.tracks()[0]
+                    .midi_clips()
+                    .iter()
+                    .find(|clip| clip.start() == start)
+                    .expect("held clip")
+                    .id();
+                edit(
+                    MidiCommand::AddMidiNote {
+                        clip,
+                        start: BeatTime::ZERO,
+                        duration,
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }
+                    .into(),
+                );
+            }
         });
     let editor = fixture.editor.clone();
     let track = editor.update(cx, |view, _| {

@@ -260,6 +260,9 @@ impl Recorder {
         }
     }
 
+    pub(super) fn selected_input_id(&self) -> Option<InputDeviceId> {
+        self.input.as_ref().map(|(id, _)| id.clone())
+    }
     pub(super) fn input_label(&self) -> gpui::SharedString {
         self.input
             .as_ref()

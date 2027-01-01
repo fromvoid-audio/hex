@@ -220,6 +220,7 @@ impl Session {
             self.project(),
             destination,
             1,
+            None,
             &track_name,
             new_track_gain,
             auto_color_group_tracks,
@@ -379,9 +380,8 @@ impl Session {
             ));
         }
         match destination {
-            AudioBatchDestination::Console(target) => {
-                console::validate(self.project(), target, count)?
-            }
+            // The common prefix below validates both drops and recorded scenes.
+            AudioBatchDestination::Console(_) => {}
             AudioBatchDestination::Track { track, .. } => {
                 self.project()
                     .track(track)
@@ -412,6 +412,7 @@ impl Session {
             self.project(),
             destination,
             count,
+            recording,
             &track_name,
             options.new_track_gain,
             options.auto_color_group_tracks,
@@ -528,8 +529,8 @@ impl Session {
                 .ok_or(SessionError::Invalid("timeline end overflow"))?;
             commands.push(match destination {
                 AudioBatchDestination::Console(_) => {
-                    let cell = console_cell
-                        .ok_or(SessionError::Invalid("console import target missing"))?;
+                    let cell =
+                        crate::import_batch::console::member(console_cell, recording, index)?;
                     Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
                         track: cell.track,
                         scene: cell.scene,
@@ -620,8 +621,13 @@ impl Session {
             options,
             recording,
             |candidate, results| {
-                let created =
-                    console::normalize(candidate, results, console_cell, residents.len())?;
+                let created = console::batch_results(
+                    candidate,
+                    results,
+                    console_cell,
+                    residents.len(),
+                    recording,
+                )?;
                 for (result, resident) in created.iter().zip(&residents) {
                     let Created::Imported { asset, .. } = result else {
                         return Err(SessionError::Invalid(

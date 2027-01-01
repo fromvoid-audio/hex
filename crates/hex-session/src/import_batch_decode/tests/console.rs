@@ -672,3 +672,92 @@ fn recorded_period_is_identical_in_resident_and_verified_imports() {
         assert_eq!(session.project(), &committed);
     }
 }
+
+#[test]
+fn refused_scene_preparation_preserves_both_files_history_and_media_for_retry() {
+    for mode in [
+        DocumentAudioMode::Resident,
+        DocumentAudioMode::VerifiedStreaming,
+    ] {
+        let files = Files::new();
+        let paths = [
+            files.wav("first.wav", 48_000, 256, 1024),
+            files.wav("second.wav", 48_000, 256, 2048),
+        ];
+        let old = paths.each_ref().map(|p| fs::read(p).unwrap());
+        let (mut session, track, scene) = fixture(mode);
+        let Created::Track(other) = session
+            .editor
+            .execute(
+                hex_project::TrackCommand::AddTrack {
+                    name: "second".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("no second track")
+        };
+        let build = |s: &Session| {
+            let (
+                crate::service::Request::ImportAudioBatch {
+                    paths,
+                    destination,
+                    options,
+                    work,
+                    ..
+                },
+                control,
+            ) = crate::service::Request::recorded_console_scene(
+                vec![(track, paths[0].clone()), (other, paths[1].clone())],
+                scene,
+                context(),
+                None,
+                256,
+                None,
+            )
+            .unwrap()
+            else {
+                panic!("scene must be an import")
+            };
+            let job = AudioBatchImport::capture_for_work(
+                paths,
+                destination,
+                s,
+                context(),
+                control,
+                options,
+                &work,
+            )
+            .unwrap();
+            let AudioBatchWork::Recording(recording) = work else {
+                panic!("expected recording")
+            };
+            job.for_recording(recording).unwrap()
+        };
+        let before = session.project().snapshot();
+        let history = session.editor.history_descriptions();
+        let mut prepared = false;
+        let result = build(&session).run_with_storage_admission_using(
+            &mut session,
+            None,
+            context,
+            |_, _| Ok(()),
+            |input, _| {
+                prepared = true;
+                assert_eq!(input.project.session_cells().len(), 2);
+                Err(SessionError::Invalid("playback refused scene"))
+            },
+        );
+        assert!(prepared && result.is_err(), "{:?}", result.err());
+        assert_eq!(session.project().snapshot(), before);
+        assert!(session.media.is_empty() && session.verified_sources.is_empty());
+        assert_eq!(session.editor.history_descriptions(), history);
+        assert_eq!(paths.each_ref().map(|p| fs::read(p).unwrap()), old);
+        let (created, _) = build(&session).run(&mut session, None, context).unwrap();
+        assert_eq!(created.len(), 2);
+        assert_eq!(session.project().session_cells().len(), 2);
+        assert!(session.undo_prepared_revision(None).unwrap().is_some());
+        assert!(session.project().session_cells().is_empty());
+    }
+}
