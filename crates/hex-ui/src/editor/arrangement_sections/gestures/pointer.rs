@@ -225,28 +225,37 @@ impl EditorView {
         .inset_0()
     }
 
-    /// Arrangement rows display a frozen structural edit or committed copy or paste
-    /// until its exact terminal installs the canonical state.
+    /// The layout of a structural scene edit that is still being applied.
+    pub(in crate::editor) fn pending_section_layout(&self) -> Option<&Arc<ViewState>> {
+        let sections = &self.timeline_nav.sections;
+        [&sections.ahead, &sections.pending]
+            .into_iter()
+            .flatten()
+            .filter(|pending| pending.generation == self.project_generation)
+            .find_map(|pending| pending.layout.as_ref())
+    }
+
+    /// The state every song-time part of the Arrangement draws. Clip rows, Main,
+    /// locators, loop, grid and automation share one pending scene layout, so
+    /// a scene edit moves them together. Input still reads the canonical state.
+    pub(in crate::editor) fn arrangement_timeline_state(&self) -> Option<&Arc<ViewState>> {
+        let state = self.state.as_ref()?;
+        Some(self.pending_section_layout().unwrap_or(state))
+    }
+
+    /// The view of a structural edit, copy or paste that Arrangement rows show
+    /// until its exact terminal installs the canonical state. Its clips may have
+    /// IDs the canonical caches do not know yet.
+    pub(in crate::editor) fn pending_edit_view(&self) -> Option<&Arc<ViewState>> {
+        self.pending_section_layout()
+            .or_else(|| self.arrangement_duplicate_view())
+            .or_else(|| self.arrangement_paste_view())
+            .or_else(|| self.time_range_copy_view())
+    }
+
     pub(in crate::editor) fn arrangement_rows_state(&self) -> Option<Arc<ViewState>> {
         let state = self.state.as_ref()?;
-        self.timeline_nav
-            .sections
-            .ahead
-            .as_ref()
-            .filter(|p| p.generation == self.project_generation)
-            .and_then(|p| p.layout.clone())
-            .or_else(|| {
-                self.timeline_nav
-                    .sections
-                    .pending
-                    .as_ref()
-                    .filter(|p| p.generation == self.project_generation)
-                    .and_then(|p| p.layout.clone())
-            })
-            .or_else(|| self.arrangement_duplicate_view().cloned())
-            .or_else(|| self.arrangement_paste_view().cloned())
-            .or_else(|| self.time_range_copy_view().cloned())
-            .or_else(|| Some(Arc::clone(state)))
+        Some(Arc::clone(self.pending_edit_view().unwrap_or(state)))
     }
 
     /// Replace the projected rows and marker geometry with the exact committed

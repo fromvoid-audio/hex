@@ -27,6 +27,38 @@ struct TransportSpaceHook {
     void* context=nullptr;
 };
 
+// One byte on the helper-to-parent half of the cancellation socket. The values
+// match `hex_plugin_host::EditorShortcut`.
+enum class EditorShortcut : uint8_t {
+    None=0, TransportToggle=1, SoloIsolate=2, SoloToggle=3, SoloClearAll=4, SoloToggleLock=5
+};
+
+// Receives a key press that no plug-in view used.
+struct UnusedKeyHook {
+    bool (*handle)(void* context,NSEvent* event)=nullptr;
+    void* context=nullptr;
+};
+
+inline bool is_solo_key(NSEvent* event) {
+    NSString* characters=[event charactersIgnoringModifiers];
+    if([characters length]==0) return false;
+    if([characters caseInsensitiveCompare:@"s"]==NSOrderedSame) return true;
+    // A non-Latin layout has no S character, so use the key in the S position.
+    return [event keyCode]==1 && [characters characterAtIndex:0]>0x7f;
+}
+
+inline EditorShortcut solo_shortcut(NSEvent* event) {
+    if(!event || [event type]!=NSEventTypeKeyDown || !is_solo_key(event)) return EditorShortcut::None;
+    const auto flags=[event modifierFlags];
+    if(flags&(NSEventModifierFlagCommand|NSEventModifierFlagControl|
+              NSEventModifierFlagFunction|NSEventModifierFlagHelp))
+        return EditorShortcut::None;
+    const bool option=flags&NSEventModifierFlagOption;
+    if(flags&NSEventModifierFlagShift)
+        return option?EditorShortcut::SoloToggleLock:EditorShortcut::SoloToggle;
+    return option?EditorShortcut::SoloClearAll:EditorShortcut::SoloIsolate;
+}
+
 inline bool is_plain_transport_space(NSEvent* event) {
     if(!event) return false;
     const auto type=[event type];
@@ -152,6 +184,10 @@ public:
     void begin_transport_input() {
         transport_ready_since=[[NSProcessInfo processInfo] systemUptime];
     }
+    // False for a key queued before this panel opened.
+    bool pressed_since_open(NSEvent* event) const {
+        return transport_ready_since && [event timestamp]>=*transport_ready_since;
+    }
     void invalidate() { ++focus_epoch;key_owners.fill(0);window=nil;view=nullptr; }
     void focus_changed(bool active) {
         if(![NSThread isMainThread] || !window || !view || focused==active) return;
@@ -175,7 +211,7 @@ public:
         // AppKit can deliver a queued key after a new panel opens. Compare the
         // event's uptime with this panel's, before changing either half of a
         // key pair. An old down may have no up, or an old up may follow a new down.
-        if(!transport_ready_since || !([event timestamp]>=*transport_ready_since))
+        if(!pressed_since_open(event))
             return owner==4 || (!owner && is_plain_transport_space(event));
         if(owner==4) {
             if(type==NSEventTypeKeyUp) { owner=0;++key_serials[code]; }
@@ -596,6 +632,7 @@ private:
 @public
     BOOL suppress_activation;
     hex_instance::TransportSpaceHook transport_space_hook;
+    hex_instance::UnusedKeyHook unused_key_hook;
 }
 @end
 
@@ -622,6 +659,13 @@ private:
         [NSApp activateIgnoringOtherApps:YES];
     [super sendEvent:event];
     if(!suppress_activation) hex_instance::sync_editor_window_order(self);
+}
+// The end of the responder chain. A key arrives here only after the plug-in's
+// SDK view and the focused native view have both passed it on.
+- (void)keyDown:(NSEvent*)event {
+    const auto hook=unused_key_hook;
+    if(hook.handle && hook.handle(hook.context,event)) return;
+    [super keyDown:event];
 }
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     const auto hook=transport_space_hook;

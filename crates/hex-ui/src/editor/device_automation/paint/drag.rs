@@ -109,7 +109,7 @@ impl EditorView {
         }
     }
 
-    pub(super) fn move_device_automation_marquee(&mut self, x: f32, free: bool) {
+    pub(super) fn move_device_automation_marquee(&mut self, [x, y]: [f32; 2], free: bool) {
         let Some(state) = &self.state else {
             return;
         };
@@ -136,8 +136,17 @@ impl EditorView {
             end: marquee.anchor.max(current),
         };
         let cursor_frame = state.project.tempo_map().beat_to_frame(range.start).ok();
-        lanes.range = Some(range);
-        lanes.selected = range.selection(lanes.points_ref(&state.project, range.target));
+        let multi = lanes.group.select(
+            group::Lane::Device(marquee.target),
+            marquee.rect[1] + marquee.rect[3] * 0.5,
+            y,
+            range.start,
+            range.end,
+        );
+        lanes.range = (!multi).then_some(range);
+        lanes.selected = lanes
+            .range
+            .and_then(|r| r.selection(lanes.points_ref(&state.project, r.target)));
         if let Some(frame) = cursor_frame {
             self.place_automation_edit_cursor(frame);
         }

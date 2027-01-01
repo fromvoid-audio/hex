@@ -4,7 +4,7 @@
 //! host adapters never depend on `hex-ui` or GPUI.
 
 pub use hex_editor_backend::{
-    EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState,
+    EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState, EditorShortcut,
     PluginEditorRetirementIssue,
 };
 
