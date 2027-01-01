@@ -940,7 +940,8 @@ fn plugin_window_solo_keys_act_while_hex_text_keeps_focus_and_yield_to_modals(
         (SoloIsolate, false, false),
         (SoloToggle, true, false),
         (SoloClearAll, false, false),
-        (SoloToggleLock, true, true),
+        // A locked solo is stored apart from the regular solo.
+        (SoloToggleLock, false, true),
         (SoloToggleLock, false, false),
     ] {
         assert_eq!(
