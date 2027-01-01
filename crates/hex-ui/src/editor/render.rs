@@ -124,6 +124,10 @@ impl Render for EditorView {
             self.state.as_ref(),
             cx,
         );
+        // Resolve against the same completed layout as the pointer hit test,
+        // before retiring its lane bounds for the next prepaint.
+        let active_theme = theme::ActiveTheme::get(cx);
+        let library_preview = self.library_clip_preview(active_theme, window.scale_factor());
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
         let detail_plan = self.reconcile_clip_detail_layout(window, cx);
@@ -248,7 +252,6 @@ impl Render for EditorView {
                 key_context.add("hex_mark_menu");
             }
         }
-        let active_theme = theme::ActiveTheme::get(cx);
         let root = div()
             // Pointer presses leave the idle poll cadence before any handler runs.
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.wake_poll()))
@@ -335,7 +338,7 @@ impl Render for EditorView {
             .children(self.return_send_menu_overlay(window, cx))
             .children(self.track_io_menu_overlay(window, cx))
             .children(self.floating_browser_audio_drag_ghost(active_theme, window.scale_factor()))
-            .children(self.library_clip_preview(active_theme, window.scale_factor()))
+            .children(library_preview)
             .children(self.floating_clip_drag_ghost(active_theme, window.scale_factor()))
             .children(self.precision_label(window, cx))
             .children(self.context_menu_overlay(window, cx))
