@@ -214,7 +214,8 @@ impl EditorView {
                 } else {
                     1.0
                 })
-                .child(content),
+                .child(content)
+                .children(self.arranged_event_layers(state, track, viewport, cx)),
         );
         // Lift the whole row above opaque clip bodies, keeping editing and
         // automation overlays at full contrast above the wash.
@@ -366,12 +367,24 @@ impl EditorView {
             );
         }
         if self.tracks.automation_view.enabled {
+            // The preview owns only the body. Keep its paint, pointer mapping
+            // and hit mask aligned even before a parameter has been chosen.
+            let header_height =
+                crate::editor::time_selection::header_hit_height(self.track_body_height(track_id));
+            let mut body = div()
+                .absolute()
+                .top(px(header_height))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .overflow_hidden()
+                .block_mouse_except_scroll();
             if self.tracks.gain_lane.track == Some(track_id)
                 && !self.tracks.automation_view.devices.has_main(
                     crate::editor::device_panel::DevicePanelOwner::Track(track_id),
                 )
             {
-                clip_area = clip_area.children(crate::editor::gain_lane::inline(
+                body = body.children(crate::editor::gain_lane::inline(
                     self,
                     state,
                     track_id,
@@ -380,13 +393,14 @@ impl EditorView {
                     cx,
                 ));
             }
-            clip_area = clip_area.children(crate::editor::device_automation::overlay(
+            body = body.children(crate::editor::device_automation::overlay(
                 self,
                 state,
                 crate::editor::device_panel::DevicePanelOwner::Track(track_id),
                 viewport,
                 cx,
             ));
+            clip_area = clip_area.child(body);
         }
         let header =
             self.track_header_element(state, track, track_index, scale_factor, console, cx);

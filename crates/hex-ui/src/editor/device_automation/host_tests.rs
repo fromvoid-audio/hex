@@ -479,6 +479,229 @@ fn rattle_drive_marks_the_first_point_before_release_and_through_commit(cx: &mut
     assert!(visual.debug_bounds(mark).is_none());
 }
 
+fn two_lanes(
+    cx: &mut TestAppContext,
+) -> (
+    VisualTestContext,
+    Entity<EditorView>,
+    DeviceId,
+    [DeviceAutomationTarget; 2],
+) {
+    let (mut visual, editor, _, _, device) = window(cx, "hex.utility", Slot::Track);
+    let targets = [
+        DeviceAutomationTarget::HostInputGain,
+        DeviceAutomationTarget::HostOutputGain,
+    ];
+    editor.update(&mut visual, |view, _| {
+        view.tracks.automation_view.enabled = true;
+        for target in targets {
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::from_quarters(14).unwrap(),
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    }],
+                }
+            ))));
+        }
+    });
+    pump(&mut visual, &editor);
+    (visual, editor, device, targets)
+}
+
+#[gpui::test]
+fn automation_drag_selects_multiple_lanes_with_the_clip_time_fill(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, [first, last]) = two_lanes(cx);
+    let from = lane_point(&mut visual, device, last, [0.8, 0.8]);
+    let to = lane_point(&mut visual, device, first, [0.2, 0.2]);
+    lane_drag(&mut visual, from, to, CMD);
+    let fill: gpui::Background =
+        gpui::Hsla::from(gpui::rgb(crate::theme::time_selection_fill(&*visual)))
+            .opacity(crate::theme::TIME_SELECTION_OPACITY)
+            .into();
+    let scale = visual.update(|window, _| window.scale_factor());
+    for target in [first, last] {
+        let selector = Box::leak(
+            format!(
+                "automation-plot-{}-{}-false",
+                device.value(),
+                TargetKey(target, None)
+            )
+            .into_boxed_str(),
+        );
+        let bounds = visual.debug_bounds(selector).unwrap();
+        assert!(
+            visual
+                .rendered_filled_quads(selector)
+                .iter()
+                .any(|(quad, color)| {
+                    *color == fill
+                        && quad.size.height
+                            == gpui::ScaledPixels::from(f32::from(bounds.size.height) * scale)
+                }),
+            "expected the clip selection fill across {target:?}"
+        );
+    }
+    visual.simulate_keystrokes("backspace");
+    pump(&mut visual, &editor);
+    for target in [first, last] {
+        assert!(lane_points(&visual, &editor, device, target).is_empty());
+    }
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    for target in [first, last] {
+        assert_eq!(lane_points(&visual, &editor, device, target).len(), 1);
+    }
+}
+
+#[gpui::test]
+fn automation_range_clipboard_preserves_all_lanes_in_one_undo_step(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, [first, last]) = two_lanes(cx);
+    let from = lane_point(&mut visual, device, first, [0.35, 0.8]);
+    let to = lane_point(&mut visual, device, last, [0.65, 0.8]);
+    lane_drag(&mut visual, from, to, CMD);
+    for (keys, count) in [("cmd-c", 1), ("cmd-d", 2), ("cmd-z", 1)] {
+        visual.simulate_keystrokes(keys);
+        pump(&mut visual, &editor);
+        for target in [first, last] {
+            assert_eq!(
+                lane_points(&visual, &editor, device, target).len(),
+                count,
+                "{keys}"
+            );
+        }
+    }
+    lane_drag(&mut visual, from, to, CMD);
+    visual.simulate_keystrokes("cmd-x");
+    pump(&mut visual, &editor);
+    for target in [first, last] {
+        assert!(lane_points(&visual, &editor, device, target).is_empty());
+    }
+    visual.simulate_keystrokes("cmd-v");
+    pump(&mut visual, &editor);
+    for target in [first, last] {
+        assert_eq!(lane_points(&visual, &editor, device, target).len(), 1);
+    }
+}
+
+#[gpui::test]
+fn automation_drag_from_volume_can_shrink_before_editing_device_and_volume(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, device, targets) = two_lanes(cx);
+    let track = editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![hex_project::GainPoint {
+                    beat: BeatTime::from_quarters(14).unwrap(),
+                    gain: 0.6,
+                    incoming_gain: None,
+                    outgoing: hex_project::GainInterpolation::Linear,
+                }],
+            }
+        ))));
+        track
+    });
+    pump(&mut visual, &editor);
+    let name = Box::leak(format!("arrangement-volume-lane-{}", track.value()).into_boxed_str());
+    let bounds = visual.debug_bounds(name).expect("volume row");
+    let from = point(
+        bounds.left() + bounds.size.width * 0.3,
+        bounds.bottom() - px(8.),
+    );
+    let mut by_distance =
+        targets.map(|target| (target, lane_point(&mut visual, device, target, [0.7, 0.8])));
+    by_distance.sort_by(|(_, a), (_, b)| {
+        f32::from(a.y - from.y)
+            .abs()
+            .total_cmp(&f32::from(b.y - from.y).abs())
+    });
+    let [(near, to), (far, beyond)] = by_distance;
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(beyond, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let top = point(bounds.center().x, bounds.top() + px(4.));
+    lane_drag(&mut visual, top, bounds.center(), CMD);
+    pump(&mut visual, &editor);
+    let gain = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .gain_envelope()[0]
+            .gain
+    });
+    assert!(gain < 0.6);
+    assert!(lane_points(&visual, &editor, device, near)[0].value.get() < 0.5);
+    assert_eq!(
+        lane_points(&visual, &editor, device, far)[0].value.get(),
+        0.5
+    );
+    visual.simulate_keystrokes("backspace");
+    pump(&mut visual, &editor);
+    let volume_count = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .gain_envelope()
+                .len()
+        })
+    };
+    assert_eq!(volume_count(&visual), 0);
+    assert!(lane_points(&visual, &editor, device, near).is_empty());
+    assert_eq!(lane_points(&visual, &editor, device, far).len(), 1);
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    assert_eq!(volume_count(&visual), 1);
+    assert_eq!(lane_points(&visual, &editor, device, near).len(), 1);
+}
+
+#[gpui::test]
+fn automation_group_moves_and_scales_curves_together(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, [first, last]) = two_lanes(cx);
+    let from = lane_point(&mut visual, device, first, [0.35, 0.8]);
+    let to = lane_point(&mut visual, device, last, [0.65, 0.8]);
+    lane_drag(&mut visual, from, to, CMD);
+    let original = lane_points(&visual, &editor, device, first)[0];
+    let start = lane_point(&mut visual, device, first, [0.5, 0.5]);
+    let end = lane_point(&mut visual, device, first, [0.6, 0.5]);
+    lane_drag(&mut visual, start, end, CMD);
+    pump(&mut visual, &editor);
+    let moved = lane_points(&visual, &editor, device, first)[0];
+    assert!(moved.beat > original.beat);
+    assert_eq!(
+        lane_points(&visual, &editor, device, last)[0].beat,
+        moved.beat
+    );
+    let bounds = plot(&mut visual, device, last);
+    let handle = point(end.x, bounds.top() + px(4.0));
+    lane_drag(&mut visual, handle, point(end.x, bounds.center().y), CMD);
+    pump(&mut visual, &editor);
+    for target in [first, last] {
+        let points = lane_points(&visual, &editor, device, target);
+        let point = points.iter().find(|p| p.beat == moved.beat).unwrap();
+        assert!(point.value.get() < original.value.get());
+    }
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    for target in [first, last] {
+        assert_eq!(lane_points(&visual, &editor, device, target), [moved]);
+    }
+}
+
 #[gpui::test]
 fn provider_and_two_host_lanes_edit_clear_and_undo_independently(cx: &mut TestAppContext) {
     let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
@@ -3944,6 +4167,46 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
             "RightCenter dragged inward should shrink selection end, got {range:?}"
         );
     });
+}
+
+#[gpui::test]
+fn compact_track_preview_reaches_the_top_value_under_the_header(cx: &mut TestAppContext) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
+    let target =
+        DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
+    visual.simulate_keystrokes("cmd-h");
+    editor.update(&mut visual, |view, cx| {
+        view.tracks.automation_view.enabled = true;
+        view.device_panel.owner = Some(owner);
+        assert!(view.remember_automation_parameter(device, target));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let plot = visual
+        .debug_bounds(Box::leak(
+            format!("automation-plot-{}-1-true", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert_eq!(
+        plot.size.height,
+        px(crate::editor::track_layout::HEADER_ONLY_HEIGHT
+            - crate::editor::clip_name::CLIP_NAME_HEIGHT)
+    );
+    let guide = visual
+        .debug_bounds(Box::leak(
+            format!("automation-dotted-{}-1-true", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    lane_drag(
+        &mut visual,
+        point(plot.center().x, guide.top()),
+        point(plot.center().x, plot.top()),
+        CMD,
+    );
+    pump(&mut visual, &editor);
+    let points = lane_points(&visual, &editor, device, target);
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].value.get(), 1.);
 }
 
 #[gpui::test]

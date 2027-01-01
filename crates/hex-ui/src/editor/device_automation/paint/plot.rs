@@ -18,6 +18,16 @@ pub(super) fn plot(
     cx: &mut Context<EditorView>,
 ) -> gpui::Stateful<Div> {
     let target = entry.target;
+    // At minimum track height only eight pixels remain below the clip header.
+    // Keep one pixel of padding there instead of consuming the entire range.
+    let inset = if main
+        && matches!(target.owner, Owner::Track(track)
+        if view.track_body_height(track) <= crate::editor::track_layout::HEADER_ONLY_HEIGHT)
+    {
+        1.0
+    } else {
+        4.0
+    };
     // The paint closure re-borrows the displayed lane at paint time, so render
     // neither copies nor traverses its points (#4097).
     let dotted = recorded_spans(&state.project, target).is_empty()
@@ -63,11 +73,14 @@ pub(super) fn plot(
             canvas(
                 |_, _, _| (),
                 move |bounds: Bounds<Pixels>, _, window, cx| {
+                    // The shared value mapping insets its input by four pixels.
+                    // Adjust only that input, leaving the hit mask at the actual bounds.
+                    let extra = 4.0 - inset;
                     let rect = [
                         f32::from(bounds.origin.x),
-                        f32::from(bounds.origin.y),
+                        f32::from(bounds.origin.y) - extra,
                         f32::from(bounds.size.width),
-                        f32::from(bounds.size.height),
+                        f32::from(bounds.size.height) + 2.0 * extra,
                     ];
                     if rect[2] <= 0.0 || rect[3] <= 0.0 {
                         return;
@@ -161,6 +174,9 @@ pub(super) fn plot(
                         ));
                     };
                     let lanes = &entity.read(cx).tracks.automation_view.devices;
+                    let lane = group::Lane::Device(target);
+                    lanes.group.register(lane, hit_bounds);
+                    let grouped = lanes.group.range(lane);
                     let all_points = lanes.points_ref(&project, target);
                     let active_transform = lanes
                         .transform_draft
@@ -190,7 +206,9 @@ pub(super) fn plot(
                                         x: f32::from(position.x),
                                         y: f32::from(position.y),
                                         step: value.outgoing == AutomationInterpolation::Step,
-                                        selected: selected.is_some_and(|selected| {
+                                        selected: grouped.is_some_and(|(start, end)| {
+                                            start <= value.beat && value.beat < end
+                                        }) || selected.is_some_and(|selected| {
                                             selected.contains(
                                                 target,
                                                 PointKey::at(all_points, first_index + index),
@@ -214,7 +232,9 @@ pub(super) fn plot(
                                         y: f32::from(position.y),
                                         step: value.outgoing == AutomationInterpolation::Step,
                                         tension,
-                                        selected: selected.is_some_and(|selected| {
+                                        selected: grouped.is_some_and(|(start, end)| {
+                                            start <= value.beat && value.beat < end
+                                        }) || selected.is_some_and(|selected| {
                                             selected.contains(
                                                 target,
                                                 PointKey::at(all_points, first_index + index),
@@ -465,16 +485,21 @@ pub(super) fn plot(
                         let active_range = active_transform
                             .map(|draft| draft.active_range)
                             .or_else(|| lanes.range.filter(|range| range.target == target));
-                        if let Some(range) = active_range
-                            && let (Some(start), Some(end)) = (frame(range.start), frame(range.end))
-                            && let Some(mut band) = hex_widgets::Marquee::new([x(start), rect[1]])
+                        if let Some((start, end)) =
+                            grouped.or_else(|| active_range.map(|r| (r.start, r.end)))
+                            && let (Some(start), Some(end)) = (frame(start), frame(end))
                         {
-                            band.update([x(end), rect[1] + rect[3]]);
-                            band.paint(
-                                bounds,
-                                theme::color_in(active_theme, theme::PaletteRole::Secondary),
-                                window,
-                            );
+                            group::paint_band(bounds, x(start), x(end), active_theme, window);
+                            if lanes.marquee.is_none() && view.tracks.gain_lane.marquee.is_none() {
+                                lanes.group.paint_handles(
+                                    lane,
+                                    bounds,
+                                    [x(start), x(end)],
+                                    window,
+                                    entity.entity_id(),
+                                    active_theme,
+                                );
+                            }
                         }
                         let mouse = window.mouse_position();
                         let pos = [f32::from(mouse.x), f32::from(mouse.y)];
@@ -778,6 +803,7 @@ pub(super) fn plot(
                                     {
                                         lanes.selected = Some(Selection::one(target, key));
                                         lanes.range = None;
+                                        lanes.group.span = None;
                                     }
                                     view.focus.focus(window);
                                 }
@@ -812,15 +838,15 @@ pub(super) fn plot(
             .absolute()
             .inset_0(),
         )
-        // Unpainted locator inside the same 4 px insets as the dotted stroke.
+        // Unpainted locator inside the same insets as the dotted stroke.
         .when(dotted, |plot| {
             plot.child(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
-                    .top(px(4.0))
-                    .bottom(px(4.0))
+                    .top(px(inset))
+                    .bottom(px(inset))
                     .child(
                         div()
                             .absolute()

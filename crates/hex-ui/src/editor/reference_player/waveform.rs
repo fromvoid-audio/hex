@@ -90,6 +90,11 @@ impl EditorView {
         let border = active_theme.color(theme::PaletteRole::Border);
         let primary = active_theme.color(theme::PaletteRole::Primary);
         let amber = theme::element_colors(active_theme, ElementColor::Amber).accent;
+        let waveform_color = if rp.monitor_reference && rp.is_playing() {
+            amber
+        } else {
+            muted
+        };
         let waveform = rp.waveform.clone();
         let loading = rp.loading_key.is_some();
         let error = rp.error.clone();
@@ -175,7 +180,7 @@ impl EditorView {
                         bounds,
                         waveform,
                         view_start as usize..view_end as usize,
-                        amber,
+                        waveform_color,
                     );
                 }
 
@@ -324,13 +329,13 @@ fn paint_reference_waveform(
     bounds: Bounds<Pixels>,
     waveform: &hex_session::CachedWaveform,
     visible: std::ops::Range<usize>,
-    amber: u32,
+    color: u32,
 ) {
     let width = f32::from(bounds.size.width);
     let columns = ((width * window.scale_factor()).ceil() as usize).clamp(1, 4096);
     let half_height = f32::from(bounds.size.height) * 0.44;
     let y = |sample: f32| bounds.center().y - px(sample.clamp(-1.0, 1.0) * half_height);
-    let ink = Hsla::from(rgb(amber)).opacity(0.8);
+    let ink = Hsla::from(rgb(color)).opacity(0.8);
     if visible.len() > 1
         && let Some(frames) = waveform.bounded_samples(visible.clone(), columns)
     {

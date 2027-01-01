@@ -17,6 +17,9 @@ pub(super) fn attach_pointer_handlers(
             if view.edit_pending() || !view.event_context_current() {
                 return;
             }
+            if let Some(inline) = &mut view.audio_detail.event.inline {
+                inline.drag = None;
+            }
             let Some(position) = view
                 .event_pointer_position(f32::from(event.position.x), event.modifiers.secondary())
             else {
@@ -260,18 +263,11 @@ pub(super) fn attach_pointer_handlers(
     )
 }
 
-pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) -> Stateful<Div> {
-    root.on_action(cx.trace(|view, _: &crate::editor::ToggleSnapGrid, _, cx| {
-        view.audio_detail.event.grid = if view.audio_detail.event.grid == SnapGrid::Off {
-            SnapGrid::Adaptive
-        } else {
-            SnapGrid::Off
-        };
-        view.audio_detail.event.gesture = None;
-        cx.stop_propagation();
-        cx.notify();
-    }))
-    .on_action(cx.trace(
+pub(in crate::editor::audio_event_editor) fn attach_edit_actions(
+    root: Stateful<Div>,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
+    root.on_action(cx.trace(
         |view, _: &crate::editor::ToggleObjectTimeSelection, _, cx| {
             view.toggle_event_selection();
             cx.stop_propagation();
@@ -371,50 +367,64 @@ pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) 
         cx.stop_propagation();
         cx.notify();
     }))
-    .on_action(cx.trace(|view, _: &crate::editor::ZoomIn, _, cx| {
-        view.event_zoom(true);
-        cx.stop_propagation();
-        cx.notify();
-    }))
-    .on_action(cx.trace(|view, _: &crate::editor::ZoomOut, _, cx| {
-        view.event_zoom(false);
-        cx.stop_propagation();
-        cx.notify();
-    }))
-    .on_action(cx.trace(|view, _: &crate::editor::FitTimeline, _, cx| {
-        view.audio_fit_all();
-        cx.stop_propagation();
-        cx.notify();
-    }))
-    .on_action(cx.trace(|view, _: &crate::editor::PanTimelineLeft, _, cx| {
-        view.event_pan(false);
-        cx.stop_propagation();
-        cx.notify();
-    }))
-    .on_action(
-        cx.trace(|view, _: &crate::editor::PanTimelineRight, _, cx| {
-            view.event_pan(true);
+}
+
+pub(super) fn attach_actions(root: Stateful<Div>, cx: &mut Context<EditorView>) -> Stateful<Div> {
+    attach_edit_actions(root, cx)
+        .on_action(cx.trace(|view, _: &crate::editor::ToggleSnapGrid, _, cx| {
+            view.audio_detail.event.grid = if view.audio_detail.event.grid == SnapGrid::Off {
+                SnapGrid::Adaptive
+            } else {
+                SnapGrid::Off
+            };
+            view.audio_detail.event.gesture = None;
             cx.stop_propagation();
             cx.notify();
-        }),
-    )
-    .on_action(
-        cx.trace(|view, _: &crate::editor::CancelDragOrStop, _, cx| {
-            if view.locked_play_start_drag_active() {
-                cx.propagate();
-                return;
-            }
-            if !view.cancel_audio_loop_gesture() {
-                view.advance_audio_event_selection_intent();
-                if view.audio_detail.event.gesture.take().is_none() {
-                    view.audio_detail.event.select_only(None);
-                    view.audio_detail.event.range = None;
+        }))
+        .on_action(cx.trace(|view, _: &crate::editor::ZoomIn, _, cx| {
+            view.event_zoom(true);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &crate::editor::ZoomOut, _, cx| {
+            view.event_zoom(false);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &crate::editor::FitTimeline, _, cx| {
+            view.audio_fit_all();
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &crate::editor::PanTimelineLeft, _, cx| {
+            view.event_pan(false);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .on_action(
+            cx.trace(|view, _: &crate::editor::PanTimelineRight, _, cx| {
+                view.event_pan(true);
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &crate::editor::CancelDragOrStop, _, cx| {
+                if view.locked_play_start_drag_active() {
+                    cx.propagate();
+                    return;
                 }
-                view.sync_held_play_start_audition();
-                view.reconcile_gain_audition();
-            }
-            cx.stop_propagation();
-            cx.notify();
-        }),
-    )
+                if !view.cancel_audio_loop_gesture() {
+                    view.advance_audio_event_selection_intent();
+                    if view.audio_detail.event.gesture.take().is_none() {
+                        view.audio_detail.event.select_only(None);
+                        view.audio_detail.event.range = None;
+                    }
+                    view.sync_held_play_start_audition();
+                    view.reconcile_gain_audition();
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
 }
