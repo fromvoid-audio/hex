@@ -213,13 +213,17 @@ impl PublicationControl {
         !self.status.closing.load(Acquire)
             && self.candidate_root.native_source_revoked_for_stop(binding)
     }
-    /// Consume at most one editor Space press from the exact accepted helper.
+    /// Consume at most one editor shortcut press from the exact accepted helper.
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    pub fn take_native_source_transport_space(&self, binding: Binding) -> bool {
-        !self.status.closing.load(Acquire)
-            && self
-                .candidate_root
-                .take_native_source_transport_space(binding)
+    pub fn take_native_source_editor_shortcut(
+        &self,
+        binding: Binding,
+    ) -> Option<hex_plugin_host::EditorShortcut> {
+        if self.status.closing.load(Acquire) {
+            return None;
+        }
+        self.candidate_root
+            .take_native_source_editor_shortcut(binding)
     }
     /// Drain one best-effort sample from this exact active native source.
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
