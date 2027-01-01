@@ -67,6 +67,7 @@ impl EditorView {
         visible_change |= self.tick_record_mode();
         visible_change |= self.tick_midi_recording();
         visible_change |= self.tick_cell_recording();
+        visible_change |= self.tick_cell_joins();
         visible_change |= self.tick_capture_midi();
         visible_change |= self.tick_capture_automation(cx);
         visible_change |= self.tick_audio_recording();

@@ -424,6 +424,7 @@ impl EditorView {
             || self.recording.audio.needs_poll()
             || self.midi_editor.recorder.needs_poll()
             || self.session_grid.cell_recording.is_some()
+            || !self.session_grid.cell_joins.is_empty()
             || self.recording.mode.pending_play_for_record()
             || self.recording.native_automation.has_deferred_or_busy()
             || self.recording.gain.has_deferred_takes()
