@@ -17,6 +17,8 @@ use std::{
 
 mod overdub;
 pub use overdub::{MAX_PASSES, OverdubLoop};
+/// The exact saved clip and launch whose source a recording may update.
+pub type OverdubTarget = (hex_project::ClipId, crate::SessionMidiOrigin);
 
 /// Upper bound for concurrent replay gates. The active instrument can have
 /// a lower capacity, and physical keys also use native instrument voices.
