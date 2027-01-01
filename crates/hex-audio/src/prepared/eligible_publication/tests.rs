@@ -22,6 +22,8 @@ mod eq;
 #[cfg(feature = "allocation-probe")]
 mod fanout;
 mod granular;
+#[cfg(feature = "allocation-probe")]
+mod live_set;
 #[cfg(all(feature = "allocation-probe", feature = "stream-test-support"))]
 mod midi_take;
 #[cfg(feature = "allocation-probe")]
