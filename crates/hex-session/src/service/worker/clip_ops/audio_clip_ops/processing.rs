@@ -801,10 +801,27 @@ fn save_library_item(
     if cancellation.is_cancelled() {
         return Err("library save cancelled".into());
     }
+    let overview = selection
+        .clip
+        .and_then(|id| library_save::overview(&ctx.worker.doc.state, id))
+        .unwrap_or_default();
+    let prepared = hex_storage::library_item::prepare_new(
+        &item.path,
+        &item.project,
+        &frames,
+        &overview,
+        |relative| {
+            item.originals
+                .get(relative)
+                .cloned()
+                .ok_or(hex_storage::StorageError::Invalid("missing clip sample"))
+        },
+        || cancellation.is_cancelled(),
+    )
+    .map_err(project_save::display)?;
     control
         .seal_prepared_adoption()
         .map_err(project_save::display)?;
-    hex_storage::library_item::save_new(&item.path, &item.project, &frames)
-        .map_err(project_save::display)?;
+    prepared.publish().map_err(project_save::display)?;
     Ok(status)
 }
