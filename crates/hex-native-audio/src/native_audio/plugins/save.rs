@@ -159,6 +159,17 @@ impl Plugins {
         Ok(Some((source_index, source.binding)))
     }
 
+    /// Free the mailboxes of captures that a postponed save left running.
+    pub(super) fn drain_postponed_captures(&mut self, control: &mut PublicationControl) {
+        self.postponed_captures.retain(|(binding, request)| {
+            matches!(
+                control.poll_native_source_state_capture_on_control(*binding, request),
+                Ok(NativeWorkerCaptureProgress::Pending)
+                    | Err(hex_audio::prepared::NativeControlError::PreparationBusy)
+            )
+        });
+    }
+
     fn capture_states(
         &mut self,
         output: Option<&mut WorkerPreparedOutput>,
@@ -269,9 +280,19 @@ impl Plugins {
         }
         let mut failure = None;
         while wanted.iter().any(|entry| !entry.done) {
+            if cancellation.is_postponed() {
+                // A helper can wait a second for its parameters to settle.
+                // Let it finish in the background instead of waiting here.
+                self.postponed_captures
+                    .extend(wanted.iter_mut().filter_map(|entry| {
+                        entry.request.take().map(|request| (entry.binding, request))
+                    }));
+                return Err("vst3 state capture postponed".into());
+            }
             if cancellation.is_cancelled() && failure.is_none() {
                 failure = Some("vst3 state capture cancelled".to_owned());
             }
+            self.drain_postponed_captures(control);
             for entry in &mut wanted {
                 if entry.done {
                     continue;
@@ -279,6 +300,13 @@ impl Plugins {
                 if entry.request.is_none() {
                     if failure.is_some() {
                         entry.done = true;
+                        continue;
+                    }
+                    if self
+                        .postponed_captures
+                        .iter()
+                        .any(|(binding, _)| *binding == entry.binding)
+                    {
                         continue;
                     }
                     match control.begin_native_source_state_capture_on_control(entry.binding) {

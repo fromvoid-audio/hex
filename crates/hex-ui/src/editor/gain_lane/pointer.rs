@@ -27,6 +27,7 @@ impl EditorView {
         viewport: Viewport,
         rect: [f32; 4],
         event: &gpui::MouseDownEvent,
+        inline: bool,
         cx: &Context<Self>,
     ) -> bool {
         let pos = [f32::from(event.position.x), f32::from(event.position.y)];
@@ -204,6 +205,8 @@ impl EditorView {
             mode,
             base_selection,
             base_primary,
+            inline,
+            base_span: self.tracks.automation_view.devices.group.span.take(),
             explicit,
         });
         true
@@ -280,6 +283,60 @@ impl EditorView {
         false
     }
 
+    fn move_volume_range(&mut self, pos: [f32; 2], free: bool) -> bool {
+        if !self.tracks.automation_view.enabled {
+            return false;
+        }
+        let Some(m) = self.tracks.gain_lane.marquee.as_mut() else {
+            return false;
+        };
+        m.marquee.update(pos);
+        if !m.inline || (!m.marquee.crossed_threshold() && !m.explicit) {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let grid = self.timeline_nav.snap_grid.with_platform_modifier(free);
+        let beat = |x: f32| {
+            pointer_beat(
+                &state.project,
+                grid,
+                m.viewport,
+                m.rect,
+                x.clamp(m.rect[0], m.rect[0] + m.rect[2]),
+            )
+        };
+        let origin = m.marquee.origin();
+        let Some((a, b)) = beat(origin[0]).zip(beat(pos[0])) else {
+            return false;
+        };
+        let group = &mut self.tracks.automation_view.devices.group;
+        let multi = group.select(
+            crate::editor::device_automation::group::Lane::Volume(m.track),
+            origin[1],
+            pos[1],
+            a,
+            b,
+        );
+        let hits: Vec<_> = state
+            .project
+            .track(m.track)
+            .into_iter()
+            .flat_map(|t| t.gain_envelope())
+            .filter(|p| p.beat >= a.min(b) && p.beat < a.max(b))
+            .map(|p| p.beat)
+            .collect();
+        let selection = if multi {
+            Vec::new()
+        } else {
+            m.mode.combine(&m.base_selection, &hits)
+        };
+        self.tracks.gain_lane.draft = None;
+        self.tracks.gain_lane.set_selection(selection, None);
+        true
+    }
+
     pub(super) fn move_gain_pointer(&mut self, pos: [f32; 2], free: bool) -> bool {
         if pos.iter().any(|value| !value.is_finite()) {
             return false;
@@ -287,6 +344,9 @@ impl EditorView {
         let Some(state) = self.state.as_ref().cloned() else {
             return false;
         };
+        if self.move_volume_range(pos, free) {
+            return true;
+        }
         if let Some(marquee_draft) = self.tracks.gain_lane.marquee.as_mut() {
             marquee_draft.marquee.update(pos);
             if marquee_draft.explicit || marquee_draft.marquee.crossed_threshold() {
@@ -477,6 +537,10 @@ impl EditorView {
     }
 
     pub(super) fn finish_gain_pointer(&mut self, pos: [f32; 2], free: bool) -> bool {
+        if self.move_volume_range(pos, free) {
+            self.tracks.gain_lane.marquee = None;
+            return true;
+        }
         if let Some(marquee_draft) = self.tracks.gain_lane.marquee.take() {
             let mut marquee = marquee_draft.marquee;
             marquee.update(pos);

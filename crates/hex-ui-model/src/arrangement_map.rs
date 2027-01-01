@@ -19,6 +19,8 @@ pub struct Interval {
 pub struct MapCache {
     generation: u64,
     revision: u64,
+    // A pending edit preview shares the revision of the project it changes.
+    project: Weak<Project>,
     focus: Box<[(u64, u64)]>,
     revealed: Box<[TrackId]>,
     pub rows: Vec<Vec<Interval>>,
@@ -110,7 +112,7 @@ pub fn cached(
     cache: &RefCell<Option<Rc<MapCache>>>,
     generation: u64,
     revision: u64,
-    project: &Project,
+    project: &Arc<Project>,
     focus: &[(u64, u64)],
     revealed: &[TrackId],
 ) -> Rc<MapCache> {
@@ -118,6 +120,7 @@ pub fn cached(
     if let Some(current) = slot.as_ref().filter(|data| {
         data.generation == generation
             && data.revision == revision
+            && std::ptr::eq(data.project.as_ptr(), Arc::as_ptr(project))
             && data.focus.as_ref() == focus
             && data.revealed.as_ref() == revealed
     }) {
@@ -126,6 +129,7 @@ pub fn cached(
     let next = Rc::new(MapCache {
         generation,
         revision,
+        project: Arc::downgrade(project),
         rows: project_rows(project, focus, revealed),
         focus: focus.into(),
         revealed: revealed.into(),
@@ -453,7 +457,7 @@ pub mod tests {
     #[cfg(test)]
     #[test]
     fn cache_reuses_pan_independent_data_and_invalidates_owner_context() {
-        let project = project();
+        let project = Arc::new(project());
         let cache = RefCell::new(None);
         let first = cached(&cache, 1, 1, &project, &[], &[]);
         assert!(Rc::ptr_eq(
@@ -475,6 +479,13 @@ pub mod tests {
             &[project.tracks()[0].id()],
         );
         assert!(!Rc::ptr_eq(&fourth, &fifth));
+        // A pending edit preview has the revision of the project it changes.
+        let preview = Arc::new((*project).clone());
+        let sixth = cached(&cache, 2, 2, &preview, &[], &[]);
+        assert!(!Rc::ptr_eq(
+            &sixth,
+            &cached(&cache, 2, 2, &project, &[], &[])
+        ));
         assert!(project_rows(&Project::new(48_000).unwrap(), &[], &[]).is_empty());
     }
     #[cfg(test)]
@@ -484,14 +495,14 @@ pub mod tests {
         let track = model.project().tracks()[0].id();
         let clip = model.project().tracks()[0].clips()[0].id();
         let cache = RefCell::new(None);
-        let original = cached(&cache, 1, 1, model.project(), &[], &[]);
+        let original = cached(&cache, 1, 1, &model.project_arc(), &[], &[]);
         model
             .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
             .unwrap();
-        let removed = cached(&cache, 1, 2, model.project(), &[], &[]);
+        let removed = cached(&cache, 1, 2, &model.project_arc(), &[], &[]);
         assert!(removed.rows[0].is_empty());
         assert!(model.undo());
-        let restored = cached(&cache, 1, 3, model.project(), &[], &[]);
+        let restored = cached(&cache, 1, 3, &model.project_arc(), &[], &[]);
         assert_eq!(restored.rows, original.rows);
         model
             .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
@@ -499,7 +510,7 @@ pub mod tests {
                 color: hex_project::ElementColor::Violet,
             }))
             .unwrap();
-        let recolored = cached(&cache, 1, 4, model.project(), &[], &[]);
+        let recolored = cached(&cache, 1, 4, &model.project_arc(), &[], &[]);
         assert_eq!(recolored.rows, restored.rows);
         assert!(!Rc::ptr_eq(&recolored, &restored));
     }

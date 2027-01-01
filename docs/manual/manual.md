@@ -125,13 +125,13 @@ press `command+f` to search. pick a category such as **samples**, **devices** or
 
 drag a clip or a track header to a folder under **places**, or drop it on **devices** to keep it in hex’s library (`~/Documents/hex/library`). an editable `.hexclip` keeps the notes or audio, loop settings and device chain. a `.hextrack` keeps the whole track, including its arrangement and console clips. hold `option` while dropping an arrangement audio clip into a folder to bounce a wav instead.
 
-with auto-audition on, click a saved item to hear up to four seconds of its sound. drag it to the gap between tracks or below the last track to make a new track. drop it on an empty track to restore its devices, or on a track already in use to keep that track’s sound and add the clips. a single clip starts where you drop it. a whole track keeps its original timing.
+with auto-audition on, click a saved item to hear up to four seconds of its sound. drag it to the gap between tracks or below the last track to make a new track. drop it on an empty track to restore its devices, or on a track already in use to keep that track’s sound and add the clips. as you drag a saved clip over the arrangement, its waveform or notes show where it will start and end. move across the grid or between tracks to adjust the placement before you let go. a whole track keeps its original timing.
 
-hex copies referenced audio into a shared **samples** folder beside the saved files. move that folder with the files when you move your library. the preview travels inside each file.
+each new `.hexclip` includes its original samples and preview. move or share the file on its own. when you drop it into a project, hex keeps a copy of the samples for that project. older clips and `.hextrack` files still use the shared **samples** folder beside them. keep that folder with those files. to pack an older clip, drag it into the arrangement with its samples available and save a new clip.
 
 ## places, collections and tags
 
-- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving a saved clip or track copies its samples and leaves shared samples in place.
+- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving an older clip or a saved track copies its samples and leaves shared samples in place.
 - right-click a folder and choose **new folder** to create a subfolder. right-click a file or folder to **rename** it or **move to trash**.
 - choose **duplicate** (`command+d`) to make a copy alongside the original. to copy elsewhere, choose **copy** (`command+c`), select a destination folder and choose **paste** (`command+v`). the browser has its own clipboard and gives copies unused names. copy a whole project folder to include its samples.
 - drag a folder onto **places** to keep it at hand.
@@ -171,7 +171,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
 - click the thin strip on the left of **s** to lock or unlock solo in arrangement or console. `option`-click anywhere on **s** does the same.
-- the selection stays available from other panels and the separate terrain and spectrogram windows. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
+- the selection stays available from other panels and the separate terrain and spectrogram windows. it also works while the computer keyboard plays notes. typing, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -519,6 +519,7 @@ select a note to see its start, pitch, length and velocity. use **−** and **+*
 - drag across the ruler or empty space in the piano roll or velocity lane to select time and all notes that overlap it, at every pitch. hold `2` to start over a note or stem.
 - press `command+c` to copy the whole selected notes, click empty space to place the cursor and press `command+v` to paste. the earliest note starts at the cursor. when pasting notes with expression, extend the source first if they would go past its end.
 - click empty space in the piano roll to place the cursor. right-click the ruler and choose **set start here** to start the clip at that cursor. a regular click on the ruler cues playback.
+- press `e` to split every note that crosses the cursor, including unselected notes. one undo restores them all.
 - `command`-drag from empty space to select notes with a rectangle. add `shift` to keep the current selection. press `escape` to cancel.
 - double-click to add a note, or press `b` for draw mode.
 - drag notes to move them, and drag their edges to change the length.
@@ -534,7 +535,7 @@ hex keeps pitch, timbre and pressure for each note, and sends them to plug-ins t
 
 ## the computer keyboard
 
-press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
+press `m` to play notes from the computer keyboard. the keys `a w e d f t g y h u j k o l p ;` play notes, with one semitone left out between `w` and `e`. `l` plays that note an octave higher. `s` still solos the selected tracks. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
 
 press `m` again to return to single-letter editing shortcuts.
 
@@ -614,7 +615,13 @@ hold `shift` to adjust the range without snapping. `option`-drag inside it to mo
 
 ![an automation lane over dimmed clips.](images/automation.png)
 
-press `a` to show automation. `shift+a` shows every lane in use. click a device parameter or a track's volume to see its lane.
+press `a` to show or hide automation. the selected track stays in place when it is visible and there is room to scroll.
+
+click a clip header to select it or drag the header to move it. the area below the header is for automation, with the highest value at the top.
+
+click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
+
+add the first point and a separate lane appears below the track. edit the same curve in either place. choosing another control changes the preview and leaves the lanes below in place. `shift+a` brings hidden lanes back into view.
 
 ## drawing
 
@@ -623,7 +630,10 @@ press `a` to show automation. `shift+a` shows every lane in use. click a device 
 - `option`-drag a device automation segment to bend it. `option`-double-click to straighten it.
 - drag across points to select them. `h` switches them between curves and steps. `backspace` deletes them.
 - double-click a device automation point to remove it.
-- drag across empty space to select a range. drag its handles to scale or stretch the curve, or press `0` to simplify it.
+- drag from empty space across one or more lanes to select the same time range in each. a preview and its own lane count once.
+- drag inside a multi-lane selection to move the curves together. drag the side handles to stretch time, or the top and bottom handles to scale values. corner handles tilt the curves.
+- copy, cut, paste, duplicate and delete apply to the selected lanes together. paste places the curves on their original lanes at the new time. one undo restores the whole edit.
+- select a range in one device lane and press `0` to simplify the curve.
 - select points and click the value in the status bar to type an exact number.
 - press `i` to add a locator without leaving automation view.
 
@@ -739,6 +749,8 @@ drag either edge to resize. the edited buttons change color. click one to restor
 3. press `shift+r` to switch between your mix and the reference.
 4. click **match** to bring the reference to the loudness of your mix.
 5. click **cmp** to draw both spectra together.
+
+the waveform is amber while you hear the reference and grey when it is paused or running silently for comparison. press `space` or click the main **play** button to return to your mix. if the mix is already playing, it continues from its current position.
 
 drag across the waveform to loop a passage. drag either edge to resize it. `shift`-drag inside the loop or drag its lower grip to move it. scroll to zoom at the pointer and `shift`-scroll or middle-drag to pan.
 
@@ -1726,7 +1738,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | set the lock without playing | `option`-click or `option`-drag in the ruler |
 | unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
-| play consecutive semitones | `a w s e d f t g y h u j k o l p ;` |
+| play notes | `a w e d f t g y h u j k o l p ;` |
 | octave down / up while playing keys | `z` / `x` |
 | velocity down / up while playing keys | `c` / `v` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
@@ -1927,6 +1939,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | --- | --- |
 | toggle draw mode | `b` |
 | select all notes | `command+a` |
+| split all notes crossing the cursor | `e` |
 | copy / cut / paste notes | `command+c` / `command+x` / `command+v` |
 | select time starting over a note or velocity stem | hold `2` and drag |
 | select notes with a rectangle | `command`-drag from empty space |

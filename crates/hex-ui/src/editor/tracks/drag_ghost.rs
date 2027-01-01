@@ -154,22 +154,20 @@ impl<E: gpui::Element + 'static> gpui::Element for ClipSpanObserver<E> {
     }
 }
 
-pub(super) struct ClipGhostGeometry {
-    pub(super) left: f32,
-    pub(super) top: f32,
-    pub(super) width: f32,
-    pub(super) height: f32,
-    pub(super) scale: f32,
+pub(in crate::editor) struct ClipGhostGeometry {
+    pub(in crate::editor) left: f32,
+    pub(in crate::editor) top: f32,
+    pub(in crate::editor) width: f32,
+    pub(in crate::editor) height: f32,
+    pub(in crate::editor) scale: f32,
 }
 
-pub(super) struct ClipGhostDecor {
-    pub(super) fill: u32,
-    pub(super) active: bool,
-    pub(super) notched: bool,
-    pub(super) selector: &'static str,
-    pub(super) grid: Option<(Vec<crate::editor::musical_time::GridLine>, u64, u64)>,
-    pub(super) contents: Option<Div>,
-    pub(super) waveform_cache: std::rc::Rc<crate::editor::waveform_geometry::WaveformViewCache>,
+pub(in crate::editor) struct ClipGhostDecor {
+    pub(in crate::editor) fill: u32,
+    pub(in crate::editor) active: bool,
+    pub(in crate::editor) notched: bool,
+    pub(in crate::editor) selector: &'static str,
+    pub(in crate::editor) grid: Option<(Vec<crate::editor::musical_time::GridLine>, u64, u64)>,
 }
 
 /// Body-only clipping preserves the title and outer selection border.
@@ -204,13 +202,67 @@ pub(in crate::editor) fn alias_drag_badge(theme: impl theme::ThemeSource) -> Div
         .child(theme::text("alias"))
 }
 
-pub(super) fn clip_drag_ghost(
-    theme: impl theme::ThemeSource,
-    payload: &ClipDrag,
+impl EditorView {
+    fn clip_drag_ghost(
+        &self,
+        theme: impl theme::ThemeSource,
+        payload: &ClipDrag,
+        geometry: ClipGhostGeometry,
+        decor: ClipGhostDecor,
+        contents: Option<Div>,
+    ) -> Div {
+        let theme = theme.active_theme();
+        let mut content = if let Some(content) = contents {
+            content
+        } else {
+            let fill = decor.fill;
+            let active = decor.active;
+            let has_border = hex_widgets::rectangle_border_width(geometry.width) > 0.0;
+            let detail_opacity = theme::clip_detail_opacity(active);
+            let mut ghost = div().absolute().inset_0();
+            if let Some(waveform) = &payload.ghost_waveform {
+                ghost = ghost.children([clip_waveform_body(
+                    waveform_summary_view_cached(
+                        std::sync::Arc::clone(waveform),
+                        std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
+                        theme::waveform_ink_for_fill(fill),
+                    )
+                    .opacity(detail_opacity),
+                )]);
+            } else {
+                ghost = ghost.child(clip_waveform_body(
+                    div().opacity(detail_opacity).child(
+                        div()
+                            .absolute()
+                            .top(relative(0.5))
+                            .left(px(4.0))
+                            .right(px(4.0))
+                            .h(px(1.0))
+                            .bg(rgb(theme::color_in(theme, theme::PaletteRole::ClipText))),
+                    ),
+                ));
+            }
+            ghost.child(super::clip_name::passive_name_header(
+                theme,
+                &payload.ghost_label,
+                fill,
+                active,
+                has_border,
+            ))
+        };
+        if payload.alias_copy() {
+            content = content.child(alias_drag_badge(theme));
+        }
+        clip_ghost_surface(theme, geometry, decor, content)
+    }
+}
+
+pub(in crate::editor) fn clip_ghost_surface(
+    theme: theme::ActiveTheme,
     geometry: ClipGhostGeometry,
     decor: ClipGhostDecor,
+    content: Div,
 ) -> Div {
-    let theme = theme.active_theme();
     let ClipGhostGeometry {
         left,
         top,
@@ -224,8 +276,6 @@ pub(super) fn clip_drag_ghost(
         notched,
         selector,
         grid,
-        contents,
-        waveform_cache,
     } = decor;
     let stroke = 1.0 / scale.max(1.0);
     let has_border = hex_widgets::rectangle_border_width(width) > 0.0;
@@ -261,52 +311,7 @@ pub(super) fn clip_drag_ghost(
                 .map(|grid| grid.opacity(detail_opacity)),
         );
     }
-    if let Some(content) = contents {
-        ghost = ghost.child(content);
-        if payload.alias_copy() {
-            ghost = ghost.children([alias_drag_badge(theme)]);
-        }
-        return crate::editor::clip_boundary::pixel_backdrop_shell(
-            ghost,
-            bounds,
-            backdrop,
-            has_border,
-            move || format!("{selector}-trailing"),
-        );
-    } else if let Some(waveform) = &payload.ghost_waveform {
-        ghost = ghost.children([clip_waveform_body(
-            waveform_summary_view_cached(
-                std::sync::Arc::clone(waveform),
-                waveform_cache,
-                theme::waveform_ink_for_fill(fill),
-            )
-            .opacity(detail_opacity),
-        )]);
-    } else {
-        ghost = ghost.child(clip_waveform_body(
-            div().opacity(detail_opacity).child(
-                div()
-                    .absolute()
-                    .top(relative(0.5))
-                    .left(px(4.0))
-                    .right(px(4.0))
-                    .h(px(1.0))
-                    .bg(rgb(theme::color_in(theme, theme::PaletteRole::ClipText))),
-            ),
-        ));
-    }
-    let ghost = ghost.child(super::clip_name::passive_name_header(
-        theme,
-        &payload.ghost_label,
-        fill,
-        active,
-        has_border,
-    ));
-    let ghost = if payload.alias_copy() {
-        ghost.children([alias_drag_badge(theme)])
-    } else {
-        ghost
-    };
+    let ghost = ghost.child(content);
     crate::editor::clip_boundary::pixel_backdrop_shell(
         ghost,
         bounds,
@@ -445,7 +450,7 @@ impl EditorView {
             if height <= 0.0 {
                 return None;
             }
-            return Some(clip_drag_ghost(
+            return Some(self.clip_drag_ghost(
                 theme,
                 payload,
                 ClipGhostGeometry {
@@ -457,9 +462,6 @@ impl EditorView {
                 },
                 ClipGhostDecor {
                     active,
-                    waveform_cache: std::rc::Rc::clone(
-                        &self.timeline_caches.waveform_geometry_cache,
-                    ),
                     notched: visible_end == preview.end_frame,
                     fill: theme::clip_activity_fill(
                         theme,
@@ -479,41 +481,41 @@ impl EditorView {
                         visible_start,
                         visible_end,
                     )),
-                    contents: {
-                        let source = state
-                            .project
-                            .clip(payload.clip)
-                            .map(ClipPaintSource::Audio)
-                            .or_else(|| {
-                                state
-                                    .project
-                                    .midi_clip(payload.clip)
-                                    .map(ClipPaintSource::Midi)
-                            });
-                        source.and_then(|source| {
-                            self.clip_drag_content(
-                                theme,
-                                state,
-                                ClipDragContentSpec {
-                                    source,
-                                    destination: (preview.start_frame, preview.end_frame),
-                                    visible: (visible_start, visible_end),
-                                    fill: theme::clip_activity_fill(
-                                        theme,
-                                        hex_project::ElementColor::default(),
-                                        state.project.clip_flavor(payload.clip).unwrap_or_default(),
-                                        false,
-                                        active,
-                                    ),
-                                    pixel_width: width as f32,
-                                    scale,
-                                    header_only: false,
-                                    on_backdrop: hex_widgets::rectangle_border_width(width as f32)
-                                        > 0.0,
-                                },
-                            )
-                        })
-                    },
+                },
+                {
+                    let source = state
+                        .project
+                        .clip(payload.clip)
+                        .map(ClipPaintSource::Audio)
+                        .or_else(|| {
+                            state
+                                .project
+                                .midi_clip(payload.clip)
+                                .map(ClipPaintSource::Midi)
+                        });
+                    source.and_then(|source| {
+                        self.clip_drag_content(
+                            theme,
+                            state,
+                            ClipDragContentSpec {
+                                source,
+                                destination: (preview.start_frame, preview.end_frame),
+                                visible: (visible_start, visible_end),
+                                fill: theme::clip_activity_fill(
+                                    theme,
+                                    hex_project::ElementColor::default(),
+                                    state.project.clip_flavor(payload.clip).unwrap_or_default(),
+                                    false,
+                                    active,
+                                ),
+                                pixel_width: width as f32,
+                                scale,
+                                header_only: false,
+                                on_backdrop: hex_widgets::rectangle_border_width(width as f32)
+                                    > 0.0,
+                            },
+                        )
+                    })
                 },
             ));
         }
@@ -529,36 +531,37 @@ impl EditorView {
             );
         }
         let (pointer_x, pointer_y) = payload.last_pointer.get()?;
-        Some(clip_drag_ghost(
-            theme,
-            payload,
-            ClipGhostGeometry {
-                left: pointer_x + 12.0,
-                top: pointer_y + 12.0,
-                width: 164.0,
-                height: 32.0,
-                scale,
-            },
-            ClipGhostDecor {
-                active,
-                waveform_cache: std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
-                notched: true,
-                fill: theme::clip_activity_fill(
-                    theme,
-                    self.state
-                        .as_ref()
-                        .and_then(|s| s.project.track(payload.source_track))
-                        .map_or(hex_project::ElementColor::default(), |t| t.color()),
-                    self.state
-                        .as_ref()
-                        .and_then(|s| s.project.clip_flavor(payload.clip))
-                        .unwrap_or_default(),
-                    false,
+        Some(
+            self.clip_drag_ghost(
+                theme,
+                payload,
+                ClipGhostGeometry {
+                    left: pointer_x + 12.0,
+                    top: pointer_y + 12.0,
+                    width: 164.0,
+                    height: 32.0,
+                    scale,
+                },
+                ClipGhostDecor {
                     active,
-                ),
-                selector: "clip-drag-floating-preview",
-                grid: None,
-                contents: self.state.as_ref().and_then(|state| {
+                    notched: true,
+                    fill: theme::clip_activity_fill(
+                        theme,
+                        self.state
+                            .as_ref()
+                            .and_then(|s| s.project.track(payload.source_track))
+                            .map_or(hex_project::ElementColor::default(), |t| t.color()),
+                        self.state
+                            .as_ref()
+                            .and_then(|s| s.project.clip_flavor(payload.clip))
+                            .unwrap_or_default(),
+                        false,
+                        active,
+                    ),
+                    selector: "clip-drag-floating-preview",
+                    grid: None,
+                },
+                self.state.as_ref().and_then(|state| {
                     let source = state
                         .project
                         .clip(payload.clip)
@@ -597,8 +600,8 @@ impl EditorView {
                         },
                     )
                 }),
-            },
-        ))
+            ),
+        )
     }
 
     pub(super) fn midi_drag_source(

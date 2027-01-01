@@ -1,6 +1,7 @@
 //! Gain automation lane canvas plot rendering and hit overlays.
 use super::super::musical_time::GridLine;
 use super::*;
+use crate::editor::device_automation::group::{self, Lane};
 use crate::theme;
 use gpui::{
     Bounds, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, canvas,
@@ -8,11 +9,18 @@ use gpui::{
 };
 use std::rc::Rc;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Detail,
+    Preview,
+    Lane,
+}
+
 pub(super) struct PlotTarget {
     pub(super) track_id: TrackId,
     pub(super) viewport: Viewport,
     pub(super) grid: Rc<[GridLine]>,
-    pub(super) inline: bool,
+    pub(super) surface: Surface,
 }
 
 /// Same prepared curve and draft/command owner as the detail editor. Only visible
@@ -27,9 +35,14 @@ pub(super) fn plot(
         track_id,
         viewport,
         grid,
-        inline,
+        surface,
     } = target;
+    let inline = surface != Surface::Detail;
     let track = state.project.track(track_id)?;
+    let lane = Lane::Volume(track_id);
+    let selection = &view.tracks.automation_view.devices.group;
+    let selected_range = if inline { selection.range(lane) } else { None };
+    let multi = selection.multiple();
     let owned = view.tracks.gain_lane.track == Some(track_id);
     let selected_beats = if owned {
         view.tracks.gain_lane.effective_selected()
@@ -41,6 +54,13 @@ pub(super) fn plot(
         .tracks
         .gain_lane
         .display_group_points(track_id)
+        .or_else(|| {
+            view.tracks
+                .automation_view
+                .devices
+                .group
+                .volume_points(track_id)
+        })
         .map(|pts| pts.to_vec());
     let active_snap = view
         .tracks
@@ -97,13 +117,11 @@ pub(super) fn plot(
     let entity = cx.entity();
     let visible = first..last;
     let plot = div()
-        .id(("gain-plot", track_id.value()))
-        .debug_selector(move || {
-            if inline {
-                format!("arrangement-automation-plot-{}", track_id.value())
-            } else {
-                "gain-lane-plot".into()
-            }
+        .id((if surface == Surface::Lane { "volume-lane" } else { "gain-plot" }, track_id.value()))
+        .debug_selector(move || match surface {
+            Surface::Preview => format!("arrangement-automation-plot-{}", track_id.value()),
+            Surface::Lane => format!("arrangement-volume-lane-{}", track_id.value()),
+            Surface::Detail => "gain-lane-plot".into(),
         })
         .relative()
         .flex_1()
@@ -262,7 +280,7 @@ pub(super) fn plot(
                             ));
                         }
                     }
-                    if let Some(marquee) = active_marquee {
+                    if !inline && let Some(marquee) = active_marquee {
                         marquee.paint(
                             bounds,
                             theme::color_in(active_theme, theme::PaletteRole::Primary),
@@ -273,6 +291,26 @@ pub(super) fn plot(
                         bounds,
                         window.content_mask().bounds,
                     );
+                    if inline {
+                        let view = entity.read(cx);
+                        let group = &view.tracks.automation_view.devices.group;
+                        group.register(lane, hit_bounds);
+                        let x = |beat| {
+                            let tempo = view.state.as_ref()?.project.tempo_map();
+                            let frame = tempo.beat_to_frame(beat).ok()?;
+                            let offset = (frame as f64 - viewport.start as f64)
+                                / viewport.length.max(1) as f64;
+                            Some(rect[0] + offset as f32 * rect[2])
+                        };
+                        if let Some((a, b)) = selected_range.and_then(|(a, b)| x(a).zip(x(b))) {
+                            group::paint_band(bounds, a, b, active_theme, window);
+                            if view.tracks.gain_lane.marquee.is_none()
+                                && (!view.tracks.automation_view.devices.pointer_active() || group.dragging())
+                            {
+                                group.paint_handles(lane, bounds, [a, b], window, entity.entity_id(), active_theme);
+                            }
+                        }
+                    }
                     let mouse = window.mouse_position();
                     let hovered = hit_bounds.contains(&mouse);
                     if hovered {
@@ -320,6 +358,11 @@ pub(super) fn plot(
                             if !view.gain_action_admitted(cx) {
                                 return false;
                             }
+                            if inline && !view.edit_pending()
+                                && view.begin_group_transform(lane, viewport, rect, event, window, cx)
+                            {
+                                return true;
+                            }
                             let Some(state) = view.state.clone() else {
                                 return false;
                             };
@@ -337,7 +380,7 @@ pub(super) fn plot(
                                 }
                             }
                             let started =
-                                view.start_gain_pointer(&state, viewport, rect, event, cx);
+                                view.start_gain_pointer(&state, viewport, rect, event, inline, cx);
                             if started {
                                 view.clear_device_node_selection();
                             }
@@ -464,7 +507,10 @@ pub(super) fn plot(
                     .ml(px(-3.5))
                     .mt(px(-3.5))
                     .size(px(7.0))
-                    .debug_selector(move || format!("gain-point-{}-{beat}", track_id.value()))
+                    .debug_selector(move || match surface {
+                        Surface::Lane => format!("volume-lane-point-{}-{beat}", track_id.value()),
+                        _ => format!("gain-point-{}-{beat}", track_id.value()),
+                    })
                     .border_1()
                     .border_color(rgb(theme::color_in(
                         plot_theme,
@@ -477,7 +523,10 @@ pub(super) fn plot(
                                 && selected_beats.binary_search(&p.beat).is_ok())
                         {
                             theme::PaletteRole::Primary
-                        } else if selected_beats.binary_search(&p.beat).is_ok() {
+                        } else if selected_beats.binary_search(&p.beat).is_ok()
+                            || multi
+                                && selected_range.is_some_and(|(a, b)| a <= p.beat && p.beat < b)
+                        {
                             theme::PaletteRole::Secondary
                         } else {
                             theme::PaletteRole::Text
