@@ -2893,6 +2893,32 @@ fn eq_release_after_solo_waits_for_retained_observations() {
     check_eq_release_after_solo(true);
 }
 
+#[test]
+fn repeated_solo_waits_for_retained_observations() {
+    let (service, observed, initial) =
+        resident_eq_drag(hex_devices::eq::EqState::default().encode().unwrap());
+    let track = initial.state.project.tracks()[0].id();
+    for soloed in [true, false, true, false] {
+        // The editor still holds the audible views of the previous presses.
+        observed
+            .retained_observation_polls
+            .store(2, Ordering::Release);
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::IsolateSoloTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                },
+            )))
+            .unwrap();
+        let event = service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert_eq!(event.state.project.track(track).unwrap().soloed(), soloed);
+    }
+}
+
 fn check_eq_release_after_solo(release_immediately: bool) {
     use crate::device_gesture::{EqNodeCreationSnapshot, GestureKey, GestureRequest};
     use hex_devices::eq::{Node, NodeId};

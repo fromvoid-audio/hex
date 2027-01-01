@@ -371,6 +371,11 @@ impl EditorView {
                     return false;
                 }
                 self.audio_pub.latency_rebuild = None;
+                // A new Play queued during restoration owns the destination.
+                // Seeking back to the old cursor would discard that request.
+                if self.audio_pub.deferred_play.is_some() {
+                    return true;
+                }
                 if resume {
                     self.queue_audio_command(PlaybackCommand::PlayFrom(frame));
                 } else if frame != 0 && self.current_seek_requires_preroll() == Some(true) {

@@ -95,6 +95,14 @@ pub(super) struct ControllerInput {
     previous_focus: Option<FocusHandle>,
 }
 impl ControllerInput {
+    pub(super) fn missing_record_input(&self) -> bool {
+        self.note_delivery_fault
+            .as_ref()
+            .is_some_and(|fault| fault.load(std::sync::atomic::Ordering::Acquire))
+            || (self.selected_port.is_some() || self.all_ports)
+                && (!self.connected || self.handle.is_none())
+    }
+
     fn effective_mpe_member_channels(&self) -> u8 {
         if (1..=15).contains(&self.mpe_member_channels) {
             self.mpe_member_channels

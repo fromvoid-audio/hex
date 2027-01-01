@@ -14,6 +14,96 @@ fn toggle_toolbar(visual: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn automation_body_double_click_never_selects_the_clip_underneath(cx: &mut TestAppContext) {
+    let (handle, editor, audio, midi, _files) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click(&mut visual, midi, false);
+    toggle_toolbar(&mut visual);
+    let header = visual
+        .debug_bounds(selector("clip-name", audio.value()))
+        .unwrap();
+    let position = point(header.center().x, header.bottom() + px(8.));
+    visual.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: 2,
+        modifiers: Modifiers::default(),
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.selected_clip, Some(midi))
+    });
+}
+
+#[gpui::test]
+fn automation_reserves_audio_and_midi_headers_for_clip_drags(cx: &mut TestAppContext) {
+    let (handle, editor, audio, midi, _files) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    toggle_toolbar(&mut visual);
+    for (index, clip) in [audio, midi].into_iter().enumerate() {
+        let track = editor.update(&mut visual, |view, cx| {
+            let track = view.state.as_ref().unwrap().project.tracks()[index].id();
+            view.tracks.gain_lane.track = Some(track);
+            cx.notify();
+            track
+        });
+        visual.run_until_parked();
+        let lane = visual
+            .debug_bounds(selector("arrangement-lane", track.value()))
+            .unwrap();
+        let plot = visual
+            .debug_bounds(selector("arrangement-automation-plot", track.value()))
+            .unwrap();
+        assert_eq!(
+            plot.top(),
+            lane.top() + px(crate::editor::clip_name::CLIP_NAME_HEIGHT)
+        );
+        assert_eq!(plot.bottom(), lane.bottom());
+        click(&mut visual, clip, false);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.selected_clip, Some(clip))
+        });
+        let down = visual
+            .debug_bounds(selector("clip-name", clip.value()))
+            .unwrap()
+            .center();
+        let dest = point(down.x + px(if index == 0 { 48. } else { -48. }), down.y);
+        let before = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            point(down.x + px(12.), down.y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.active_clip_drag.is_some())
+        });
+        visual.simulate_mouse_move(dest, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_mouse_up(dest, MouseButton::Left, Modifiers::default());
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.automation_view.enabled);
+            let state = view.state.as_ref().unwrap();
+            assert!(state.revision > before, "clip {clip:?} did not move");
+            assert!(
+                state
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .gain_envelope()
+                    .is_empty()
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn toolbar_roundtrip_fades_audio_and_midi_without_activation_selection_or_history_edits(
     cx: &mut TestAppContext,
 ) {
