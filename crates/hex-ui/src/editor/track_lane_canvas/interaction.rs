@@ -280,23 +280,26 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Div {
         let generation = self.project_generation;
-        let lane_cursor = self
+        let hover = self
             .interaction
             .hovered_arrangement_clip
-            .filter(|h| h.generation == generation && h.track == track_id)
-            .map_or(CursorStyle::Arrow, |h| {
-                if self.is_clip_locked_by_bounce(h.clip) {
-                    CursorStyle::Arrow
-                } else {
-                    h.resolved_cursor(self.interaction.option_held)
-                }
-            });
+            .filter(|h| h.generation == generation && h.track == track_id);
+        let lane_cursor = hover.map_or(CursorStyle::Arrow, |h| {
+            if self.is_clip_locked_by_bounce(h.clip) {
+                CursorStyle::Arrow
+            } else {
+                h.resolved_cursor(self.interaction.option_held)
+            }
+        });
 
         let inner = div()
             .id(("lane-canvas-surface", track_id.value()))
             .absolute()
             .inset_0()
             .cursor(lane_cursor)
+            .when(hover.is_some_and(|h| h.over_alias), |lane| {
+                lane.tooltip(crate::editor::clip_name::instance_tooltip)
+            })
             .child(canvas)
             .children(overlays)
             .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
@@ -864,4 +867,38 @@ impl EditorView {
         cx.notify();
         Some((payload, cx.new(|_| super::super::tracks::ClipDragGhost)))
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn instance_badge_hover_follows_make_unique_and_undo(cx: &mut gpui::TestAppContext) {
+    use crate::editor::drag::group_drag_ui_test::{click, fixture, pump};
+    use gpui::{Modifiers, VisualTestContext};
+
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    click(&mut visual, clips[0], false);
+    visual.simulate_keystrokes("secondary-d");
+    pump(&editor, &mut visual);
+    let id = editor.read_with(&visual, |v, _| v.selected_clip.unwrap());
+    let marker: &'static str = Box::leak(format!("clip-alias-{}", id.value()).into_boxed_str());
+    let badge = visual.debug_bounds(marker).unwrap();
+    for (point, expected) in [
+        (badge.center(), true),
+        (badge.center() - point(px(12.0), px(0.0)), false),
+    ] {
+        visual.simulate_mouse_move(point, None, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            let hover = v.interaction.hovered_arrangement_clip.unwrap();
+            assert_eq!(hover.clip, id);
+            assert_eq!(hover.over_alias, expected);
+        });
+    }
+    visual.simulate_keystrokes("shift-i");
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds(marker).is_none());
+    visual.simulate_keystrokes("secondary-z");
+    pump(&editor, &mut visual);
+    assert!(visual.debug_bounds(marker).is_some());
 }

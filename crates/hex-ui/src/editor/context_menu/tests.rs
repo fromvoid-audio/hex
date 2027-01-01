@@ -1064,15 +1064,15 @@ fn alias_menu_applies_local_settings_and_refuses_captured_stale_action(cx: &mut 
         let menu = view.interaction.context_menu.as_ref().unwrap();
         for label in [
             "duplicate · d",
-            "duplicate alias · cmd+d",
+            "create instance · cmd+d",
             "make unique · shift+i",
-            "apply settings to aliases",
+            "apply settings to instances",
         ] {
             assert!(menu.items.iter().any(|item| item.label == label));
         }
         menu.items
             .iter()
-            .find(|item| item.label == "apply settings to aliases")
+            .find(|item| item.label == "apply settings to instances")
             .unwrap()
             .action
             .clone()
