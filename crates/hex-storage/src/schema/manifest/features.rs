@@ -434,6 +434,23 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             present: |project| !project.console_pads.is_empty(),
         },
     ),
+    SchemaFeature::manifest(
+        "console_recording_pads",
+        crate::CONSOLE_RECORDING_PAD_SCHEMA_VERSION,
+        "older schema cannot save console recording pads",
+        |project| {
+            use hex_project::ConsolePadAction as Action;
+            project.console_pads().iter().any(|pad| {
+                matches!(
+                    pad.action,
+                    Action::RecordSelected | Action::StopSelected | Action::CancelSelected
+                )
+            })
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 201 cannot carry console recording pads",
+        },
+    ),
     SchemaFeature::legacy(
         "content_view_resampler",
         crate::CONTENT_VIEW_RESAMPLER_SCHEMA_VERSION,
