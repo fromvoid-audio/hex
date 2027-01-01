@@ -2541,9 +2541,9 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool, moved: M
         send_controller_note(sink, 2, 58, false);
     }
     tick(cx);
-    let key = gpui::Keystroke::parse("s").unwrap();
+    let key = gpui::Keystroke::parse("e").unwrap();
     if let Some(sink) = &sink {
-        send_controller_note(sink, 3, 62, true);
+        send_controller_note(sink, 3, 63, true);
     } else {
         gpui::VisualTestContext::from_window(handle, cx).simulate_event(gpui::KeyDownEvent {
             keystroke: key.clone(),
@@ -2586,7 +2586,7 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool, moved: M
         }
     }
     if let Some(sink) = &sink {
-        send_controller_note(sink, 4, 62, false);
+        send_controller_note(sink, 4, 63, false);
     } else {
         gpui::VisualTestContext::from_window(handle, cx)
             .simulate_event(gpui::KeyUpEvent { keystroke: key });
@@ -2597,7 +2597,7 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool, moved: M
         let notes: Vec<_> = preview.notes().collect();
         assert_eq!(notes.len(), 1);
         let (start, end, pitch, held) = notes[0];
-        assert_eq!((pitch, held), (62, false));
+        assert_eq!((pitch, held), (63, false));
         assert!(end - start >= 512 && (moved != Moved::Nothing || end - start == 512));
         view.toggle_normal_record();
     });
@@ -2621,7 +2621,7 @@ fn record_monitored_keys(cx: &mut gpui::TestAppContext, hardware: bool, moved: M
             .collect();
         assert_eq!(notes.len(), 2);
         assert!(notes.contains(&(60, 100)));
-        assert!(notes.contains(&(62, 100)));
+        assert!(notes.contains(&(63, 100)));
         let recorded = track.instrument().unwrap().state();
         if moved == Moved::Sampler {
             let gain = hex_engine::sampler_parameter_value_on_control(
@@ -2848,7 +2848,7 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
         key(cx, "m", true);
         key(cx, "m", false);
     }
-    key(cx, "s", true);
+    key(cx, "e", true);
     let mut heard = false;
     for _ in 0..4 {
         heard |= tick(cx);
@@ -2952,7 +2952,7 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
     if matches!(typing, Typing::ToggleDuringNote) {
         key(cx, "m", true);
         key(cx, "m", false);
-        key(cx, "s", false);
+        key(cx, "e", false);
         tick(cx);
         assert!(
             !input.is_cancelled(),
@@ -2961,7 +2961,7 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
         key(cx, "m", true);
         key(cx, "m", false);
     } else {
-        key(cx, "s", false);
+        key(cx, "e", false);
         tick(cx);
     }
     key(cx, "d", true);
@@ -2977,10 +2977,10 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
             .notes()
             .collect();
         assert_eq!(notes.len(), 2, "{notes:?}");
-        assert_eq!((notes[0].2, notes[1].2), (62, 64));
+        assert_eq!((notes[0].2, notes[1].2), (63, 64));
         for (start, end, pitch, held) in notes {
             assert!(!held);
-            assert_eq!(end - start, if pitch == 62 { held_frames } else { 512 });
+            assert_eq!(end - start, if pitch == 63 { held_frames } else { 512 });
         }
         if matches!(typing, Typing::StopDuringInsert) {
             insert(view, cx);
@@ -3005,7 +3005,7 @@ fn record_typed_notes(cx: &mut gpui::TestAppContext, typing: Typing) {
             .flat_map(|clip| clip.notes())
             .map(|n| n.pitch())
             .collect();
-        assert_eq!(notes, [62, 64]);
+        assert_eq!(notes, [63, 64]);
         if matches!(typing, Typing::Insert | Typing::StopDuringInsert) {
             assert_eq!(track.devices().len(), 1);
             let saved = track.midi_clips()[0].notes();

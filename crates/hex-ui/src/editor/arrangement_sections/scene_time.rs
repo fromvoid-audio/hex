@@ -258,7 +258,7 @@ impl EditorView {
                         .then_some(&pending.command)
                 })
         }?;
-        Self::scene_time_frames(&self.state.as_ref()?.project, command)
+        Self::scene_time_frames(&self.arrangement_timeline_state()?.project, command)
     }
 
     /// The range follows the scenes that a finished edit placed.

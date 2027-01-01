@@ -239,6 +239,9 @@ impl EditorView {
         let locator_state = self
             .locator_display_state()
             .unwrap_or_else(|| Arc::clone(&state));
+        let timeline = self
+            .arrangement_timeline_state()
+            .map_or_else(|| Arc::clone(&state), Arc::clone);
         self.sync_track_layout(state.project.tracks());
         let viewport = self.visible_viewport(state.timeline_frames);
         let clip_move_guide = self.displayed_clip_move_guide_frame(viewport);
@@ -305,15 +308,15 @@ impl EditorView {
             let empty_viewport = viewport;
             self.refresh_locators(&locator_state, empty_viewport);
             let grid = super::musical_time::grid_lines(
-                &state.project,
+                &timeline.project,
                 empty_viewport,
                 ruler_width,
                 self.timeline_nav.snap_grid,
             );
             let ruler_ticks =
-                super::musical_time::ruler_ticks(&state.project, empty_viewport, ruler_width);
+                super::musical_time::ruler_ticks(&timeline.project, empty_viewport, ruler_width);
             let bands = super::musical_time::adaptive_grid_bands_for_grid(
-                &state.project,
+                &timeline.project,
                 empty_viewport,
                 ruler_width,
                 self.timeline_nav.snap_grid,
@@ -343,7 +346,7 @@ impl EditorView {
                 .children(self.locator_strip(&locator_state, empty_viewport, ruler_width, cx))
                 .child(super::loop_rail::view(
                     self,
-                    &state,
+                    &timeline,
                     empty_viewport,
                     &grid,
                     window,
@@ -401,7 +404,7 @@ impl EditorView {
                             )
                             .children([loop_guides(
                                 active_theme,
-                                &state,
+                                &timeline,
                                 self,
                                 empty_viewport,
                                 self.track_header_width(),
@@ -437,15 +440,16 @@ impl EditorView {
 
         self.refresh_locators(&locator_state, viewport);
         let grid: std::rc::Rc<[super::musical_time::GridLine]> = super::musical_time::grid_lines(
-            &state.project,
+            &timeline.project,
             viewport,
             ruler_width,
             self.timeline_nav.snap_grid,
         )
         .into();
-        let ruler_ticks = super::musical_time::ruler_ticks(&state.project, viewport, ruler_width);
+        let ruler_ticks =
+            super::musical_time::ruler_ticks(&timeline.project, viewport, ruler_width);
         let bands = super::musical_time::adaptive_grid_bands_for_grid(
-            &state.project,
+            &timeline.project,
             viewport,
             ruler_width,
             self.timeline_nav.snap_grid,
@@ -526,7 +530,7 @@ impl EditorView {
             .child(rows);
         content = content.children([loop_guides(
             active_theme,
-            &state,
+            &timeline,
             self,
             viewport,
             self.track_header_width(),
@@ -559,12 +563,12 @@ impl EditorView {
             ))
             .children(self.locator_strip(&locator_state, viewport, ruler_width, cx))
             .child(super::loop_rail::view(
-                self, &state, viewport, &grid, window, cx,
+                self, &timeline, viewport, &grid, window, cx,
             ))
             .children([self.arrangement_body(content, cx)])
             .children(super::gain_lane::view(
                 self,
-                &state,
+                &timeline,
                 viewport,
                 ruler_width,
                 std::rc::Rc::clone(&grid),
