@@ -199,7 +199,7 @@ pub(in crate::editor) fn alias_drag_badge(theme: impl theme::ThemeSource) -> Div
         .bg(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
         .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Background)))
         .text_xs()
-        .child(theme::text("alias"))
+        .child(theme::text("instance"))
 }
 
 impl EditorView {
