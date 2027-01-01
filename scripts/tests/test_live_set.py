@@ -104,7 +104,30 @@ live_worker rate=48000 calls=46875 wait_p50_ns=100 wait_p99_ns=300 wait_max_ns=7
         with self.assertRaisesRegex(ValueError, "first incomplete.*hosted incomplete"):
             load["exercise"](binaries, run)
         self.assertEqual(executed, ["first", "repeat", "rapid", "playback", "faults",
-                                    "hosted", "mixed_worker", "history", "editor"])
+                                    "hosted", "mixed_worker", "history", "editor",
+                                    "prepared_native", "prepared_worker"])
+
+    def test_read_ahead_stops_at_eof_or_the_desktop_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "image"
+            for size in (0, 1_048_579, 128 * 1024**2 + 1):
+                with path.open("wb") as file:
+                    file.truncate(size)
+                self.assertEqual(load["read_ahead"](path), min(size, 128 * 1024**2))
+
+    def test_prepared_runs_keep_the_original_workloads_and_gate(self):
+        runs = {}
+
+        def run(name, binary, groups, ignored=False):
+            runs[name] = (binary, groups, ignored)
+            if name == "prepared_native":
+                raise ValueError("late callback")
+
+        binaries = {name: name for name in ("audio", "hosted", "mixed_worker", "session", "ui")}
+        with self.assertRaisesRegex(ValueError, "prepared_native failed.*late callback"):
+            load["exercise"](binaries, run)
+        self.assertEqual(runs["prepared_native"], runs["first"])
+        self.assertEqual(runs["prepared_worker"], runs["mixed_worker"])
 
     def test_a_filter_cannot_disappear_behind_a_different_success(self):
         check = load["completed"]

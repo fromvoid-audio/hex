@@ -975,6 +975,15 @@ process-wide changes measured outside the callback. Their presence does not
 prove that the rendering thread waited for a page. Every deadline uses the
 whole callback’s elapsed time, including time away from the CPU.
 
+Two additional runs repeat the native and hosted mix on separate APFS
+copies of their test executables. Before starting each child, read the first
+128 MiB or the whole file if smaller, in 1 MiB chunks. This mirrors one
+startup pass of the desktop executable cache. The test does not repeat the
+desktop worker’s periodic reads or clear the system cache. The report
+separates copy time, bytes read and read time from callback timing. These
+runs use the original deadlines and cannot replace a failing first run.
+Use a local APFS volume for the checkout and build target.
+
 Rapid recording checks 64 batches of 16 adjacent cells at 48 kHz. Separate
 cases cover playback, injected faults, controlled hosted processing, history
 and editor commands. The hosted tests wait for worker publication and check

@@ -7,6 +7,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,8 +105,10 @@ def exercise(binaries, execute):
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             failures.append(f"{name} failed ({error})")
 
+    native = ["live_set::live_set_thousand_scenes"]
+    worker = ["live_set::hosted::live_hosted_mix"]
     for phase in ("first", "repeat"):
-        run(phase, binaries["audio"], ["live_set::live_set_thousand_scenes"], ignored=True)
+        run(phase, binaries["audio"], native, ignored=True)
     run("rapid", binaries["audio"], ["rapid::record_a_thousand_consecutive_cells"], ignored=True)
     run("playback", binaries["audio"], [
         "console_mixed_set_matches_independently_retriggered_attacks_and_scene",
@@ -136,8 +139,7 @@ def exercise(binaries, execute):
         "verified_stream_through_native_track_effect_keeps_compensated_pcm",
         "verified_stream_through_native_return_effect_keeps_compensated_pcm",
     ], ignored=True)
-    run("mixed_worker", binaries["mixed_worker"],
-        ["live_set::hosted::live_hosted_mix"], ignored=True)
+    run("mixed_worker", binaries["mixed_worker"], worker, ignored=True)
     run("history", binaries["session"], [
         "a_long_set_keeps_every_applied_change_and_one_undo",
         "a_jam_starting_on_a_later_pass_retains_the_running_audio_phase",
@@ -157,6 +159,8 @@ def exercise(binaries, execute):
         "record_rehearse_resume_and_undo_follow_the_same_playing_clip",
         "an_interrupted_jam_needs_confirmation_and_recovers_only_the_complete_part",
     ])
+    run("prepared_native", binaries["audio"], native, ignored=True)
+    run("prepared_worker", binaries["mixed_worker"], worker, ignored=True)
     if failures:
         raise ValueError(", ".join(failures))
 
@@ -180,6 +184,34 @@ def measure(command, path, env, record):
                   peak_resident_bytes=usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024))
     if child.returncode:
         raise subprocess.CalledProcessError(child.returncode, command)
+
+
+def read_ahead(image):
+    """Mirror one pass of hex-desktop/src/executable_cache.rs before playback."""
+    size = 0
+    limit = 128 * 1024**2
+    with image.open("rb") as stream:
+        while size < limit:
+            chunk = stream.read(min(1024**2, limit - size))
+            if not chunk:
+                break
+            size += len(chunk)
+    return size
+
+
+def measure_prepared(command, path, env, record):
+    """Start with a fresh executable identity, independent of the earlier runs."""
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        image = Path(temp) / Path(command[0]).name
+        start = time.monotonic()
+        subprocess.run(["cp", "-c", command[0], image], check=True)
+        record["clone_s"] = time.monotonic() - start
+        start = time.monotonic()
+        record["read_bytes"] = read_ahead(image)
+        record["read_s"] = time.monotonic() - start
+        record["source_executable"] = command[0]
+        record["command"] = [str(image), *command[1:]]
+        measure(record["command"], path, env, record)
 
 
 def main():
@@ -212,7 +244,8 @@ def main():
         print(name, flush=True)
         record = dict(name=name, command=command, log=f"{name}.log", status="incomplete")
         env = os.environ.copy()
-        if name == "mixed_worker":
+        hosted_mix = name in ("mixed_worker", "prepared_worker")
+        if hosted_mix:
             record["environment"] = {"HEX_ORIGINAL_INSTANCE_VARIANT": "127"}
             env.update(record["environment"])
         evidence["runs"].append(record)
@@ -220,13 +253,16 @@ def main():
         start = time.monotonic()
         try:
             path = directory / record["log"]
-            measure(command, path, env, record)
+            if name in ("prepared_native", "prepared_worker"):
+                measure_prepared(command, path, env, record)
+            else:
+                measure(command, path, env, record)
             output = path.read_text()
             record["passed"] = completed(output, groups)
-            if name in ("first", "repeat", "mixed_worker"):
+            if hosted_mix or name in ("first", "repeat", "prepared_native"):
                 record["peak_callbacks"] = rows(output, "live_peak")
                 record["late_callbacks"] = rows(output, "live_late")
-                record["profiles"] = profiles(output, hosted=name == "mixed_worker")
+                record["profiles"] = profiles(output, hosted=hosted_mix)
             if name == "rapid":
                 expected = dict(batches=64, cells=1024, notes=1024, cuts=960, finishes=64, wraps=64)
                 if rows(output, "live_recording") != [expected]:
