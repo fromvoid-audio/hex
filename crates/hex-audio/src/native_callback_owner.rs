@@ -215,6 +215,8 @@ fn reserve_carriers(
     Guard<ErrorCallbackOwner>,
     NativeTerminals,
 ) {
+    #[cfg(target_os = "macos")]
+    crate::executable_cache::prepare_on_control();
     let (data, data_terminal) = reserve(NativeCallbackOwner {
         callback,
         status: Arc::clone(&status),
