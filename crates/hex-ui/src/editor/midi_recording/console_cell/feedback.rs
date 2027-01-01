@@ -149,6 +149,18 @@ impl EditorView {
                 notice: None,
             });
         }
+        if let Some((scene, cut)) = &self.midi_editor.recorder.next_cell
+            && let Some(track) = self.midi_editor.recorder.target_track()
+            && cut.pending()
+        {
+            new.push(CellFeedback {
+                generation: self.project_generation,
+                track,
+                scene: *scene,
+                cue: Cue::Queued,
+                notice: None,
+            });
+        }
         if *old == new {
             return false;
         }

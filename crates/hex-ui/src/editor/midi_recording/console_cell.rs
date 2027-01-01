@@ -1,6 +1,7 @@
 //! Record buttons in empty Console cells: start, finish, then launch the clip.
 mod feedback;
 mod join;
+mod sequence;
 use super::*;
 pub(in crate::editor) use feedback::CellFeedback;
 use hex_engine::SessionPlaybackCommand;
@@ -95,6 +96,7 @@ impl EditorView {
     /// launches the new clip.
     pub(in crate::editor) fn toggle_cell_recording(&mut self, track: TrackId, scene: SceneId) {
         self.wake_poll();
+        self.poll_next_midi_cell();
         let cell = (track, scene);
         let taking = self.cell_take_runs();
         if self.active_recording_cell() == Some(cell) {
@@ -140,6 +142,9 @@ impl EditorView {
             .is_some_and(|t| self.cell_records(t))
         {
             self.error = Some("arm the track to record".into());
+            return;
+        }
+        if taking && self.queue_midi_cell(track, scene) {
             return;
         }
         if taking || self.active_recording_cell().is_some() || self.count_remaining().is_some() {

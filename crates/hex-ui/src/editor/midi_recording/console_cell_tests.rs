@@ -222,8 +222,21 @@ fn exercise_armed_midi_cell(cx: &mut TestAppContext, wrap: bool) {
         assert_eq!(view.recording_cell(), Some((track, scenes[0])));
         performance(view)
     });
-    // Another cell cannot take over a running take.
+    // The next cell stays queued until its boundary. A second press
+    // withdraws that switch without ending the active take.
     press(&mut visual, 1);
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.recording_cell(), Some((track, scenes[0])));
+        view.refresh_cell_feedback();
+        assert_eq!(
+            view.cell_feedback(track, scenes[1]).unwrap().label(),
+            "queued"
+        );
+    });
+    press(&mut visual, 1);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.midi_editor.recorder.next_cell.is_none());
+    });
     editor.update(&mut visual, |view, _| {
         assert_eq!(view.recording_cell(), Some((track, scenes[0])));
         let input = view.recording.computer_keyboard.input.as_ref().unwrap();
