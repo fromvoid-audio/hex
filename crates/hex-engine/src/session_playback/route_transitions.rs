@@ -7,8 +7,9 @@
 use super::*;
 
 /// Fixed per-runtime bounded capacity for committed applied Session route
-/// transitions awaiting callback drain.
-pub const MAX_APPLIED_SESSION_ROUTE_TRANSITIONS: usize = 128;
+/// transitions awaiting callback drain. One complete scene must fit even when
+/// it changes every route.
+pub const MAX_APPLIED_SESSION_ROUTE_TRANSITIONS: usize = hex_project::MAX_TRACKS;
 
 /// Applied owner of a Session route transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -495,6 +496,38 @@ mod tests {
         assert_eq!(events[0].target, AppliedSessionRouteTarget::Arrangement);
         assert_eq!(events[1].track, track_b);
         assert_eq!(events[1].target, AppliedSessionRouteTarget::Arrangement);
+    }
+
+    #[test]
+    fn one_full_width_scene_fits_the_transactional_log() {
+        let mut editor = Editor::new(Project::new(8_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(hex_project::TrackCommand::AddTrack { name: "row".into() }.into())
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let mut log = RouteTransitionLog::default();
+        log.begin_scratch();
+        for row in 0..hex_project::MAX_TRACKS {
+            log.stage(AppliedSessionRouteTransition {
+                track,
+                scene: None,
+                previous: AppliedSessionRouteTarget::Arrangement,
+                target: AppliedSessionRouteTarget::Silence,
+                performance_frame: row as u64,
+                content_frame: row as u64,
+                loop_pass: 0,
+                beat: BeatTime::ZERO,
+            });
+        }
+        log.commit_scratch();
+        let mut seen = 0;
+        assert!(!log.drain(|event| {
+            assert_eq!(event.performance_frame, seen);
+            seen += 1;
+        }));
+        assert_eq!(seen, hex_project::MAX_TRACKS as u64);
     }
 
     #[test]
