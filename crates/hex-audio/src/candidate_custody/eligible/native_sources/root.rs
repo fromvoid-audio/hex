@@ -196,13 +196,10 @@ impl CandidateRoot {
             let Ok(bank) = self.0.eligible.bank.try_lock() else {
                 return None;
             };
-            let Some(slot) = bank
+            let slot = bank
                 .sources
                 .index(binding)
-                .and_then(|i| bank.sources.slots.get(i))
-            else {
-                return None;
-            };
+                .and_then(|i| bank.sources.slots.get(i))?;
             if bank.closing
                 || slot.phase != Phase::Accepted
                 || slot.retiring

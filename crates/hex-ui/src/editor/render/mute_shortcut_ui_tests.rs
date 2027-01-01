@@ -909,7 +909,13 @@ fn plugin_window_solo_keys_act_while_hex_text_keeps_focus_and_yield_to_modals(
         view.project_generation
     });
     visual.update(|window, cx| {
-        let focus = editor.read(cx).browser.search.read(cx).focus_handle(cx);
+        let focus = editor
+            .read(cx)
+            .browser
+            .search
+            .read(cx)
+            .focus_handle()
+            .clone();
         focus.focus(window);
     });
     // Poll one press and return whether it acted, with the solo and lock state.
