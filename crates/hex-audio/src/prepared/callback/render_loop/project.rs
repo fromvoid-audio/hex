@@ -502,10 +502,13 @@ impl Callback {
                     })
                 })
         };
-        let mut project = project.map(|tap| match console {
-            Some(take) => tap.with_recorded_source(take),
-            None => tap,
-        });
+        let mut project = match (project, console.as_ref()) {
+            (Some(tap), Some(loops)) => Some(
+                tap.with_recorded_tracks(loops.tracks())
+                    .ok_or(Invalid("invalid live loop destinations"))?,
+            ),
+            (tap, _) => tap,
+        };
         let node: Option<&mut hex_engine::NodeSignalObserver<'_>> = if node_observed {
             Some(&mut observe)
         } else {

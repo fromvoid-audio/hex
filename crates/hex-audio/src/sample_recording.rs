@@ -426,6 +426,7 @@ impl Control {
     }
 
     pub fn reclaim(&mut self) {
+        self.console.reclaim();
         if self.retired.pop().is_ok() {
             self.active = None;
             if let Some(wake) = self.active_wake.take() {
