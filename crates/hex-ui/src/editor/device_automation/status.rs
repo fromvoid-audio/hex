@@ -102,6 +102,7 @@ impl EditorView {
         let lanes = &mut self.tracks.automation_view.devices;
         lanes.selected = None;
         lanes.range = None;
+        lanes.group.span = None;
     }
 
     fn node_readout(&self) -> Option<Readout> {

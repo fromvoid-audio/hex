@@ -18,11 +18,12 @@ use std::sync::{
     },
 };
 
-pub use console::ConsoleFinish;
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 
 pub(crate) mod console;
+pub(crate) mod live_writer;
 mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
@@ -775,7 +776,7 @@ impl Callback {
         // The last routed packet can straddle the launch. Keep the timing
         // evidence and PCM at exactly the same half-open boundary.
         if valid_output
-            && let Some(take) = self.console.active.as_deref()
+            && let Some(take) = self.console.active.as_ref().map(|s| s.take.as_ref())
             && let Some(length) = take.length()
             && let Some(active) = self.active.as_mut()
             && take.records(active)
@@ -821,7 +822,8 @@ impl Callback {
             if let Some(take) = self
                 .console
                 .active
-                .as_deref()
+                .as_ref()
+                .map(|s| s.take.as_ref())
                 .filter(|t| !active.layout.timing_only && t.records(active))
             {
                 take.write_routed(active.captured, &packet);

@@ -17,7 +17,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering::Acquire},
 };
 
-const VOICES: usize = 64;
+pub(crate) const VOICES: usize = 64;
 
 pub(crate) use hex_live_input::{
     AuditionGate, COMPUTER_KEY_COUNT, COMPUTER_KEY_VELOCITIES, COMPUTER_NOTES,
@@ -37,6 +37,8 @@ pub(crate) mod note_audition;
 mod prepare;
 mod preservation;
 mod render;
+pub(crate) mod replay;
+pub(crate) use replay::ReplayFrame;
 mod source_input;
 
 #[derive(Clone, Copy)]
@@ -82,6 +84,7 @@ impl SupportedNotes {
 enum VoiceSource {
     Physical,
     Audition,
+    Recording,
     Hardware { channel: u8, pitch: u8 },
 }
 #[derive(Clone, Copy)]

@@ -556,6 +556,7 @@ impl EditorView {
                 self.tracks.automation_view.devices.clear_main(target.owner);
             }
             Action::Hide(target) => {
+                self.tracks.automation_view.devices.group.span = None;
                 if self
                     .tracks
                     .automation_view

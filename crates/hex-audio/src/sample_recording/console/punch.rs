@@ -4,7 +4,7 @@
 use super::*;
 
 pub(crate) enum Input<'a> {
-    Midi(u64),
+    Midi(u64, Box<Replay>),
     Audio(&'a mut Reader),
 }
 
@@ -19,9 +19,9 @@ pub(crate) struct Request<'a> {
 
 impl Control {
     pub(crate) fn prepare_console(&mut self, request: Request<'_>) -> Result<(), Invalid> {
-        let (midi, reader) = match request.input {
-            Input::Midi(id) => (Some(id), None),
-            Input::Audio(reader) => (None, Some(reader)),
+        let (midi, reader, replay) = match request.input {
+            Input::Midi(id, replay) => (Some(id), None, Some(replay)),
+            Input::Audio(reader) => (None, Some(reader), None),
         };
         let mut take = Take::new(
             self.rate,
@@ -33,7 +33,7 @@ impl Control {
         )?;
         take.admission.grid = Some(request.grid);
         take.admission.midi_id = midi;
-        self.publish_take(take, reader)
+        self.publish_take(take, reader, replay)
     }
 
     pub(crate) fn console_punch(&self) -> Option<(u64, u64)> {
@@ -116,7 +116,8 @@ impl Callback {
         let Some(take) = self
             .console
             .active
-            .as_deref()
+            .as_ref()
+            .map(|s| s.take.as_ref())
             .filter(|t| !t.cancelled.load(Acquire))
         else {
             return true;
@@ -248,7 +249,21 @@ mod tests {
                     generation: 2,
                     epoch: 3,
                     grid: Quarter,
-                    input: Input::Midi(7),
+                    input: Input::Midi(
+                        7,
+                        Box::new(
+                            hex_engine::midi_capture::replay::Replay::prepare(
+                                hex_project::TempoMap::constant(
+                                    48_000,
+                                    hex_project::Tempo::DEFAULT,
+                                )
+                                .unwrap(),
+                                None,
+                                hex_project::ResolvedInputGrid::off(),
+                            )
+                            .unwrap(),
+                        ),
+                    ),
                 })
                 .unwrap();
             let project = |_| Some((100, 200));
