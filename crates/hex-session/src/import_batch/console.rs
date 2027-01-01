@@ -212,3 +212,105 @@ pub(crate) fn normalize(
     }
     Ok(created)
 }
+
+/// One live recording. Its destination is the final cell in the batch.
+/// Earlier windows refer to this same file, in original recording order.
+#[derive(Debug)]
+pub struct ConsoleRecording {
+    pub(crate) earlier: Vec<hex_project::CapturedAudioCell>,
+    pub(crate) frames: Option<u64>,
+}
+
+impl ConsoleRecording {
+    pub(crate) fn validate(
+        &self,
+        project: &Project,
+        destination: AudioBatchDestination,
+    ) -> Result<(), SessionError> {
+        let AudioBatchDestination::Console(ConsoleDestination::Cell { track, scene }) = destination
+        else {
+            return Err(SessionError::Invalid(
+                "recording needs an existing console destination",
+            ));
+        };
+        if self.earlier.len() >= hex_project::MAX_SCENES {
+            return Err(SessionError::Invalid("too many recorded audio cells"));
+        }
+        let mut previous = 0;
+        for (i, cell) in self.earlier.iter().enumerate() {
+            if cell.end_frame <= previous
+                || self.frames.is_none_or(|frames| cell.end_frame >= frames)
+                || cell.period == Some(hex_project::BeatTime::ZERO)
+                || cell.scene == scene
+                || self.earlier[..i]
+                    .iter()
+                    .any(|other| other.scene == cell.scene)
+            {
+                return Err(SessionError::Invalid(
+                    "invalid or repeated recording boundary",
+                ));
+            }
+            validate(
+                project,
+                ConsoleDestination::Cell {
+                    track,
+                    scene: cell.scene,
+                },
+                1,
+            )?;
+            previous = cell.end_frame;
+        }
+        if self
+            .earlier
+            .iter()
+            .map(|c| c.scene)
+            .chain([scene])
+            .any(|id| project.session_cell(track, id).is_some())
+        {
+            return Err(SessionError::Invalid(
+                "recording destination is occupied · take retained",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Both media backends must reserve all recording history before publishing.
+/// Only ordinary imports may carry setup commands that replace existing cells.
+pub(crate) fn execute_import<T>(
+    editor: &mut hex_project::Editor,
+    mut commands: Vec<Command>,
+    options: super::AudioImportOptions,
+    recording: Option<&ConsoleRecording>,
+    prepare: impl FnOnce(&Project, &[Created]) -> Result<T, SessionError>,
+) -> Result<T, SessionError> {
+    if let Some(recording) = recording {
+        let Some(command) = commands.pop().filter(|_| commands.is_empty()) else {
+            return Err(SessionError::Invalid(
+                "recording requires one empty destination",
+            ));
+        };
+        if !matches!(
+            command.as_clip(),
+            Some(hex_project::ClipCommand::ImportPreparedSessionAudioClip {playback_frames,..})
+                if recording.frames.is_none_or(|expected| expected == *playback_frames)
+        ) {
+            return Err(SessionError::Invalid(
+                "recorded file differs from the confirmed take",
+            ));
+        }
+        return editor
+            .execute_audio_cells_prepared(command, &recording.earlier, prepare)
+            .map(|(_, value)| value);
+    }
+    editor
+        .execute_grouped_audio_imports_prepared(
+            commands,
+            options.warp,
+            options.new_track_gain,
+            options.history_group,
+            options.recording_offset,
+            prepare,
+        )
+        .map(|(_, value)| value)
+}
